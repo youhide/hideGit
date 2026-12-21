@@ -36,12 +36,46 @@ use crate::state::{ActionSheet, Pane, Prompt, Selection, StagingRow};
 /// than a paraphrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiError {
+    pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
 }
 
+/// What `update` has to know about a failure besides how to show it.
+///
+/// A decision is made on this and never on `summary`: that is prose, and prose
+/// gets reworded and translated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    /// Nothing depends on which failure it was.
+    #[default]
+    Other,
+    /// The user stopped it. `left_a_lock` when killing `git` left an
+    /// `index.lock` behind, which hideGit names rather than deletes.
+    Cancelled { left_a_lock: bool },
+    /// This machine has nowhere to keep a token.
+    NoKeychain,
+}
+
+impl UiError {
+    /// A failure nothing but the user has to tell from any other.
+    pub fn new(summary: impl Into<String>, details: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Other,
+            summary: summary.into(),
+            details: details.into(),
+        }
+    }
+}
+
 impl From<GitError> for UiError {
     fn from(error: GitError) -> Self {
+        let kind = match &error {
+            GitError::Cancelled { stale_lock } => ErrorKind::Cancelled {
+                left_a_lock: stale_lock.is_some(),
+            },
+            _ => ErrorKind::Other,
+        };
         let details = match &error {
             GitError::Command {
                 argv,
@@ -56,6 +90,7 @@ impl From<GitError> for UiError {
         };
 
         Self {
+            kind,
             summary: error.to_string(),
             details,
         }
@@ -70,6 +105,10 @@ impl From<GitError> for UiError {
 /// words shown verbatim.
 impl From<ForgeError> for UiError {
     fn from(error: ForgeError) -> Self {
+        let kind = match &error {
+            ForgeError::NoKeychain => ErrorKind::NoKeychain,
+            _ => ErrorKind::Other,
+        };
         let details = match &error {
             // The one family where the `Debug` form says nothing a person can
             // act on: `DeviceFlow(Disabled)` on a clipboard is not a bug
@@ -85,6 +124,7 @@ impl From<ForgeError> for UiError {
         };
 
         Self {
+            kind,
             summary: error.to_string(),
             details,
         }
@@ -902,4 +942,37 @@ pub struct StatusLoad {
     pub status: WorktreeStatus,
     pub staged: Diff,
     pub unstaged: Diff,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_keeps_its_kind_whatever_its_words_become() {
+        let kind = |error: GitError| UiError::from(error).kind;
+        assert_eq!(
+            kind(GitError::Cancelled { stale_lock: None }),
+            ErrorKind::Cancelled { left_a_lock: false }
+        );
+        assert_eq!(
+            kind(GitError::Cancelled {
+                stale_lock: Some("/repo/.git/index.lock".into()),
+            }),
+            ErrorKind::Cancelled { left_a_lock: true }
+        );
+        assert_eq!(
+            UiError::from(ForgeError::NoKeychain).kind,
+            ErrorKind::NoKeychain
+        );
+
+        // Git's own words can say anything, and used to be able to pass for a
+        // cancellation: a branch can be called that.
+        let refused = GitError::Command {
+            argv: vec!["push".to_owned()],
+            status: Some(1),
+            stderr: "! [rejected] cancelled -> cancelled".to_owned(),
+        };
+        assert_eq!(kind(refused), ErrorKind::Other);
+    }
 }

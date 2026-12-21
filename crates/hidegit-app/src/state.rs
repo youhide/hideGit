@@ -1547,14 +1547,8 @@ mod tests {
     #[test]
     fn a_dismissed_toast_leaves_the_others_alone() {
         let mut app = App::default();
-        app.toast(&UiError {
-            summary: "first".into(),
-            details: String::new(),
-        });
-        app.toast(&UiError {
-            summary: "second".into(),
-            details: String::new(),
-        });
+        app.toast(&UiError::new("first", ""));
+        app.toast(&UiError::new("second", ""));
 
         let first = app.toasts[0].id;
         app.dismiss_toast(first);

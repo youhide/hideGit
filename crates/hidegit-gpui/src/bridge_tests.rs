@@ -321,10 +321,10 @@ fn a_folder_that_was_picked_is_opened(cx: &mut TestAppContext) {
 #[gpui::test]
 fn copying_a_toast_puts_it_on_the_clipboard(cx: &mut TestAppContext) {
     let mut app = Hidegit::default();
-    app.app.toast(&hidegit_app::message::UiError {
-        summary: "push rejected".to_owned(),
-        details: "fetch first".to_owned(),
-    });
+    app.app.toast(&hidegit_app::message::UiError::new(
+        "push rejected",
+        "fetch first",
+    ));
     let id = app.app.toasts[0].id;
     let (view, cx) = live(cx, app);
 

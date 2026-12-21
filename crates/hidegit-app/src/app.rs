@@ -30,8 +30,8 @@ use hidegit_forge::{NewPullRequest, WebTarget};
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
 use crate::message::{
-    CommitLoad, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page, PrsLoad,
-    Refreshed, RepoMessage, StatusLoad, UiError,
+    CommitLoad, ErrorKind, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page,
+    PrsLoad, Refreshed, RepoMessage, StatusLoad, UiError,
 };
 use crate::running::Running;
 use crate::state::{
@@ -84,10 +84,10 @@ where
         async move {
             match tokio::task::spawn_blocking(f).await {
                 Ok(result) => result.map_err(UiError::from),
-                Err(join) => Err(UiError {
-                    summary: "a background Git operation panicked".to_owned(),
-                    details: join.to_string(),
-                }),
+                Err(join) => Err(UiError::new(
+                    "a background Git operation panicked",
+                    join.to_string(),
+                )),
             }
         },
         |result| result,
@@ -165,10 +165,10 @@ where
             None => {
                 let result = match worker.await {
                     Ok(result) => result.map_err(UiError::from),
-                    Err(join) => Err(UiError {
-                        summary: "a background Git operation panicked".to_owned(),
-                        details: join.to_string(),
-                    }),
+                    Err(join) => Err(UiError::new(
+                        "a background Git operation panicked",
+                        join.to_string(),
+                    )),
                 };
                 Some((
                     Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
@@ -196,10 +196,7 @@ fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message
         let finish = async move {
             Message::CloneFinished(Box::new(match worker.await {
                 Ok(result) => result.map_err(UiError::from),
-                Err(join) => Err(UiError {
-                    summary: "the clone panicked".to_owned(),
-                    details: join.to_string(),
-                }),
+                Err(join) => Err(UiError::new("the clone panicked", join.to_string())),
             }))
         };
         receiver
@@ -241,10 +238,10 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
     ) -> Message {
         let result = match worker.await {
             Ok(result) => result.map_err(UiError::from),
-            Err(error) => Err(UiError {
-                summary: "Opening the repository failed".to_owned(),
-                details: error.to_string(),
-            }),
+            Err(error) => Err(UiError::new(
+                "Opening the repository failed",
+                error.to_string(),
+            )),
         };
         Message::RepositoryOpened(Box::new(result))
     }
@@ -299,13 +296,13 @@ impl Hidegit {
         // Said the same way a theme file that would not load is: once, on
         // screen, and then the interface carries on in English.
         for problem in &text.problems {
-            this.app.toast(&UiError {
-                summary: format!("The {} translation is incomplete", problem.locale),
-                details: format!(
+            this.app.toast(&UiError::new(
+                format!("The {} translation is incomplete", problem.locale),
+                format!(
                     "{}\n\nIt is in the locales directory next to config.toml.",
                     problem.reason
                 ),
-            });
+            ));
         }
         this.app.text = text;
 
@@ -313,14 +310,14 @@ impl Hidegit {
         // once, and then ignored. A shortcut line with a typo in it is worth
         // saying out loud and not worth a window that does not open.
         for problem in &keymap.problems {
-            this.app.toast(&UiError {
-                summary: format!("The shortcut for “{}” was not used", problem.action),
-                details: format!(
+            this.app.toast(&UiError::new(
+                format!("The shortcut for “{}” was not used", problem.action),
+                format!(
                     "{}\n\nIt is under `[shortcuts]` in config.toml. Every other \
                      shortcut still works.",
                     problem.reason
                 ),
-            });
+            ));
         }
         this.app.keymap = keymap.shared();
 
@@ -328,13 +325,10 @@ impl Hidegit {
         // reported as the parse error it is rather than only as the "no theme
         // called that" that follows from it.
         for problem in &custom.problems {
-            this.app.toast(&UiError {
-                summary: format!("Theme “{}” was not loaded", problem.file),
-                details: format!(
+            this.app.toast(&UiError::new(format!("Theme “{}” was not loaded", problem.file), format!(
                     "{}\n\nIt is in the themes directory next to config.toml.                      Every other theme still works.",
                     problem.reason
-                ),
-            });
+                )));
         }
 
         // An unknown name falls back rather than refusing to start: a typo in a
@@ -353,15 +347,15 @@ impl Hidegit {
                     "unknown theme name"
                 );
                 let known: Vec<&str> = this.app.themes.iter().map(|t| t.name.as_str()).collect();
-                this.app.toast(&UiError {
-                    summary: format!("No theme called “{theme}”"),
-                    details: format!(
+                this.app.toast(&UiError::new(
+                    format!("No theme called “{theme}”"),
+                    format!(
                         "`theme.name` in config.toml is set to “{theme}”, which is not a theme \
                          hideGit knows. Using {} instead.\n\nThe themes available are {}.",
                         crate::theme::Theme::DARK_NAME,
                         known.join(", "),
                     ),
-                });
+                ));
             }
         }
 
@@ -660,8 +654,7 @@ impl Hidegit {
                         // with no keychain there is nothing to retry and nothing
                         // to dismiss. The panel says so where a user would look
                         // for pull requests, which is where the question arises.
-                        self.app.forge.no_keychain =
-                            error.summary.contains("no OS keychain is available");
+                        self.app.forge.no_keychain = error.kind == ErrorKind::NoKeychain;
                         if !self.app.forge.no_keychain {
                             self.app.toast(&error);
                         }
@@ -924,7 +917,7 @@ impl Hidegit {
                         // on disk rather than deleted: hideGit did not create the
                         // folder the user picked and will not go removing things
                         // inside it.
-                        if !error.summary.contains("cancelled") {
+                        if !matches!(error.kind, ErrorKind::Cancelled { .. }) {
                             self.app.toast(&error);
                         }
                         Task::none()
@@ -1064,12 +1057,11 @@ impl Hidegit {
         // files where its content should be, which reads as corruption. Naming
         // what is missing is the whole fix.
         if opened.needs_lfs {
-            self.app.toast(&UiError {
-                summary: "This repository uses Git LFS, and git-lfs is not installed".to_owned(),
-                details: "Large files are checked out as pointer text rather than as their \
-                          contents. Installing git-lfs and running `git lfs pull` replaces them."
-                    .to_owned(),
-            });
+            self.app.toast(&UiError::new(
+                "This repository uses Git LFS, and git-lfs is not installed",
+                "Large files are checked out as pointer text rather than as their \
+                          contents. Installing git-lfs and running `git lfs pull` replaces them.",
+            ));
         }
 
         self.app.remember(opened.path.clone());
@@ -1985,13 +1977,13 @@ impl Hidegit {
                             && !push.rejected.is_empty()
                         {
                             let rejected = push.rejected.join(", ");
-                            self.app.toast(&UiError {
-                                summary: format!("The remote refused {rejected}"),
-                                details: format!(
+                            self.app.toast(&UiError::new(
+                                format!("The remote refused {rejected}"),
+                                format!(
                                     "Updated: {}\nRefused: {rejected}",
                                     push.updated.join(", ")
                                 ),
-                            });
+                            ));
                         }
                         // The same principle as a partly refused push: an
                         // operation that reported success and changed nothing
@@ -2001,14 +1993,14 @@ impl Hidegit {
                             settled: false,
                         } = &outcome
                         {
-                            self.app.toast(&UiError {
-                                summary: format!("{} did not move", path.display()),
-                                details: format!(
+                            self.app.toast(&UiError::new(
+                                format!("{} did not move", path.display()),
+                                format!(
                                     "git reported no error, and {} is still not at the commit \
                                      the superproject records.",
                                     path.display()
                                 ),
-                            });
+                            ));
                         }
                         if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts)) =
                             &outcome
@@ -2030,9 +2022,7 @@ impl Hidegit {
                         // Cancelling is what was asked for, so it is silent — unless
                         // the killed `git` left a lock behind, which the user has to
                         // know about because hideGit will not delete it.
-                        if error.summary.contains("cancelled")
-                            && !error.details.contains("index.lock")
-                        {
+                        if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
                             return Task::done(Message::Repo(
                                 index,
                                 RepoMessage::RepositoryChanged(Change::Repository),
@@ -2305,28 +2295,26 @@ impl Hidegit {
                 let head = match &repo.head {
                     hidegit_core::model::Head::Branch { name, .. } => name.short.clone(),
                     _ => {
-                        self.app.toast(&UiError {
-                            summary: "A detached HEAD has no branch to merge or rebase".to_owned(),
-                            details: "Check out a branch first.".to_owned(),
-                        });
+                        self.app.toast(&UiError::new(
+                            "A detached HEAD has no branch to merge or rebase",
+                            "Check out a branch first.",
+                        ));
                         return Task::none();
                     }
                 };
 
-                let other = if target == head {
-                    source.clone()
-                } else if source == head {
-                    target.clone()
-                } else {
-                    self.app.toast(&UiError {
-                        summary: format!(
+                let other =
+                    if target == head {
+                        source.clone()
+                    } else if source == head {
+                        target.clone()
+                    } else {
+                        self.app.toast(&UiError::new(format!(
                             "Neither {source} nor {target} is checked out, so there is nothing to \
                              merge or rebase"
-                        ),
-                        details: format!("Check out {source} or {target} first."),
-                    });
-                    return Task::none();
-                };
+                        ), format!("Check out {source} or {target} first.")));
+                        return Task::none();
+                    };
 
                 // Both operations act on the branch that is checked out, so the
                 // *direction* of the drag does not change what is on offer —
@@ -4312,10 +4300,7 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::RebasePlanLoaded(Box::new(Err(UiError {
-                summary: "not a valid ref".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::RebasePlanLoaded(Box::new(Err(UiError::new("not a valid ref", "")))),
         ));
 
         assert!(
@@ -4812,10 +4797,10 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::ConflictFileLoaded(Box::new(Err(UiError {
-                summary: "line 4 has a `=======` outside any conflict".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::ConflictFileLoaded(Box::new(Err(UiError::new(
+                "line 4 has a `=======` outside any conflict",
+                "",
+            )))),
         ));
 
         // Leaving the file alone is the honest answer: rewriting it from a
@@ -5109,10 +5094,7 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::ConflictSaved(Box::new(Err(UiError {
-                summary: "permission denied".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::ConflictSaved(Box::new(Err(UiError::new("permission denied", "")))),
         ));
         assert!(
             app.app.active_repo().unwrap().resolver.is_some(),
@@ -5171,10 +5153,10 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::BlameLoaded(Box::new(Err(UiError {
-                summary: "no such path in that revision".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::BlameLoaded(Box::new(Err(UiError::new(
+                "no such path in that revision",
+                "",
+            )))),
         ));
 
         assert!(
@@ -6790,10 +6772,10 @@ mod tests {
     #[test]
     fn a_failure_to_open_raises_a_toast_and_stays_on_the_welcome_screen() {
         let mut app = Hidegit::default();
-        let _ = app.update(Message::RepositoryOpened(Box::new(Err(UiError {
-            summary: "/tmp is not a Git repository".into(),
-            details: String::new(),
-        }))));
+        let _ = app.update(Message::RepositoryOpened(Box::new(Err(UiError::new(
+            "/tmp is not a Git repository",
+            "",
+        )))));
 
         assert_eq!(app.app.screen, Screen::Welcome);
         assert_eq!(app.app.toasts.len(), 1);
@@ -7162,10 +7144,7 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::Committed(Box::new(Err(UiError {
-                summary: "a hook refused it".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::Committed(Box::new(Err(UiError::new("a hook refused it", "")))),
         ));
 
         assert!(!app.app.active_repo().unwrap().draft.push_after_commit);
@@ -7327,10 +7306,10 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::Committed(Box::new(Err(UiError {
-                summary: "the pre-commit hook failed".into(),
-                details: String::new(),
-            }))),
+            RepoMessage::Committed(Box::new(Err(UiError::new(
+                "the pre-commit hook failed",
+                "",
+            )))),
         ));
 
         let draft = &app.app.active_repo().unwrap().draft;
@@ -7584,10 +7563,10 @@ mod tests {
         let mut app = app_with(1);
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::WriteFinished(Box::new(Err(UiError {
-                summary: "git add failed".into(),
-                details: "fatal: pathspec did not match any files".into(),
-            }))),
+            RepoMessage::WriteFinished(Box::new(Err(UiError::new(
+                "git add failed",
+                "fatal: pathspec did not match any files",
+            )))),
         ));
 
         assert_eq!(app.app.toasts.len(), 1);
@@ -7876,10 +7855,7 @@ mod tests {
         let mut app = app_with(1);
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::DivergenceLoaded(Box::new(Err(UiError {
-                summary: "counting failed".to_owned(),
-                details: String::new(),
-            }))),
+            RepoMessage::DivergenceLoaded(Box::new(Err(UiError::new("counting failed", "")))),
         ));
 
         assert!(
@@ -9240,10 +9216,10 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError {
-                summary: "could not reach github.com".into(),
-                details: String::new(),
-            }))),
+            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
+                "could not reach github.com",
+                "",
+            )))),
         ));
 
         assert_eq!(
@@ -9323,10 +9299,7 @@ mod tests {
             Arc::new(hidegit_forge::GitHub::public(Arc::new(
                 hidegit_forge::MemoryStore::default(),
             ))),
-            Box::new(Err(UiError {
-                summary: "no OS keychain is available, so forge features are disabled".into(),
-                details: String::new(),
-            })),
+            Box::new(Err(UiError::from(hidegit_forge::ForgeError::NoKeychain))),
         ));
 
         assert!(app.app.forge.no_keychain);
@@ -9397,10 +9370,10 @@ mod tests {
             },
         )));
 
-        let _ = app.update(Message::ForgeConnected(Box::new(Err(UiError {
-            summary: "the code expired before it was approved".into(),
-            details: String::new(),
-        }))));
+        let _ = app.update(Message::ForgeConnected(Box::new(Err(UiError::new(
+            "the code expired before it was approved",
+            "",
+        )))));
 
         assert!(app.app.forge.connecting.is_none());
         assert!(!app.app.forge.is_connected());
@@ -9536,10 +9509,10 @@ mod tests {
         ));
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError {
-                summary: "could not reach github.com".into(),
-                details: String::new(),
-            }))),
+            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
+                "could not reach github.com",
+                "",
+            )))),
         ));
 
         assert!(recorder.shown().is_empty());
@@ -9641,10 +9614,10 @@ mod tests {
         // Details alone are often a wall of stderr with no statement of what
         // was being tried, which is the half a bug report needs most.
         let mut app = Hidegit::default();
-        app.app.toast(&UiError {
-            summary: "git push origin failed".into(),
-            details: "! [rejected] main -> main (stale info)".into(),
-        });
+        app.app.toast(&UiError::new(
+            "git push origin failed",
+            "! [rejected] main -> main (stale info)",
+        ));
 
         let id = app.app.toasts[0].id;
         let _ = app.update(Message::ToastCopied(id));

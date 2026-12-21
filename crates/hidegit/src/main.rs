@@ -364,13 +364,13 @@ fn application(
     // hideGit survives most panics, so this is deliberately not "hideGit
     // crashed" — the window may well have stayed open and shown a toast.
     if let Some(path) = unannounced_panic {
-        ui.app.toast(&hidegit_ui::message::UiError {
-            summary: "Something went wrong the last time hideGit ran".to_owned(),
-            details: format!(
+        ui.app.toast(&hidegit_ui::message::UiError::new(
+            "Something went wrong the last time hideGit ran",
+            format!(
                 "A report was written to:\n{path}\n\nIt is local — nothing was sent \
                  anywhere. Read it before attaching it to an issue."
             ),
-        });
+        ));
     }
 
     (ui, task)
@@ -557,15 +557,15 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             if let Some(update) = update
                 && shell.announced_update.as_deref() != Some(update.tag.as_str())
             {
-                shell.ui.app.toast(&hidegit_ui::message::UiError {
-                    summary: format!("hideGit {} is available", update.tag),
-                    details: format!(
+                shell.ui.app.toast(&hidegit_ui::message::UiError::new(
+                    format!("hideGit {} is available", update.tag),
+                    format!(
                         "You are running {}.\n\n{}\n\nNothing was downloaded and nothing \
                          will be — hideGit does not install its own updates.",
                         env!("CARGO_PKG_VERSION"),
                         update.url
                     ),
-                });
+                ));
                 shell.announced_update = Some(update.tag);
             }
 
