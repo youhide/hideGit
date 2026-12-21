@@ -16,6 +16,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, scrollable
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::message::{Message, RepoMessage};
 use crate::state::RebaseEditor;
 use crate::theme::Palette;
@@ -84,7 +85,7 @@ pub fn view<'a>(
         .style(move |_| container::Style {
             background: Some(palette.surface.into()),
             border: iced::Border {
-                color: palette.border,
+                color: palette.border.into(),
                 width: 1.0,
                 radius: 6.0.into(),
             },
@@ -252,7 +253,7 @@ fn hinted<'a>(
             .style(move |_| container::Style {
                 background: Some(palette.background.into()),
                 border: iced::Border {
-                    color: palette.border,
+                    color: palette.border.into(),
                     width: 1.0,
                     radius: 4.0.into(),
                 },
@@ -325,15 +326,15 @@ fn row_style(selected: bool, status: button::Status, palette: &Palette) -> butto
         background: Some(
             match (selected, status) {
                 (true, _) => palette.border,
-                (false, button::Status::Hovered) => iced::Color {
+                (false, button::Status::Hovered) => Rgb {
                     a: 0.5,
                     ..palette.border
                 },
-                _ => iced::Color::TRANSPARENT,
+                _ => Rgb::TRANSPARENT,
             }
             .into(),
         ),
-        text_color: palette.text,
+        text_color: palette.text.into(),
         border: iced::Border {
             radius: 3.0.into(),
             ..iced::Border::default()
@@ -361,17 +362,17 @@ fn verb_style(
             match (active, status) {
                 (true, _) => fill,
                 (false, button::Status::Hovered) => palette.border,
-                (false, _) => iced::Color::TRANSPARENT,
+                (false, _) => Rgb::TRANSPARENT,
             }
             .into(),
         ),
         text_color: match (active, status) {
-            (true, _) => palette.background,
-            (false, button::Status::Disabled) => palette.muted,
-            (false, _) => palette.muted,
+            (true, _) => palette.background.into(),
+            (false, button::Status::Disabled) => palette.muted.into(),
+            (false, _) => palette.muted.into(),
         },
         border: iced::Border {
-            color: palette.border,
+            color: palette.border.into(),
             width: 1.0,
             radius: 3.0.into(),
         },

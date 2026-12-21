@@ -9,9 +9,10 @@ use hidegit_forge::{
     CheckState, MergeState, PrRole, PullRequest, PullRequestDetail, ReviewState, ReviewVerdict,
 };
 use iced::widget::{Space, button, column, container, row, scrollable, text, tooltip};
-use iced::{Center, Color, Fill, Font, Padding};
+use iced::{Center, Fill, Font, Padding};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::format;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
@@ -285,7 +286,7 @@ fn open_button<'a>(index: usize, number: u64, palette: Palette) -> Element<'a, M
         .style(move |_| container::Style {
             background: Some(palette.background.into()),
             border: iced::Border {
-                color: palette.border,
+                color: palette.border.into(),
                 width: 1.0,
                 radius: 4.0.into(),
             },
@@ -300,7 +301,7 @@ fn open_button<'a>(index: usize, number: u64, palette: Palette) -> Element<'a, M
 ///
 /// Colour alone would not do: `Passing` and `Failing` differ only in hue, and
 /// the glyph is what carries the meaning for anyone who cannot tell them apart.
-fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Color) {
+fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Rgb) {
     match state {
         // Not "no checks have run" — nothing is configured, so nothing is said.
         CheckState::None => (" ", palette.muted),
@@ -310,7 +311,7 @@ fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Color) {
     }
 }
 
-fn review_marks(state: ReviewState, palette: Palette) -> (&'static str, Color) {
+fn review_marks(state: ReviewState, palette: Palette) -> (&'static str, Rgb) {
     match state {
         ReviewState::NotRequired => (" ", palette.muted),
         ReviewState::Required => ("◍", palette.muted),
@@ -451,7 +452,7 @@ pub fn detail<'a>(detail: &'a PullRequestDetail, palette: &'a Palette) -> Elemen
     .into()
 }
 
-fn fact<'a>(label: String, colour: Color) -> Element<'a, RepoMessage> {
+fn fact<'a>(label: String, colour: Rgb) -> Element<'a, RepoMessage> {
     text(label).size(12.0).color(colour).into()
 }
 
@@ -486,7 +487,7 @@ fn merge_label(state: MergeState) -> String {
     }
 }
 
-fn merge_colour(state: MergeState, palette: Palette) -> Color {
+fn merge_colour(state: MergeState, palette: Palette) -> Rgb {
     match state {
         MergeState::Mergeable => palette.success,
         MergeState::Conflicting => palette.warning,

@@ -1,16 +1,13 @@
-//! The subscription that drives polling.
+//! How often each repository is polled.
 //!
 //! The *schedule* lives in `hidegit-forge` — it is arithmetic, and testing
-//! arithmetic through a toolkit is miserable. This file is only the timer that
-//! asks, the same split `hidegit_core::watch` and [`crate::watcher`] already
-//! use for the filesystem.
+//! arithmetic through a toolkit is miserable. This file only turns
+//! that schedule into the interval of a timer, the same split
+//! `hidegit_core::watch` and [`crate::watcher`] already use for the filesystem.
 
 use std::time::Duration;
 
 use hidegit_forge::{Activity, Next, Schedule};
-use iced::Subscription;
-
-use crate::message::{Message, RepoMessage};
 
 /// The shortest a tick is ever set to.
 ///
@@ -19,20 +16,19 @@ use crate::message::{Message, RepoMessage};
 /// the two are not exactly aligned.
 const FLOOR: Duration = Duration::from_secs(60);
 
-/// A timer for one repository, or nothing when there is nothing to poll.
+/// How long to leave between polls of one repository.
 ///
-/// The interval is part of the subscription's identity, so when the schedule
-/// changes — a failure, a thin budget, the window losing focus — iced tears the
-/// old timer down and starts the new one. That is the mechanism working as
-/// intended rather than a leak.
-pub fn subscribe(
+/// Worked out again every time the state changes, so a failure, a thin budget or
+/// the window losing focus changes the answer — and a different answer is a
+/// different timer. See [`Running::Poll`](crate::running::Running::Poll).
+pub fn interval(
     index: usize,
     total: usize,
     schedule: &Schedule,
     activity: Activity,
     now: time::OffsetDateTime,
-) -> Subscription<Message> {
-    let every = match schedule.next(activity, jitter(index, total)) {
+) -> Duration {
+    match schedule.next(activity, jitter(index, total)) {
         Next::After(delay) => delay.max(FLOOR),
         // Nothing until the budget resets. The timer is still set, so polling
         // resumes on its own rather than waiting for somebody to click.
@@ -40,14 +36,7 @@ pub fn subscribe(
             let seconds = (until - now).whole_seconds().max(0);
             Duration::from_secs(seconds.unsigned_abs()).max(FLOOR)
         }
-    };
-
-    // `with` rather than a capturing closure: iced requires `map`'s closure to
-    // be zero-sized, and the interval is already part of the subscription's
-    // identity through `every`.
-    iced::time::every(every)
-        .with(index)
-        .map(|(index, _)| Message::Repo(index, RepoMessage::PrsRefreshRequested))
+    }
 }
 
 /// Spreads several repositories' retries apart.

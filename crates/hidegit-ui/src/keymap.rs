@@ -23,8 +23,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use iced::keyboard::{Key, Modifiers};
-
+use crate::keyboard::{Key, Modifiers};
 use crate::message::Message;
 use crate::widget::palette::{COMMANDS, Command};
 
@@ -60,8 +59,7 @@ pub struct Keymap {
 impl std::hash::Hash for Keymap {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // The identity of a keymap is what the file said. Hashing the parsed
-        // keys as well would be the same information twice, and `Modifiers` is
-        // not hashable anyway.
+        // keys as well would be the same information twice.
         for binding in &self.bound {
             binding.command.id.hash(state);
             binding.chord.hash(state);
@@ -200,7 +198,7 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::keyboard::key::{Key, Named};
+    use crate::keyboard::key::{Key, Named};
 
     fn press(chord: &str) -> (Key, Modifiers) {
         crate::widget::shortcuts::parse(chord).expect("a chord the tests wrote")

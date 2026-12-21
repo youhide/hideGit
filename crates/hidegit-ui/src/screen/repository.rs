@@ -1,11 +1,14 @@
 //! The main window: toolbar, sidebar, graph and detail pane.
 
+use std::rc::Rc;
+
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
-use iced::widget::{Space, button, column, container, responsive, row, text, tooltip};
+use iced::widget::{Space, button, canvas, column, container, responsive, row, text, tooltip};
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::layout::Split;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
@@ -25,7 +28,7 @@ pub fn view<'a>(
     repo: &'a OpenRepo,
     index: usize,
     palette: &'a Palette,
-    cache: &'a iced::widget::canvas::Cache,
+    graph: Rc<canvas::Cache>,
 ) -> Element<'a, Message> {
     let repo_message = move |m: RepoMessage| Message::Repo(index, m);
 
@@ -51,7 +54,7 @@ pub fn view<'a>(
     // three; before this only the graph showed it, through the tint on its
     // selected row, so two of the three positions looked identical.
     let ring = move |pane: Pane, element: Element<'a, Message>| -> Element<'a, Message> {
-        let border = crate::theme::focus_ring(repo.focus == pane, palette);
+        let border = crate::theme::focus_ring(repo.focus == pane, palette).into();
         container(element)
             .style(move |_| container::Style {
                 border,
@@ -91,7 +94,7 @@ pub fn view<'a>(
                 // what made the graph 20% of the window instead of 60%.
                 container(ring(
                     Pane::Graph,
-                    graph_pane(repo, palette, cache).map(repo_message)
+                    graph_pane(repo, palette, Rc::clone(&graph)).map(repo_message)
                 ))
                 .height(Length::FillPortion(1000 - detail))
                 .width(Fill),
@@ -122,7 +125,7 @@ pub fn view<'a>(
 fn graph_pane<'a>(
     repo: &'a OpenRepo,
     palette: &'a Palette,
-    cache: &'a iced::widget::canvas::Cache,
+    graph: Rc<canvas::Cache>,
 ) -> Element<'a, RepoMessage> {
     if repo.graph.is_empty() {
         let message = match &repo.head {
@@ -148,13 +151,13 @@ fn graph_pane<'a>(
     let canvas = responsive(move |size| {
         let rows = (size.height / ROW_HEIGHT).floor().max(0.0) as usize;
 
-        iced::widget::canvas(graph::GraphCanvas {
+        canvas(graph::GraphCanvas {
             view: &repo.graph,
             palette,
             selection: repo.selection.as_ref(),
             focused,
             viewport_rows: rows,
-            cache,
+            cache: Rc::clone(&graph),
         })
         .width(Fill)
         .height(Fill)
@@ -328,7 +331,7 @@ fn action<'a>(
             .style(move |_| container::Style {
                 background: Some(palette.background.into()),
                 border: iced::Border {
-                    color: palette.border,
+                    color: palette.border.into(),
                     width: 1.0,
                     radius: 4.0.into(),
                 },
@@ -408,7 +411,7 @@ fn progress_banner<'a>(
     .width(Fill)
     .padding(Padding::from([6, 14]))
     .style(move |_| container::Style {
-        background: Some(iced::Color { a: 0.12, ..accent }.into()),
+        background: Some(Rgb { a: 0.12, ..accent }.into()),
         ..container::Style::default()
     })
     .into()
@@ -497,8 +500,8 @@ fn operation_banner<'a>(
                     .into(),
                 ),
                 text_color: match status {
-                    button::Status::Disabled => muted,
-                    _ => background,
+                    button::Status::Disabled => muted.into(),
+                    _ => background.into(),
                 },
                 border: iced::Border {
                     radius: 3.0.into(),
@@ -519,9 +522,9 @@ fn operation_banner<'a>(
                 .padding([3, 9])
                 .style(move |_, _| button::Style {
                     background: Some(surface.into()),
-                    text_color: text_colour,
+                    text_color: text_colour.into(),
                     border: iced::Border {
-                        color: border,
+                        color: border.into(),
                         width: 1.0,
                         radius: 3.0.into(),
                     },
@@ -537,7 +540,7 @@ fn operation_banner<'a>(
         .width(Fill)
         .padding(Padding::from([6, 14]))
         .style(move |_| container::Style {
-            background: Some(iced::Color { a: 0.15, ..warning }.into()),
+            background: Some(Rgb { a: 0.15, ..warning }.into()),
             ..container::Style::default()
         })
         .into()

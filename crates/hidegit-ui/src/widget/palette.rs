@@ -222,7 +222,7 @@ pub fn view<'a>(
     .style(move |_| container::Style {
         background: Some(palette.surface.into()),
         border: iced::Border {
-            color: palette.border,
+            color: palette.border.into(),
             width: 1.0,
             radius: 6.0.into(),
         },

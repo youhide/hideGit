@@ -1,9 +1,9 @@
 //! Colours.
 //!
 //! Dark is the default and is designed first; a light theme lands in M6 as a
-//! designed theme rather than an inverted dark one. iced's own `Palette` covers
-//! background, text and the semantic accents; the extras hideGit needs — a
-//! surface tone, a muted text tone and the graph lane colours — live here.
+//! designed theme rather than an inverted dark one. A toolkit's own palette
+//! covers background, text and the semantic accents; the extras hideGit needs —
+//! a surface tone, a muted text tone and the graph lane colours — live here.
 //!
 //! Two constraints, from `docs/UI_SPEC.md#theming`:
 //!
@@ -13,29 +13,29 @@
 //!   never the only carrier of meaning — node shape distinguishes merges,
 //!   roots and boundaries independently of hue.
 
-use iced::{Color, color};
+use crate::colour::Rgb;
 
 /// Everything the UI paints with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
-    pub background: Color,
+    pub background: Rgb,
     /// Panels sitting on the background: sidebar, detail pane, toolbar.
-    pub surface: Color,
+    pub surface: Rgb,
     /// The line between panels.
-    pub border: Color,
-    pub text: Color,
+    pub border: Rgb,
+    pub text: Rgb,
     /// Secondary text: timestamps, hashes, counts.
-    pub muted: Color,
-    pub accent: Color,
-    pub success: Color,
-    pub warning: Color,
-    pub danger: Color,
+    pub muted: Rgb,
+    pub accent: Rgb,
+    pub success: Rgb,
+    pub warning: Rgb,
+    pub danger: Rgb,
     /// Lane colours, cycled by index. Lane indices are reused as lanes free,
     /// so a colour identifies a line on screen, not a branch.
-    pub lanes: [Color; 6],
+    pub lanes: [Rgb; 6],
     /// Diff line backgrounds.
-    pub added: Color,
-    pub removed: Color,
+    pub added: Rgb,
+    pub removed: Rgb,
     /// The selected row, while its pane has keyboard focus.
     ///
     /// An opaque colour per theme rather than the accent at some alpha, because
@@ -43,44 +43,44 @@ pub struct Palette {
     /// reads as a glow over near-black reads as a stain over near-white, and the
     /// accent is a warm orange while the light page is a cool grey. Each theme
     /// picks the colour that works on *its* background.
-    pub selection: Color,
+    pub selection: Rgb,
     /// The selected row while the pane does not have focus. Still findable,
     /// visibly not the thing the keyboard is pointed at.
-    pub selection_idle: Color,
+    pub selection_idle: Rgb,
 }
 
 impl Palette {
     /// `hidegit-dark`, the default.
     pub const DARK: Self = Self {
-        background: color!(0x16181d),
-        surface: color!(0x1c1f26),
-        border: color!(0x2a2f3a),
-        text: color!(0xe6e8ec),
-        muted: color!(0x8b93a3),
+        background: Rgb::hex(0x16181d),
+        surface: Rgb::hex(0x1c1f26),
+        border: Rgb::hex(0x2a2f3a),
+        text: Rgb::hex(0xe6e8ec),
+        muted: Rgb::hex(0x8b93a3),
         // The orange of the original icon. It clears the same
         // contrast bar the blue it replaced did — 5.13:1 on a panel against
         // 5.15:1 — so the brand colour is used as drawn, not lightened.
-        accent: color!(0xf65e17),
-        success: color!(0x3fb950),
-        warning: color!(0xd29922),
-        danger: color!(0xf85149),
+        accent: Rgb::hex(0xf65e17),
+        success: Rgb::hex(0x3fb950),
+        warning: Rgb::hex(0xd29922),
+        danger: Rgb::hex(0xf85149),
         // Amber and red are deliberately absent: they stay semantic, and a
         // lane painted the same red as a conflict was always a mixed signal.
         // Dropping them also keeps three warm lanes from crowding the accent.
         lanes: [
-            color!(0xf65e17),
-            color!(0x3fb950),
-            color!(0x4c8dff),
-            color!(0xbc8cff),
-            color!(0x39c5cf),
-            color!(0xe36bb0),
+            Rgb::hex(0xf65e17),
+            Rgb::hex(0x3fb950),
+            Rgb::hex(0x4c8dff),
+            Rgb::hex(0xbc8cff),
+            Rgb::hex(0x39c5cf),
+            Rgb::hex(0xe36bb0),
         ],
-        added: color!(0x1b3a24),
-        removed: color!(0x3c1618),
+        added: Rgb::hex(0x1b3a24),
+        removed: Rgb::hex(0x3c1618),
         // What the accent at 22% and 8% over the background used to composite
         // to, kept exactly so this change moves nothing in the dark theme.
-        selection: color!(0x47271c),
-        selection_idle: color!(0x281e1d),
+        selection: Rgb::hex(0x47271c),
+        selection_idle: Rgb::hex(0x281e1d),
     };
 
     /// `hidegit-light`, designed rather than inverted.
@@ -95,41 +95,48 @@ impl Palette {
     /// still the raised surface it is in dark. Inverting dark's relationship —
     /// white page, grey panels — would make every panel read as sunken.
     pub const LIGHT: Self = Self {
-        background: color!(0xf0f1f4),
-        surface: color!(0xfafbfc),
-        border: color!(0xd8dbe0),
-        text: color!(0x1c1f26),
-        muted: color!(0x5c6470),
-        accent: color!(0xb8410a),
-        success: color!(0x1a7f37),
-        warning: color!(0x9a6700),
-        danger: color!(0xcf222e),
+        background: Rgb::hex(0xf0f1f4),
+        surface: Rgb::hex(0xfafbfc),
+        border: Rgb::hex(0xd8dbe0),
+        text: Rgb::hex(0x1c1f26),
+        muted: Rgb::hex(0x5c6470),
+        accent: Rgb::hex(0xb8410a),
+        success: Rgb::hex(0x1a7f37),
+        warning: Rgb::hex(0x9a6700),
+        danger: Rgb::hex(0xcf222e),
         // The same six hues in the same order as dark, darkened to sit on a
         // near-white panel. Their separation under both simulated deficiencies
         // is 0.061, against dark's 0.063 — measured, not assumed.
         lanes: [
-            color!(0xb8410a),
-            color!(0x1a7f37),
-            color!(0x0550ae),
-            color!(0x8250df),
-            color!(0x106e75),
-            color!(0xbf3989),
+            Rgb::hex(0xb8410a),
+            Rgb::hex(0x1a7f37),
+            Rgb::hex(0x0550ae),
+            Rgb::hex(0x8250df),
+            Rgb::hex(0x106e75),
+            Rgb::hex(0xbf3989),
         ],
-        added: color!(0xe6ffec),
-        removed: color!(0xffebe9),
+        added: Rgb::hex(0xe6ffec),
+        removed: Rgb::hex(0xffebe9),
         // Warm and very low chroma. The accent washed over this page at the
         // dark theme's alpha gives a muddy salmon — readable, measurably, but
         // the kind of thing that makes a light theme look like an afterthought.
         // The idle one is neutral grey: without focus there is no reason for it
         // to carry the brand colour at all.
-        selection: color!(0xf3e7e0),
-        selection_idle: color!(0xe9eaed),
+        selection: Rgb::hex(0xf3e7e0),
+        selection_idle: Rgb::hex(0xe9eaed),
     };
 
     /// The colour for a lane index, cycling through the palette.
-    pub fn lane(&self, index: usize) -> Color {
+    pub fn lane(&self, index: usize) -> Rgb {
         self.lanes[index % self.lanes.len()]
     }
+}
+
+/// An outline: a colour, and a width in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub color: Rgb,
+    pub width: f32,
 }
 
 /// The outline drawn around whichever pane has the keyboard.
@@ -140,15 +147,14 @@ impl Palette {
 /// The border is always one pixel wide, focused or not — only its colour
 /// changes — because a ring that appears costs a pixel of layout on every pane
 /// it touches, and text that reflows as focus moves is worse than no ring.
-pub fn focus_ring(focused: bool, palette: &Palette) -> iced::Border {
-    iced::Border {
+pub fn focus_ring(focused: bool, palette: &Palette) -> Ring {
+    Ring {
         color: if focused {
             palette.accent
         } else {
-            Color::TRANSPARENT
+            Rgb::TRANSPARENT
         },
         width: 1.0,
-        radius: 0.0.into(),
     }
 }
 
@@ -192,14 +198,14 @@ const _: () = assert!(
 /// the general form of this lesson — an alpha tuned on a dark background does
 /// not transfer to a light one — and the scrim was the case that had not
 /// learned it. Five modals dimmed the screen with `palette.background`; the
-/// sixth used `Color::BLACK`, and that sixth is `overlay`, which draws every
+/// sixth used plain black, and that sixth is `overlay`, which draws every
 /// confirmation, action sheet, prompt and device-code dialog. On the light
 /// theme those were the only things on screen dimmed with black.
 ///
 /// There is no elevation system here to belong to. hideGit draws no shadows —
 /// a modal is told apart by the scrim and its own surface colour, not by depth.
-pub fn scrim(palette: &Palette) -> Color {
-    Color {
+pub fn scrim(palette: &Palette) -> Rgb {
+    Rgb {
         a: SCRIM,
         ..palette.background
     }
@@ -274,21 +280,6 @@ impl Theme {
             _ => None,
         }
     }
-
-    /// Translates into the theme iced's own widgets style themselves from.
-    pub fn to_iced(&self) -> iced::Theme {
-        iced::Theme::custom(
-            self.name.clone(),
-            iced::theme::Palette {
-                background: self.palette.background,
-                text: self.palette.text,
-                primary: self.palette.accent,
-                success: self.palette.success,
-                warning: self.palette.warning,
-                danger: self.palette.danger,
-            },
-        )
-    }
 }
 
 /// A theme file that could not be used, and why.
@@ -358,7 +349,7 @@ struct File {
 }
 
 /// `#rrggbb`, or `#rrggbbaa` where something wants to sit over what is behind it.
-fn colour(key: &'static str, raw: &str) -> Result<Color, ThemeError> {
+fn colour(key: &'static str, raw: &str) -> Result<Rgb, ThemeError> {
     let reject = || ThemeError::NotAColour {
         key,
         value: raw.to_owned(),
@@ -369,7 +360,7 @@ fn colour(key: &'static str, raw: &str) -> Result<Color, ThemeError> {
     }
 
     let byte = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).map_err(|_| reject());
-    Ok(Color::from_rgba8(
+    Ok(Rgb::from_rgba8(
         byte(0)?,
         byte(2)?,
         byte(4)?,
@@ -506,10 +497,7 @@ pub(crate) mod tests {
         let theme = Theme::from_toml("mine", TWO_LINES).unwrap();
 
         assert_eq!(theme.name, "mine");
-        assert_eq!(
-            theme.palette.accent,
-            Color::from_rgba8(0x05, 0x50, 0xae, 1.0)
-        );
+        assert_eq!(theme.palette.accent, Rgb::from_rgba8(0x05, 0x50, 0xae, 1.0));
         assert_eq!(
             theme.palette.background,
             Palette::LIGHT.background,
@@ -659,28 +647,18 @@ pub(crate) mod tests {
         [("dark", Palette::DARK), ("light", Palette::LIGHT)]
     }
 
-    /// Relative luminance, per WCAG 2.1.
-    pub(crate) fn luminance(c: Color) -> f32 {
-        let channel = |v: f32| {
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    pub(crate) fn luminance(c: Rgb) -> f32 {
+        c.luminance()
     }
 
-    pub(crate) fn contrast(a: Color, b: Color) -> f32 {
-        let (a, b) = (luminance(a), luminance(b));
-        let (light, dark) = if a > b { (a, b) } else { (b, a) };
-        (light + 0.05) / (dark + 0.05)
+    pub(crate) fn contrast(a: Rgb, b: Rgb) -> f32 {
+        a.contrast(b)
     }
 
     #[test]
     fn the_scrim_follows_the_theme_rather_than_being_black() {
         // The defect this replaced: five modals dimmed the screen with
-        // `palette.background` and the sixth used `Color::BLACK`. That sixth
+        // `palette.background` and the sixth used plain black. That sixth
         // draws every confirmation, action sheet and prompt, so on the light
         // theme those were the only things on screen dimmed with black.
         for (name, palette) in palettes() {
@@ -716,7 +694,7 @@ pub(crate) mod tests {
             let off = focus_ring(false, &palette);
 
             assert_eq!(on.width, off.width, "{name}: the ring moves the layout");
-            assert_eq!(off.color, Color::TRANSPARENT, "{name}");
+            assert_eq!(off.color, Rgb::TRANSPARENT, "{name}");
             assert_eq!(on.color, palette.accent, "{name}");
 
             // The 3:1 bar WCAG sets for something that is not text. A ring
@@ -807,7 +785,7 @@ pub(crate) mod tests {
 
     /// Simulates how a colour appears under a red-green colour vision
     /// deficiency, using the Viénot–Brettel–Mollon reduction.
-    fn simulate(c: Color, protanopia: bool) -> (f32, f32, f32) {
+    fn simulate(c: Rgb, protanopia: bool) -> (f32, f32, f32) {
         // Linearise, project onto the dichromat's plane, and stay in linear
         // space — only relative distance matters here.
         let lin = |v: f32| {

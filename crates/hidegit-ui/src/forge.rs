@@ -11,9 +11,9 @@ use hidegit_forge::{
     AuthFlow, DeviceCode, Forge, ForgeError, GitHub, Identity, Keychain, NewPullRequest,
     PullRequest, PullRequestDetail, RepoRef, SecretString, WebTarget,
 };
-use iced::Task;
 
 use crate::message::{Message, PrsLoad, RepoMessage, UiError};
+use crate::task::Task;
 
 /// Builds the client and restores a stored session.
 ///
@@ -38,7 +38,7 @@ pub fn boot() -> Task<Message> {
 /// because the flow keeps polling afterwards: the code has to reach the screen
 /// *while* this task is still running, not when it finishes.
 pub fn device_flow(client: Arc<GitHub>) -> Task<Message> {
-    let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
+    let (sender, receiver) = futures::channel::mpsc::unbounded();
 
     let announce =
         Task::stream(receiver).map(|code: DeviceCode| Message::DeviceCodeIssued(Box::new(code)));

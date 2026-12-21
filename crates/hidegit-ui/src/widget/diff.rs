@@ -12,7 +12,9 @@ use iced::widget::{Space, button, column, container, rich_text, row, scrollable,
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::format;
+use crate::highlight::{Painter, Piece};
 use crate::message::RepoMessage;
 use crate::metrics;
 use crate::state::DiffMode;
@@ -191,7 +193,7 @@ fn unified<'a>(
 
             let background = match (chosen, background) {
                 (true, Some(base)) => Some(lighten(base)),
-                (true, None) => Some(iced::Color {
+                (true, None) => Some(Rgb {
                     a: 0.22,
                     ..palette.accent
                 }),
@@ -233,9 +235,9 @@ fn unified<'a>(
 /// and an addition teal — trading the added/removed reading for the selection
 /// one rather than adding to it. Raising the line's own lightness keeps red red
 /// and green green, and the margin bar carries the accent instead.
-fn lighten(base: iced::Color) -> iced::Color {
+fn lighten(base: Rgb) -> Rgb {
     const FACTOR: f32 = 2.1;
-    iced::Color {
+    Rgb {
         r: (base.r * FACTOR).min(1.0),
         g: (base.g * FACTOR).min(1.0),
         b: (base.b * FACTOR).min(1.0),
@@ -502,7 +504,7 @@ fn hunk_header<'a>(
         .style(move |_| container::Style {
             background: Some(
                 if focused {
-                    iced::Color { a: 0.18, ..accent }
+                    Rgb { a: 0.18, ..accent }
                 } else {
                     surface
                 }
@@ -527,14 +529,14 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
         .style(move |_, status| {
             let background = match status {
                 button::Status::Hovered | button::Status::Pressed => Some(
-                    iced::Color {
+                    Rgb {
                         a: 0.22,
                         ..palette.accent
                     }
                     .into(),
                 ),
                 _ => Some(
-                    iced::Color {
+                    Rgb {
                         a: 0.12,
                         ..palette.accent
                     }
@@ -543,7 +545,7 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
             };
             button::Style {
                 background,
-                text_color: palette.text,
+                text_color: palette.text.into(),
                 border: iced::Border {
                     radius: 4.0.into(),
                     ..iced::Border::default()
@@ -561,21 +563,49 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
 /// of one span: most of a diff is such lines, and `Rich` lays out per span. It
 /// is also what keeps an unhighlighted diff visible to the render tests, which
 /// see `text` widgets and not the insides of rich ones.
-fn line_text<'a>(spans: Vec<iced::widget::text::Span<'a, (), Font>>) -> Element<'a, RepoMessage> {
-    match <[_; 1]>::try_from(spans) {
-        Ok([only]) => text(only.text)
+fn line_text<'a>(pieces: Vec<Piece<'a>>) -> Element<'a, RepoMessage> {
+    match pieces.as_slice() {
+        [only] => text(only.text)
             .size(metrics::text::CODE)
-            .font(only.font.unwrap_or_else(mono))
-            .color_maybe(only.color)
+            .font(code_font(only))
+            .color(only.color)
             .into(),
-        Err(spans) => rich_text(spans).size(metrics::text::CODE).into(),
+        _ => rich_text(
+            pieces
+                .iter()
+                .map(|piece| {
+                    iced::widget::text::Span::<()>::new(piece.text)
+                        .color(piece.color)
+                        .font(code_font(piece))
+                })
+                .collect::<Vec<_>>(),
+        )
+        .size(metrics::text::CODE)
+        .into(),
+    }
+}
+
+/// The code font, in the weight and slant the syntax theme asked for.
+fn code_font(piece: &Piece<'_>) -> Font {
+    Font {
+        weight: if piece.bold {
+            iced::font::Weight::Bold
+        } else {
+            iced::font::Weight::Normal
+        },
+        style: if piece.italic {
+            iced::font::Style::Italic
+        } else {
+            iced::font::Style::Normal
+        },
+        ..mono()
     }
 }
 
 /// A painter for this file, or a plain one when the diff is too big to colour.
-fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> crate::highlight::Painter {
+fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> Painter {
     let lines = hunks.iter().map(|hunk| hunk.lines.len()).sum();
-    crate::highlight::Painter::new(&file.path, lines, palette)
+    Painter::new(&file.path, lines, palette)
 }
 
 /// The coloured pieces of a line, looked up by identity.
@@ -583,12 +613,9 @@ fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> crate::hig
 /// Keyed by address because a line has no id and two identical lines in one
 /// hunk are genuinely different rows, each with its own parser state behind it.
 fn spans<'a>(
-    coloured: &std::collections::HashMap<
-        *const hidegit_core::model::DiffLine,
-        Vec<iced::widget::text::Span<'a, (), Font>>,
-    >,
+    coloured: &std::collections::HashMap<*const hidegit_core::model::DiffLine, Vec<Piece<'a>>>,
     line: &'a hidegit_core::model::DiffLine,
-) -> Vec<iced::widget::text::Span<'a, (), Font>> {
+) -> Vec<Piece<'a>> {
     coloured
         .get(&std::ptr::from_ref(line))
         .cloned()
@@ -597,9 +624,9 @@ fn spans<'a>(
 
 fn code_line<'a>(
     lineno: Option<u32>,
-    content: Vec<iced::widget::text::Span<'a, (), Font>>,
+    content: Vec<Piece<'a>>,
     marker: &'static str,
-    background: Option<iced::Color>,
+    background: Option<Rgb>,
     palette: &Palette,
 ) -> Element<'a, RepoMessage> {
     let colour = if background.is_some() {
@@ -632,7 +659,7 @@ fn code_line<'a>(
 }
 
 fn blank_line<'a>(palette: &Palette) -> Element<'a, RepoMessage> {
-    let background = iced::Color {
+    let background = Rgb {
         a: 0.35,
         ..palette.surface
     };

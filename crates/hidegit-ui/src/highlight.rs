@@ -1,9 +1,8 @@
 //! Syntax highlighting for diffs.
 //!
 //! Deferred at M1 — correct diffing first — and this is the other end of that.
-//! syntect through `iced::highlighter`, driven a line at a time rather than
-//! through `text_editor`, because a diff is not a document: it is two documents
-//! interleaved.
+//! syntect, driven a line at a time rather than a document at a time, because a
+//! diff is not a document: it is two documents interleaved.
 //!
 //! **Two parsers, one per side.** syntect is stateful across lines — an open
 //! string or block comment changes how the next line reads — so feeding it a
@@ -35,13 +34,20 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use hidegit_core::model::LineKind;
-use iced::advanced::text::Highlighter as _;
-use iced::widget::text;
-use iced::{Color, Font};
+use two_face::re_exports::syntect::highlighting::{self, FontStyle, StyleModifier, ThemeSet};
+use two_face::re_exports::syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
 
+use crate::colour::Rgb;
 use crate::theme::Palette;
+
+/// Every grammar there is: syntect's own, and the ones `two-face` adds — TOML
+/// and TypeScript among them, which syntect alone does not know.
+static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
+
+static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 /// Above this many lines in one file's diff, the file is rendered plain.
 ///
@@ -50,6 +56,15 @@ use crate::theme::Palette;
 /// nobody reads line by line — and the cost of being wrong is colour, not
 /// correctness.
 pub const MAX_LINES: usize = 4_000;
+
+/// A run of one line that is drawn one way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece<'a> {
+    pub text: &'a str,
+    pub color: Rgb,
+    pub bold: bool,
+    pub italic: bool,
+}
 
 /// The two parsers a diff needs, or nothing at all.
 #[derive(Debug)]
@@ -60,8 +75,58 @@ pub struct Painter {
 
 #[derive(Debug)]
 struct Sides {
-    old: iced::highlighter::Highlighter,
-    new: iced::highlighter::Highlighter,
+    old: Side,
+    new: Side,
+}
+
+/// One version of the file, as far as it has been read.
+#[derive(Debug)]
+struct Side {
+    parser: ParseState,
+    scopes: ScopeStack,
+    theme: highlighting::Highlighter<'static>,
+}
+
+impl Side {
+    /// `token` is a file extension. One syntect has never heard of is plain text.
+    fn new(token: &str, theme: SyntaxTheme) -> Self {
+        let syntax = SYNTAXES
+            .find_syntax_by_token(token)
+            .unwrap_or_else(|| SYNTAXES.find_syntax_plain_text());
+
+        Self {
+            parser: ParseState::new(syntax),
+            scopes: ScopeStack::new(),
+            theme: highlighting::Highlighter::new(&THEMES.themes[theme.key()]),
+        }
+    }
+
+    /// Reads one line, and says how each stretch of it is drawn.
+    ///
+    /// A line the grammar chokes on comes back in one piece rather than as an
+    /// error: there is nothing to be done about it, and the text is unharmed.
+    fn read(&mut self, line: &str) -> Vec<(Range<usize>, StyleModifier)> {
+        let changes = self.parser.parse_line(line, &SYNTAXES).unwrap_or_default();
+
+        // syntect says where the scope changes, so each change closes the
+        // stretch before it, and the end of the line closes the last one.
+        let mut runs = Vec::new();
+        let mut from = 0;
+        let end = (line.len(), ScopeStackOp::Noop);
+        for (at, change) in changes.into_iter().chain([end]) {
+            if from < at {
+                runs.push((
+                    from..at,
+                    self.theme.style_mod_for_stack(&self.scopes.scopes),
+                ));
+            }
+            // An operation that does not apply leaves the stack as it was,
+            // which costs a colour and nothing else.
+            let _ = self.scopes.apply(&change);
+            from = at;
+        }
+        runs
+    }
 }
 
 impl Painter {
@@ -85,15 +150,12 @@ impl Painter {
             };
         }
 
-        let settings = iced::highlighter::Settings {
-            theme: theme_for(palette),
-            token,
-        };
+        let theme = theme_for(palette);
 
         Self {
             sides: Some(Box::new(Sides {
-                old: iced::highlighter::Highlighter::new(&settings),
-                new: iced::highlighter::Highlighter::new(&settings),
+                old: Side::new(&token, theme),
+                new: Side::new(&token, theme),
             })),
             palette: *palette,
         }
@@ -113,19 +175,15 @@ impl Painter {
     /// are thrown away: the parser's state after a line depends on having seen
     /// it. That is why a removed line is still pushed through the old side even
     /// though only the new side draws below it.
-    pub fn line<'a>(
-        &mut self,
-        kind: LineKind,
-        source: &'a str,
-        fallback: Color,
-    ) -> Vec<text::Span<'a, (), Font>> {
+    pub fn line<'a>(&mut self, kind: LineKind, source: &'a str, fallback: Rgb) -> Vec<Piece<'a>> {
         let behind = self.behind(kind);
         let whole = || {
-            vec![
-                text::Span::new(source)
-                    .color(fallback)
-                    .font(Font::MONOSPACE),
-            ]
+            vec![Piece {
+                text: source,
+                color: fallback,
+                bold: false,
+                italic: false,
+            }]
         };
 
         let Some(sides) = &mut self.sides else {
@@ -134,16 +192,16 @@ impl Painter {
 
         // Both sides see a context line, and the one that does not own this
         // line has its answer dropped.
-        let spans: Vec<(Range<usize>, Option<Color>, Option<Font>)> = match kind {
+        let runs = match kind {
             LineKind::Context => {
-                let _ = sides.old.highlight_line(source).count();
-                collect(&mut sides.new, source)
+                let _ = sides.old.read(source);
+                sides.new.read(source)
             }
-            LineKind::Removed => collect(&mut sides.old, source),
-            LineKind::Added => collect(&mut sides.new, source),
+            LineKind::Removed => sides.old.read(source),
+            LineKind::Added => sides.new.read(source),
         };
 
-        if spans.is_empty() {
+        if runs.is_empty() {
             return whole();
         }
 
@@ -152,26 +210,24 @@ impl Painter {
         // this should never fire. It is here because the alternative to a check
         // is a panic in the middle of a diff, and lines come out of
         // repositories rather than out of this codebase.
-        if spans
+        if runs
             .iter()
-            .any(|(range, _, _)| source.get(range.clone()).is_none())
+            .any(|(range, _)| source.get(range.clone()).is_none())
         {
             return whole();
         }
 
-        spans
-            .into_iter()
-            .filter_map(|(range, colour, font)| {
-                let piece = source.get(range)?;
-                Some(
-                    text::Span::new(piece)
-                        .color(
-                            colour
-                                .map(|colour| readable(colour, behind))
-                                .unwrap_or(fallback),
-                        )
-                        .font(font.unwrap_or(Font::MONOSPACE)),
-                )
+        runs.into_iter()
+            .filter_map(|(range, style)| {
+                let font = style.font_style.unwrap_or_default();
+                Some(Piece {
+                    text: source.get(range)?,
+                    color: style.foreground.map_or(fallback, |c| {
+                        Rgb::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0).readable_on(behind)
+                    }),
+                    bold: font.contains(FontStyle::BOLD),
+                    italic: font.contains(FontStyle::ITALIC),
+                })
             })
             .collect()
     }
@@ -180,7 +236,7 @@ impl Painter {
 impl Painter {
     /// What a line of this kind is drawn on, which is what its colour has to be
     /// readable against.
-    fn behind(&self, kind: LineKind) -> Color {
+    fn behind(&self, kind: LineKind) -> Rgb {
         match kind {
             LineKind::Added => self.palette.added,
             LineKind::Removed => self.palette.removed,
@@ -189,84 +245,34 @@ impl Painter {
     }
 }
 
-/// `colour`, moved as little as necessary to clear WCAG AA against `behind`.
-///
-/// Towards white on a dark row and towards black on a light one, by bisection:
-/// contrast is monotonic along that path, so twenty steps land within a
-/// thousandth of the least change that works. A colour already clearing the bar
-/// is returned untouched, which is most of them.
-fn readable(colour: Color, behind: Color) -> Color {
-    if contrast(colour, behind) >= 4.5 {
-        return colour;
-    }
-
-    let toward = if luminance(behind) < 0.5 {
-        Color::WHITE
-    } else {
-        Color::BLACK
-    };
-
-    let (mut low, mut high) = (0.0_f32, 1.0_f32);
-    for _ in 0..20 {
-        let middle = f32::midpoint(low, high);
-        if contrast(mix(colour, toward, middle), behind) >= 4.5 {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-
-    mix(colour, toward, high)
-}
-
-fn mix(from: Color, to: Color, amount: f32) -> Color {
-    Color {
-        r: from.r + (to.r - from.r) * amount,
-        g: from.g + (to.g - from.g) * amount,
-        b: from.b + (to.b - from.b) * amount,
-        a: from.a,
-    }
-}
-
-fn contrast(a: Color, b: Color) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    let (light, dark) = if a > b { (a, b) } else { (b, a) };
-    (light + 0.05) / (dark + 0.05)
-}
-
-fn collect(
-    highlighter: &mut iced::highlighter::Highlighter,
-    source: &str,
-) -> Vec<(Range<usize>, Option<Color>, Option<Font>)> {
-    highlighter
-        .highlight_line(source)
-        .map(|(range, highlight)| (range, highlight.color(), highlight.font()))
-        .collect()
-}
-
 /// Which syntect theme to colour with, decided from the palette rather than
 /// from the theme's name.
 ///
 /// A custom theme is a file somebody wrote; asking whether its background is
 /// dark answers for every theme, including the ones that do not exist yet.
-fn theme_for(palette: &Palette) -> iced::highlighter::Theme {
-    if luminance(palette.background) < 0.5 {
-        iced::highlighter::Theme::Base16Ocean
+fn theme_for(palette: &Palette) -> SyntaxTheme {
+    if palette.background.luminance() < 0.5 {
+        SyntaxTheme::Base16Ocean
     } else {
-        iced::highlighter::Theme::InspiredGitHub
+        SyntaxTheme::InspiredGitHub
     }
 }
 
-/// Relative luminance, per WCAG 2.1. The same formula the theme tests use.
-fn luminance(colour: Color) -> f32 {
-    let channel = |v: f32| {
-        if v <= 0.03928 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
+/// The syntect themes hideGit colours with, one for each kind of background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyntaxTheme {
+    Base16Ocean,
+    InspiredGitHub,
+}
+
+impl SyntaxTheme {
+    /// The name syntect knows it by.
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Base16Ocean => "base16-ocean.dark",
+            Self::InspiredGitHub => "InspiredGitHub",
         }
-    };
-    0.2126 * channel(colour.r) + 0.7152 * channel(colour.g) + 0.0722 * channel(colour.b)
+    }
 }
 
 #[cfg(test)]
@@ -279,13 +285,13 @@ mod tests {
         Painter::new(Path::new(name), 10, &Palette::DARK)
     }
 
-    fn text_of(spans: &[text::Span<'_, (), Font>]) -> String {
-        spans.iter().map(|span| span.text.as_ref()).collect()
+    fn text_of(spans: &[Piece<'_>]) -> String {
+        spans.iter().map(|span| span.text).collect()
     }
 
     #[test]
     fn a_known_extension_breaks_a_line_into_pieces() {
-        let spans = painter("src/main.rs").line(LineKind::Added, RUST, Color::WHITE);
+        let spans = painter("src/main.rs").line(LineKind::Added, RUST, Rgb::WHITE);
 
         assert!(spans.len() > 1, "the line was not highlighted at all");
         assert_eq!(text_of(&spans), RUST, "and every byte survived");
@@ -296,13 +302,13 @@ mod tests {
         // syntect resolves an unknown token to plain text rather than failing,
         // and a file with no extension never asks it anything.
         for name in ["notes.wibble", "Makefile", "src/main.rs.bak"] {
-            let spans = painter(name).line(LineKind::Added, RUST, Color::WHITE);
+            let spans = painter(name).line(LineKind::Added, RUST, Rgb::WHITE);
             assert_eq!(text_of(&spans), RUST, "{name} lost text");
         }
 
-        let spans = painter("Makefile").line(LineKind::Added, RUST, Color::WHITE);
+        let spans = painter("Makefile").line(LineKind::Added, RUST, Rgb::WHITE);
         assert_eq!(spans.len(), 1, "nothing to go on, so nothing is coloured");
-        assert_eq!(spans[0].color, Some(Color::WHITE), "the caller's colour");
+        assert_eq!(spans[0].color, Rgb::WHITE, "the caller's colour");
     }
 
     #[test]
@@ -311,7 +317,7 @@ mod tests {
         let big = Painter::new(Path::new("src/main.rs"), MAX_LINES + 1, &Palette::DARK).line(
             LineKind::Added,
             RUST,
-            Color::WHITE,
+            Rgb::WHITE,
         );
 
         assert_eq!(big.len(), 1);
@@ -322,11 +328,11 @@ mod tests {
         // The reason there are two parsers. A removed line that opens a string
         // must not leave the added line below it inside one.
         let mut split = painter("src/main.rs");
-        let _ = split.line(LineKind::Removed, "let s = \"unterminated", Color::WHITE);
-        let after = split.line(LineKind::Added, RUST, Color::WHITE);
+        let _ = split.line(LineKind::Removed, "let s = \"unterminated", Rgb::WHITE);
+        let after = split.line(LineKind::Added, RUST, Rgb::WHITE);
 
         let mut clean = painter("src/main.rs");
-        let expected = clean.line(LineKind::Added, RUST, Color::WHITE);
+        let expected = clean.line(LineKind::Added, RUST, Rgb::WHITE);
 
         assert_eq!(
             after.len(),
@@ -341,7 +347,7 @@ mod tests {
         // characters, so this passes — and would stop passing the day it did
         // not, which is the only thing a test can honestly claim here.
         let line = "let emoji = \"🙂🙃\"; // ação, não reação";
-        let spans = painter("src/main.rs").line(LineKind::Context, line, Color::WHITE);
+        let spans = painter("src/main.rs").line(LineKind::Context, line, Rgb::WHITE);
 
         assert_eq!(text_of(&spans), line);
     }
@@ -369,12 +375,12 @@ mod tests {
 
                 for line in sample {
                     for span in painter.line(kind, line, palette.text) {
-                        let colour = span.color.expect("every span is coloured");
+                        let colour = span.color;
                         assert!(
-                            contrast(colour, behind) >= 4.5,
+                            colour.contrast(behind) >= 4.5,
                             "{:?} on {kind:?} is {:.2}:1",
                             span.text,
-                            contrast(colour, behind)
+                            colour.contrast(behind)
                         );
                     }
                 }
@@ -386,24 +392,30 @@ mod tests {
     fn lifting_a_colour_moves_it_as_little_as_it_can() {
         // A colour that already clears the bar is left exactly as the theme
         // drew it, which is most of them.
-        let fine = Color::from_rgb(1.0, 1.0, 1.0);
-        assert_eq!(readable(fine, Palette::DARK.surface), fine);
+        let fine = Rgb::from_rgb(1.0, 1.0, 1.0);
+        assert_eq!(fine.readable_on(Palette::DARK.surface), fine);
 
         // And one that does not is moved just past it, not to white.
-        let dim = Color::from_rgb(0.25, 0.27, 0.3);
-        let lifted = readable(dim, Palette::DARK.surface);
-        assert!(contrast(lifted, Palette::DARK.surface) >= 4.5);
+        let dim = Rgb::from_rgb(0.25, 0.27, 0.3);
+        let lifted = dim.readable_on(Palette::DARK.surface);
+        assert!(lifted.contrast(Palette::DARK.surface) >= 4.5);
         assert!(
-            contrast(lifted, Palette::DARK.surface) < 5.0,
+            lifted.contrast(Palette::DARK.surface) < 5.0,
             "moved further than it had to: {:.2}:1",
-            contrast(lifted, Palette::DARK.surface)
+            lifted.contrast(Palette::DARK.surface)
         );
-        assert_ne!(lifted, Color::WHITE);
+        assert_ne!(lifted, Rgb::WHITE);
     }
 
     #[test]
     fn the_syntax_theme_follows_the_palette_rather_than_its_name() {
-        assert!(theme_for(&Palette::DARK).is_dark());
-        assert!(!theme_for(&Palette::LIGHT).is_dark());
+        let is_dark = |palette| {
+            let theme = &THEMES.themes[theme_for(palette).key()];
+            let page = theme.settings.background.expect("both themes have a page");
+            Rgb::from_rgba8(page.r, page.g, page.b, 1.0).luminance() < 0.5
+        };
+
+        assert!(is_dark(&Palette::DARK));
+        assert!(!is_dark(&Palette::LIGHT));
     }
 }

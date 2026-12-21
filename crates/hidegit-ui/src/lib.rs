@@ -1,27 +1,37 @@
-//! iced screens, widgets, theme and the commit-graph canvas.
+//! The interface: what hideGit shows, and what it does when somebody acts on it.
 //!
 //! The application state, message shapes and screen inventory follow
-//! `docs/UI_SPEC.md`. iced types are confined to this crate on purpose: iced
-//! 0.14 is pre-1.0, so a breaking upgrade is expected, and keeping the blast
-//! radius to one crate is the mitigation.
+//! `docs/UI_SPEC.md`.
+//!
+//! Two halves, on purpose. [`app`], [`state`], [`message`] and what they use know
+//! no toolkit: they say what happened, what should run, and what only a window
+//! can do. [`screen`] and [`widget`] draw it, and [`adapter`] is the one module
+//! that translates between the two. Nothing in the first half may name a type
+//! from the second half's toolkit.
 
+pub mod adapter;
 pub mod alerts;
 pub mod app;
+pub mod colour;
 pub mod forge;
 pub mod format;
 pub mod highlight;
 pub mod i18n;
+pub mod keyboard;
 pub mod keymap;
 pub mod layout;
 pub mod message;
 pub mod metrics;
+pub mod running;
 pub mod state;
+pub mod task;
 pub mod theme;
 pub mod watcher;
 
 pub mod screen {
     pub mod repository;
     pub mod welcome;
+    pub mod window;
 }
 
 pub mod widget {
@@ -42,11 +52,11 @@ pub mod widget {
     pub mod split;
     pub mod staging;
     pub mod tabs;
+    pub mod text_area;
 }
 
+pub use adapter::Element;
 pub use app::Hidegit;
 pub use message::{Message, RepoMessage};
+pub use task::Task;
 pub use theme::{Palette, Theme};
-
-/// The element type every view in this crate returns.
-pub type Element<'a, Message> = iced::Element<'a, Message, iced::Theme, iced::Renderer>;

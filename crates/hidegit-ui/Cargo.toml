@@ -11,7 +11,13 @@ authors.workspace = true
 [dependencies]
 hidegit-core = { workspace = true, features = ["fake"] }
 hidegit-forge = { workspace = true, features = ["fake"] }
-iced = { workspace = true, features = ["canvas", "tokio", "advanced", "highlighter"] }
+iced = { workspace = true, features = ["canvas", "tokio", "advanced"] }
+# The streams behind `Task`. Only what a stream needs: no executor, because
+# tokio is the one that runs them.
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+# syntect, with the grammars it does not ship — TOML and TypeScript among them.
+# Its regex engine is the pure-Rust one, so nothing here needs a C compiler.
+two-face = { version = "0.4", default-features = false, features = ["syntect-default-fancy"] }
 rfd = "0.15"
 tokio = { version = "1", features = ["rt", "time"] }
 time = { workspace = true, features = ["formatting", "local-offset", "macros"] }
@@ -27,6 +33,7 @@ thiserror.workspace = true
 workspace = true
 
 [dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 iced_runtime = "0.14"
 iced_test = "0.14"
 tempfile = "3"

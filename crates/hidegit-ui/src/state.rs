@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
@@ -24,8 +25,6 @@ use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
     PullRequestDetail, RepoRef, Schedule, Watcher,
 };
-
-use iced::widget::text_editor;
 
 use crate::message::{Message, UiError};
 use crate::theme::Theme;
@@ -295,9 +294,9 @@ pub struct Confirmation {
 
 /// A list of things that can be done to one item.
 ///
-/// Deliberately a **centred card, not a positioned context menu.** iced 0.14
-/// gives a `button`'s `on_press` no cursor coordinates and has no popover widget,
-/// so anchoring a menu where the click happened would mean writing a custom
+/// Deliberately a **centred card, not a positioned context menu.** The toolkit
+/// gives a button's press no cursor coordinates and has no popover widget, so
+/// anchoring a menu where the click happened would mean writing a custom
 /// widget with its own overlay layer. A sheet titled with the item it acts on —
 /// `feat/graph` — says the same thing, works from the keyboard, and is the one
 /// mechanism behind per-item actions for branches, tags, remotes and stashes.
@@ -396,8 +395,8 @@ pub struct Prompt {
 
 /// One field, and the widget id that lets it be focused.
 ///
-/// A correction to what M2 concluded: focus in iced 0.14 is not *observable*, but
-/// it is *settable*, through a widget operation. So raising a prompt can put the
+/// A correction to what M2 concluded: focus is not *observable* from here, but it
+/// is *settable*, by asking the view. So raising a prompt can put the
 /// cursor in the first field, and the user does not have to click the thing they
 /// just asked for.
 #[derive(Debug, Clone)]
@@ -585,9 +584,35 @@ pub struct GraphView {
     pub selected: usize,
     /// Whether another page is still coming.
     pub loading_more: bool,
+    /// What a view compares to tell whether its drawing is still right.
+    pub revision: Revision,
+}
+
+/// Which drawing of the graph this is.
+///
+/// A view that keeps what it drew compares this with the one it drew from, and
+/// draws again only when they differ. Unique across every repository and not
+/// merely within one, so a tab that takes over a closed neighbour's position can
+/// never be mistaken for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Revision(u64);
+
+impl Default for Revision {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 impl GraphView {
+    /// Says the graph has to be drawn again.
+    ///
+    /// Called for the viewport, the selection, the focus and the history. Not for
+    /// the theme, which a view can compare for itself.
+    pub fn touch(&mut self) {
+        self.revision = Revision::default();
+    }
+
     pub fn append(&mut self, commits: Vec<Commit>) {
         self.known.extend(commits.iter().map(|c| c.id));
         self.commits.extend(commits);
@@ -1000,13 +1025,13 @@ pub struct Resolver {
     pub resolutions: Vec<Resolution>,
     /// Which conflict the action bar acts on.
     pub focused: usize,
-    /// The result pane's editor, open only while the focused conflict is being
-    /// edited by hand.
+    /// The text in the result pane's editor, open only while the focused conflict
+    /// is being edited by hand.
     ///
     /// `None` means the presets are driving it. The editor is not kept open
     /// across a move between conflicts, because its content belongs to the
     /// conflict it was opened on.
-    pub editor: Option<text_editor::Content>,
+    pub editor: Option<String>,
 }
 
 impl Resolver {
@@ -1379,8 +1404,8 @@ impl Default for App {
             forge: ForgeSession::default(),
             notifier: Arc::new(hidegit_forge::Desktop),
             // Assumed focused until told otherwise: a window that has just
-            // opened is being looked at, and iced reports focus by event rather
-            // than on demand.
+            // opened is being looked at, and focus is reported as it changes
+            // rather than on demand.
             focused: true,
             alerts: AlertPrefs::default(),
             layout: crate::layout::Layout::default(),

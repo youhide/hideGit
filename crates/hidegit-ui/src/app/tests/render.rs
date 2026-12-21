@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::message::QuietBound;
+use crate::screen::window::{Graphs, view};
 
 /// Lays the whole interface out the way the window would.
 ///
@@ -29,7 +30,7 @@ use crate::message::QuietBound;
 /// on screen; simply calling this is already an assertion that nothing in the
 /// tree panicked while being laid out.
 fn render(app: &Hidegit) -> iced_test::Simulator<'_, Message> {
-    iced_test::simulator(app.view())
+    iced_test::simulator(view(app, &Graphs::default()))
 }
 
 /// Asserts a screen lays out *and* that a piece of text a user would look for
@@ -92,11 +93,12 @@ fn a_dirty_working_directory_lays_out_all_three_lists() {
     shows(&app, "new.txt");
 }
 
-#[test]
-fn the_conflict_resolver_lays_out_with_both_sides() {
-    // The resolver renders inside the staging pane, so a conflicted status is
-    // not enough on its own — the detail pane has to be showing the working
-    // directory, which is what selecting it does.
+/// The resolver, on screen, with a conflict nobody has decided.
+///
+/// It renders inside the staging pane, so a conflicted status is not enough on
+/// its own — the detail pane has to be showing the working directory, which is
+/// what selecting it does.
+fn app_showing_the_resolver() -> Hidegit {
     let mut app = app_resolving();
     let _ = app.update(Message::Repo(
         0,
@@ -121,9 +123,84 @@ fn the_conflict_resolver_lays_out_with_both_sides() {
         }),
     ));
 
+    app
+}
+
+#[test]
+fn the_conflict_resolver_lays_out_with_both_sides() {
+    let app = app_showing_the_resolver();
+
     shows(&app, "OURS");
     shows(&app, "THEIRS");
     shows(&app, "RESULT");
+}
+
+/// Clicks into the result pane and presses some keys, feeding what the window
+/// says back into `app`. Returns how many edits it reported.
+fn in_the_result_pane(
+    app: &mut Hidegit,
+    keys: impl FnOnce(&mut iced_test::Simulator<'_, Message>),
+) -> usize {
+    let messages: Vec<Message> = {
+        let mut ui = render(app);
+        let heading = ui.find("RESULT").expect("the resolver is on screen");
+        let bounds = iced_test::selector::Bounded::bounds(&heading);
+        ui.point_at(iced::Point::new(bounds.x + 20.0, bounds.y + 40.0));
+        let _ = ui.simulate(iced_test::simulator::click());
+        keys(&mut ui);
+        ui.into_messages().collect()
+    };
+
+    let is_edit = |m: &&Message| matches!(m, Message::Repo(_, RepoMessage::ConflictEdited(_)));
+    let edits = messages.iter().filter(is_edit).count();
+    for message in messages {
+        let _ = app.update(message);
+    }
+    edits
+}
+
+#[test]
+fn moving_the_cursor_in_the_result_pane_does_not_resolve_anything() {
+    // The invariant worth guarding: a cursor move is not a decision. Treating it
+    // as one would mark a conflict resolved for clicking in the pane, and
+    // Continue would light up for a file nobody had decided.
+    let mut app = app_showing_the_resolver();
+    let _ = app.update(Message::Repo(0, RepoMessage::ConflictEditToggled));
+
+    let edits = in_the_result_pane(&mut app, |ui| {
+        let status = ui.tap_key(iced::keyboard::key::Named::ArrowRight);
+        assert_eq!(
+            status,
+            iced::event::Status::Captured,
+            "the pane was never focused, so this would prove nothing"
+        );
+    });
+
+    assert_eq!(edits, 0, "a cursor move was reported as an edit");
+    assert!(
+        !resolver_of(&app).is_resolved(),
+        "a cursor move decided a conflict"
+    );
+}
+
+#[test]
+fn keys_typed_in_the_result_pane_all_reach_the_file() {
+    // Two in one go, before the application has answered the first: the second
+    // has to land on top of it rather than on the text the view was built with.
+    let mut app = app_showing_the_resolver();
+    let _ = app.update(Message::Repo(0, RepoMessage::ConflictEditToggled));
+
+    let edits = in_the_result_pane(&mut app, |ui| {
+        let _ = ui.typewrite("?!");
+    });
+
+    assert_eq!(edits, 2, "one report for each character");
+    assert!(resolver_of(&app).is_resolved());
+    assert!(
+        resolver_of(&app).rendered().contains("?!"),
+        "got {:?}",
+        resolver_of(&app).rendered()
+    );
 }
 
 #[test]
@@ -345,7 +422,7 @@ fn a_toast_with_a_long_stderr_keeps_its_summary_on_screen() {
     // Laid out in a window somebody might actually have, rather than the
     // harness's roomy default: the bug is about a toast outgrowing its window,
     // so the window has to be a size a toast can outgrow.
-    let view = app.view();
+    let view = view(&app, &Graphs::default());
     let mut ui: iced_test::Simulator<'_, Message> = iced_test::Simulator::with_size(
         iced_test::core::Settings::default(),
         iced::Size::new(1000.0, 500.0),

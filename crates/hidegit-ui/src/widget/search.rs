@@ -13,6 +13,7 @@ use iced::widget::{Space, button, column, container, row, scrollable, text, text
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::format;
 use crate::message::RepoMessage;
 use crate::metrics;
@@ -34,7 +35,7 @@ pub fn view<'a>(search: &'a Search, palette: &'a Palette) -> Element<'a, RepoMes
     .style(move |_| container::Style {
         background: Some(palette.surface.into()),
         border: iced::Border {
-            color: palette.border,
+            color: palette.border.into(),
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -168,11 +169,11 @@ fn row_for<'a>(
                 match (selected, status) {
                     (true, _) => palette.selection,
                     (false, button::Status::Hovered) => palette.selection_idle,
-                    _ => iced::Color::TRANSPARENT,
+                    _ => Rgb::TRANSPARENT,
                 }
                 .into(),
             ),
-            text_color: palette.text,
+            text_color: palette.text.into(),
             ..button::Style::default()
         })
         .on_press(RepoMessage::SearchAccepted(commit.id))

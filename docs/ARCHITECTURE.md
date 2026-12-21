@@ -34,8 +34,10 @@ Three ideas carry the design:
 2. **A domain core with no dependencies on UI or network.** `hidegit-core` can be exercised
    headless, in CI, without a window or a token. That constraint is load-bearing; it is what keeps
    the graph algorithm and diff model testable.
-3. **The Elm architecture, honestly applied.** iced gives `State`, `Message`, `update`, `view`.
-   Every side effect is a `Task` or a `Subscription`. Nothing blocks the UI thread. Ever.
+3. **The Elm architecture, honestly applied.** State, messages, `update` and a view. Every side
+   effect is a `Task`, or an entry on the list of what should be running. Nothing blocks the UI
+   thread. Ever. Those types are hideGit's own, and only the view knows which toolkit draws it: see
+   [The toolkit boundary](#the-toolkit-boundary).
 
 ```
                       ┌─────────────────────────────────┐
@@ -64,12 +66,43 @@ Dependencies point downward only. `hidegit-core` depends on neither `iced` nor `
 |---|---|---|
 | `hidegit-core` | Git domain types, `GitBackend` and its hybrid implementation, commit graph layout, diff model | `iced`, `hidegit-forge`, any HTTP client |
 | `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling | `iced` |
-| `hidegit-ui` | Screens, widgets, theme, the commit-graph canvas, keyboard handling | — |
+| `hidegit-ui` | State, messages, `update`, theme and key bindings; and the screens, widgets and commit-graph canvas that draw them in iced | — |
 | `hidegit` | Binary: CLI arguments, config loading, logging/tracing setup, window bootstrap, the native menu bar | — |
 
 The rule about `hidegit-core` is the one that will be under pressure. When a graph layout function
 "just needs a colour" or a diff "just needs to know the viewport width", the answer is to return
 data and let `hidegit-ui` decide, not to reach upward.
+
+### The toolkit boundary
+
+`hidegit-ui` is two halves that do not mix, ahead of the move described in
+[ADR-0010](./adr/0010-gpui-for-the-ui.md):
+
+| Half | Modules | Names a toolkit type |
+|---|---|---|
+| What the application is and does | `app`, `state`, `message`, `task`, `running`, `keyboard`, `keymap`, `colour`, `theme`, `highlight`, `forge`, `watcher`, `alerts`, `layout`, `i18n` | Never |
+| How it is drawn | `screen/`, `widget/` | iced |
+| What joins them | `adapter` | Both |
+
+`update` cannot do everything itself, and what it cannot do it describes:
+
+- **A [`Task`](../crates/hidegit-ui/src/task.rs)** is a stream of messages still to come. An item is
+  either a message or a `UiRequest`, for what only a window can do: put the cursor in a field, say
+  whether anybody is typing, write to the clipboard, pick a folder. A request with an answer carries
+  the channel to send it down, so the answer arrives like any other message.
+- **`Hidegit::running`** lists what should be going on while the application looks the way it does: a
+  watch per repository, a timer per repository that polls, the pointer's position while a divider is
+  held. A view compares it with the last list and starts or stops the difference.
+- **`Hidegit::keys`** is a value that says what a key press means now.
+
+State that only drawing needs stays with the drawing. The graphs already drawn are kept in
+`screen::window`, which compares each one's `Revision` with the repository's to know when to draw it
+again. The resolver's cursor and selection are inside `widget::text_area`; `update` hears only what
+the text became.
+
+`widget::palette`'s `COMMANDS`, `widget::shortcuts`' table and `widget::tabs::tab_for_digit` are the
+exception: data `update` reads, in files that also draw. They move with the first half when it
+becomes a crate of its own.
 
 ### Third-party crates
 
@@ -91,7 +124,8 @@ data and let `hidegit-ui` decide, not to reach upward.
 | `keyring` | 4 | OS keychain access for forge tokens | M4 |
 | `notify-rust` | 4 | Native desktop notifications | M4 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
-| `syntect` | via `iced/highlighter` | Syntax highlighting in the diff | M6 |
+| `futures` | 0.3 | The streams behind `Task` | M6 |
+| `two-face` | 0.4 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 | `muda` | 0.20 | The native menu bar — **macOS only**, and with `default-features = false`, whose defaults are gtk3 and libxdo | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
@@ -310,26 +344,27 @@ it arrived in 2.41, past the 2.30 minimum.)
 
 ## Concurrency model
 
-iced's `update` runs on the UI thread. Blocking it drops frames, so nothing blocking runs there.
+`update` runs on the UI thread. Blocking it drops frames, so nothing blocking runs there.
 
 | Work | Mechanism |
 |---|---|
 | `gix` calls (blocking) | `Task::perform` onto `tokio`'s blocking pool |
 | `git` subprocesses | Run on the blocking pool, awaited off the UI thread |
 | Long operations (clone, fetch, pull, push) | `Task::stream` yielding progress `Message`s and then the outcome; cancellable |
-| PR polling | Schedule in `hidegit-forge`, `Subscription` in `hidegit-ui` |
+| PR polling | Schedule in `hidegit-forge`, a timer listed by `Hidegit::running` |
 | Keychain reads and writes | `spawn_blocking`, always — see below |
-| Filesystem watching | `Subscription` over a debounced watcher, triggering status refresh |
+| Filesystem watching | A debounced watch listed by `Hidegit::running`, triggering status refresh |
 
 The flow is uniform: `Message` → `update` returns a `Task` → work happens off-thread → completion
 or failure arrives as another `Message`. A repository handle is cheap to clone and moves into the
 task; the UI never holds a lock across an await.
 
-A long operation is a **`Task::stream`, not a `Subscription`**: it is a one-shot that ends when the
-work does, whereas a `Subscription` is for something that outlives any single request. The bridge is
+A long operation is a **`Task::stream`, not an entry in `Hidegit::running`**: it is a one-shot that
+ends when the work does, whereas that list is for what outlives any single request. The bridge is
 a `ProgressSink` that pushes into a channel; the sink is moved into the blocking closure, so its
 sender drops exactly when the work returns, which is what tells the stream to stop waiting and
-collect the result. Operations carry a monotonic id, because a cancelled one's last report can arrive
+collect the result. The work is spawned when the stream is first polled rather than when the `Task` is
+built, because `update` is not guaranteed to be called from inside a tokio runtime. Operations carry a monotonic id, because a cancelled one's last report can arrive
 after the operation that replaced it has started and must not redraw its banner.
 
 **The keychain counts as blocking work, and it is easy to forget that it does.** `keyring` is
@@ -586,10 +621,10 @@ widens, below 5% polling stops until reset and says so in the UI. `Retry-After` 
 exactly. Network failures back off exponentially from 30s to a 30-minute ceiling with jitter, and
 never produce a notification — a failed poll updates a status indicator.
 
-**The scheduler lives in `hidegit-forge`; the `Subscription` that drives it lives in `hidegit-ui`.**
+**The scheduler lives in `hidegit-forge`; the timer that drives it lives in `hidegit-ui`.**
 An interval is arithmetic and a transition is a comparison — neither needs a window, and both are
 miserable to test through a toolkit. It is the same split `hidegit_core::watch` and
-`hidegit-ui`'s `watcher` already use for the filesystem. The interval is part of the subscription's
+`hidegit-ui`'s `watcher` already use for the filesystem. The interval is part of the timer's
 identity, so a failure or a thin budget replaces the timer rather than being noticed on the next
 tick.
 
@@ -705,7 +740,7 @@ full window event stream — which is the whole reason the position was missed.
 |---|---|
 | `hidegit-core` | Unit tests against fixture repositories created by a test helper. Every `GitBackend` method covered including error paths. Graph layout tested against handwritten expected layouts. |
 | `hidegit-forge` | HTTP mocked. No test touches the network or needs a real token. |
-| `hidegit-ui` | iced 0.14's headless testing for state transitions and message handling. No pixel assertions. |
+| `hidegit-ui` | State transitions and message handling with no toolkit at all, and iced 0.14's headless testing for the views. No pixel assertions. |
 | Cross-platform | CI runs the suite on Linux, macOS and Windows, because the subprocess boundary genuinely differs. |
 
 Fixture repositories are built programmatically rather than committed as binary blobs, so a test
@@ -764,7 +799,8 @@ Stated plainly, because a reader should meet these here rather than discover the
    reading every thread on every pull request on every poll, which is the N+1
    [ADR-0006](./adr/0006-poll-pull-requests-over-graphql.md) exists to avoid.
 8. **iced 0.14 is pre-1.0.** The final experimental release before 1.0, so a breaking upgrade is
-   expected. Isolating iced types to `hidegit-ui` keeps that blast radius to one crate.
+   expected. Isolating iced types to `hidegit-ui`'s views and their adapter keeps that blast radius
+   to the half of one crate that is being replaced anyway.
 9. **Opening a very large repository takes over a second.** Ordering 100,000 commits topologically
    measures at 1.19s, and it happens before the first screen can be drawn. Scrolling is fast once
    open — laying out a visible window costs 52µs — but the initial pass is real. It is no longer

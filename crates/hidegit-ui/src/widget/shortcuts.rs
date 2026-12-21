@@ -189,16 +189,16 @@ pub const REFERENCE: &[Group] = &[
 /// `None` for anything unparseable, which the caller reports. Written here
 /// rather than next to the keymap because this module already owns the spelling
 /// the reference prints, and two spellings of one chord is one too many.
-pub fn parse(chord: &str) -> Option<(iced::keyboard::Key, iced::keyboard::Modifiers)> {
-    use iced::keyboard::key::{Key, Named};
+pub fn parse(chord: &str) -> Option<(crate::keyboard::Key, crate::keyboard::Modifiers)> {
+    use crate::keyboard::key::{Key, Named};
 
-    let mut modifiers = iced::keyboard::Modifiers::default();
+    let mut modifiers = crate::keyboard::Modifiers::default();
     let mut key = None;
 
     for part in chord.split('+') {
         match part {
-            "Cmd" | "Ctrl" => modifiers |= iced::keyboard::Modifiers::COMMAND,
-            "Shift" => modifiers |= iced::keyboard::Modifiers::SHIFT,
+            "Cmd" | "Ctrl" => modifiers |= crate::keyboard::Modifiers::COMMAND,
+            "Shift" => modifiers |= crate::keyboard::Modifiers::SHIFT,
             "Enter" => key = Some(Key::Named(Named::Enter)),
             "Esc" => key = Some(Key::Named(Named::Escape)),
             "Space" => key = Some(Key::Named(Named::Space)),
@@ -212,7 +212,7 @@ pub fn parse(chord: &str) -> Option<(iced::keyboard::Key, iced::keyboard::Modifi
             // reports the shifted character, and comparing case-sensitively
             // would make a binding depend on the keyboard.
             one if one.chars().count() == 1 => {
-                key = Some(Key::Character(one.to_lowercase().into()));
+                key = Some(Key::Character(one.to_lowercase()));
             }
             _ => return None,
         }
@@ -259,7 +259,7 @@ pub fn view<'a>(keymap: &'a crate::keymap::Keymap, palette: &'a Palette) -> Elem
     .style(move |_| container::Style {
         background: Some(palette.surface.into()),
         border: iced::Border {
-            color: palette.border,
+            color: palette.border.into(),
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -349,9 +349,9 @@ fn footer<'a>(palette: &'a Palette) -> Element<'a, Message> {
                         }
                         .into(),
                     ),
-                    text_color: palette.text,
+                    text_color: palette.text.into(),
                     border: iced::Border {
-                        color: palette.border,
+                        color: palette.border.into(),
                         width: 1.0,
                         radius: 3.0.into(),
                     },

@@ -9,6 +9,7 @@ use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Center, Fill, Font, Padding};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::message::Message;
 use crate::state::{Prompt, PromptField, PromptKind};
 use crate::theme::Palette;
@@ -113,18 +114,18 @@ fn recent_row<'a>(path: &Path, palette: Palette) -> Element<'a, Message> {
     .style(move |_, status| match status {
         button::Status::Hovered => button::Style {
             background: Some(
-                iced::Color {
+                Rgb {
                     a: 0.08,
                     ..palette.text
                 }
                 .into(),
             ),
-            text_color: palette.text,
+            text_color: palette.text.into(),
             ..button::Style::default()
         },
         _ => button::Style {
             background: None,
-            text_color: palette.text,
+            text_color: palette.text.into(),
             ..button::Style::default()
         },
     })

@@ -6,31 +6,22 @@
 //! `Task` the test discarded, so the strongest available assertion was the
 //! *identity* of the message a button carried — never that the operation
 //! happened.
-//!
-//! `Task` keeps its stream private, and `iced` does not re-export the accessor.
-//! `iced_runtime::task::into_stream` does expose it, which is why that crate is
-//! a dev-dependency here. It is an internal crate of a pre-1.0 toolkit, so this
-//! module is deliberately the only thing that touches it: when iced 1.0 moves
-//! it, one file needs changing rather than every test.
-
-use iced_runtime::Action;
-use iced_runtime::task::into_stream;
 
 use super::*;
+use crate::task::Item;
 
 /// Runs `task` to completion and returns the messages it produced.
 ///
-/// Only `Action::Output` — the messages that would be fed back into `update` —
-/// is collected. A task that asks the shell to focus a widget or read the
-/// clipboard produces other actions, and those are dropped here rather than
-/// faked: this answers "what did it do", not "what would the window have done".
+/// What it asked the view for — focusing a field, reading what is focused, a
+/// folder — is dropped here rather than faked: this answers "what did it do", not
+/// "what would the window have done".
 ///
 /// The runtime is per call so a test cannot leak one into the next, and it is
 /// the multi-threaded flavour because `blocking` — which is how every backend
 /// call in this crate is issued — needs `spawn_blocking` to have somewhere to
 /// run.
 pub fn drive(task: Task<Message>) -> Vec<Message> {
-    let Some(stream) = into_stream(task) else {
+    let Some(stream) = task.into_stream() else {
         // A task with no stream is `Task::none()`, which did nothing by design.
         return Vec::new();
     };
@@ -40,19 +31,16 @@ pub fn drive(task: Task<Message>) -> Vec<Message> {
         .build()
         .expect("a tokio runtime for the test");
 
-    runtime.block_on(async move {
-        use iced::futures::StreamExt;
-
+    runtime.block_on(
         stream
-            .filter_map(|action| async move {
-                match action {
-                    Action::Output(message) => Some(message),
-                    _ => None,
+            .filter_map(|item| async move {
+                match item {
+                    Item::Message(message) => Some(message),
+                    Item::Request(_) => None,
                 }
             })
-            .collect()
-            .await
-    })
+            .collect(),
+    )
 }
 
 /// Feeds `app` a message and runs whatever it asks for, returning what came

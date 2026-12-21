@@ -29,8 +29,8 @@
 
 /// No space at all.
 ///
-/// Worth a name rather than a bare `0`: most uses are stripping the padding
-/// iced gives a `button` by default, which is a deliberate act rather than an
+/// Worth a name rather than a bare `0`: most uses are stripping the padding a
+/// `button` has by default, which is a deliberate act rather than an
 /// absence.
 pub const NONE: f32 = 0.0;
 
@@ -200,7 +200,7 @@ mod tests {
     /// A line is an offender when it sets one of the governed properties *and*
     /// writes a digit while doing so, without naming the scale the digit should
     /// have come from. Lines with no number at all — `radius:
-    /// iced::Border::default()` — are left alone, because they are not choosing
+    /// Border::default()` — are left alone, because they are not choosing
     /// a value.
     fn offenders(source: &str, properties: &[&str]) -> Vec<(usize, String)> {
         source
@@ -269,7 +269,7 @@ mod tests {
             "a named radius is the point of the scale"
         );
         assert!(
-            layout("        radius: iced::Border::default().radius,").is_empty(),
+            layout("        radius: Border::default().radius,").is_empty(),
             "a line that chooses no value is not choosing a wrong one"
         );
         assert!(

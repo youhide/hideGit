@@ -1,4 +1,4 @@
-//! `update`, `view` and `subscription` — the Elm loop.
+//! `update`, and what the application wants running around it.
 //!
 //! The one rule this file exists to enforce: **nothing blocking runs here.**
 //! `gix` calls and `git` subprocesses are blocking, so every one of them goes
@@ -22,22 +22,25 @@ use hidegit_core::ops::{
 use hidegit_core::patch::Selection as PatchSelection;
 use hidegit_core::watch::Change;
 use hidegit_core::{GitBackend, GitError, HybridBackend};
-use iced::widget::{canvas, text_editor};
-use iced::{Element as IcedElement, Subscription, Task, keyboard};
 
+use futures::channel::mpsc;
+use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::keyboard;
 use crate::message::{
     CommitLoad, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page, PrsLoad,
     Refreshed, RepoMessage, StatusLoad, UiError,
 };
+use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, OpenRepo, Operation, PAGE_SIZE,
     PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, ROW_HEIGHT,
     RebaseEditor, Resolver, Screen, Section, Selection,
 };
+use crate::task::{Task, UiRequest};
 use crate::widget::tabs::tab_for_digit;
-use crate::{alerts, forge, screen, watcher, widget};
+use crate::{alerts, forge, watcher, widget};
 
 /// How many search hits to stop at.
 ///
@@ -58,11 +61,6 @@ const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(15
 #[derive(Debug, Default)]
 pub struct Hidegit {
     pub app: App,
-    /// Cached graph geometry, one per repository, keyed by its index.
-    ///
-    /// Redraws that do not move the viewport or change the commit list reuse it
-    /// rather than rebuilding every row.
-    caches: HashMap<usize, canvas::Cache>,
     /// Monotonic, so a cancelled operation's late messages can be told from the
     /// operation that replaced it.
     next_operation_id: u64,
@@ -101,9 +99,10 @@ where
 /// The adapter `hidegit-core` promises when it says progress goes through a trait
 /// object so it stays free of any async runtime. `hidegit-core` reports; this
 /// turns each report into a `Message`.
-/// `futures`' channel rather than tokio's, because iced re-exports it already and
-/// `unbounded_send` works from a blocking thread without an async context.
-struct ChannelSink(iced::futures::channel::mpsc::UnboundedSender<ProgressUpdate>);
+/// `futures`' channel rather than tokio's, because its receiver is already the
+/// stream a `Task` wants and `unbounded_send` works from a blocking thread
+/// without an async context.
+struct ChannelSink(mpsc::UnboundedSender<ProgressUpdate>);
 
 impl ProgressSink for ChannelSink {
     fn report(&self, update: ProgressUpdate) {
@@ -116,8 +115,8 @@ impl ProgressSink for ChannelSink {
 /// Runs a long operation, delivering its progress and then its result.
 ///
 /// The difference from [`blocking`] is that this yields *many* messages. A network
-/// operation is a one-shot, so it is a `Task::stream` rather than a long-lived
-/// `Subscription`: the stream ends when the work does.
+/// operation is a one-shot, so it is a `Task::stream` rather than something on the
+/// list in [`Hidegit::running`]: the stream ends when the work does.
 ///
 /// The sink is moved into the blocking closure, so the sender is dropped exactly
 /// when the work returns — which is what tells the stream to stop waiting for
@@ -139,50 +138,81 @@ where
     enum Step<F> {
         Start(F, CancelToken),
         Running(
-            iced::futures::channel::mpsc::UnboundedReceiver<ProgressUpdate>,
+            mpsc::UnboundedReceiver<ProgressUpdate>,
             tokio::task::JoinHandle<Result<OperationOutcome, GitError>>,
         ),
     }
 
-    let stream =
-        iced::futures::stream::unfold(Some(Step::Start(f, cancel)), move |state| async move {
-            use iced::futures::StreamExt as _;
-
-            let (mut receiver, worker) = match state? {
-                Step::Start(f, cancel) => {
-                    let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-                    let worker = tokio::task::spawn_blocking(move || {
-                        let sink = ChannelSink(sender);
-                        f(&sink, &cancel)
-                    });
-                    (receiver, worker)
-                }
-                Step::Running(receiver, worker) => (receiver, worker),
-            };
-
-            match receiver.next().await {
-                Some(update) => Some((
-                    Message::Repo(index, RepoMessage::OperationProgress(id, update)),
-                    Some(Step::Running(receiver, worker)),
-                )),
-                // Every sender is gone, so the work has returned.
-                None => {
-                    let result = match worker.await {
-                        Ok(result) => result.map_err(UiError::from),
-                        Err(join) => Err(UiError {
-                            summary: "a background Git operation panicked".to_owned(),
-                            details: join.to_string(),
-                        }),
-                    };
-                    Some((
-                        Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
-                        None,
-                    ))
-                }
+    let stream = stream::unfold(Some(Step::Start(f, cancel)), move |state| async move {
+        let (mut receiver, worker) = match state? {
+            Step::Start(f, cancel) => {
+                let (sender, receiver) = mpsc::unbounded();
+                let worker = tokio::task::spawn_blocking(move || {
+                    let sink = ChannelSink(sender);
+                    f(&sink, &cancel)
+                });
+                (receiver, worker)
             }
-        });
+            Step::Running(receiver, worker) => (receiver, worker),
+        };
+
+        match receiver.next().await {
+            Some(update) => Some((
+                Message::Repo(index, RepoMessage::OperationProgress(id, update)),
+                Some(Step::Running(receiver, worker)),
+            )),
+            // Every sender is gone, so the work has returned.
+            None => {
+                let result = match worker.await {
+                    Ok(result) => result.map_err(UiError::from),
+                    Err(join) => Err(UiError {
+                        summary: "a background Git operation panicked".to_owned(),
+                        details: join.to_string(),
+                    }),
+                };
+                Some((
+                    Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
+                    None,
+                ))
+            }
+        }
+    });
 
     Task::stream(stream)
+}
+
+/// Clones a repository, delivering its progress and then where it landed.
+fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message> {
+    // Spawned on the stream's first poll, for the reason `streaming` gives.
+    let start = async move {
+        let (sender, receiver) = mpsc::unbounded();
+        let worker = tokio::task::spawn_blocking(move || {
+            let sink = ChannelSink(sender);
+            hidegit_core::clone_repository(&url, &into, &sink, &cancel)
+        });
+
+        // The sender goes with the work, so the progress ends exactly when the
+        // result is ready to be collected.
+        let finish = async move {
+            Message::CloneFinished(Box::new(match worker.await {
+                Ok(result) => result.map_err(UiError::from),
+                Err(join) => Err(UiError {
+                    summary: "the clone panicked".to_owned(),
+                    details: join.to_string(),
+                }),
+            }))
+        };
+        receiver
+            .map(Message::CloneProgress)
+            .chain(stream::once(finish))
+    };
+
+    Task::stream(stream::once(start).flatten())
+}
+
+/// Asks for a folder with the platform's own picker.
+fn pick_folder(title: &'static str) -> Task<Option<PathBuf>> {
+    Task::ask(|reply| UiRequest::PickFolder { title, reply })
 }
 
 /// Opens a repository, saying what it is doing on the way.
@@ -200,7 +230,7 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
     enum Step {
         Start(PathBuf),
         Running(
-            iced::futures::channel::mpsc::UnboundedReceiver<crate::state::OpenPhase>,
+            mpsc::UnboundedReceiver<crate::state::OpenPhase>,
             tokio::task::JoinHandle<Result<OpenedRepository, GitError>>,
         ),
     }
@@ -219,12 +249,10 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
         Message::RepositoryOpened(Box::new(result))
     }
 
-    let stream = iced::futures::stream::unfold(Some(Step::Start(path)), move |state| async move {
-        use iced::futures::StreamExt as _;
-
+    let stream = stream::unfold(Some(Step::Start(path)), move |state| async move {
         let (mut receiver, worker) = match state? {
             Step::Start(path) => {
-                let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
+                let (sender, receiver) = mpsc::unbounded();
                 let worker = tokio::task::spawn_blocking(move || {
                     open_repository(&path, &|phase| {
                         // Nobody listening is not a failure: the window may
@@ -356,10 +384,6 @@ impl Hidegit {
         }
     }
 
-    pub fn theme(&self) -> iced::Theme {
-        self.app.theme.to_iced()
-    }
-
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SettingsRequested => {
@@ -395,11 +419,7 @@ impl Hidegit {
                 self.app.palette = Some(crate::state::CommandPalette::default());
                 // Focused on open, for the reason the search is: a box you have
                 // to click into before typing costs a click every single time.
-                iced::advanced::widget::operate(
-                    iced::advanced::widget::operation::focusable::focus(
-                        crate::state::COMMAND_FIELD_ID.into(),
-                    ),
-                )
+                Task::request(UiRequest::Focus(crate::state::COMMAND_FIELD_ID))
             }
 
             Message::PaletteDismissed => {
@@ -464,9 +484,6 @@ impl Hidegit {
                 match self.app.themes.iter().find(|t| t.name == name).cloned() {
                     Some(theme) => {
                         self.app.theme = theme;
-                        for cache in self.caches.values() {
-                            cache.clear();
-                        }
                     }
                     None => tracing::warn!(requested = name, "unknown theme name"),
                 }
@@ -530,20 +547,13 @@ impl Hidegit {
                 Task::none()
             }
 
-            Message::OpenDialogRequested => Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .set_title("Open a repository")
-                        .pick_folder()
-                        .await
-                        .map(|handle| handle.path().to_path_buf())
-                },
-                |picked| match picked {
+            Message::OpenDialogRequested => {
+                pick_folder("Open a repository").map(|picked| match picked {
                     Some(path) => Message::OpenRepository(path),
                     // A cancelled picker is not an event worth reporting.
                     None => Message::ToastDismissed(u64::MAX),
-                },
-            ),
+                })
+            }
 
             Message::OpenRepository(path) => {
                 // Already open: switch to its tab rather than opening a second
@@ -603,19 +613,6 @@ impl Hidegit {
                 }
                 self.app.repos.remove(index);
 
-                // The caches are keyed by position, and removing a repository
-                // shifts every later one down. Dropping the closed entry alone
-                // would leave every tab after it drawing another tab's graph —
-                // invisible with one repository open, which is why it survived
-                // until tabs existed.
-                self.caches.remove(&index);
-                let shifted: HashMap<usize, canvas::Cache> = self
-                    .caches
-                    .drain()
-                    .map(|(at, cache)| (if at > index { at - 1 } else { at }, cache))
-                    .collect();
-                self.caches = shifted;
-
                 // The neighbour, not the last tab. Closing the first of three
                 // and landing on the third is the kind of jump that makes you
                 // lose your place.
@@ -645,7 +642,7 @@ impl Hidegit {
                 } else {
                     format!("{}\n\n{}", toast.summary, toast.details)
                 };
-                iced::clipboard::write(text)
+                Task::request(UiRequest::Copy(text))
             }
 
             Message::ForgeClientBuilt(client, restored) => {
@@ -843,14 +840,9 @@ impl Hidegit {
             Message::PromptRequested(prompt) => {
                 self.app.prompt = Some(*prompt);
 
-                // Focus is not observable in iced 0.14 but it is settable, so the
-                // cursor lands in the first field without the user having to click
-                // the thing they just asked for.
-                iced::advanced::widget::operate(
-                    iced::advanced::widget::operation::focusable::focus(
-                        iced::advanced::widget::Id::new(PROMPT_FIELD_IDS[0]),
-                    ),
-                )
+                // The cursor lands in the first field without the user having to
+                // click the thing they just asked for.
+                Task::request(UiRequest::Focus(PROMPT_FIELD_IDS[0]))
             }
 
             Message::PromptChanged(field, value) => {
@@ -876,12 +868,9 @@ impl Hidegit {
             }
 
             Message::PromptFieldStepped => {
-                // Which field has focus is not observable, so this asks iced to
-                // move focus on rather than tracking it here — the same widget
-                // operation `Space` uses to find out whether anything holds it.
-                iced::advanced::widget::operate(
-                    iced::advanced::widget::operation::focusable::focus_next(),
-                )
+                // Which field has focus is the view's to know, so this asks it to
+                // move focus on rather than tracking it here.
+                Task::request(UiRequest::FocusNext)
             }
 
             Message::PromptDismissed => {
@@ -892,17 +881,8 @@ impl Hidegit {
             // Asking for the folder with the platform's own picker rather than a
             // second text field: pointing at a directory beats typing a path, and
             // the picker is the one part of this the OS does better.
-            Message::CloneRequested(url) => Task::perform(
-                async move {
-                    let picked = rfd::AsyncFileDialog::new()
-                        .set_title("Clone into…")
-                        .pick_folder()
-                        .await
-                        .map(|handle| handle.path().to_path_buf());
-                    (url, picked)
-                },
-                |(url, picked)| Message::CloneDestinationPicked(url, picked),
-            ),
+            Message::CloneRequested(url) => pick_folder("Clone into…")
+                .map(move |picked| Message::CloneDestinationPicked(url.clone(), picked)),
 
             Message::CloneDestinationPicked(url, Some(parent)) => {
                 if self.cloning.is_some() {
@@ -921,35 +901,7 @@ impl Hidegit {
                     progress: None,
                 });
 
-                let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-                let worker = tokio::task::spawn_blocking(move || {
-                    let sink = ChannelSink(sender);
-                    hidegit_core::clone_repository(&url, &into, &sink, &cancel)
-                });
-
-                Task::stream(iced::futures::stream::unfold(
-                    Some((receiver, worker)),
-                    |state| async move {
-                        use iced::futures::StreamExt as _;
-                        let (mut receiver, worker) = state?;
-
-                        match receiver.next().await {
-                            Some(update) => {
-                                Some((Message::CloneProgress(update), Some((receiver, worker))))
-                            }
-                            None => {
-                                let result = match worker.await {
-                                    Ok(result) => result.map_err(UiError::from),
-                                    Err(join) => Err(UiError {
-                                        summary: "the clone panicked".to_owned(),
-                                        details: join.to_string(),
-                                    }),
-                                };
-                                Some((Message::CloneFinished(Box::new(result)), None))
-                            }
-                        }
-                    },
-                ))
+                cloning_into(url, into, cancel)
             }
 
             // A cancelled picker is not an event worth reporting.
@@ -1151,7 +1103,6 @@ impl Hidegit {
             search: None,
             file_filter: String::new(),
         });
-        self.caches.insert(index, canvas::Cache::new());
         self.app.active = Some(index);
         self.app.screen = Screen::Repository;
 
@@ -1356,8 +1307,7 @@ impl Hidegit {
     ///
     /// The arithmetic is [`crate::layout::Layout`]'s; what happens here is the
     /// mapping from four messages onto four of its methods. Nothing is loaded,
-    /// nothing is written, and nothing is redrawn that iced would not redraw
-    /// anyway — a divider drag is the cheapest message in the application, and
+    /// nothing is written, and no graph is drawn again — a divider drag is the cheapest message in the application, and
     /// during a drag it arrives on every frame.
     fn update_layout(&mut self, message: LayoutMessage) -> Task<Message> {
         match message {
@@ -1382,7 +1332,6 @@ impl Hidegit {
         let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
-        let cache = self.caches.entry(index).or_default();
 
         match message {
             // Answered above, before `repo` was borrowed. The arm is here
@@ -1394,7 +1343,7 @@ impl Hidegit {
                 // A filter written against the last commit's files would hide
                 // most of this one's, with nothing on screen saying why.
                 repo.file_filter.clear();
-                cache.clear();
+                repo.graph.touch();
 
                 match selection {
                     Selection::Commit(id) => {
@@ -1455,7 +1404,7 @@ impl Hidegit {
             RepoMessage::GraphScrolled(pixels) => {
                 repo.graph.scroll += pixels / ROW_HEIGHT;
                 repo.graph.clamp_scroll();
-                cache.clear();
+                repo.graph.touch();
                 Task::none()
             }
 
@@ -1468,7 +1417,7 @@ impl Hidegit {
 
                 repo.graph.scroll = fraction.clamp(0.0, 1.0) * last as f32;
                 repo.graph.clamp_scroll();
-                cache.clear();
+                repo.graph.touch();
 
                 // Dragging to somewhere history has not been loaded yet is the
                 // whole point of a scrollbar on a hundred thousand commits.
@@ -1513,7 +1462,7 @@ impl Hidegit {
 
                 repo.graph.selected = next;
                 repo.graph.scroll_to_selection();
-                cache.clear();
+                repo.graph.touch();
 
                 let id = repo.graph.commits[next].id;
                 Task::done(Message::Repo(
@@ -1524,7 +1473,7 @@ impl Hidegit {
 
             RepoMessage::FocusCycled(pane) => {
                 repo.focus = pane;
-                cache.clear();
+                repo.graph.touch();
                 Task::none()
             }
 
@@ -1555,7 +1504,7 @@ impl Hidegit {
 
             RepoMessage::FileFilterChanged(query) => {
                 repo.file_filter = query;
-                // `on_input` is the only focus signal iced 0.14 offers, which is
+                // Typing is the only sign of focus that arrives here, which is
                 // the same compromise the commit composer makes: the first
                 // keystroke also reaches the bindings, and every one after it
                 // belongs to the box. See `composer` in `widget/staging.rs`.
@@ -1566,7 +1515,7 @@ impl Hidegit {
             RepoMessage::ViewportChanged(rows) => {
                 repo.graph.viewport_rows = rows;
                 repo.graph.clamp_scroll();
-                cache.clear();
+                repo.graph.touch();
                 Task::none()
             }
 
@@ -1581,7 +1530,7 @@ impl Hidegit {
                     if let Some(anchor) = anchor {
                         repo.graph.restore_anchor(anchor);
                     }
-                    cache.clear();
+                    repo.graph.touch();
 
                     // Checkpoints are rebuilt when paging *stops*, not after
                     // every page. Each page invalidates what the page before it
@@ -1616,7 +1565,7 @@ impl Hidegit {
 
             RepoMessage::CheckpointsBuilt(checkpoints) => {
                 repo.graph.checkpoints = Some(checkpoints);
-                cache.clear();
+                repo.graph.touch();
                 Task::none()
             }
 
@@ -1693,19 +1642,8 @@ impl Hidegit {
                 ))
             }
 
-            RepoMessage::StageToggleRequested => {
-                // `find_focused` reports the focused *focusable* widget, and the
-                // only focusables here are text inputs. `collect` is what makes
-                // the answer arrive at all: the operation yields nothing when
-                // nothing is focused, and a bare `Task` would then never fire.
-                iced::advanced::widget::operate(
-                    iced::advanced::widget::operation::focusable::find_focused(),
-                )
-                .collect()
-                .map(move |focused: Vec<iced::advanced::widget::Id>| {
-                    Message::Repo(index, RepoMessage::StageToggleResolved(focused.is_empty()))
-                })
-            }
+            RepoMessage::StageToggleRequested => Task::ask(UiRequest::IsTyping)
+                .map(move |typing| Message::Repo(index, RepoMessage::StageToggleResolved(!typing))),
 
             RepoMessage::StageToggleResolved(free) => {
                 if !free {
@@ -1866,22 +1804,13 @@ impl Hidegit {
             // The platform's own picker rather than a second text field, for the
             // reason cloning uses one: pointing at a directory beats typing a
             // path, and the picker is the part of this the OS does better.
-            RepoMessage::WorktreeDestinationRequested(branch) => Task::perform(
-                async move {
-                    let picked = rfd::AsyncFileDialog::new()
-                        .set_title("Check out into…")
-                        .pick_folder()
-                        .await
-                        .map(|handle| handle.path().to_path_buf());
-                    (branch, picked)
-                },
-                move |(branch, picked)| {
+            RepoMessage::WorktreeDestinationRequested(branch) => pick_folder("Check out into…")
+                .map(move |picked| {
                     Message::Repo(
                         index,
-                        RepoMessage::WorktreeDestinationPicked(branch, picked),
+                        RepoMessage::WorktreeDestinationPicked(branch.clone(), picked),
                     )
-                },
-            ),
+                }),
 
             RepoMessage::WorktreeDestinationPicked(branch, Some(parent)) => {
                 // Into a folder named after the branch, inside the one that was
@@ -2172,11 +2101,7 @@ impl Hidegit {
                 repo.search.get_or_insert_with(Default::default);
                 // Focused on open: a search you have to click into before
                 // typing costs a click every single time.
-                iced::advanced::widget::operate(
-                    iced::advanced::widget::operation::focusable::focus(
-                        crate::state::SEARCH_FIELD_ID.into(),
-                    ),
-                )
+                Task::request(UiRequest::Focus(crate::state::SEARCH_FIELD_ID))
             }
 
             RepoMessage::SearchDismissed => {
@@ -2735,28 +2660,22 @@ impl Hidegit {
                             Resolution::Unresolved => region.ours.concat(),
                             other => region.resolved_lines(&other).concat(),
                         };
-                        resolver.editor = Some(text_editor::Content::with_text(&seed));
+                        resolver.editor = Some(seed);
                     }
                 }
                 Task::none()
             }
 
-            RepoMessage::ConflictEdited(action) => {
-                if let Some(resolver) = &mut repo.resolver {
-                    let focused = resolver.focused;
-                    if let Some(editor) = &mut resolver.editor {
-                        let edited = action.is_edit();
-                        editor.perform(action);
-                        // Only a change to the text is a new resolution. A
-                        // cursor move is not, and treating it as one would mark
-                        // a conflict resolved just for clicking in the pane.
-                        if edited {
-                            let text = editor.text();
-                            if let Some(slot) = resolver.resolutions.get_mut(focused) {
-                                *slot = Resolution::Custom(split_kept(&text));
-                            }
-                        }
+            RepoMessage::ConflictEdited(text) => {
+                // Text arriving after the pane closed belongs to a conflict that
+                // is no longer being edited.
+                if let Some(resolver) = &mut repo.resolver
+                    && let Some(editor) = &mut resolver.editor
+                {
+                    if let Some(slot) = resolver.resolutions.get_mut(resolver.focused) {
+                        *slot = Resolution::Custom(split_kept(&text));
                     }
+                    *editor = text;
                 }
                 Task::none()
             }
@@ -3204,7 +3123,7 @@ impl Hidegit {
                     repo.selection = repo.graph.commits.first().map(|c| Selection::Commit(c.id));
                     repo.detail = DetailPane::Empty;
                 }
-                cache.clear();
+                repo.graph.touch();
 
                 let mut tasks = vec![
                     self.checkpoint_task(index),
@@ -3402,133 +3321,17 @@ impl Hidegit {
         }
     }
 
-    pub fn view(&self) -> IcedElement<'_, Message> {
-        let palette = &self.app.theme.palette;
-
-        // A clone has no repository to hang a banner off, so it goes above the
-        // whole screen — including the welcome screen it was started from.
-        let mut banners = iced::widget::column![].spacing(0);
-        if let Some(cloning) = &self.cloning {
-            banners = banners.push(widget::overlay::clone_banner(cloning, palette));
-        }
-        if !self.app.opening.is_empty() {
-            banners = banners.push(widget::overlay::opening_banner(&self.app.opening, palette));
-        }
-
-        let base: crate::Element<'_, Message> =
-            if self.cloning.is_some() || !self.app.opening.is_empty() {
-                iced::widget::column![banners, self.screen()].into()
-            } else {
-                self.screen()
-            };
-
-        let base = if self.app.settings_open {
-            iced::widget::stack![
-                base,
-                widget::settings::view(&self.app, &self.app.theme.palette)
-            ]
-            .into()
-        } else {
-            base
-        };
-
-        let base = match &self.app.palette {
-            Some(palette) => iced::widget::stack![
-                base,
-                widget::palette::view(
-                    palette,
-                    self.app.active,
-                    &self.app.keymap,
-                    &self.app.theme.palette
-                )
-            ]
-            .into(),
-            None => base,
-        };
-
-        // Above the settings panel, because it can be opened from in front of
-        // it and the answer to "what was that key" should not be behind
-        // anything.
-        let base = if self.app.shortcuts_open {
-            iced::widget::stack![
-                base,
-                widget::shortcuts::view(&self.app.keymap, &self.app.theme.palette)
-            ]
-            .into()
-        } else {
-            base
-        };
-
-        widget::overlay::wrap(
-            base,
-            widget::overlay::Layers {
-                confirming: self.app.confirming.as_ref(),
-                sheet: self.app.sheet.as_ref(),
-                prompt: self.app.prompt.as_ref(),
-                device_code: self.app.forge.connecting.as_ref(),
-                toasts: &self.app.toasts,
-            },
-            palette,
-        )
+    /// The clone in flight, if any.
+    pub fn cloning(&self) -> Option<&Operation> {
+        self.cloning.as_ref()
     }
 
-    /// The screen itself, without the modal and toast layers.
-    fn screen(&self) -> IcedElement<'_, Message> {
-        let palette = &self.app.theme.palette;
-
-        let body = self.repository_screen();
-        match widget::tabs::view(&self.app.repos, self.app.active, palette) {
-            Some(tabs) => iced::widget::column![tabs, body].into(),
-            None => body,
-        }
-    }
-
-    /// The screen itself, without the tab bar above it.
-    fn repository_screen(&self) -> IcedElement<'_, Message> {
-        let palette = &self.app.theme.palette;
-
-        match (self.app.screen, self.app.active) {
-            (Screen::Repository, Some(index)) => {
-                let repo = &self.app.repos[index];
-                let cache = self
-                    .caches
-                    .get(&index)
-                    .expect("every open repository has a canvas cache");
-
-                let base = screen::repository::view(&self.app, repo, index, palette, cache);
-
-                // The plan editor and the search each sit *over* the repository
-                // rather than beside it: both own the screen until they are
-                // closed, and nothing behind them can be acted on meaningfully
-                // in the meantime.
-                let base: IcedElement<'_, Message> = match &repo.plan {
-                    Some(plan) => {
-                        iced::widget::stack![base, widget::plan::view(plan, index, palette)].into()
-                    }
-                    None => base,
-                };
-
-                match &repo.search {
-                    Some(search) => iced::widget::stack![
-                        base,
-                        widget::search::view(search, palette).map(move |m| Message::Repo(index, m))
-                    ]
-                    .into(),
-                    None => base,
-                }
-            }
-            _ => screen::welcome::view(&self.app.recents, palette),
-        }
-    }
-
-    pub fn subscription(&self) -> Subscription<Message> {
-        // Carried in the subscription's identity so every binding is resolved
-        // against state the subscription already has, rather than round-tripping
-        // through a message that would arrive a frame late.
-        let context = (
-            self.modal_keys(),
-            self.app.keymap.clone(),
-            KeyContext {
+    /// What a key press means at this moment.
+    pub fn keys(&self) -> Keys {
+        Keys {
+            modal: self.modal_keys(),
+            keymap: Arc::clone(&self.app.keymap),
+            context: KeyContext {
                 active: self.app.active,
                 editing: self
                     .app
@@ -3545,36 +3348,22 @@ impl Hidegit {
                     .filter(|_| self.app.active_repo().is_some_and(|r| r.search.is_some())),
                 open_repos: self.app.repos.len(),
             },
-        );
+        }
+    }
 
-        let keys = keyboard::listen()
-            .with(context)
-            .map(|((modal, keymap, cx), event)| {
-                let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
-                    return Message::ToastDismissed(u64::MAX);
-                };
-                // A modal owns the keyboard while it is up. Letting `Space` stage
-                // something behind a "discard?" dialog would be the worst
-                // possible moment to act on a stray key.
-                if let Some(modal) = modal {
-                    return modal_shortcut(&key, modal);
-                }
-                bound(&keymap, &key, modifiers, cx)
-            });
-
+    /// What should be running, given what is on screen.
+    pub fn running(&self) -> Vec<Running> {
         // One watch per open repository, so a change made in an editor or by a
         // `git` command in a terminal refreshes the view on its own.
         let watches = self.app.repos.iter().enumerate().map(|(index, repo)| {
-            watcher::subscribe(
+            Running::Watch(watcher::Target {
                 index,
-                repo.path.clone(),
-                repo.backend.git_dir().to_path_buf(),
-            )
+                workdir: repo.path.clone(),
+                git_dir: repo.backend.git_dir().to_path_buf(),
+            })
         });
 
-        // One timer per repository that has something to poll. The interval is
-        // part of the subscription's identity, so a failure or a thin budget
-        // replaces the timer rather than being noticed on the next tick.
+        // One timer per repository that has something to poll.
         let now = time::OffsetDateTime::now_utc();
         let total = self.app.repos.len();
         let activity = self.app.activity();
@@ -3585,52 +3374,18 @@ impl Hidegit {
             .repos
             .iter()
             .enumerate()
-            .filter(move |(_, repo)| connected && repo.prs.repo.is_some())
-            .map(move |(index, repo)| {
-                alerts::subscribe(index, total, &repo.prs.schedule, activity, now)
+            .filter(|(_, repo)| connected && repo.prs.repo.is_some())
+            .map(|(index, repo)| Running::Poll {
+                index,
+                every: alerts::interval(index, total, &repo.prs.schedule, activity, now),
             });
 
-        // Focus decides how often polling happens, so it has to be observed
-        // rather than assumed. A minimised window asking every minute is the
-        // thing the interval table exists to prevent.
-        let focus = iced::event::listen_with(|event, _, _| match event {
-            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused(true)),
-            iced::Event::Window(iced::window::Event::Unfocused) => {
-                Some(Message::WindowFocused(false))
-            }
-            _ => None,
-        });
+        // Where the pointer is, but only while a divider is being dragged. A
+        // press on one says that it happened, not where, and this is what joins
+        // the two.
+        let pointer = self.app.layout.is_dragging().then_some(Running::Pointer);
 
-        // Where the pointer is, but only while a divider is being dragged.
-        //
-        // A press on a divider says that it happened, not where: `mouse_area`
-        // reports the press and the window reports the position, and this is
-        // what joins them. It is switched off the rest of the time on purpose —
-        // a message per pointer movement for the whole session, to serve a drag
-        // nobody is doing, is the most expensive subscription in the
-        // application and the easiest one to avoid.
-        let pointer = if self.app.layout.is_dragging() {
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(
-                    Message::Layout(LayoutMessage::Dragged(position.x, position.y)),
-                ),
-                // Released anywhere, including outside the window: a drag that
-                // only ended when the pointer came back would keep following it.
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Message::Layout(LayoutMessage::Released)),
-                _ => None,
-            })
-        } else {
-            Subscription::none()
-        };
-
-        Subscription::batch(
-            [keys, focus, pointer]
-                .into_iter()
-                .chain(watches)
-                .chain(polls),
-        )
+        watches.chain(polls).chain(pointer).collect()
     }
 
     /// Which modal, if any, currently owns the keyboard.
@@ -3653,6 +3408,30 @@ impl Hidegit {
     }
 }
 
+/// What a key press would do, with everything that takes to decide.
+///
+/// A value rather than a method on [`Hidegit`], so a view can hold on to it and
+/// answer a press when it happens, instead of sending the press round through a
+/// message that would be resolved a frame late.
+#[derive(Debug, Clone, Hash)]
+pub struct Keys {
+    modal: Option<Modal>,
+    keymap: Arc<crate::keymap::Keymap>,
+    context: KeyContext,
+}
+
+impl Keys {
+    pub fn press(&self, key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Message {
+        // A modal owns the keyboard while it is up. Letting `Space` stage
+        // something behind a "discard?" dialog would be the worst possible
+        // moment to act on a stray key.
+        match self.modal {
+            Some(modal) => modal_shortcut(key, modal),
+            None => bound(&self.keymap, key, modifiers, self.context),
+        }
+    }
+}
+
 /// Which modal layer is on top, for deciding what a key means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
@@ -3669,7 +3448,8 @@ pub enum Modal {
 /// editing every call site and reading `false, None, false, 1` at each one to
 /// work out which was which.
 ///
-/// `Hash` because it rides in the keyboard subscription's identity.
+/// `Hash` because a view compares one [`Keys`] with the next to tell whether
+/// anything about the keyboard changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct KeyContext {
     /// The repository the keys address.
@@ -3819,7 +3599,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
     }
 
     // While a text field has focus, every unmodified key belongs to it.
-    // `keyboard::listen()` is global and `j`, `k` and `Space` are all bound, so
+    // Every press arrives here and `j`, `k` and `Space` are all bound, so
     // without this, typing a commit message navigates hunks and stages files.
     if editing && !command {
         return nothing;
@@ -3887,7 +3667,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         // them through while a commit message is being typed — which is exactly
         // when `Cmd+Shift+U` is wanted.
         //
-        // Matched case-insensitively: with Shift held, the character iced reports
+        // Matched case-insensitively: with Shift held, the character that arrives
         // is the shifted one on most layouts, and hard-coding either case would
         // make the binding depend on the keyboard.
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("f") => {
@@ -3902,13 +3682,13 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
             })
         }
         // `Space` does not act here. It asks whether anything has keyboard
-        // focus first, because iced keeps text-input focus inside the widget
+        // focus first, because focus is known only to the field that has it
         // and the `editing` flag only turns true once a key has already
         // arrived — so a click into the message field followed by `Space`
         // would otherwise stage a file. See `StageToggleRequested`.
         Key::Named(Named::Space) if !command => repo(RepoMessage::StageToggleRequested),
         // Matched case-insensitively for the reason the remote shortcuts below
-        // are: with Shift held, the character iced reports is the shifted one on
+        // are: with Shift held, the character that arrives is the shifted one on
         // most layouts, so an exact comparison makes `Shift+J` do nothing at all
         // — and UI_SPEC writes these bindings as `J` / `K`.
         // The chord prefix. Bare, so it is guarded by `editing` like `J` and
@@ -3957,7 +3737,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
 ///
 /// Everything else becomes the no-op, which is what keeps a bare `j` from
 /// stepping through hunks behind a dialog. A prompt's text still reaches its
-/// field: `keyboard::listen()` observes events, it does not consume them, so
+/// field: the view shows a press to both, it does not consume it here, so
 /// returning the no-op here leaves the focused widget's own handling intact.
 fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     use keyboard::key::{Key, Named};
@@ -4258,11 +4038,8 @@ fn load_commit(backend: &dyn GitBackend, id: ObjectId) -> Result<CommitLoad, Git
     Ok(CommitLoad { id, detail, diff })
 }
 
-/// Re-exported so the binary does not need to know the widget module layout.
-pub use widget::graph::GraphCanvas;
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     mod drive;
     mod render;
 
@@ -5424,9 +5201,8 @@ mod tests {
             .as_ref()
             .expect("toggling opens the editor");
         assert!(
-            editor.text().contains("ours"),
-            "an undecided conflict seeds from our side, got {:?}",
-            editor.text()
+            editor.contains("ours"),
+            "an undecided conflict seeds from our side, got {editor:?}"
         );
 
         // And toggling again closes it.
@@ -5435,37 +5211,12 @@ mod tests {
     }
 
     #[test]
-    fn moving_the_cursor_in_the_result_pane_does_not_resolve_anything() {
-        // The invariant worth guarding: a cursor move is not a decision.
-        // Treating it as one would mark a conflict resolved for clicking in the
-        // pane, and Continue would light up for a file nobody had decided.
-        use iced::widget::text_editor::{Action, Motion};
-
-        let mut app = app_resolving();
-        let _ = app.update(Message::Repo(0, RepoMessage::ConflictEditToggled));
-
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::ConflictEdited(Action::Move(Motion::Right)),
-        ));
-
-        assert!(
-            !resolver_of(&app).is_resolved(),
-            "a cursor move decided a conflict"
-        );
-    }
-
-    #[test]
     fn typing_in_the_result_pane_becomes_the_resolution() {
-        use iced::widget::text_editor::{Action, Edit};
-
         let mut app = app_resolving();
         let _ = app.update(Message::Repo(0, RepoMessage::ConflictEditToggled));
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::ConflictEdited(Action::Edit(Edit::Insert('!'))),
-        ));
+        let typed = format!("!{}", resolver_of(&app).editor.as_deref().unwrap());
+        let _ = app.update(Message::Repo(0, RepoMessage::ConflictEdited(typed)));
 
         assert!(
             resolver_of(&app).is_resolved(),
@@ -5685,7 +5436,7 @@ mod tests {
     #[test]
     fn shift_j_and_shift_k_step_hunks_like_the_unshifted_pair() {
         // UI_SPEC writes these as `J` / `K`. With Shift held, most layouts have
-        // iced report the *shifted* character, so an exact comparison made the
+        // a toolkit report the *shifted* character, so an exact comparison made the
         // documented binding do nothing at all.
         let shift = keyboard::Modifiers::SHIFT;
         let context = || KeyContext {
@@ -6720,7 +6471,7 @@ mod tests {
                 "PageDown" => key = Some(Key::Named(Named::PageDown)),
                 one => {
                     assert_eq!(one.chars().count(), 1, "unparsed chord part “{one}”");
-                    key = Some(Key::Character(one.to_lowercase().into()));
+                    key = Some(Key::Character(one.to_lowercase()));
                 }
             }
         }
@@ -6732,7 +6483,7 @@ mod tests {
     /// binding compare equal.
     ///
     /// Shift is dropped when the unshifted press does the same thing: `Shift+J`
-    /// and `J` are one binding, because with Shift held the character iced
+    /// and `J` are one binding, because with Shift held the character that
     /// reports is the shifted one on most layouts. `Cmd+Shift+U` keeps it,
     /// because `Cmd+U` is not bound to that.
     fn canonical(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext) -> String {
@@ -6809,7 +6560,7 @@ mod tests {
                 chords.push((Key::Named(name), modifiers));
             }
             for c in characters.chars() {
-                chords.push((Key::Character(c.to_string().into()), modifiers));
+                chords.push((Key::Character(c.to_string()), modifiers));
             }
         }
         chords
@@ -7066,7 +6817,7 @@ mod tests {
     }
 
     /// An app with `count` repositories open, each at a distinct path.
-    fn app_with_tabs(count: usize) -> Hidegit {
+    pub(crate) fn app_with_tabs(count: usize) -> Hidegit {
         let mut app = Hidegit::default();
         for n in 0..count {
             let mut opened = opened(5);
@@ -7195,23 +6946,35 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_tab_reindexes_the_canvas_caches() {
-        // They are keyed by position, so removing one shifts every later
-        // repository down. Left alone, every tab after the closed one would
-        // draw another tab's graph — and `screen()` expects a cache per
-        // repository, so it would panic outright.
-        let mut app = app_with_tabs(3);
+    fn every_open_repository_is_watched_and_nothing_else_runs() {
+        // Signed out, so there is nothing to poll, and no divider is held.
+        let app = app_with_tabs(2);
 
-        let _ = app.update(Message::CloseRepository(0));
+        let watched: Vec<PathBuf> = app
+            .running()
+            .into_iter()
+            .map(|running| match running {
+                Running::Watch(target) => target.workdir,
+                other => panic!("nothing asked for {other:?}"),
+            })
+            .collect();
 
-        assert_eq!(app.caches.len(), 2);
-        for index in 0..app.app.repos.len() {
-            assert!(
-                app.caches.contains_key(&index),
-                "no cache for tab {index}: {:?}",
-                app.caches.keys().collect::<Vec<_>>()
-            );
-        }
+        let open: Vec<PathBuf> = app.app.repos.iter().map(|r| r.path.clone()).collect();
+        assert_eq!(watched, open);
+    }
+
+    #[test]
+    fn the_pointer_is_followed_only_while_a_divider_is_held() {
+        let mut app = app_with_tabs(1);
+        let follows = |app: &Hidegit| app.running().contains(&Running::Pointer);
+        assert!(!follows(&app));
+
+        let grab = LayoutMessage::Grabbed(crate::layout::Split::Sidebar, 1200.0);
+        let _ = app.update(Message::Layout(grab));
+        assert!(follows(&app), "a held divider needs to know where to go");
+
+        let _ = app.update(Message::Layout(LayoutMessage::Released));
+        assert!(!follows(&app), "and stops asking once it is let go");
     }
 
     #[test]
@@ -7495,7 +7258,7 @@ mod tests {
 
     #[test]
     fn space_asks_about_focus_rather_than_staging_outright() {
-        // iced keeps text-input focus inside the widget and `editing` only turns
+        // Focus is known only to the field that has it, and `editing` only turns
         // true once a key has arrived, so a click into the message field
         // followed by `Space` would otherwise stage a file.
         let space = keyboard::Key::Named(keyboard::key::Named::Space);
@@ -7673,7 +7436,7 @@ mod tests {
 
     #[test]
     fn a_focused_text_field_swallows_the_bare_letter_shortcuts() {
-        // `keyboard::listen()` is global and `j`/`k` are bound unmodified, so
+        // Presses arrive from the whole window and `j`/`k` are bound unmodified, so
         // without this, typing a commit message steps through hunks.
         let j = keyboard::Key::Character("j".into());
         let space = keyboard::Key::Named(keyboard::key::Named::Space);
@@ -8167,7 +7930,7 @@ mod tests {
 
     /// The action a prompt would produce, without running the task that does it.
     ///
-    /// A `Task` is interpreted by the iced runtime, which a unit test does not
+    /// A `Task` is carried out by a view, which a unit test does not
     /// have, so the assertion is on the pure function that decides *what* to ask
     /// for. Whether the backend then builds the right argument vector is
     /// `HybridBackend`'s job, tested against a real repository in `hidegit-core`.
@@ -8897,7 +8660,7 @@ mod tests {
 
     #[test]
     fn the_remote_shortcuts_survive_a_layout_that_reports_a_capital() {
-        // With Shift held, iced reports whichever character the layout produces.
+        // With Shift held, what arrives is whichever character the layout produces.
         let mods = keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT;
         let key = keyboard::Key::Character("U".into());
 

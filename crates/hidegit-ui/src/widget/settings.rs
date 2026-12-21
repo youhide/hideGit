@@ -37,7 +37,7 @@ pub fn view<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
     .style(move |_| container::Style {
         background: Some(palette.surface.into()),
         border: iced::Border {
-            color: palette.border,
+            color: palette.border.into(),
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -357,9 +357,9 @@ fn footer<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
                         }
                         .into(),
                     ),
-                    text_color: palette.text,
+                    text_color: palette.text.into(),
                     border: iced::Border {
-                        color: palette.border,
+                        color: palette.border.into(),
                         width: 1.0,
                         radius: 3.0.into(),
                     },

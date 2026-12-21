@@ -1,6 +1,6 @@
 //! Everything that can happen, as data.
 //!
-//! iced follows the Elm architecture, so every user intent and every completed
+//! hideGit follows the Elm architecture, so every user intent and every completed
 //! background operation arrives here as a `Message`. Nothing in `update`
 //! blocks: a message returns a `Task`, the work happens off the UI thread, and
 //! its result comes back as another message.
@@ -25,14 +25,12 @@ use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
 
-use iced::widget::text_editor;
-
 use crate::state::{ActionSheet, Pane, Prompt, Selection, StagingRow};
 
 /// A failure, in the shape the UI shows it.
 ///
 /// `GitError` is deliberately not `Clone` — it carries an `io::Error` — while
-/// iced messages must be. The conversion happens once, at the task boundary,
+/// messages must be. The conversion happens once, at the task boundary,
 /// and keeps Git's own words: `details` is what a "copy details" action puts on
 /// the clipboard, and it contains the argument vector and raw stderr rather
 /// than a paraphrase.
@@ -429,7 +427,7 @@ pub enum RepoMessage {
     StagingRowSelected(StagingRow),
     /// `Space`: stage what is not staged, unstage what is.
     ///
-    /// Does not act directly. iced keeps text-input focus inside the widget, so
+    /// Does not act directly. Focus is known only to the field that has it, so
     /// whether a field is being typed into has to be *asked* — the answer comes
     /// back as [`RepoMessage::StageToggleResolved`].
     StageToggleRequested,
@@ -708,8 +706,11 @@ pub enum RepoMessage {
     /// The Edit button: opens the result pane for typing, seeded with whatever
     /// the current resolution would produce.
     ConflictEditToggled,
-    /// A keystroke in the result pane's editor.
-    ConflictEdited(text_editor::Action),
+    /// The result pane's text changed, and this is all of it.
+    ///
+    /// Only the text: where the cursor is belongs to the view, and moving it is
+    /// not a decision about the conflict.
+    ConflictEdited(String),
     /// Writes the resolved file and stages it, which is what ends the conflict
     /// for this path. Ordinary staging — resolving is not a special write.
     ConflictMarkedResolved,

@@ -12,6 +12,7 @@ use iced::widget::{Space, button, container, row, text};
 use iced::{Center, Fill, Length};
 
 use crate::Element;
+use crate::colour::Rgb;
 use crate::format;
 use crate::message::Message;
 use crate::metrics;
@@ -79,13 +80,13 @@ fn tab<'a>(
             background: Some(
                 match status {
                     button::Status::Hovered => palette.danger,
-                    _ => iced::Color::TRANSPARENT,
+                    _ => Rgb::TRANSPARENT,
                 }
                 .into(),
             ),
             text_color: match status {
-                button::Status::Hovered => palette.background,
-                _ => palette.muted,
+                button::Status::Hovered => palette.background.into(),
+                _ => palette.muted.into(),
             },
             border: iced::Border {
                 radius: metrics::radius::SMALL.into(),
@@ -103,11 +104,11 @@ fn tab<'a>(
                 match (active, status) {
                     (true, _) => palette.surface,
                     (false, button::Status::Hovered) => palette.selection_idle,
-                    _ => iced::Color::TRANSPARENT,
+                    _ => Rgb::TRANSPARENT,
                 }
                 .into(),
             ),
-            text_color: palette.text,
+            text_color: palette.text.into(),
             ..button::Style::default()
         })
         .on_press(Message::RepositorySelected(index));
@@ -120,7 +121,7 @@ fn tab<'a>(
                 if active {
                     palette.surface
                 } else {
-                    iced::Color::TRANSPARENT
+                    Rgb::TRANSPARENT
                 }
                 .into(),
             ),
@@ -128,9 +129,9 @@ fn tab<'a>(
             // into a grid and hides which one you are looking at.
             border: iced::Border {
                 color: if active {
-                    border
+                    border.into()
                 } else {
-                    iced::Color::TRANSPARENT
+                    Rgb::TRANSPARENT.into()
                 },
                 width: 1.0,
                 radius: iced::border::top_left(metrics::radius::SMALL)

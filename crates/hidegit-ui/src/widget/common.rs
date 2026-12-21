@@ -140,6 +140,7 @@ fn centred<'a, M: 'a>(message: impl text::IntoFragment<'a>, palette: &Palette) -
 pub mod button {
     use iced::widget::button;
 
+    use crate::colour::Rgb;
     use crate::metrics;
     use crate::theme::{self, Palette};
 
@@ -165,7 +166,7 @@ pub mod button {
     pub fn quiet(palette: Palette, status: button::Status) -> button::Style {
         let background = match status {
             button::Status::Hovered | button::Status::Pressed => Some(
-                iced::Color {
+                Rgb {
                     a: 0.10,
                     ..palette.text
                 }
@@ -177,11 +178,11 @@ pub mod button {
         button::Style {
             background,
             text_color: match status {
-                button::Status::Disabled => palette.muted,
-                _ => palette.text,
+                button::Status::Disabled => palette.muted.into(),
+                _ => palette.text.into(),
             },
             border: iced::Border {
-                color: palette.border,
+                color: palette.border.into(),
                 width: metrics::HAIR,
                 radius: metrics::radius::SMALL.into(),
             },
@@ -190,14 +191,14 @@ pub mod button {
     }
 
     /// A button filled with `base`, in every state it can be in.
-    fn filled(palette: Palette, base: iced::Color, status: button::Status) -> button::Style {
+    fn filled(palette: Palette, base: Rgb, status: button::Status) -> button::Style {
         // Disabled is an opaque pair rather than the fill at an alpha: what an
         // alpha lands on depends on whatever is behind the button, so its
         // contrast cannot be stated, let alone asserted.
         let (background, text_color) = match status {
             button::Status::Disabled => (palette.border, palette.muted),
             button::Status::Hovered | button::Status::Pressed => (
-                iced::Color {
+                Rgb {
                     a: theme::HOVERED,
                     ..base
                 },
@@ -208,7 +209,7 @@ pub mod button {
 
         button::Style {
             background: Some(background.into()),
-            text_color,
+            text_color: text_color.into(),
             border: iced::Border {
                 radius: metrics::radius::SMALL.into(),
                 ..iced::Border::default()
@@ -320,7 +321,8 @@ mod tests {
                         Some(iced::Background::Color(colour)) => colour,
                         other => panic!("{name}/{role}: expected a filled button, got {other:?}"),
                     };
-                    let ratio = crate::theme::tests::contrast(style.text_color, background);
+                    let ratio =
+                        crate::theme::tests::contrast(style.text_color.into(), background.into());
                     assert!(
                         ratio >= 4.5,
                         "{name}/{role} in {status:?} is {ratio:.2}:1, under the 4.5:1 a label needs"
