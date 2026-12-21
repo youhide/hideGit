@@ -125,6 +125,11 @@ HIDEGIT_NO_KEYCHAIN=1 target/release/bundle/hideGit.app/Contents/MacOS/hidegit /
 hideGit then behaves exactly as it does on a machine with no keychain: forge features are disabled
 and say so. Leave it unset to test anything touching sign-in.
 
+Releases are cut on a Mac with `scripts/release.sh`, which signs and notarizes
+([RELEASING.md](./docs/RELEASING.md)). It has to run in the owner's Terminal after they unlock the
+login keychain. An assistant's own shell is in another security session, where `codesign` fails with
+`errSecInternalComponent` whatever has been unlocked.
+
 Clippy warnings are errors. `cargo bench -p hidegit-core` times the graph layout against a
 100,000-commit repository; the numbers to beat are in
 [COMMIT_GRAPH.md](./docs/COMMIT_GRAPH.md#performance). `cargo run -p xtask -- bench-check` reads what

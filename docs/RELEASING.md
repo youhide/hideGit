@@ -31,6 +31,9 @@ NOTARY_ISSUER=00000000-0000-0000-0000-000000000000
 ```
 
 - `jq` and the `gh` command line, signed in.
+- A terminal of the logged-in user. Over SSH, or from a tool's own background shell, macOS keeps the
+  keychain locked even after it was unlocked elsewhere, and `codesign` fails with
+  `errSecInternalComponent`.
 
 Neither the certificate nor the key is given to GitHub, and that is the reason the macOS build is not
 a job there.
