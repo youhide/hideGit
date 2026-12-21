@@ -9,6 +9,8 @@
 //! Geometry comes from `hidegit-core`; everything here is theme, colour and
 //! interaction. See `docs/COMMIT_GRAPH.md#rendering`.
 
+use std::rc::Rc;
+
 use hidegit_core::graph::{EdgeRole, NodeKind};
 use hidegit_core::model::{RefKind, RefName};
 use iced::widget::canvas::{self, Frame, Path, Stroke, Text};
@@ -94,7 +96,7 @@ pub struct GraphCanvas<'a> {
     pub focused: bool,
     /// How many whole rows fit, measured from the widget's real height.
     pub viewport_rows: usize,
-    pub cache: &'a canvas::Cache,
+    pub cache: Rc<canvas::Cache>,
 }
 
 /// Where the scrollbar's thumb is, and how far it can travel.
@@ -687,7 +689,7 @@ mod tests {
     fn canvas_for<'a>(
         view: &'a GraphView,
         palette: &'a Palette,
-        cache: &'a canvas::Cache,
+        cache: &Rc<canvas::Cache>,
     ) -> GraphCanvas<'a> {
         GraphCanvas {
             view,
@@ -695,7 +697,7 @@ mod tests {
             selection: None,
             focused: true,
             viewport_rows: 10,
-            cache,
+            cache: Rc::clone(cache),
         }
     }
 
@@ -716,8 +718,8 @@ mod tests {
         // before the layout: this is reached from `mouse_interaction`, so the
         // cheap answer has to be the common one.
         let view = view_with(100, 0.0);
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         // Dead centre of the first row, where a badge would be if there were one.
@@ -731,8 +733,8 @@ mod tests {
         // that do exist. Hit-tested through the same `text_left` the drawing
         // uses, so the box that responds is the box on screen.
         let view = view_with_a_badge();
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         let (_, layout) = view.layout_visible();
@@ -748,8 +750,8 @@ mod tests {
     #[test]
     fn a_click_maps_to_a_row_by_arithmetic() {
         let view = view_with(100, 0.0);
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         assert_eq!(canvas.row_at(0.0), Some(0));
@@ -759,8 +761,8 @@ mod tests {
     #[test]
     fn hit_testing_accounts_for_the_scroll_offset() {
         let view = view_with(100, 20.0);
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         assert_eq!(
@@ -773,8 +775,8 @@ mod tests {
     #[test]
     fn a_click_past_the_end_of_history_selects_nothing() {
         let view = view_with(3, 0.0);
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         assert_eq!(canvas.row_at(ROW_HEIGHT * 10.0), None);
@@ -797,8 +799,8 @@ mod tests {
     #[test]
     fn lanes_past_the_column_budget_collapse_instead_of_shrinking_everything() {
         let view = view_with(1, 0.0);
-        let palette = Palette::DARK;
-        let cache = canvas::Cache::new();
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
+        let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
         assert_eq!(canvas.lane_x(MAX_LANES), canvas.lane_x(MAX_LANES + 40));

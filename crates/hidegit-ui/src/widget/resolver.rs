@@ -11,7 +11,7 @@
 
 use hidegit_core::conflict::{ConflictRegion, Resolution};
 use hidegit_core::model::RepoState;
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_editor};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
@@ -20,6 +20,7 @@ use crate::metrics;
 use crate::state::Resolver;
 use crate::theme::Palette;
 use crate::widget::common;
+use crate::widget::text_area::text_area;
 
 /// Monospaced, because every pane here is source code.
 const CODE: Font = Font::MONOSPACE;
@@ -256,12 +257,7 @@ fn result<'a>(
     .padding([4, 8]);
 
     let body: Element<'_, RepoMessage> = match &resolver.editor {
-        Some(content) => text_editor(content)
-            .font(CODE)
-            .size(metrics::text::CODE)
-            .height(Fill)
-            .on_action(RepoMessage::ConflictEdited)
-            .into(),
+        Some(text) => text_area(text, RepoMessage::ConflictEdited),
         None => {
             let lines = region.resolved_lines(chosen);
             if lines.is_empty() {

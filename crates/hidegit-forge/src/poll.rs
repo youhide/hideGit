@@ -1,9 +1,9 @@
 //! When to poll, and what changed since the last one.
 //!
-//! Both halves live here rather than in `hidegit-ui` because neither needs a
+//! Both halves live here rather than in `hidegit-app` because neither needs a
 //! window: an interval is arithmetic and a transition is a comparison, and both
 //! are exactly the kind of thing that is painful to test through a toolkit. The
-//! `Subscription` that drives them is in `hidegit-ui`, the same split
+//! timer that drives them is asked for by `hidegit-app`, the same split
 //! `hidegit-core`'s filesystem watcher already uses.
 
 use std::collections::HashMap;

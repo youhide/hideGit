@@ -1,8 +1,10 @@
 //! The main window: toolbar, sidebar, graph and detail pane.
 
+use std::rc::Rc;
+
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
-use iced::widget::{Space, button, column, container, responsive, row, text, tooltip};
+use iced::widget::{Space, button, canvas, column, container, responsive, row, text, tooltip};
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
@@ -25,7 +27,7 @@ pub fn view<'a>(
     repo: &'a OpenRepo,
     index: usize,
     palette: &'a Palette,
-    cache: &'a iced::widget::canvas::Cache,
+    graph: Rc<canvas::Cache>,
 ) -> Element<'a, Message> {
     let repo_message = move |m: RepoMessage| Message::Repo(index, m);
 
@@ -91,7 +93,7 @@ pub fn view<'a>(
                 // what made the graph 20% of the window instead of 60%.
                 container(ring(
                     Pane::Graph,
-                    graph_pane(repo, palette, cache).map(repo_message)
+                    graph_pane(repo, palette, Rc::clone(&graph)).map(repo_message)
                 ))
                 .height(Length::FillPortion(1000 - detail))
                 .width(Fill),
@@ -122,7 +124,7 @@ pub fn view<'a>(
 fn graph_pane<'a>(
     repo: &'a OpenRepo,
     palette: &'a Palette,
-    cache: &'a iced::widget::canvas::Cache,
+    graph: Rc<canvas::Cache>,
 ) -> Element<'a, RepoMessage> {
     if repo.graph.is_empty() {
         let message = match &repo.head {
@@ -148,13 +150,13 @@ fn graph_pane<'a>(
     let canvas = responsive(move |size| {
         let rows = (size.height / ROW_HEIGHT).floor().max(0.0) as usize;
 
-        iced::widget::canvas(graph::GraphCanvas {
+        canvas(graph::GraphCanvas {
             view: &repo.graph,
             palette,
             selection: repo.selection.as_ref(),
             focused,
             viewport_rows: rows,
-            cache,
+            cache: Rc::clone(&graph),
         })
         .width(Fill)
         .height(Fill)

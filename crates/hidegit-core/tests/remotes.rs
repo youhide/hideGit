@@ -1471,6 +1471,27 @@ fn removing_a_remote_takes_its_tracking_refs_with_it() {
 }
 
 #[test]
+fn removing_a_remote_named_like_a_flag_never_reads_it_as_one() {
+    let repo = fixture().commit("A").with_remote("origin").build();
+    let backend = repo.backend();
+    backend
+        .add_remote("--help", "https://example.com/r.git")
+        .expect("git records the name it is given");
+
+    // Git 2.34 and older refuse the separator, so there it stays and says so.
+    let removed = backend.remove_remote("--help").is_ok();
+
+    let names: Vec<String> = backend
+        .remotes()
+        .expect("readable")
+        .into_iter()
+        .map(|remote| remote.name)
+        .collect();
+    assert!(names.contains(&"origin".to_owned()), "got {names:?}");
+    assert_eq!(!names.contains(&"--help".to_owned()), removed);
+}
+
+#[test]
 fn a_remote_url_that_looks_like_a_flag_is_recorded_as_a_url() {
     // `git remote add` does not validate a URL, it records one — so the invariant
     // is not that this is rejected but that it lands in config *as a URL* rather

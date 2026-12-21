@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn pressing_a_divider_grabs_it_and_carries_the_space_it_divides() {
-        let palette = Theme::default().palette;
+        let palette = *crate::theme::painted(&Theme::default().palette);
 
         // Three pixels in: the hairline is one pixel of a seven-pixel strip, so
         // this is a press that hits the target and misses the rule.
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_press_beside_the_divider_grabs_nothing() {
-        let palette = Theme::default().palette;
+        let palette = *crate::theme::painted(&Theme::default().palette);
 
         // Deliberately outside the strip: the grab area is generous, not
         // unbounded, and a divider that swallowed presses meant for the pane
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_horizontal_divider_is_grabbed_across_its_thickness_rather_than_its_length() {
-        let palette = Theme::default().palette;
+        let palette = *crate::theme::painted(&Theme::default().palette);
 
         let messages = pressed(
             horizontal(Split::Detail, 900.0, true, &palette),

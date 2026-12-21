@@ -4,10 +4,10 @@
 //! the only implementation before 1.0; see
 //! `docs/adr/0003-forge-github-first.md`.
 //!
-//! **It must not depend on `iced`.** Polling is scheduled here and driven by a
-//! `Subscription` in `hidegit-ui`, the same split `hidegit-core`'s filesystem
+//! **It must not depend on a toolkit.** Polling is scheduled here and driven by a
+//! timer `hidegit-app` asks for, the same split `hidegit-core`'s filesystem
 //! watcher already uses — the schedule is testable without a window, and the
-//! toolkit stays in one crate.
+//! toolkit stays in the crate that draws.
 
 pub mod auth;
 pub mod detect;

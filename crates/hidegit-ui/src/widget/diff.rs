@@ -13,10 +13,11 @@ use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
 use crate::format;
+use crate::highlight::{Painter, Piece};
 use crate::message::RepoMessage;
 use crate::metrics;
 use crate::state::DiffMode;
-use crate::theme::Palette;
+use crate::theme::{Palette, colour};
 use crate::widget::common;
 
 const GUTTER_WIDTH: f32 = 44.0;
@@ -155,10 +156,10 @@ fn unified<'a>(
         body = body.push(hunk_header(hunk, index, palette, staging));
 
         for (position, line) in hunk.lines.iter().enumerate() {
-            let (marker, colour, background) = match line.kind {
-                LineKind::Added => ("+", palette.text, Some(palette.added)),
-                LineKind::Removed => ("−", palette.text, Some(palette.removed)),
-                LineKind::Context => (" ", palette.muted, None),
+            let (marker, ink, background) = match line.kind {
+                LineKind::Added => ("+", palette.source.text, Some(palette.added)),
+                LineKind::Removed => ("−", palette.source.text, Some(palette.removed)),
+                LineKind::Context => (" ", palette.source.muted, None),
             };
 
             let numbers = row![
@@ -173,8 +174,8 @@ fn unified<'a>(
                 text(marker)
                     .size(metrics::text::CODE)
                     .font(mono())
-                    .color(colour),
-                line_text(painter.line(line.kind, line.text.as_str(), colour)),
+                    .color(colour(ink)),
+                line_text(painter.line(line.kind, line.text.as_str(), ink)),
             ]
             .spacing(6);
 
@@ -329,13 +330,13 @@ fn side_by_side<'a>(
 
     for hunk in hunks {
         for line in &hunk.lines {
-            let colour = match line.kind {
-                LineKind::Context => palette.muted,
-                _ => palette.text,
+            let ink = match line.kind {
+                LineKind::Context => palette.source.muted,
+                _ => palette.source.text,
             };
             coloured.insert(
                 std::ptr::from_ref(line),
-                painter.line(line.kind, line.text.as_str(), colour),
+                painter.line(line.kind, line.text.as_str(), ink),
             );
         }
     }
@@ -561,21 +562,49 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
 /// of one span: most of a diff is such lines, and `Rich` lays out per span. It
 /// is also what keeps an unhighlighted diff visible to the render tests, which
 /// see `text` widgets and not the insides of rich ones.
-fn line_text<'a>(spans: Vec<iced::widget::text::Span<'a, (), Font>>) -> Element<'a, RepoMessage> {
-    match <[_; 1]>::try_from(spans) {
-        Ok([only]) => text(only.text)
+fn line_text<'a>(pieces: Vec<Piece<'a>>) -> Element<'a, RepoMessage> {
+    match pieces.as_slice() {
+        [only] => text(only.text)
             .size(metrics::text::CODE)
-            .font(only.font.unwrap_or_else(mono))
-            .color_maybe(only.color)
+            .font(code_font(only))
+            .color(colour(only.color))
             .into(),
-        Err(spans) => rich_text(spans).size(metrics::text::CODE).into(),
+        _ => rich_text(
+            pieces
+                .iter()
+                .map(|piece| {
+                    iced::widget::text::Span::<()>::new(piece.text)
+                        .color(colour(piece.color))
+                        .font(code_font(piece))
+                })
+                .collect::<Vec<_>>(),
+        )
+        .size(metrics::text::CODE)
+        .into(),
+    }
+}
+
+/// The code font, in the weight and slant the syntax theme asked for.
+fn code_font(piece: &Piece<'_>) -> Font {
+    Font {
+        weight: if piece.bold {
+            iced::font::Weight::Bold
+        } else {
+            iced::font::Weight::Normal
+        },
+        style: if piece.italic {
+            iced::font::Style::Italic
+        } else {
+            iced::font::Style::Normal
+        },
+        ..mono()
     }
 }
 
 /// A painter for this file, or a plain one when the diff is too big to colour.
-fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> crate::highlight::Painter {
+fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> Painter {
     let lines = hunks.iter().map(|hunk| hunk.lines.len()).sum();
-    crate::highlight::Painter::new(&file.path, lines, palette)
+    Painter::new(&file.path, lines, &palette.source)
 }
 
 /// The coloured pieces of a line, looked up by identity.
@@ -583,12 +612,9 @@ fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> crate::hig
 /// Keyed by address because a line has no id and two identical lines in one
 /// hunk are genuinely different rows, each with its own parser state behind it.
 fn spans<'a>(
-    coloured: &std::collections::HashMap<
-        *const hidegit_core::model::DiffLine,
-        Vec<iced::widget::text::Span<'a, (), Font>>,
-    >,
+    coloured: &std::collections::HashMap<*const hidegit_core::model::DiffLine, Vec<Piece<'a>>>,
     line: &'a hidegit_core::model::DiffLine,
-) -> Vec<iced::widget::text::Span<'a, (), Font>> {
+) -> Vec<Piece<'a>> {
     coloured
         .get(&std::ptr::from_ref(line))
         .cloned()
@@ -597,7 +623,7 @@ fn spans<'a>(
 
 fn code_line<'a>(
     lineno: Option<u32>,
-    content: Vec<iced::widget::text::Span<'a, (), Font>>,
+    content: Vec<Piece<'a>>,
     marker: &'static str,
     background: Option<iced::Color>,
     palette: &Palette,

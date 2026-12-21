@@ -57,7 +57,10 @@ release, and the API endpoint behind it answers 404. That is why the README poin
 | Platform | Archive | Contents |
 |---|---|---|
 | macOS 11+ | `hideGit-<version>-macos-universal.dmg` | `hideGit.app`, signed and notarized, universal — one download for Intel and Apple Silicon |
+| Windows 10+ | `hideGit-<version>-windows-x86_64-setup.exe` | an installer for the current user, in English and Brazilian Portuguese |
 | Windows 10+ | `hidegit-<version>-windows-x86_64.zip` | `hidegit.exe`, statically linked against the MSVC runtime |
+| Debian, Ubuntu 22.04+ | `hidegit_<version>_amd64.deb` | what `install.sh` installs, under `/usr`, requiring Git 2.30 |
+| Fedora | `hidegit-<version>-1.x86_64.rpm` | the same files |
 | Linux, glibc 2.35+ | `hideGit-<version>-x86_64.AppImage` | one file: binary, `.desktop` entry and icons, run in place |
 | Linux, glibc 2.35+ | `hidegit-<version>-linux-x86_64.tar.gz` | binary, `install.sh`, `.desktop` entry, hicolor icons |
 
@@ -77,6 +80,12 @@ Some decisions in there are not obvious:
   produce an AppImage that starts on the machine that built it and nowhere else. What the format buys
   here is one file with the desktop entry and icons inside it, not freedom from a distribution's
   packages.
+- **The `.deb` and the `.rpm` name the windowing libraries by hand**
+  ([`packages.sh`](../packaging/linux/packages.sh)). They are opened at run time, so the tools that
+  read a binary's dependencies do not see them. The release job installs the `.deb` on Ubuntu before
+  publishing, which is what catches a package name that does not exist.
+- **The Windows installer keeps one `AppId` for ever.** It is how a new version finds the installed
+  one and upgrades it instead of sitting beside it.
 - **No certificate is involved.** An AppImage is unsigned, exactly like the tarball beside it.
 - **The release job runs the AppImage before publishing it.** `--version` returns before any window
   opens, so it exercises the AppRun and the extraction path on a machine with no display — which

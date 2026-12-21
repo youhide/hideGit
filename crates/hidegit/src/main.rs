@@ -12,7 +12,8 @@ use std::path::PathBuf;
 
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, git_preflight};
 use hidegit_ui::message::{LayoutMessage, RepoMessage};
-use hidegit_ui::{Hidegit, Message};
+use hidegit_ui::screen::window::{self as interface, Graphs};
+use hidegit_ui::{Hidegit, Message, adapter};
 use iced::{Size, Subscription, Task, window};
 
 use crate::config::{Config, Geometry, Paths, RecentRepository, State};
@@ -60,6 +61,8 @@ const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 /// The application, plus the state only the binary is responsible for.
 struct Shell {
     ui: Hidegit,
+    /// The commit graphs as last drawn, which are the view's and not `ui`'s.
+    graphs: Graphs,
     paths: Option<Paths>,
     config: Config,
     geometry: Geometry,
@@ -207,7 +210,7 @@ fn main() -> iced::Result {
         view,
     )
     .title(|shell: &Shell| shell.ui.title())
-    .theme(|shell: &Shell| shell.ui.theme())
+    .theme(|shell: &Shell| adapter::theme(&shell.ui))
     .subscription(subscription)
     .window(window_settings)
     // Closing is intercepted so the window geometry is written first.
@@ -396,6 +399,7 @@ fn boot(
     (
         Shell {
             ui,
+            graphs: Graphs::default(),
             unsaved_geometry: false,
             paths,
             config,
@@ -408,7 +412,7 @@ fn boot(
             #[cfg(target_os = "macos")]
             menu: None,
         },
-        Task::batch([task.map(ShellMessage::Ui), check]),
+        Task::batch([adapter::task(task).map(ShellMessage::Ui), check]),
     )
 }
 
@@ -447,7 +451,7 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
                         RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
                     )
             );
-            let task = shell.ui.update(message).map(ShellMessage::Ui);
+            let task = adapter::task(shell.ui.update(message)).map(ShellMessage::Ui);
             if touched_settings {
                 shell.config.theme.name = shell.ui.app.theme.name.clone();
                 shell.config.alerts = shell.ui.app.alerts.clone();
@@ -620,12 +624,12 @@ fn persist(shell: &mut Shell) {
 }
 
 fn view(shell: &Shell) -> iced::Element<'_, ShellMessage> {
-    shell.ui.view().map(ShellMessage::Ui)
+    interface::view(&shell.ui, &shell.graphs).map(ShellMessage::Ui)
 }
 
 fn subscription(shell: &Shell) -> Subscription<ShellMessage> {
     Subscription::batch([
-        shell.ui.subscription().map(ShellMessage::Ui),
+        adapter::subscription(&shell.ui).map(ShellMessage::Ui),
         window::resize_events().map(|(_, size)| ShellMessage::Resized(size)),
         // There is no `move_events()` to match `resize_events()`, so the moves
         // are filtered out of the full window stream. Without this the window
@@ -753,6 +757,7 @@ mod tests {
     fn shell() -> Shell {
         Shell {
             ui: Hidegit::default(),
+            graphs: Graphs::default(),
             paths: None,
             config: Config::default(),
             geometry: Geometry::default(),

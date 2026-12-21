@@ -76,13 +76,13 @@ background and sixteen ANSI colours, so a hideTerm theme works in hideGit:
 | `danger`, removed lines | 1 | `#ff5555` |
 | `success`, added lines | 2 | `#50fa7b` |
 | `warning` | 3 | `#f1fa8c` |
-| Graph lanes, in order | 4, 6, 2, 5, 3, 12 | purple, cyan, green, pink, yellow, light purple |
+| Graph lanes, in order | 4, 6, 2, 13, 11, 14 | purple, cyan, green, bright pink, bright yellow, bright cyan |
 
 Diff backgrounds and the selection are those colours mixed into the background. Two promises hold
 whatever the palette: text meets WCAG AA (4.5:1) where hideTerm asks for 3:1, so `muted` is pushed
 toward the foreground when a theme needs it, and lanes stay apart under deuteranopia and
-protanopia. The tests in `theme.rs` assert both and keep doing so. The lane order above is a starting
-point: reorder or adjust it if the test says so. The old `hidegit-dark` and `hidegit-light` names in a
+protanopia. The tests in `theme.rs` assert both and keep doing so. The lane order was measured: with
+ANSI 5 and 3 in the fourth and fifth places, green and yellow could not be told apart in Alucard. The old `hidegit-dark` and `hidegit-light` names in a
 config file select Dracula and Alucard, and custom theme files in today's format keep loading.
 
 **Components**, with hideTerm's measurements:
@@ -202,7 +202,9 @@ only their views stay. `hidegit-ui` re-exports what `hidegit` uses.
 ### 3. GPUI foundation
 
 `hidegit-gpui` with the pinned dependency, the runtime bridge, the tokens, the icons, the components
-above and a gallery window showing each of them in the dark and light themes.
+above and a gallery window showing each of them in the dark and light themes. The gallery also draws
+itself into a PNG without a window (`-- --shot <folder>`), which is how a change to a control is
+reviewed, and how the screenshots will be made.
 
 - The bridge polls `hidegit-app` streams on a tokio runtime, because `spawn_blocking` and the forge
   client need one, and hands messages to GPUI's foreground executor. Dropping a repository stops its
@@ -210,8 +212,9 @@ above and a gallery window showing each of them in the dark and light themes.
 - `KeyBinding`s come from the existing keymap, so `[shortcuts]` keeps working.
 - CI installs what GPUI needs on Linux (`libx11-xcb-dev`, `libxcb1-dev`, `libfreetype-dev`,
   `libvulkan1`).
-- The declared Rust floor goes with this step: GPUI 0.3 needs Rust 1.100. Remove `rust-version`, the
-  CI job that checks 1.88 and the README's claim, and say "current stable" instead.
+- The declared Rust floor goes with this step: GPUI 0.3 needs Rust 1.100. The CI job that checked 1.88
+  and the README's claim are gone, and both say "current stable". `rust-version` stays, at 1.100, so an
+  older compiler names what it needs.
 
 **Done when** the gallery opens from `cargo run -p hidegit-gpui --example gallery` and each component
 has a test that drives it through GPUI's test context.
@@ -276,7 +279,8 @@ proven before the interface changes under it. hideTerm's `scripts/` and
   into the repository or its secrets.
 - **Windows and Linux, on GitHub.** The tag's workflow builds the zip and an Inno Setup installer for
   the current user, and the tarball, AppImage, `.deb` and `.rpm`. It adds them and the checksums to
-  the draft and publishes it. The workflow's macOS job goes.
+  the draft and publishes it. The workflow's macOS job goes. The installers are written; the Windows one
+  has not run yet, because only that workflow can build it.
 - The checks the workflow makes today stay: the tag against the manifest, `+crt-static` on Windows,
   and running the AppImage before it is published.
 - A cask in the family's Homebrew tap follows the first notarized release.

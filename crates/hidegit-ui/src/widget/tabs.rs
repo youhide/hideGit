@@ -140,39 +140,3 @@ fn tab<'a>(
         })
         .into()
 }
-
-/// The tab a `Cmd+<n>` press means, if there is one.
-///
-/// `Cmd+1` is the first tab. There is no `Cmd+0`, and a number past the last
-/// tab does nothing rather than clamping to it: jumping somewhere unintended is
-/// worse than nothing happening, especially when the keys are next to each
-/// other.
-pub fn tab_for_digit(digit: char, open: usize) -> Option<usize> {
-    let n = digit.to_digit(10)? as usize;
-    if n == 0 || n > open {
-        return None;
-    }
-    Some(n - 1)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_digits_map_to_tabs_from_one() {
-        assert_eq!(tab_for_digit('1', 3), Some(0));
-        assert_eq!(tab_for_digit('3', 3), Some(2));
-    }
-
-    #[test]
-    fn a_digit_past_the_last_tab_does_nothing() {
-        // Clamping to the last tab would move you somewhere you did not ask for,
-        // and `4` and `3` are adjacent keys.
-        assert_eq!(tab_for_digit('4', 3), None);
-        assert_eq!(tab_for_digit('9', 0), None);
-        // There is no zeroth tab.
-        assert_eq!(tab_for_digit('0', 3), None);
-        assert_eq!(tab_for_digit('x', 3), None);
-    }
-}

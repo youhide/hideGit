@@ -581,7 +581,7 @@ mod tests {
     fn no_checks_configured_shows_nothing_rather_than_a_pending_marker() {
         // "Nothing is configured" and "nothing has reported yet" look identical
         // if both get a spinner, and they mean different things.
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         assert_eq!(check_marks(CheckState::None, palette).0, " ");
         assert_ne!(check_marks(CheckState::Pending, palette).0, " ");
     }
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn check_and_review_state_are_distinguishable_without_colour() {
         // Colour alone would leave passing and failing differing only in hue.
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let glyphs = [
             check_marks(CheckState::Passing, palette).0,
             check_marks(CheckState::Failing, palette).0,

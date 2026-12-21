@@ -388,6 +388,69 @@ fn a_hard_reset_discards_the_change() {
 }
 
 #[test]
+fn a_reset_to_a_branch_named_like_an_option_moves_to_that_branch() {
+    // `git branch` refuses the name and `git update-ref` does not, so a
+    // repository from anywhere can hold one. Read as an option, `--hard` would
+    // turn the mode that keeps everything into the one that keeps nothing.
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "one")
+        .edit("file.txt", "second\n", "two")
+        .build();
+    let earlier = id_of(repo.path(), "HEAD~1");
+    GitCommand::new("update-ref")
+        .arg("refs/heads/--hard")
+        .arg(earlier.to_hex())
+        .cwd(repo.path())
+        .run()
+        .expect("git allows the ref to be made");
+
+    repo.backend()
+        .reset(&StartPoint::Ref("--hard".to_owned()), ResetMode::Soft)
+        .expect("the reset succeeds");
+
+    assert_eq!(head_of(repo.path()), earlier, "it moved to the branch");
+    assert_eq!(
+        read(repo.path(), "file.txt"),
+        "second\n",
+        "and softly, as asked"
+    );
+}
+
+#[test]
+fn a_file_named_like_the_commit_does_not_get_in_the_way_of_a_reset() {
+    // Git asks which one was meant and stops, unless it is told that no paths
+    // are coming.
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "one")
+        .edit("file.txt", "second\n", "two")
+        .build();
+    let earlier = id_of(repo.path(), "HEAD~1");
+    std::fs::write(repo.path().join(earlier.to_hex()), "in the way").expect("the file is written");
+
+    repo.backend()
+        .reset(&StartPoint::Commit(earlier), ResetMode::Soft)
+        .expect("the reset succeeds");
+
+    assert_eq!(head_of(repo.path()), earlier);
+}
+
+#[test]
+fn a_reset_to_something_that_is_not_there_changes_nothing() {
+    let repo = fixture().commit("one").commit("two").build();
+    let before = head_of(repo.path());
+
+    let error = repo
+        .backend()
+        .reset(&StartPoint::Ref("nowhere".to_owned()), ResetMode::Hard)
+        .expect_err("there is nothing to reset to");
+
+    assert!(matches!(error, GitError::Command { .. }), "got {error:?}");
+    assert_eq!(head_of(repo.path()), before);
+}
+
+#[test]
 fn only_a_hard_reset_is_marked_destructive() {
     // The UI reads this to decide which confirmation to show, and getting it
     // wrong in either direction is bad: a missing warning loses work, and a

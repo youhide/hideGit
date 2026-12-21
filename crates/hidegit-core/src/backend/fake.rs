@@ -1,6 +1,6 @@
 //! A scripted [`GitBackend`] for testing the UI.
 //!
-//! It exists so `hidegit-ui` can be exercised against repository states that
+//! It exists so `hidegit-app` can be exercised against repository states that
 //! are painful to produce for real — a detached `HEAD` mid-rebase, a
 //! thousand-commit history, a `log` that fails — without a window, a
 //! subprocess or a temporary directory.

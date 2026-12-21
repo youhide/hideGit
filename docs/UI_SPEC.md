@@ -933,7 +933,7 @@ An unrecognised key is an error, not a shrug: a file with `acccent` in it and no
 exactly like hideGit ignoring the setting, which is the failure the settings screen exists to stop.
 The shipped palettes are not overridable in place; `based_on` is how you start from one.
 
-**Syntax highlighting** is syntect, through `iced::highlighter`, driven a line at a time. A diff is
+**Syntax highlighting** is syntect, driven directly and a line at a time. A diff is
 not a document — it is two documents interleaved — so there are **two parsers, one per side**: the
 old side sees context and removed lines, the new side sees context and added ones. Feeding one
 parser a removed line and then the added line replacing it leaves both wrong.

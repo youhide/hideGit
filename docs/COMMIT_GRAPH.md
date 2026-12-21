@@ -136,7 +136,7 @@ later, both lanes await `E`; `E` claims lane 0 (leftmost) and lane 1 closes into
 
 ### Lane colouring
 
-`hidegit-ui` maps lane index to a colour, cycling through the theme's `lanes` palette. Because lane
+`hidegit-app` maps lane index to a colour, cycling through the theme's `lanes` palette. Because lane
 indices are reused, colour is not a stable identifier for a branch — it is a visual aid for
 following a line across a screen. The palette must remain distinguishable under deuteranopia and
 protanopia; see [UI_SPEC.md](./UI_SPEC.md#theming).

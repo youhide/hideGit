@@ -77,6 +77,37 @@ jobs:
             -Path target/release/hidegit.exe, LICENSE, README.md `
             -DestinationPath "dist/hidegit-$env:VERSION-windows-x86_64.zip"
 
+      # Fetched at one version and checked against its hash, because the runner's
+      # own copy is older and changes when the image does.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
+          if ($hash -ne "8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0") {
+            throw "unexpected Inno Setup installer: $hash"
+          }
+          Start-Process $installer -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$env:RUNNER_TEMP\inno"
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DSource=$PWD\target\release" "/O$PWD\dist" packaging\windows\hidegit.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
+
+      # Installed, asked its version and removed, on the machine that built it.
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist\hideGit-*-setup.exe
+          Start-Process $setup -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          $app = "$env:LOCALAPPDATA\Programs\hideGit"
+          if (-not (Test-Path "$app\hidegit.exe")) { throw "nothing was installed in $app" }
+          $installed = (Get-Item "$app\hidegit.exe").VersionInfo.ProductVersion
+          if ($installed -notlike "$env:VERSION*") { throw "installed $installed, not $env:VERSION" }
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
+
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
@@ -99,9 +130,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libfontconfig1-dev \
+            libfreetype-dev \
             libwayland-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
             libxkbcommon-dev \
-            libxkbcommon-x11-dev
+            libxkbcommon-x11-dev \
+            rpm
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -122,6 +157,21 @@ jobs:
           cp -R assets/generated/hicolor "$stage/"
           cp LICENSE README.md "$stage/"
           tar -czf "dist/${stage}.tar.gz" "$stage"
+
+      - name: .deb and .rpm
+        run: ./packaging/linux/packages.sh "$VERSION"
+
+      # Installed by the distribution's own tool, which is what checks that every
+      # package named in `Depends` exists.
+      - name: Check the .deb
+        run: |
+          set -eu
+          sudo apt-get install --no-install-recommends -y "./dist/hidegit_${VERSION}_amd64.deb"
+          test "$(command -v hidegit)" = /usr/bin/hidegit
+          hidegit --version | grep -F "$VERSION"
+          sudo apt-get remove -y hidegit
+          rpm -qpl dist/*.rpm
+          rpm -qpR dist/*.rpm
 
       # One file people download and run, with the libraries hideGit links
       # against travelling inside it. Unsigned, exactly like the tarball — an

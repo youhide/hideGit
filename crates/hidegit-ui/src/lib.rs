@@ -1,27 +1,20 @@
-//! iced screens, widgets, theme and the commit-graph canvas.
+//! iced screens and widgets, and the commit-graph canvas.
 //!
-//! The application state, message shapes and screen inventory follow
-//! `docs/UI_SPEC.md`. iced types are confined to this crate on purpose: iced
-//! 0.14 is pre-1.0, so a breaking upgrade is expected, and keeping the blast
-//! radius to one crate is the mitigation.
+//! What hideGit is and does lives in `hidegit-app`, which knows no toolkit. This
+//! draws it, and [`adapter`] carries out what it asks for. The screen inventory
+//! follows `docs/UI_SPEC.md`. iced types are confined to this crate on purpose.
 
-pub mod alerts;
-pub mod app;
-pub mod forge;
+pub mod adapter;
 pub mod format;
-pub mod highlight;
-pub mod i18n;
-pub mod keymap;
-pub mod layout;
-pub mod message;
 pub mod metrics;
-pub mod state;
+#[cfg(test)]
+mod render;
 pub mod theme;
-pub mod watcher;
 
 pub mod screen {
     pub mod repository;
     pub mod welcome;
+    pub mod window;
 }
 
 pub mod widget {
@@ -42,11 +35,12 @@ pub mod widget {
     pub mod split;
     pub mod staging;
     pub mod tabs;
+    pub mod text_area;
 }
 
-pub use app::Hidegit;
-pub use message::{Message, RepoMessage};
+pub use adapter::Element;
+pub use hidegit_app::{
+    Hidegit, Message, RepoMessage, Task, app, commands, highlight, i18n, keyboard, keymap, layout,
+    message, running, shortcuts, state, task, watcher,
+};
 pub use theme::{Palette, Theme};
-
-/// The element type every view in this crate returns.
-pub type Element<'a, Message> = iced::Element<'a, Message, iced::Theme, iced::Renderer>;

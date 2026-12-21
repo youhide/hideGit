@@ -1,7 +1,7 @@
 //! The provider-neutral data model.
 //!
 //! A GitLab merge request becomes a [`PullRequest`] at the boundary, so
-//! `hidegit-ui` never branches on provider. That translation is the whole point
+//! `hidegit-app` never branches on provider. That translation is the whole point
 //! of the trait; see `docs/adr/0003-forge-github-first.md`.
 
 use std::collections::BTreeSet;
