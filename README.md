@@ -1,125 +1,107 @@
-<p align="center">
-  <img src="./assets/generated/icon-512.png" alt="" width="128" height="128">
-</p>
+<div align="center">
+
+<img src="./assets/icon.svg" width="112" alt="hideGit logo">
 
 # hideGit
 
-A cross-platform desktop Git client written in Rust, with pull request alerts built in.
+**Git, without the ceremony.**
 
-**[Website](https://youhide.github.io/hideGit/)** · [Documentation](https://youhide.github.io/hideGit/docs/) · [Releases](https://github.com/youhide/hideGit/releases)
+A native Git client for macOS, Windows and Linux, written in Rust, with pull request alerts built in.
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
-[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](./docs/ROADMAP.md)
+**[Website](https://youhide.github.io/hideGit/)** · **[Download](https://github.com/youhide/hideGit/releases)** · **[Documentation](https://youhide.github.io/hideGit/docs/)** · **[Roadmap](./docs/ROADMAP.md)**
 
-> **Pre-alpha, and a daily driver for ordinary work.** Clone or open a repository, scroll its
-> history, read any commit's diff, stage by file, by hunk or by individual line, commit, branch,
-> stash, and fetch, pull and push — with progress you can watch and cancel. Sign in to GitHub and
-> open pull requests appear in the sidebar with their review and CI state, with desktop
-> notifications when one of them changes.
->
-> History rewriting works: merge, rebase, cherry-pick, revert and reset, with a three-pane conflict
-> resolver — a rebase that conflicts on three separate commits can be finished without opening a
-> terminal. Interactive rebase has a plan editor where you reorder, squash, fixup, edit and drop,
-> and nothing runs until you start it. Drag a branch onto another on the graph to merge or rebase
-> it. Search every commit by summary, message, author or hash. Blame any file at any revision.
-> Dark and light themes, both designed against the same contrast rules rather than one inverted.
->
-> Past 1.0's scope and already in: submodules and worktrees in the sidebar — with the actions each
-> allows, and none git would refuse — Git LFS files shown as sizes rather than pointers, with the
-> ones you have not fetched named as such, `--autosquash`, and a Brazilian Portuguese translation.
->
-> Two caveats worth knowing before you rely on it. Pushing over SSH with a passphrase, or
-> over HTTPS with a credential helper, has not been verified — it should work, since hideGit hands
-> those operations to your own `git`, but every remote in the test suite is a local path. And on
-> macOS, notifications are attributed to whatever binary sent them, so run the bundle from
-> `cargo run -p xtask -- bundle-macos` rather than `cargo run` if you want them to say hideGit.
->
-> See [ROADMAP](./docs/ROADMAP.md) for what ships when, and
-> [ARCHITECTURE](./docs/ARCHITECTURE.md) for how it is built.
+[![CI](https://github.com/youhide/hideGit/actions/workflows/ci.yml/badge.svg)](https://github.com/youhide/hideGit/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
+![Status](https://img.shields.io/badge/status-pre--alpha-yellow)
 
-<p align="center">
-  <img src="./docs/screenshots/graph.png"
-       alt="hideGit showing a repository's commit graph, with coloured lanes for each line of development, the selected commit's message and file list below it, and a syntax-highlighted diff on the right."
-       width="900">
-</p>
+<img src="./site/assets/window.png" width="860" alt="The design of hideGit's new window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
 
----
+<sub>The design of the new interface, which is being built now. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
+
+</div>
+
+> [!NOTE]
+> hideGit is pre-alpha, and already does ordinary work every day. The interface is moving to
+> [GPUI](https://gpui.rs) and to the look it shares with its sibling
+> [hideTerm](https://github.com/youhide/hideTerm). [The plan](./docs/GPUI_MIGRATION.md) says what
+> changes and in which order.
+
+## Why hideGit
+
+- **Simple first.** See what changed, commit it, push it. The graph, the rebase and the conflict
+  resolver are there when you need them.
+- **Your Git, not a copy of it.** Everything that writes runs through your own `git`, so credential
+  helpers, hooks, submodules and LFS behave the way you configured them.
+- **It never pretends.** When Git refuses, you see Git's own words. A rejected push shows its hint, a
+  checkout that would overwrite your work lists the files, and nothing is retried with `--force`.
+- **No account, no telemetry.** Sign in to GitHub only if you want pull requests. The token stays in
+  your system's keychain.
 
 ## What it does
 
-hideGit visualises a repository's history and lets you work in it — stage, commit, branch, push,
-resolve conflicts — and tells you when something needs your attention on a pull request.
+**Everyday work**
+- Clone, fetch, pull and push, with progress you can watch and cancel
+- Stage, unstage and discard by file, by hunk or by line; commit and amend
+- Branches, tags, stashes, remotes, worktrees and submodules
+- Several repositories open at once
 
-Where it needs to say no, it says so and shows you Git's own words. A checkout that would overwrite
-your changes fails with the list of files rather than stashing them somewhere you did not ask for; a
-rejected push shows the hint that tells you what to do about it; a deletion that Git refuses stays
-refused rather than being retried with `--force`.
+**History**
+- A commit graph with one colour per branch line, benchmarked on 100,000 commits
+- Search by message, author or hash, and blame any file at any revision
+- Syntax-highlighted diffs, unified or side by side
+- Merge, rebase, cherry-pick, revert and reset, with the reflog for when it was a mistake
+- Interactive rebase with a plan: reorder, squash, fixup, edit and drop, and nothing runs until you
+  start it
+- A three-pane conflict resolver, so a rebase that stops three times is finished without a terminal
 
-- **Commit graph as the primary view.** History is the thing you reason about, so it gets the
-  centre of the window. Target: 60fps scrolling on a 100,000-commit repository.
-- **Pull request alerts.** A native desktop notification when a review is requested, when CI turns
-  red, or when your open PR starts conflicting.
-- **Native rendering.** [iced][iced] draws on the GPU via `wgpu`. No web view.
-- **Reads on [gitoxide][gix].** History traversal, status and diff run on a pure-Rust Git
-  implementation, so no C toolchain is needed to build.
-- **Your Git configuration is the one that applies.** Push, merge and rebase run through your
-  system `git`, so credential helpers, hooks, submodules and LFS behave as you configured them.
+**Pull requests on GitHub**
+- Open pull requests with their review and CI state
+- Desktop notifications for a review request, a CI failure or a new conflict
 
-## Features
+**The rest**
+- Dark and light themes, and your own; a command palette; shortcuts you can remap
+- Git LFS files shown as sizes instead of pointers
+- English and Brazilian Portuguese
 
-| | Feature | Milestone |
-|---|---|---|
-| ✅ | Commit graph, commit details, file tree, diff viewer | [M1](./docs/ROADMAP.md#m1--scaffold--read-only-viewer) |
-| ✅ | Stage / unstage by file, hunk and line, discard, commit, amend | [M2](./docs/ROADMAP.md#m2--working-directory) |
-| ✅ | Clone, branches, tags, stash, remotes, fetch / pull / push with progress | [M3](./docs/ROADMAP.md#m3--branches--remotes) |
-| ✅ | GitHub PR alerts + native notifications | [M4](./docs/ROADMAP.md#m4--pull-request-alerts) |
-| ✅ | Merge, rebase, cherry-pick, revert, reset, conflict resolution UI | [M5](./docs/ROADMAP.md#m5--history-operations) |
-| ✅ | Interactive rebase editor, graph drag-and-drop, blame, commit search, light theme, settings | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| ✅ | Syntax-highlighted diffs, file filter within a commit, update check that never installs | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| ✅ | Multi-repository tabs, command palette, shortcut reference, remappable shortcuts, custom themes | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| 🟡 | Accessibility: focus ring, keyboard routes and contrast are done | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| ⛔ | Screen-reader support — iced 0.14 has no accessibility surface to build on | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| 🟡 | Signed and notarized on macOS from the next release. Windows is unsigned and says so | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| ✅ | Submodules: both commits when they disagree, plus update and init | [Post-1.0](./docs/ROADMAP.md#post-10) |
-| ✅ | Worktrees: what each checkout holds, add, remove and prune | [Post-1.0](./docs/ROADMAP.md#post-10) |
-| ✅ | Git LFS: sizes instead of pointers, and which objects are not fetched | [Post-1.0](./docs/ROADMAP.md#post-10) |
-| ✅ | `--autosquash`, a draggable rebase plan, and a Brazilian Portuguese translation | [Post-1.0](./docs/ROADMAP.md#post-10) |
+### What it does not do yet
 
-Legend: ⬜ planned · 🟡 in progress · ⛔ blocked on something outside this repository · ✅ shipped
+- **Pushing over SSH with a passphrase, or over HTTPS with a credential helper, is not verified.** It
+  should work, because your own `git` does it, but every remote in the test suite is a local path.
+- **Pull requests are GitHub only.**
+- **Screen readers cannot read it.** The current toolkit has no support for them.
+- **The Windows build is not signed**, and has no installer.
 
-Nothing here is 🟡 by omission. The two ⛔ rows are not being worked on and will not be until the
-thing they wait for exists: a toolkit that can talk to a screen reader, and a certificate somebody
-has paid for.
+The [roadmap](./docs/ROADMAP.md) has the detail, milestone by milestone.
 
-## A few more screens
+## What it looks like today
+
+These are the current release, opened on hideGit's own repository.
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./docs/screenshots/staging.png"
-           alt="The working directory, with staged, changed and untracked files listed separately, a diff showing one changed line, buttons to stage the file or just the hunk, and the commit message composer below.">
-      <p><strong>Stage by file, by hunk, or by line.</strong> Staged, changed and untracked
-      stay separate lists, and the diff carries its own <em>Stage file</em> and
-      <em>Stage hunk</em> buttons rather than hiding them in a menu.</p>
+      <img src="./docs/screenshots/graph.png"
+           alt="hideGit showing a repository's commit graph, with coloured lanes for each line of development, the selected commit's message and file list below it, and a syntax-highlighted diff on the right.">
+      <p><strong>The commit graph</strong>, with the selected commit and its diff.</p>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/light-theme.png"
-           alt="The same commit graph and diff in hideGit's light theme.">
-      <p><strong>The light theme is designed, not inverted.</strong> Both themes are checked
-      against the same contrast rules, including the syntax colours in a diff.</p>
+      <img src="./docs/screenshots/staging.png"
+           alt="The working directory, with staged, changed and untracked files listed separately, a diff showing one changed line, buttons to stage the file or just the hunk, and the commit message composer below.">
+      <p><strong>Staging</strong> by file, by hunk or by line.</p>
     </td>
   </tr>
   <tr>
     <td width="50%">
+      <img src="./docs/screenshots/light-theme.png"
+           alt="The same commit graph and diff in hideGit's light theme.">
+      <p><strong>The light theme</strong>, designed rather than inverted.</p>
+    </td>
+    <td width="50%">
       <img src="./docs/screenshots/command-palette.png"
            alt="The command palette open over the working directory, listing commands grouped under Repositories, Remotes, Working directory and History, each with its keyboard shortcut on the right.">
-      <p><strong>Everything is reachable from the keyboard.</strong> The palette shows each
-      command's shortcut, so it teaches the binding rather than replacing it.</p>
-    </td>
-    <td width="50%" valign="top">
-      <p><strong>Screenshots are of hideGit's own repository</strong>, on macOS. Nothing here is a
-      mockup: it is the release build opened on this repository, so the commits in the graph are the
-      ones in the log above.</p>
+      <p><strong>The command palette</strong>, which shows each command's shortcut.</p>
     </td>
   </tr>
 </table>
@@ -221,7 +203,8 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 
 | | |
 |---|---|
-| [iced](https://iced.rs) `0.14` | GUI toolkit — the Elm architecture, GPU-rendered |
+| [iced](https://iced.rs) `0.14` | The interface today, drawn on the GPU |
+| [GPUI](https://gpui.rs) | The interface being built — see [ADR-0010](./docs/adr/0010-gpui-for-the-ui.md) |
 | [gitoxide (`gix`)](https://github.com/GitoxideLabs/gitoxide) `0.86` | Git read operations, in pure Rust |
 | system `git` | Push, merge, rebase — see [ADR-0002](./docs/adr/0002-git-backend-hybrid.md) |
 | [octocrab](https://github.com/XAMPPRocky/octocrab) `0.54` | GitHub API client, and the device flow ([M4](./docs/ROADMAP.md#m4--pull-request-alerts)) |
@@ -234,9 +217,10 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 |---|---|
 | [ARCHITECTURE](./docs/ARCHITECTURE.md) | Crate layout, the `GitBackend` seam, forge integration, concurrency, known limits |
 | [ROADMAP](./docs/ROADMAP.md) | Milestones M0–M6 with acceptance criteria |
+| [GPUI_MIGRATION](./docs/GPUI_MIGRATION.md) | The move to GPUI: the new window, the design system and the order of work |
 | [UI_SPEC](./docs/UI_SPEC.md) | Screens, state and message shapes, keyboard shortcuts, theming |
 | [COMMIT_GRAPH](./docs/COMMIT_GRAPH.md) | Lane assignment algorithm and rendering |
-| [RELEASING](./docs/RELEASING.md) | How a release is cut, what ships, and why nothing is signed yet |
+| [RELEASING](./docs/RELEASING.md) | How a release is cut, signed and published |
 | [ADRs](./docs/adr/README.md) | Why each major technical decision was made |
 | [screenshots](./docs/screenshots/README.md) | How the images above are taken, and how to retake them |
 
@@ -252,6 +236,3 @@ Security issues: please follow [SECURITY.md](./SECURITY.md) rather than opening 
 ## License
 
 [GPL-3.0](./LICENSE) © hideGit contributors.
-
-[gix]: https://github.com/GitoxideLabs/gitoxide
-[iced]: https://iced.rs
