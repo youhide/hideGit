@@ -522,6 +522,11 @@ pub enum RepoMessage {
     CommitAndPushRequested,
     /// `Cmd+Enter`, or the Commit button.
     CommitRequested,
+    /// The Commit button when nothing is staged: stage every change, then commit.
+    ///
+    /// Its own message because `CommitRequested` must keep meaning *what is
+    /// staged*. Only a button that says "all" sends this one.
+    CommitAllRequested,
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),

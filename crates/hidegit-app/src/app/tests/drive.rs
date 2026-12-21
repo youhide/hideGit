@@ -559,3 +559,56 @@ mod autosquash {
         );
     }
 }
+
+/// Committing everything at once: the simple path, for somebody who has never
+/// heard of the index.
+#[cfg(test)]
+mod commit_all {
+    use hidegit_core::backend::WriteCall;
+
+    use super::*;
+    use crate::fixtures::dirty;
+
+    /// One file changed and one untracked, a message written, and what the
+    /// backend was asked for once the message was sent.
+    fn committing(prepare: impl FnOnce(&mut OpenRepo)) -> Vec<WriteCall> {
+        let fake = Arc::new(FakeBackend::new().with_commits(commits(2)));
+        let mut opened = opened(2);
+        opened.backend = Arc::clone(&fake) as Arc<dyn GitBackend>;
+        let mut app = Hidegit::default();
+        let _ = app.update(Message::RepositoryOpened(Box::new(Ok(opened))));
+
+        let repo = &mut app.app.repos[0];
+        repo.status = dirty();
+        repo.status.staged.clear();
+        repo.draft.subject = "Subject".to_owned();
+        prepare(repo);
+        let _ = update_and_drive(&mut app, Message::Repo(0, RepoMessage::CommitAllRequested));
+        fake.writes()
+    }
+
+    #[test]
+    fn it_stages_every_change_and_then_commits() {
+        let writes = committing(|_| {});
+        assert!(
+            matches!(
+                &writes[..],
+                [WriteCall::Stage(paths), WriteCall::Commit { message, opts }]
+                    if paths.len() == 2 && message == "Subject" && !opts.amend
+            ),
+            "{writes:?}"
+        );
+    }
+
+    #[test]
+    fn it_leaves_an_index_somebody_prepared_alone() {
+        let writes = committing(|repo| repo.status = dirty());
+        assert!(writes.is_empty(), "{writes:?}");
+    }
+
+    #[test]
+    fn it_does_nothing_without_a_message_or_in_the_middle_of_a_rebase() {
+        assert!(committing(|repo| repo.draft.subject.clear()).is_empty());
+        assert!(committing(|repo| repo.state = RepoState::Rebasing).is_empty());
+    }
+}

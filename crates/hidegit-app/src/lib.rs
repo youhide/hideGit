@@ -10,6 +10,7 @@
 
 pub mod alerts;
 pub mod app;
+pub mod changes;
 pub mod colour;
 pub mod commands;
 #[cfg(any(test, feature = "fixtures"))]
@@ -22,6 +23,7 @@ pub mod keyboard;
 pub mod keymap;
 pub mod layout;
 pub mod message;
+pub mod next;
 pub mod running;
 pub mod shortcuts;
 pub mod state;

@@ -3065,6 +3065,38 @@ impl Hidegit {
                 })
             }
 
+            RepoMessage::CommitAllRequested => {
+                // With something staged, or a conflict to settle, "all" is not
+                // what the index says, and the index is what is committed.
+                if repo.state.is_in_progress()
+                    || !repo.draft.is_ready()
+                    || !repo.status.staged.is_empty()
+                    || !repo.status.conflicted.is_empty()
+                {
+                    return Task::none();
+                }
+                let unstaged = repo.status.unstaged.iter().map(|change| &change.path);
+                let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+
+                let message = repo.draft.message();
+                let opts = CommitOpts {
+                    amend: false,
+                    sign_off: repo.draft.sign_off,
+                    allow_empty: false,
+                };
+                let backend = Arc::clone(&repo.backend);
+
+                // One task, so nothing is committed when staging fails.
+                blocking(move || {
+                    backend.stage(&borrowed(&paths))?;
+                    backend.create_commit(&message, opts)
+                })
+                .map(move |result| Message::Repo(index, RepoMessage::Committed(Box::new(result))))
+            }
+
             RepoMessage::CommitAndPushRequested => {
                 // Two operations, not one: a commit that succeeds is kept even
                 // when the push fails, which is the common case since the push
