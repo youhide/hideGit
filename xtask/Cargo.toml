@@ -15,7 +15,8 @@ publish = false
 [dependencies]
 icns = "0.4"
 ico = "0.5"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# The icon has no text and no embedded pictures, so neither is compiled.
+resvg = { version = "0.50", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

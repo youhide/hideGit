@@ -115,7 +115,7 @@ benchmarks from the same run divide the machine out, which is what makes them wo
 over. Absolute times are not gated, because a shared runner is two to three times slower on a bad
 minute and a gate that trips on noise is one people learn to re-run until it passes.
 
-If you change `assets/icon.png`, regenerate everything derived from it and commit the result — the
+If you change `assets/icon.svg`, regenerate everything derived from it and commit the result — the
 Windows build reads the generated `.ico` at build time, so a checkout has to contain it:
 
 ```sh

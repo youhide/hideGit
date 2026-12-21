@@ -1,6 +1,6 @@
 # Assets
 
-`icon.png` is the source. Everything in `generated/` is derived from it by:
+`icon.svg` is the source. Everything in `generated/` is derived from it by:
 
 ```sh
 cargo run -p xtask -- icons
@@ -29,22 +29,28 @@ Four formats rather than one because no single mechanism covers the platforms:
 - **Wayland also ignores window icons**, and matches the window's `app_id` against an installed
   `.desktop` file instead. X11 is the one place the runtime window icon is what you see.
 
+## The drawing
+
+A commit graph: two commits on a line, and a branch leaving it for the commit `HEAD` is on, in green.
+The tile, its gradient and the green are the ones
+[hideTerm](https://github.com/youhide/hideTerm) and [hideCore](https://github.com/youhide/hideCore)
+use, so the three read as a family. The orange-to-pink line is what tells hideGit apart in a Dock.
+
 ## Framing
 
-The source tile is 1066×1039 — very slightly wider than tall — so it is padded to a square canvas
-rather than stretched. Distorting a rounded square is the kind of thing a viewer notices without
-being able to say why.
+The SVG is a 1024px canvas with an 824px tile in it, and two framings come out of that:
 
-Two framings come out of that square:
+- **Full-bleed**, cropped to the tile and its shadow, for the `.ico`, the hicolor set, the window
+  icon and the README, matching the convention on those platforms.
+- **Inset**, the whole canvas, for the `.icns`. That is Apple's own margin, so the Dock icon reads at
+  the same optical size as everything beside it.
 
-- **Full-bleed** for the `.ico`, the hicolor set, the window icon and the README, matching the
-  convention on those platforms.
-- **Inset** for the `.icns`, scaled into Apple's safe area — an 824px tile on a 1024px canvas — so
-  the Dock icon reads at the same optical size as everything beside it.
+Every size is drawn from the vector rather than scaled down from a large bitmap, which keeps 16px
+legible.
 
 ## Regenerating
 
-The generator is pure Rust (`image`, `ico`, `icns`), so regenerating needs no ImageMagick and no C
+The generator is pure Rust (`resvg`, `ico`, `icns`), so regenerating needs no ImageMagick and no C
 toolchain, on any platform. The `.icns` round-trips through Apple's own `iconutil` if you want to
 check it:
 

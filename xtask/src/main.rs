@@ -1,7 +1,7 @@
 //! Development tasks. Not shipped, and not a dependency of the application.
 //!
 //! ```sh
-//! cargo run -p xtask -- icons         # regenerate assets/generated/ from assets/icon.png
+//! cargo run -p xtask -- icons         # regenerate assets/generated/ from assets/icon.svg
 //! cargo run -p xtask -- bundle-macos  # wrap target/release/hidegit into hideGit.app
 //! ```
 //!
@@ -20,7 +20,10 @@ use std::{
 };
 
 use icns::{IconFamily, IconType, PixelFormat};
-use image::{RgbaImage, imageops::FilterType};
+use resvg::{
+    tiny_skia::{Pixmap, Transform},
+    usvg::{Options, Tree},
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -28,7 +31,7 @@ const USAGE: &str = "\
 usage: cargo run -p xtask -- <task>
 
 tasks:
-  icons          regenerate assets/generated/ from assets/icon.png
+  icons          regenerate assets/generated/ from assets/icon.svg
   bundle-macos   assemble target/release/bundle/hideGit.app
   bench-check    read target/criterion and fail if checkpoints stopped paying";
 
@@ -54,11 +57,26 @@ const ICNS_TYPES: [IconType; 10] = [
     IconType::RGBA32_512x512_2x,
 ];
 
-/// Apple insets an app icon inside its canvas so that everything in the Dock
-/// reads at the same optical size: an 824px tile on a 1024px canvas. Our
-/// source is a full-bleed tile, so it is scaled into that safe area for macOS
-/// and left edge-to-edge everywhere else, where the convention is full-bleed.
-const MACOS_TILE_RATIO: f32 = 824.0 / 1024.0;
+/// The whole canvas: an 824px tile inside 1024px, which is Apple's own inset
+/// and what makes everything in the Dock read at the same optical size.
+const INSET: Frame = Frame {
+    origin: 0.0,
+    side: 1024.0,
+};
+
+/// The tile edge to edge, with just enough room left for its shadow. The
+/// convention everywhere that is not macOS.
+const FULL_BLEED: Frame = Frame {
+    origin: 92.0,
+    side: 840.0,
+};
+
+/// The square of the drawing an icon shows, in the SVG's own units.
+#[derive(Clone, Copy)]
+struct Frame {
+    origin: f32,
+    side: f32,
+}
 
 /// The icon embedded in the binary and handed to the window system.
 ///
@@ -105,99 +123,76 @@ fn repo_root() -> PathBuf {
 }
 
 fn icons(root: &Path) -> Result<()> {
-    let source = root.join("assets/icon.png");
+    let source = root.join("assets/icon.svg");
     let generated = root.join("assets/generated");
 
-    let tile = image::open(&source)?.into_rgba8();
-    println!(
-        "source {} — {}×{}",
-        source.display(),
-        tile.width(),
-        tile.height()
-    );
-
-    let square = pad_to_square(&tile);
-    if square.width() != tile.width() || square.height() != tile.height() {
-        println!(
-            "padded to {0}×{0}, centred rather than stretched",
-            square.width()
-        );
-    }
-    println!();
+    let drawing = Tree::from_data(&fs::read(&source)?, &Options::default())?;
+    println!("source {}\n", source.display());
 
     write_png(
-        &scaled(&square, WINDOW_ICON_SIZE),
+        &render(&drawing, FULL_BLEED, WINDOW_ICON_SIZE)?,
         &generated.join("window-icon-256.png"),
     )?;
     write_png(
-        &scaled(&square, README_ICON_SIZE),
+        &render(&drawing, FULL_BLEED, README_ICON_SIZE)?,
         &generated.join("icon-512.png"),
     )?;
 
     for size in HICOLOR_SIZES {
         write_png(
-            &scaled(&square, size),
+            &render(&drawing, FULL_BLEED, size)?,
             &generated.join(format!(
                 "hicolor/{size}x{size}/apps/com.youhide.hidegit.png"
             )),
         )?;
     }
 
-    write_ico(&square, &generated.join("hidegit.ico"))?;
-    write_icns(&square, &generated.join("hidegit.icns"))?;
+    write_ico(&drawing, &generated.join("hidegit.ico"))?;
+    write_icns(&drawing, &generated.join("hidegit.icns"))?;
 
     Ok(())
 }
 
-/// Pads to a square canvas, centred, rather than stretching to fit.
-///
-/// The source tile is a couple of percent wider than it is tall. Stretching it
-/// square would distort the squircle, which is the one shape a viewer notices
-/// immediately.
-fn pad_to_square(source: &RgbaImage) -> RgbaImage {
-    let side = source.width().max(source.height());
-    if side == source.width() && side == source.height() {
-        return source.clone();
-    }
-
-    let mut canvas = RgbaImage::new(side, side);
-    image::imageops::replace(
-        &mut canvas,
-        source,
-        i64::from(side - source.width()) / 2,
-        i64::from(side - source.height()) / 2,
-    );
-    canvas
+/// Draws one icon at its own size, from the vector each time: a 16px icon
+/// scaled down from a large bitmap is softer than one drawn at 16px.
+fn render(drawing: &Tree, frame: Frame, size: u32) -> Result<Pixmap> {
+    let mut pixels = Pixmap::new(size, size).ok_or("an icon needs at least one pixel")?;
+    let scale = size as f32 / frame.side;
+    let placed = Transform::from_translate(-frame.origin, -frame.origin).post_scale(scale, scale);
+    resvg::render(drawing, placed, &mut pixels.as_mut());
+    Ok(pixels)
 }
 
-fn scaled(square: &RgbaImage, size: u32) -> RgbaImage {
-    image::imageops::resize(square, size, size, FilterType::Lanczos3)
+/// Straight alpha, which is what icon formats store; the renderer's is
+/// premultiplied.
+fn straight(pixels: Pixmap) -> Vec<u8> {
+    pixels
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect()
 }
 
-/// Scales the full-bleed tile into Apple's safe area on a transparent canvas.
-fn macos_framed(square: &RgbaImage, canvas: u32) -> RgbaImage {
-    let tile_size = ((canvas as f32) * MACOS_TILE_RATIO).round().max(1.0) as u32;
-    let tile = scaled(square, tile_size);
-
-    let mut framed = RgbaImage::new(canvas, canvas);
-    let offset = i64::from(canvas - tile_size) / 2;
-    image::imageops::replace(&mut framed, &tile, offset, offset);
-    framed
-}
-
-fn write_png(image: &RgbaImage, path: &Path) -> Result<()> {
+fn write_png(image: &Pixmap, path: &Path) -> Result<()> {
     create_parent(path)?;
-    image.save(path)?;
+    image.save_png(path)?;
     report(path, Some((image.width(), image.height())), None);
     Ok(())
 }
 
-fn write_ico(square: &RgbaImage, path: &Path) -> Result<()> {
+fn write_ico(drawing: &Tree, path: &Path) -> Result<()> {
     create_parent(path)?;
 
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in ICO_SIZES {
-        let image = ico::IconImage::from_rgba_data(size, size, scaled(square, size).into_raw());
+        let image = ico::IconImage::from_rgba_data(
+            size,
+            size,
+            straight(render(drawing, FULL_BLEED, size)?),
+        );
         dir.add_entry(ico::IconDirEntry::encode(&image)?);
     }
     dir.write(BufWriter::new(File::create(path)?))?;
@@ -210,14 +205,14 @@ fn write_ico(square: &RgbaImage, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_icns(square: &RgbaImage, path: &Path) -> Result<()> {
+fn write_icns(drawing: &Tree, path: &Path) -> Result<()> {
     create_parent(path)?;
 
     let mut family = IconFamily::new();
     for icon_type in ICNS_TYPES {
         let size = icon_type.pixel_width();
-        let framed = macos_framed(square, size);
-        let image = icns::Image::from_data(PixelFormat::RGBA, size, size, framed.into_raw())?;
+        let pixels = straight(render(drawing, INSET, size)?);
+        let image = icns::Image::from_data(PixelFormat::RGBA, size, size, pixels)?;
         family.add_icon_with_type(&image, icon_type)?;
     }
     family.write(BufWriter::new(File::create(path)?))?;
