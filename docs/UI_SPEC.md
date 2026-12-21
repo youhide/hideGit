@@ -890,9 +890,9 @@ danger     = "#f85149"
 lanes = ["#f65e17", "#3fb950", "#4c8dff", "#bc8cff", "#39c5cf", "#e36bb0"]
 ```
 
-The accent is the orange from the ring in `assets/icon.png`, so the application
-and its icon share one colour. It is used as drawn rather than lightened: it
-reaches 5.13:1 as text on a panel, against the 5.15:1 of the blue it replaced.
+The accent is the orange of the original icon. It and this palette give way to
+the family's in [ADR-0010](./adr/0010-gpui-for-the-ui.md); until then it is used
+as drawn rather than lightened: it reaches 5.13:1 as text on a panel, against the 5.15:1 of the blue it replaced.
 
 Lane 0 follows the accent. Amber and red are not lane colours — they carry
 meaning as `warning` and `danger`, and a lane painted the same red as a conflict

@@ -9,7 +9,7 @@ and re-litigated every six months.
 
 | # | Decision | Status |
 |---|---|---|
-| [0001](./0001-gui-toolkit-iced.md) | Use iced as the GUI toolkit | Accepted |
+| [0001](./0001-gui-toolkit-iced.md) | Use iced as the GUI toolkit | Superseded by 0010 |
 | [0002](./0002-git-backend-hybrid.md) | Hybrid Git backend: gitoxide for reads, `git` CLI for writes | Accepted |
 | [0003](./0003-forge-github-first.md) | GitHub first, behind a `Forge` trait; device flow, no embedded secret | Accepted |
 | [0004](./0004-license-gpl3.md) | License under GPL-3.0 | Accepted |
@@ -18,6 +18,7 @@ and re-litigated every six months.
 | [0007](./0007-rebase-plan-through-the-environment.md) | Drive interactive rebase by handing the plan through the environment | Accepted |
 | [0008](./0008-translations-as-toml-catalogues.md) | Translate through TOML catalogues, with no i18n runtime | Accepted |
 | [0009](./0009-native-menu-bar.md) | A native menu bar on macOS, built from the command palette's table | Accepted |
+| [0010](./0010-gpui-for-the-ui.md) | GPUI for the interface, and the identity hideGit's siblings share | Accepted |
 
 ## Conventions
 

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="hideGit logo">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#363949"/>
+      <stop offset="1" stop-color="#1f2029"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="graph" gradientUnits="userSpaceOnUse" x1="360" y1="320" x2="600" y2="720">
+      <stop offset="0" stop-color="#ffb86c"/>
+      <stop offset="1" stop-color="#ff79c6"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.3"/>
+    </filter>
+  </defs>
+  <!-- The tile the sibling applications share. The shadow alone goes through
+       the filter, which would otherwise band the dark gradient. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1f2029" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#sheen)" stroke-width="3"/>
+  <!-- Two commits on a line, and a branch leaving it for the one HEAD is on. -->
+  <g fill="none" stroke="url(#graph)" stroke-width="52" stroke-linecap="round">
+    <path d="M412 360 V664"/>
+    <path d="M412 664 C420 548 612 604 612 430"/>
+  </g>
+  <circle cx="412" cy="360" r="60" fill="url(#graph)"/>
+  <circle cx="412" cy="664" r="60" fill="url(#graph)"/>
+  <circle cx="612" cy="420" r="60" fill="#50fa7b" stroke="#2c2e3b" stroke-width="22"/>
+</svg>

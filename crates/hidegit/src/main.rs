@@ -33,7 +33,7 @@ OPTIONS:
 
 /// The window icon, embedded so the binary stays self-contained.
 ///
-/// Regenerated from `assets/icon.png` by `cargo run -p xtask -- icons`.
+/// Regenerated from `assets/icon.svg` by `cargo run -p xtask -- icons`.
 const WINDOW_ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
 
 /// The Wayland `app_id` and X11 `WM_CLASS`.
