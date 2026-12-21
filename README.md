@@ -88,8 +88,8 @@ These are the current release, opened on hideGit's own repository.
     </td>
     <td width="50%">
       <img src="./docs/screenshots/staging.png"
-           alt="The working directory, with staged, changed and untracked files listed separately, a diff showing one changed line, buttons to stage the file or just the hunk, and the commit message composer below.">
-      <p><strong>Staging</strong> by file, by hunk or by line.</p>
+           alt="The working directory with nothing to commit: the graph above, and below it the commit form with a summary, a description, and the amend and sign-off boxes.">
+      <p><strong>The working directory</strong>, with everything committed.</p>
     </td>
   </tr>
   <tr>

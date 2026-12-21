@@ -31,6 +31,11 @@ It asks for something in return, which was measured rather than assumed: `gpui-m
 `str::trim_prefix`, so it fails to compile on Rust 1.98 and 1.99 and needs 1.100. hideGit declares
 1.88 today.
 
+A prototype on macOS with Rust 1.100.1 settled three more questions the plan depends on. iced 0.14 and
+GPUI link into one binary, and the GPUI window opens in it, so both interfaces can ship in one build
+during the move. A test drives keys and clicks through a virtualised list without a display. And application code
+using GPUI compiles under `unsafe_code = "forbid"`. None of this has been tried on Windows or Linux.
+
 ## Decision
 
 **Move the interface to GPUI, pinned exactly to the version hideTerm uses (`=0.3.0`), and take on
