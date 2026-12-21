@@ -279,7 +279,8 @@ proven before the interface changes under it. hideTerm's `scripts/` and
   into the repository or its secrets.
 - **Windows and Linux, on GitHub.** The tag's workflow builds the zip and an Inno Setup installer for
   the current user, and the tarball, AppImage, `.deb` and `.rpm`. It adds them and the checksums to
-  the draft and publishes it. The workflow's macOS job goes.
+  the draft and publishes it. The workflow's macOS job goes. The installers are written; the Windows one
+  has not run yet, because only that workflow can build it.
 - The checks the workflow makes today stay: the tag against the manifest, `+crt-static` on Windows,
   and running the AppImage before it is published.
 - A cask in the family's Homebrew tap follows the first notarized release.
