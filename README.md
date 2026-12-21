@@ -63,7 +63,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 **The rest**
 - Dark and light themes, and your own; a command palette; shortcuts you can remap
 - Git LFS files shown as sizes instead of pointers
-- English and Brazilian Portuguese
+- In English, with the settings in Brazilian Portuguese too; the rest of the translation is
+  [on the way](./docs/GPUI_MIGRATION.md#what-is-new-in-the-release)
 
 ### What it does not do yet
 

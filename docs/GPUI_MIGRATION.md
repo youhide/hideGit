@@ -153,6 +153,22 @@ apply. The strongest one is filled with the accent.
 A repository in the middle of a merge, rebase or cherry-pick shows a banner under the bar with
 continue, skip and abort, whichever view is open.
 
+## What is new in the release
+
+**Nothing is released until all of this is done.** The next version people download is the finished
+one: every step below, and these, which hideGit does not have today. Each goes in with the step that
+draws the screen it belongs to.
+
+| New | What it means | Step |
+|---|---|---|
+| Follows the system's theme | Dracula or Alucard with the system, or one of them always | 3 |
+| Every string translatable, and Brazilian Portuguese complete | No literal text in the new views: each string is a catalogue key from the start, because moving about 690 of them later is the work nobody does. Git's own vocabulary stays in both languages | 3 to 8 |
+| Suggestions when there is nothing to commit | As described under [The window](#the-window) | 4 |
+| Open in the editor, the terminal or the file manager | From a file, a commit's file or the repository. The editor and the terminal are settings, with hideTerm offered when it is installed. Arguments go in a vector, never through a shell | 6 |
+| Pictures in diffs | Before and after, side by side, for the formats GPUI can draw | 6 |
+| Undo the last commit | `git reset --soft HEAD~1`, offered right after committing and only while the commit has not been pushed. The message goes back into the composer | 6 |
+| Installers | A signed `.dmg`, an Inno Setup installer, `.deb`, `.rpm` and AppImage, and a Homebrew cask after publishing | 9 |
+
 ## Steps
 
 ### 1. Cut the seams
