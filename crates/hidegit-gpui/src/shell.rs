@@ -1,0 +1,780 @@
+//! The window: the bar, the left column with its two views, whatever is selected
+//! to the right of it, and what floats over them.
+
+use gpui::{
+    AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window, div, prelude::*,
+    px,
+};
+use hidegit_app::changes::ChangedFile;
+use hidegit_app::commands::clone_prompt;
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::layout::Split;
+use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
+use hidegit_app::next::{Suggestion, Sync};
+use hidegit_app::state::{
+    App as State, OpenPhase, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
+};
+use hidegit_core::model::RepoState;
+use hidegit_core::ops::SequenceControl;
+
+use crate::bar::{Bar, branch_caption, sends};
+use crate::changes::Changes;
+use crate::chrome;
+use crate::components::{Button, IconButton, Segmented, caption};
+use crate::history::History;
+use crate::icons::{Icon, icon};
+use crate::model::Model;
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::words::fill;
+
+/// Twelve lines or so: enough for a refused push in full, and short of a toast
+/// that covers the window it reports on.
+const TOAST_DETAILS: f32 = 180.;
+
+pub struct Shell {
+    model: Entity<Model>,
+    bar: Entity<Bar>,
+    changes: Entity<Changes>,
+    history: Entity<History>,
+    /// Which of the column's views is up. It follows the selection, and stays
+    /// where it is for a stash or a pull request, which belong to neither.
+    past: bool,
+    _model: Subscription,
+}
+
+impl std::fmt::Debug for Shell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shell")
+            .field("past", &self.past)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shell {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let changed = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let mut this = Self {
+            bar: cx.new(|cx| Bar::new(model.clone(), cx)),
+            changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
+            history: cx.new(|cx| History::new(model.clone(), cx)),
+            model,
+            past: false,
+            _model: changed,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    pub fn bar(&self) -> &Entity<Bar> {
+        &self.bar
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let state = &self.model.read(cx).state().app;
+        match state.active_repo().and_then(|repo| repo.selection.as_ref()) {
+            Some(Selection::Commit(_)) => self.past = true,
+            Some(Selection::WorkingDirectory) => self.past = false,
+            Some(Selection::Stash(_) | Selection::PullRequest(_)) | None => {}
+        }
+        cx.notify();
+    }
+
+    fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+        sends(&self.model, message)
+    }
+
+    /// Switches the column's view by selecting something that belongs to it, so
+    /// that the two sides of the window never show different things.
+    fn show(&mut self, past: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.past = past;
+        cx.notify();
+        self.model.update(cx, |model, cx| {
+            let app = &model.state().app;
+            let Some((index, repo)) = app.active.zip(app.active_repo()) else {
+                return;
+            };
+            let selection = if past {
+                let commits = &repo.graph.commits;
+                let commit = commits.get(repo.graph.selected).or_else(|| commits.first());
+                commit.map(|commit| Selection::Commit(commit.id))
+            } else {
+                Some(Selection::WorkingDirectory)
+            };
+            if let Some(selection) = selection {
+                let select = RepoMessage::Selected(selection);
+                model.send(Message::Repo(index, select), window, cx);
+            }
+        });
+    }
+
+    fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &state.text;
+        let changed = ChangedFile::all(&repo.status).len();
+        let changes = if changed == 0 {
+            text.get("view.changes").to_owned()
+        } else {
+            fill(
+                text,
+                "view.changes.count",
+                &[("count", &changed.to_string())],
+            )
+        };
+        let this = cx.entity();
+        div()
+            .debug_selector(|| "column".into())
+            .flex_none()
+            .h_full()
+            .w(px(state.layout.sidebar()))
+            .flex()
+            .flex_col()
+            .bg(theme.sidebar)
+            .child(
+                div().flex_none().p_2().child(
+                    Segmented::new(
+                        "view",
+                        [changes, text.get("view.history").to_owned()],
+                        usize::from(self.past),
+                        move |at, window, cx| {
+                            this.update(cx, |this, cx| this.show(at == 1, window, cx));
+                        },
+                    )
+                    .full_width(),
+                ),
+            )
+            .child(div().flex_1().min_h_0().child(if self.past {
+                self.history.clone().into_any_element()
+            } else {
+                self.changes.clone().into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    /// The line between the column and the rest. Dragging it resizes the column
+    /// and a double click puts it back. What follows the pointer is the
+    /// outermost element, because a drag leaves these few pixels at once.
+    fn divider(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let held = state.layout.dragging(Split::Sidebar);
+        let model = self.model.clone();
+        div()
+            .id("column-divider")
+            .debug_selector(|| "column-divider".into())
+            .role(Role::Splitter)
+            .aria_label(state.text.get("view.resize").to_owned())
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(1.))
+            .bg(if held { theme.accent } else { theme.border })
+            .child(
+                // Wider than the line it stands for, or nobody could hit it.
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(-3.))
+                    .h_full()
+                    .w(px(7.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        move |event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let message = if event.click_count == 2 {
+                                LayoutMessage::Reset(Split::Sidebar)
+                            } else {
+                                let width = f32::from(window.viewport_size().width);
+                                LayoutMessage::Grabbed(Split::Sidebar, width)
+                            };
+                            model.update(cx, |model, cx| {
+                                model.send(Message::Layout(message), window, cx);
+                            });
+                        },
+                    ),
+            )
+    }
+
+    /// Whatever is selected.
+    fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        let clean = repo.status.is_clean() && !repo.state.is_in_progress();
+        if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
+            return self.what_next(state, index, repo, cx).into_any_element();
+        }
+        div().into_any_element()
+    }
+
+    /// Says what to do when there is nothing to commit.
+    fn what_next(
+        &self,
+        state: &State,
+        index: usize,
+        repo: &OpenRepo,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &state.text;
+        let suggestions = Suggestion::of(repo);
+        let body = if suggestions.is_empty() {
+            "suggest.body"
+        } else {
+            "suggest.body.next"
+        };
+        let cards: Vec<_> = suggestions
+            .iter()
+            .enumerate()
+            .map(|(at, suggestion)| {
+                let card = Card::of(suggestion, index, repo, text);
+                let act = self.sends(card.message);
+                let button =
+                    Button::new(("suggestion", at), card.action).on_click(move |_, window, cx| {
+                        act(window, cx);
+                    });
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.sidebar)
+                    .child(icon(card.icon, px(16.), theme.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(card.title),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme.muted)
+                                    .child(card.why),
+                            ),
+                    )
+                    // The first is the strongest, and the only one filled.
+                    .child(if at == 0 { button.primary() } else { button })
+            })
+            .collect();
+        div()
+            .id("what-next")
+            .debug_selector(|| "what-next".into())
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .p_6()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(520.))
+                    .my_auto()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text.get("suggest.title").to_owned()),
+                    )
+                    .child(
+                        div()
+                            .pb_2()
+                            .text_color(theme.muted)
+                            .child(text.get(body).to_owned()),
+                    )
+                    .children(cards),
+            )
+    }
+
+    /// A merge, rebase or cherry-pick that is not finished. Nothing dismisses
+    /// it: the repository really is in that state.
+    fn banner(
+        &self,
+        text: &Catalogue,
+        index: usize,
+        repo: &OpenRepo,
+        cx: &App,
+    ) -> Option<impl IntoElement + use<>> {
+        let state = repo.state;
+        if !state.is_in_progress() {
+            return None;
+        }
+        let theme = cx.theme();
+        let conflicts = repo.status.conflicted.len();
+        // Bisecting has its own commands, and hideGit drives none of them.
+        let bisecting = state == RepoState::Bisecting;
+        let detail = if bisecting {
+            text.get("banner.bisecting").to_owned()
+        } else if conflicts > 0 {
+            text.plural(conflicts, "banner.conflicts.one", "banner.conflicts.other")
+                .replace("{count}", &conflicts.to_string())
+        } else {
+            text.get("banner.ready").to_owned()
+        };
+        let button = |id: &'static str, key: &str, control| {
+            let act = self.sends(Message::Repo(
+                index,
+                RepoMessage::SequenceControlRequested(control),
+            ));
+            Button::new(id, text.get(key).to_owned()).on_click(move |_, window, cx| act(window, cx))
+        };
+        let buttons = (!bisecting).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .gap_2()
+                .child(button(
+                    "banner-abort",
+                    "banner.abort",
+                    SequenceControl::Abort,
+                ))
+                // A merge has one step, and nothing to skip to.
+                .when(state != RepoState::Merging, |row| {
+                    row.child(button("banner-skip", "banner.skip", SequenceControl::Skip))
+                })
+                .child(
+                    button(
+                        "banner-continue",
+                        "banner.continue",
+                        SequenceControl::Continue,
+                    )
+                    .primary()
+                    .disabled(conflicts > 0),
+                )
+        });
+        Some(
+            strip("banner", Icon::Warning, theme.warning, theme)
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text.get(branch_caption(state)).to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.muted)
+                        .child(detail),
+                )
+                .children(buttons),
+        )
+    }
+
+    /// Repositories being opened or cloned, which can take a while on a large
+    /// one.
+    fn arriving(&self, cx: &App) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let hidegit = self.model.read(cx).state();
+        let text = &hidegit.app.text;
+        let line = |title: String, detail: String| {
+            strip("arriving", Icon::Folder, theme.accent, theme)
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(420.))
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.muted)
+                        .child(detail),
+                )
+        };
+        let mut lines: Vec<_> = hidegit
+            .app
+            .opening
+            .iter()
+            .map(|opening| {
+                let name = opening.path.file_name().map_or_else(
+                    || opening.path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                line(name, text.get(phase(opening.phase)).to_owned()).into_any_element()
+            })
+            .collect();
+        if let Some(cloning) = hidegit.cloning() {
+            let cancel = self.sends(Message::CloneCancelled);
+            lines.push(
+                line(cloning.label.clone(), cloning.detail())
+                    .child(
+                        Button::new("clone-cancel", text.get("sync.cancel").to_owned())
+                            .on_click(move |_, window, cx| cancel(window, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        lines
+    }
+
+    fn welcome(&self, state: &State, cx: &App) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &state.text;
+        let press = |message| {
+            let act = self.sends(message);
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| act(window, cx)
+        };
+        let recents: Vec<_> = state
+            .recents
+            .iter()
+            .enumerate()
+            .map(|(at, path)| {
+                let name: SharedString = path
+                    .file_name()
+                    .map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+                    .into();
+                div()
+                    .id(("recent", at))
+                    .debug_selector(|| format!("recent-{at}"))
+                    .role(Role::Button)
+                    .aria_label(name.clone())
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |style| style.border_color(theme.accent))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.hover))
+                    .on_click(press(Message::OpenRepository(path.clone())))
+                    .child(icon(Icon::Folder, px(16.), theme.muted))
+                    .child(
+                        div().flex_1().min_w_0().child(name).child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(theme.muted)
+                                .child(path.display().to_string()),
+                        ),
+                    )
+            })
+            .collect();
+        div()
+            .id("welcome")
+            .debug_selector(|| "welcome".into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .p_6()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(460.))
+                    .my_auto()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .text_sm()
+                    .child(
+                        div()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("hideGit"),
+                            )
+                            .child(
+                                div()
+                                    .text_color(theme.muted)
+                                    .child(text.get("welcome.tagline").to_owned()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("welcome-open", text.get("welcome.open").to_owned())
+                                    .primary()
+                                    .icon(Icon::Folder)
+                                    .on_click(press(Message::OpenDialogRequested)),
+                            )
+                            .child(
+                                Button::new(
+                                    "welcome-clone",
+                                    text.get("repositories.clone").to_owned(),
+                                )
+                                .icon(Icon::Remote)
+                                .on_click(press(clone_prompt())),
+                            ),
+                    )
+                    .when(!recents.is_empty(), |page| {
+                        page.child(
+                            // Out by the rows' own padding, so that their icons
+                            // line up with the button above.
+                            div()
+                                .mx(px(-12.))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    caption(text.get("repositories.section.recent").to_owned(), cx)
+                                        .px_3(),
+                                )
+                                .children(recents),
+                        )
+                    }),
+            )
+    }
+
+    /// What went wrong, in Git's own words. The newest is at the bottom, nearest
+    /// to where the last one was read.
+    fn toasts(&self, state: &State, cx: &App) -> Option<impl IntoElement + use<>> {
+        if state.toasts.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let text = &state.text;
+        let toast = |toast: &Toast| {
+            let (dismiss, copy) = (
+                self.sends(Message::ToastDismissed(toast.id)),
+                self.sends(Message::ToastCopied(toast.id)),
+            );
+            let id = usize::try_from(toast.id).unwrap_or_default();
+            div()
+                .id(("toast", id))
+                .debug_selector(|| format!("toast-{id}"))
+                .role(Role::Alert)
+                .aria_label(toast.summary.clone())
+                .occlude()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.divider)
+                .bg(theme.bar)
+                .shadow_lg()
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .pt(px(2.))
+                                .child(icon(Icon::Warning, px(14.), theme.danger)),
+                        )
+                        .child(div().flex_1().min_w_0().child(toast.summary.clone()))
+                        .child(
+                            IconButton::new(
+                                ("toast-dismiss", id),
+                                Icon::Close,
+                                text.get("toast.dismiss").to_owned(),
+                            )
+                            .on_click(move |_, window, cx| dismiss(window, cx)),
+                        ),
+                )
+                .when(!toast.details.is_empty(), |card| {
+                    card.child(
+                        div()
+                            .id(("toast-details", id))
+                            .max_h(px(TOAST_DETAILS))
+                            .overflow_y_scroll()
+                            .font_family(MONOSPACE)
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(toast.details.clone()),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            Button::new(("toast-copy", id), text.get("toast.copy").to_owned())
+                                .icon(Icon::Copy)
+                                .quiet()
+                                .on_click(move |_, window, cx| copy(window, cx)),
+                        ),
+                    )
+                })
+        };
+        Some(
+            div()
+                .absolute()
+                .bottom_4()
+                .right_4()
+                .w(px(400.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_sm()
+                .children(state.toasts.iter().map(toast)),
+        )
+    }
+}
+
+/// How a suggestion reads.
+struct Card {
+    icon: Icon,
+    title: String,
+    why: String,
+    action: String,
+    message: Message,
+}
+
+impl Card {
+    fn of(suggestion: &Suggestion, index: usize, repo: &OpenRepo, text: &Catalogue) -> Self {
+        let say = |key: &str| text.get(key).to_owned();
+        let sync = Sync::of(repo);
+        let syncs = || {
+            let message = sync.message().unwrap_or(RepoMessage::FetchRequested);
+            Message::Repo(index, message)
+        };
+        match suggestion {
+            Suggestion::Publish => Self {
+                icon: Icon::ArrowUp,
+                title: fill(text, "suggest.publish", &[("branch", &repo.head_label())]),
+                why: say("suggest.publish.why"),
+                action: say("sync.publish"),
+                message: syncs(),
+            },
+            Suggestion::Pull { .. } => Self {
+                icon: Icon::ArrowDown,
+                title: sync.label(text),
+                why: fill(
+                    text,
+                    "suggest.pull.why",
+                    &[("remote", &repo.default_remote().unwrap_or_default())],
+                ),
+                action: say("sync.pull"),
+                message: syncs(),
+            },
+            Suggestion::Push { .. } => Self {
+                icon: Icon::ArrowUp,
+                title: sync.label(text),
+                why: say("suggest.push.why"),
+                action: say("sync.push"),
+                message: syncs(),
+            },
+            Suggestion::PullRequest { head, base } => {
+                let names: &[(&str, &str)] = &[("head", head), ("base", base)];
+                Self {
+                    icon: Icon::PullRequest,
+                    title: say("suggest.pr"),
+                    why: fill(text, "suggest.pr.why", names),
+                    action: say("suggest.pr.action"),
+                    message: Message::PromptRequested(Box::new(Prompt {
+                        kind: PromptKind::NewPullRequest {
+                            head: head.clone(),
+                            base: base.clone(),
+                        },
+                        title: fill(text, "suggest.pr.prompt", names),
+                        confirm_label: say("suggest.pr.confirm"),
+                        fields: vec![
+                            PromptField::new(say("suggest.pr.title"), ""),
+                            PromptField::new(say("suggest.pr.description"), ""),
+                        ],
+                    })),
+                }
+            }
+            Suggestion::Review { number, title } => Self {
+                icon: Icon::Person,
+                title: fill(text, "suggest.review", &[("number", &number.to_string())]),
+                why: title.clone(),
+                action: say("suggest.review.action"),
+                message: Message::Repo(
+                    index,
+                    RepoMessage::Selected(Selection::PullRequest(*number)),
+                ),
+            },
+        }
+    }
+}
+
+/// A line across the window, under the bar.
+fn strip(selector: &'static str, glyph: Icon, color: gpui::Hsla, theme: Theme) -> gpui::Div {
+    div()
+        .debug_selector(|| selector.into())
+        .flex_none()
+        .w_full()
+        .px_4()
+        .py_1p5()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_sm()
+        .bg(color.opacity(0.14))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(icon(glyph, px(14.), color))
+}
+
+fn phase(phase: OpenPhase) -> &'static str {
+    match phase {
+        OpenPhase::Opening => "opening.opening",
+        OpenPhase::Refs => "opening.refs",
+        OpenPhase::Worktree => "opening.worktree",
+        OpenPhase::Counting => "opening.counting",
+        OpenPhase::History => "opening.history",
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let state = &self.model.read(cx).state().app;
+        let active = state.active.zip(state.active_repo());
+
+        div()
+            .debug_selector(|| "shell".into())
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.window)
+            .text_color(theme.text)
+            .child(self.bar.clone())
+            .children(self.arriving(cx))
+            .children(active.and_then(|(index, repo)| self.banner(&state.text, index, repo, cx)))
+            .child(match active {
+                Some((index, repo)) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.column(state, repo, cx))
+                    .child(self.divider(state, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.selected(state, index, repo, cx)),
+                    )
+                    .into_any_element(),
+                None => self.welcome(state, cx).into_any_element(),
+            })
+            .children(self.toasts(state, cx))
+            .when(chrome::draws_frame(window), |frame| {
+                frame.child(chrome::resize_edges())
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests;

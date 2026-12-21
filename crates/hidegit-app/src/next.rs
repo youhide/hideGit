@@ -95,9 +95,10 @@ pub enum Suggestion {
     Push {
         ahead: usize,
     },
-    /// Open a pull request from this branch.
+    /// Open a pull request from this branch into `base`.
     PullRequest {
         head: String,
+        base: String,
     },
     /// Somebody asked for this review.
     Review {
@@ -128,11 +129,13 @@ impl Suggestion {
         if sync == Sync::Fetch
             && repo.prs.state == PrState::Loaded
             && let Head::Branch { name, .. } = &repo.head
-            && !is_default_branch(&name.short)
+            && !DEFAULT_BRANCHES.contains(&name.short.as_str())
             && !repo.prs.items.iter().any(|pr| pr.head == name.short)
+            && let Some(base) = default_branch(repo)
         {
             found.push(Self::PullRequest {
                 head: name.short.clone(),
+                base,
             });
         }
 
@@ -152,13 +155,25 @@ impl Suggestion {
     }
 }
 
-/// Whether `branch` is the one others are merged into, going by its name.
+/// The names a branch that others are merged into goes by, the likeliest first.
+const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "trunk", "develop"];
+
+/// The branch a pull request would go into.
 ///
 /// By name because that is all there is without asking the forge. A repository
-/// whose default branch is called something else gets one suggestion too many,
-/// which costs a glance.
-fn is_default_branch(branch: &str) -> bool {
-    matches!(branch, "main" | "master" | "trunk" | "develop")
+/// whose default branch is called something else gets no suggestion.
+fn default_branch(repo: &OpenRepo) -> Option<String> {
+    let remote = repo.default_remote()?;
+    DEFAULT_BRANCHES
+        .iter()
+        .find(|name| {
+            let full = format!("refs/remotes/{remote}/{name}");
+            repo.refs
+                .remotes
+                .iter()
+                .any(|branch| branch.name.full == full)
+        })
+        .map(|name| (*name).to_owned())
 }
 
 #[cfg(test)]
@@ -192,6 +207,15 @@ mod tests {
             name: name.clone(),
             target,
             upstream: tracked.then(|| format!("refs/remotes/origin/{branch}")),
+        }];
+        repo.refs.remotes = vec![Branch {
+            name: RefName {
+                kind: RefKind::RemoteBranch,
+                full: "refs/remotes/origin/main".to_owned(),
+                short: "origin/main".to_owned(),
+            },
+            target,
+            upstream: None,
         }];
         repo.head = Head::Branch { name, target };
         app
@@ -320,12 +344,21 @@ mod tests {
         assert_eq!(
             suggestions(&app),
             [Suggestion::PullRequest {
-                head: "feature".to_owned()
+                head: "feature".to_owned(),
+                base: "main".to_owned()
             }]
         );
 
         app.app.repos[0].prs.items = vec![pull_request(1, "feature", PrRole::Author)];
         assert_eq!(suggestions(&app), [], "it has one");
+    }
+
+    #[test]
+    fn with_no_branch_to_merge_into_no_pull_request_is_suggested() {
+        let mut app = on("feature", true);
+        app.app.repos[0].prs.state = PrState::Loaded;
+        app.app.repos[0].refs.remotes.clear();
+        assert_eq!(suggestions(&app), []);
     }
 
     #[test]

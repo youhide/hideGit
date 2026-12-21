@@ -7,55 +7,25 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Entity, HeadlessAppContext, Render, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, point, prelude::*, px, size,
 };
 use hidegit_app::Hidegit;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::state::Operation;
+use hidegit_app::state::{Operation, Selection, Toast};
+use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
 use hidegit_gpui::bar::Bar;
-use hidegit_gpui::changes::Changes;
 use hidegit_gpui::icons::Assets;
 use hidegit_gpui::model::Model;
 use hidegit_gpui::sample;
-use hidegit_gpui::theme::{ActiveTheme, Palette, Theme};
+use hidegit_gpui::shell::Shell;
+use hidegit_gpui::theme::{Palette, Theme};
 
-struct Frame {
-    bar: Entity<Bar>,
-    changes: Entity<Changes>,
-}
-
-impl Frame {
-    fn new(state: Hidegit, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = cx.new(|cx| Model::fixed(state, cx));
-        Self {
-            bar: cx.new(|cx| Bar::new(model.clone(), cx)),
-            changes: cx.new(|cx| Changes::new(model, window, cx)),
-        }
-    }
-}
-
-impl Render for Frame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(cx.theme().window)
-            .child(self.bar.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w(px(300.))
-                    .bg(cx.theme().sidebar)
-                    .border_r_1()
-                    .border_color(cx.theme().border)
-                    .child(self.changes.clone()),
-            )
-    }
+fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    cx.new(|cx| Shell::new(model, window, cx))
 }
 
 type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
@@ -73,6 +43,20 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             total: Some(10),
         }),
     });
+    let mut history = sample::repository();
+    let repo = &mut history.app.repos[0];
+    repo.selection = Some(Selection::Commit(repo.graph.commits[0].id));
+    let mut merging = sample::changed();
+    merging.app.repos[0].state = RepoState::Rebasing;
+    merging.app.toasts = vec![Toast {
+        id: 1,
+        summary: "Push was refused by origin".to_owned(),
+        details: "! [rejected] main -> main (fetch first)\nerror: failed to push some refs"
+            .to_owned(),
+    }];
+    let mut welcome = sample::repository();
+    welcome.app.repos.clear();
+    welcome.app.active = None;
     let mut portuguese = sample::changed();
     portuguese.app.text = Catalogue::for_locale("pt-BR");
     vec![
@@ -87,6 +71,10 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         }),
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
+        ("next", sample::repository(), |_, _, _| {}),
+        ("history", history, |_, _, _| {}),
+        ("rebasing", merging, |_, _, _| {}),
+        ("welcome", welcome, |_, _, _| {}),
     ]
 }
 
@@ -107,11 +95,10 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
                 cx.set_global(Theme::new(palette));
             });
             let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
-                cx.new(|cx| {
-                    let frame = Frame::new(state, window, cx);
-                    frame.bar.update(cx, |bar, cx| pose(bar, window, cx));
-                    frame
-                })
+                let shell = shell(state, window, cx);
+                let bar = shell.read(cx).bar().clone();
+                bar.update(cx, |bar, cx| pose(bar, window, cx));
+                shell
             })?;
             cx.run_until_parked();
             cx.capture_screenshot(window.into())?
@@ -149,7 +136,7 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| Frame::new(sample::changed(), window, cx)),
+                |window, cx| shell(sample::changed(), window, cx),
             )
             .detach();
             cx.activate(true);

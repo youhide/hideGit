@@ -1075,7 +1075,7 @@ impl Hidegit {
         };
         graph.append(opened.first_page);
 
-        let selection = graph.commits.first().map(|c| Selection::Commit(c.id));
+        let selection = Selection::WorkingDirectory;
         // Read before the remotes move into the repository.
         let forge_repo = forge::detect(&opened.remotes);
 
@@ -1105,7 +1105,7 @@ impl Hidegit {
             divergence: HashMap::new(),
             pending: None,
             graph,
-            selection: selection.clone(),
+            selection: Some(selection.clone()),
             detail: DetailPane::Empty,
             focus: Pane::Graph,
             diff_mode: crate::state::DiffMode::default(),
@@ -1124,19 +1124,13 @@ impl Hidegit {
         self.app.active = Some(index);
         self.app.screen = Screen::Repository;
 
-        let mut tasks = vec![
+        Task::batch([
             self.checkpoint_task(index),
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
-        ];
-        if let Some(selection) = selection {
-            tasks.push(
-                Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
-            );
-        }
-
-        Task::batch(tasks)
+            Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
+        ])
     }
 
     /// Starts a network operation, if one is not already running.
@@ -6893,7 +6887,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_repository_switches_screens_and_selects_head() {
+    fn opening_a_repository_switches_screens_and_shows_the_working_directory() {
         let app = app_with(10);
 
         assert_eq!(app.app.screen, Screen::Repository);
@@ -6901,7 +6895,7 @@ mod tests {
 
         let repo = app.app.active_repo().unwrap();
         assert_eq!(repo.graph.commits.len(), 10);
-        assert!(matches!(repo.selection, Some(Selection::Commit(_))));
+        assert!(matches!(repo.selection, Some(Selection::WorkingDirectory)));
     }
 
     #[test]

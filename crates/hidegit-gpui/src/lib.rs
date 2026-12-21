@@ -25,6 +25,7 @@ mod bridge_tests;
 pub mod changes;
 pub mod chrome;
 pub mod components;
+pub mod history;
 pub mod icons;
 pub mod keys;
 pub mod menu;
@@ -32,6 +33,7 @@ pub mod model;
 pub mod picker;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
+pub mod shell;
 pub mod text_field;
 pub mod theme;
 pub mod window;

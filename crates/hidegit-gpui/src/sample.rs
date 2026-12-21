@@ -2,7 +2,7 @@
 
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change};
-use hidegit_app::state::PrState;
+use hidegit_app::state::{PrState, Selection};
 use hidegit_core::model::{
     Branch, ChangeStatus, Divergence, Head, RefKind, RefName, Remote, StashEntry, Tag,
     WorktreeStatus,
@@ -26,6 +26,7 @@ pub fn repository() -> Hidegit {
     let repo = &mut app.app.repos[0];
     let target = repo.graph.commits[0].id;
     repo.path = "/work/hidegit".into();
+    repo.selection = Some(Selection::WorkingDirectory);
     repo.remotes = vec![Remote {
         name: "origin".to_owned(),
         fetch_url: "https://example.invalid/hidegit.git".to_owned(),

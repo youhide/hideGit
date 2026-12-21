@@ -81,7 +81,7 @@ impl Default for Layout {
 
 impl Layout {
     /// The sidebar's width before anyone drags it.
-    pub const SIDEBAR: f32 = 230.0;
+    pub const SIDEBAR: f32 = 300.0;
     /// The detail pane's share of the height it splits with the graph.
     pub const DETAIL: f32 = 0.4;
     /// The file list's width inside the working directory.

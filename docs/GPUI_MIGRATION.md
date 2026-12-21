@@ -131,7 +131,8 @@ To the right: search and commands, pull request alerts, settings.
 own when the repository has any. Everything the sidebar's rows could do is in the row's menu, and
 merge and rebase sit at the bottom.
 
-**The left column is 300px, resizable, with two views.**
+**The left column is 300px, resizable, with two views.** A repository opens on Changes. The view follows
+the selection, so the column and the right side never show different things.
 
 - **Changes**: a filter, the files with a checkbox each, and the commit composer always at the bottom.
   **The checkbox is Git's index**, not a selection of our own: ticking stages, unticking unstages, a

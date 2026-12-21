@@ -327,7 +327,7 @@ impl Bar {
     }
 }
 
-fn sends(
+pub(crate) fn sends(
     model: &Entity<Model>,
     message: Message,
 ) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
@@ -358,7 +358,7 @@ fn add_remote(text: &Catalogue) -> Prompt {
 
 /// What the branch cell calls itself: Git's own word for an operation that owns
 /// the branch until it is finished.
-fn branch_caption(state: RepoState) -> &'static str {
+pub(crate) fn branch_caption(state: RepoState) -> &'static str {
     match state {
         RepoState::Clean => "bar.branch",
         RepoState::Merging => "bar.merging",
