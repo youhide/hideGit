@@ -1,6 +1,6 @@
 # 0001 — Use iced as the GUI toolkit
 
-- **Status:** Accepted
+- **Status:** Superseded by [0010](./0010-gpui-for-the-ui.md)
 - **Date:** 2026-07-29
 
 ## Context

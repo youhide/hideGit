@@ -57,7 +57,7 @@ impl Palette {
         border: color!(0x2a2f3a),
         text: color!(0xe6e8ec),
         muted: color!(0x8b93a3),
-        // The orange from the ring in `assets/icon.png`. It clears the same
+        // The orange of the original icon. It clears the same
         // contrast bar the blue it replaced did — 5.13:1 on a panel against
         // 5.15:1 — so the brand colour is used as drawn, not lightened.
         accent: color!(0xf65e17),
