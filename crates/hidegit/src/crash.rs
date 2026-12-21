@@ -38,14 +38,7 @@ pub fn install(dir: Option<PathBuf>) {
     let previous = std::panic::take_hook();
 
     std::panic::set_hook(Box::new(move |info| {
-        // `payload_as_str` would say this in one line, and it is Rust 1.91 —
-        // above the 1.88 floor `Cargo.toml` declares.
-        let payload = info.payload();
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("a panic with no message");
+        let message = info.payload_as_str().unwrap_or("a panic with no message");
 
         let text = report(
             message,

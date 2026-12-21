@@ -139,6 +139,13 @@ impl Keymap {
         map
     }
 
+    /// The chords the user bound, as written.
+    ///
+    /// For a toolkit that has to be told which keys to listen for.
+    pub fn chords(&self) -> impl Iterator<Item = &str> {
+        self.bound.iter().map(|b| b.chord.as_str())
+    }
+
     /// The message this press means, if the user bound it.
     ///
     /// Checked before the built-in bindings, so an explicit line in the file

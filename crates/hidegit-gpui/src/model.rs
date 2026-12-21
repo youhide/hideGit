@@ -1,0 +1,336 @@
+//! hideGit, kept running inside GPUI.
+//!
+//! `hidegit-app` says what the application is and what it wants done; this does
+//! it. Every view holds the one [`Model`], reads [`Model::state`] and answers a
+//! click with [`Model::send`].
+//!
+//! Two executors are involved. The streams a [`Task`] is made of need tokio —
+//! `spawn_blocking`, its timers and the forge client all do — while the state may
+//! only be touched on GPUI's own thread. So tokio polls every stream, one channel
+//! carries what comes out, and a single loop on GPUI's side feeds it to `update`
+//! in the order it arrived.
+
+use std::collections::HashMap;
+
+use futures::StreamExt as _;
+use futures::channel::mpsc;
+use gpui::{
+    AppContext as _, ClipboardItem, Context, FocusHandle, PathPromptOptions, Subscription,
+    WeakFocusHandle, Window,
+};
+use hidegit_app::running::Running;
+use hidegit_app::task::{Item, UiRequest};
+use hidegit_app::{Hidegit, Message, RepoMessage, Task, watcher};
+use tokio::task::AbortHandle;
+
+/// The application, and everything it has going on.
+pub struct Model {
+    state: Hidegit,
+    /// Nothing is carried out without it: see [`Model::fixed`].
+    live: Option<Live>,
+    fields: Fields,
+    #[cfg(any(test, feature = "fixtures"))]
+    sent: Vec<Message>,
+    _activation: Option<Subscription>,
+}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model")
+            .field("live", &self.live.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+struct Live {
+    runtime: Runtime,
+    /// Where every stream's items go, to be read on GPUI's thread.
+    items: mpsc::UnboundedSender<Item<Message>>,
+    running: Vec<(Running, Job)>,
+    _inbox: gpui::Task<()>,
+}
+
+/// Something from [`Hidegit::running`], stopped by dropping it.
+struct Job(Option<AbortHandle>);
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(job) = &self.0 {
+            job.abort();
+        }
+    }
+}
+
+/// tokio, which is not waited for on the way out.
+///
+/// Dropping a runtime blocks until its blocking tasks return, and one of them may
+/// be a `git fetch` on a network that has gone quiet. Quitting is not the moment
+/// to find out how long that takes.
+struct Runtime(Option<tokio::runtime::Runtime>);
+
+impl Runtime {
+    fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) -> AbortHandle {
+        let runtime = self.0.as_ref().expect("taken only when dropped");
+        runtime.spawn(work).abort_handle()
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// The text fields on screen, by the name `update` knows them by.
+#[derive(Default)]
+struct Fields {
+    known: HashMap<&'static str, WeakFocusHandle>,
+    /// Asked for before the field existed. `update` raises a prompt and focuses
+    /// its first field in one go, and the field is only made when the prompt is
+    /// drawn.
+    wanted: Option<&'static str>,
+}
+
+impl Model {
+    /// Starts the application: `task` is what it asked for on the way up.
+    ///
+    /// Fails only when the operating system will not give tokio its threads.
+    pub fn new(
+        state: Hidegit,
+        task: Task<Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .thread_name("hidegit-worker")
+            .enable_all()
+            .build()?;
+        let (items, mut arriving) = mpsc::unbounded();
+
+        let inbox = cx.spawn_in(window, async move |model, cx| {
+            while let Some(item) = arriving.next().await {
+                let received =
+                    model.update_in(cx, |model, window, cx| model.receive(item, window, cx));
+                // The window has gone, and the application with it.
+                if received.is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Focus decides how often pull requests are polled, so it has to be
+        // observed rather than assumed.
+        let activation = cx.observe_window_activation(window, |model, window, cx| {
+            model.send(
+                Message::WindowFocused(window.is_window_active()),
+                window,
+                cx,
+            );
+        });
+
+        let mut model = Self {
+            state,
+            live: Some(Live {
+                runtime: Runtime(Some(runtime)),
+                items,
+                running: Vec::new(),
+                _inbox: inbox,
+            }),
+            fields: Fields::default(),
+            #[cfg(any(test, feature = "fixtures"))]
+            sent: Vec::new(),
+            _activation: Some(activation),
+        };
+        model.start(task);
+        Ok(model)
+    }
+
+    pub fn state(&self) -> &Hidegit {
+        &self.state
+    }
+
+    /// Runs `update`, carries out what it asks for, and draws again.
+    pub fn send(&mut self, message: Message, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(any(test, feature = "fixtures"))]
+        self.sent.push(message.clone());
+
+        let task = self.state.update(message);
+        self.start(task);
+        cx.notify();
+    }
+
+    /// Introduces a text field, under the name `update` focuses it by.
+    ///
+    /// Every field has to be introduced, whether or not anything focuses it: this
+    /// is also how [`Model::is_typing`] knows that a key belongs to one. Calling
+    /// it again on every render is fine.
+    pub fn field(
+        &mut self,
+        name: &'static str,
+        handle: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fields.known.insert(name, handle.downgrade());
+        if self.fields.wanted == Some(name) {
+            self.fields.wanted = None;
+            window.focus(handle, cx);
+        }
+    }
+
+    /// Whether a text field has the keyboard.
+    pub fn is_typing(&self, window: &Window) -> bool {
+        self.fields
+            .known
+            .values()
+            .filter_map(WeakFocusHandle::upgrade)
+            .any(|field| field.is_focused(window))
+    }
+
+    fn receive(&mut self, item: Item<Message>, window: &mut Window, cx: &mut Context<Self>) {
+        match item {
+            Item::Message(message) => self.send(message, window, cx),
+            Item::Request(request) => self.carry_out(request, window, cx),
+        }
+    }
+
+    /// Does what only a window can.
+    fn carry_out(&mut self, request: UiRequest, window: &mut Window, cx: &mut Context<Self>) {
+        match request {
+            UiRequest::Focus(name) => {
+                let field = self.fields.known.get(name).and_then(|f| f.upgrade());
+                match field {
+                    Some(field) => window.focus(&field, cx),
+                    None => self.fields.wanted = Some(name),
+                }
+            }
+            UiRequest::FocusNext => window.focus_next(cx),
+            UiRequest::IsTyping(reply) => {
+                // Nobody listening any more is not a failure: whatever asked has
+                // moved on.
+                let _ = reply.send(self.is_typing(window));
+            }
+            UiRequest::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            UiRequest::PickFolder { title, reply } => {
+                let picking = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(title.into()),
+                });
+                cx.background_spawn(async move {
+                    let picked = match picking.await {
+                        Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
+                        Ok(Err(error)) => {
+                            tracing::warn!(%error, "the folder picker could not be opened");
+                            None
+                        }
+                        // The platform dropped the question.
+                        Err(_) => None,
+                    };
+                    let _ = reply.send(picked);
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Runs a task, and brings what is running into line with the state that
+    /// asked for it.
+    fn start(&mut self, task: Task<Message>) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+
+        if let Some(mut stream) = task.into_stream() {
+            let items = live.items.clone();
+            live.runtime.spawn(async move {
+                while let Some(item) = stream.next().await {
+                    if items.unbounded_send(item).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
+        let wanted = self.state.running();
+        live.running.retain(|(job, _)| wanted.contains(job));
+        for job in wanted {
+            if live.running.iter().all(|(known, _)| *known != job) {
+                let started = Job(live.launch(&job));
+                live.running.push((job, started));
+            }
+        }
+    }
+}
+
+impl Live {
+    fn launch(&self, job: &Running) -> Option<AbortHandle> {
+        let items = self.items.clone();
+        // False once nobody is reading.
+        let say = move |message| items.unbounded_send(Item::Message(message)).is_ok();
+
+        match job {
+            Running::Watch(target) => {
+                let changes = watcher::changes(target.clone());
+                Some(self.runtime.spawn(async move {
+                    let mut changes = std::pin::pin!(changes);
+                    while let Some(message) = changes.next().await {
+                        if !say(message) {
+                            break;
+                        }
+                    }
+                }))
+            }
+            Running::Poll { index, every } => {
+                let (index, every) = (*index, *every);
+                Some(self.runtime.spawn(async move {
+                    // Waits first: whatever opened the repository asked once
+                    // already.
+                    loop {
+                        tokio::time::sleep(every).await;
+                        if !say(Message::Repo(index, RepoMessage::PrsRefreshRequested)) {
+                            break;
+                        }
+                    }
+                }))
+            }
+            // The window's to report, not a job: see `keys::shell`.
+            Running::Pointer => None,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "fixtures"))]
+impl Model {
+    /// Starts from a ready-made state, runs no task, and keeps what was sent.
+    pub fn fixed(state: Hidegit, _cx: &mut Context<Self>) -> Self {
+        Self {
+            state,
+            live: None,
+            fields: Fields::default(),
+            sent: Vec::new(),
+            _activation: None,
+        }
+    }
+
+    /// Everything sent so far, oldest first.
+    pub fn sent(&self) -> &[Message] {
+        &self.sent
+    }
+}
+
+#[cfg(test)]
+impl Model {
+    pub(crate) fn running(&self) -> impl Iterator<Item = &Running> {
+        self.live
+            .iter()
+            .flat_map(|live| live.running.iter().map(|(running, _)| running))
+    }
+
+    pub(crate) fn is_waiting_for_a_field(&self) -> bool {
+        self.fields.wanted.is_some()
+    }
+}

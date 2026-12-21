@@ -96,6 +96,13 @@ carries out what `update` asks for. The split is what lets a second view exist, 
   held. A view compares it with the last list and starts or stops the difference.
 - **`Hidegit::keys`** is a value that says what a key press means now.
 
+The same three have a second implementation in `hidegit-gpui`, which the `gpui` feature of `hidegit`
+and `HIDEGIT_UI=gpui` choose at start. There, `Model` holds the application. tokio polls every stream,
+and one channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every
+chord of the shortcut table and of `[shortcuts]` to one action that carries the chord, and asks
+`Hidegit::keys` what it means when it is pressed. That window has no views in it yet, and does not
+write settings, recent repositories or its geometry back.
+
 State that only drawing needs stays with the drawing. The graphs already drawn are kept in
 `screen::window`, which compares each one's `Revision` with the repository's to know when to draw it
 again. The resolver's cursor and selection are inside `widget::text_area`; `update` hears only what

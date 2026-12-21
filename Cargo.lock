@@ -4374,6 +4374,7 @@ dependencies = [
  "embed-resource",
  "hidegit-core",
  "hidegit-forge",
+ "hidegit-gpui",
  "hidegit-ui",
  "iced",
  "muda",
@@ -4445,8 +4446,13 @@ dependencies = [
 name = "hidegit-gpui"
 version = "0.0.3"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
+ "hidegit-app",
+ "hidegit-core",
+ "tokio",
+ "tracing",
  "unicode-segmentation",
 ]
 

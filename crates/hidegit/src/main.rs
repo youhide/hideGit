@@ -179,6 +179,20 @@ fn main() -> iced::Result {
         panes: state.panes,
     };
 
+    #[cfg(feature = "gpui")]
+    if std::env::var_os("HIDEGIT_UI").is_some_and(|ui| ui == "gpui") {
+        let (app, task) = application(
+            initial,
+            paths.as_ref(),
+            &config,
+            session.recents,
+            session.panes,
+            session.unannounced_panic.as_deref(),
+        );
+        hidegit_gpui::run(app, task, (geometry.width, geometry.height));
+        return Ok(());
+    }
+
     // `mut` is only used on Linux; see the cfg block below.
     #[allow(unused_mut)]
     let mut window_settings = window::Settings {
@@ -283,25 +297,18 @@ struct Session {
     panes: config::Panes,
 }
 
-fn boot(
+/// The application as it starts, whichever interface is about to show it.
+fn application(
     initial: Vec<PathBuf>,
-    paths: Option<Paths>,
-    config: Config,
-    session: Session,
-) -> (Shell, Task<ShellMessage>) {
-    let Session {
-        recents,
-        geometry,
-        announced_panic,
-        unannounced_panic,
-        announced_update,
-        last_update_check,
-        panes,
-    } = session;
-
+    paths: Option<&Paths>,
+    config: &Config,
+    recents: Vec<PathBuf>,
+    panes: config::Panes,
+    unannounced_panic: Option<&str>,
+) -> (Hidegit, hidegit_ui::Task<Message>) {
     // Off disk once, here, rather than every time the panel is opened: a theme
     // is a file somebody wrote, not something that changes while hideGit runs.
-    let custom = match &paths {
+    let custom = match paths {
         Some(paths) => hidegit_ui::theme::Theme::load_dir(&paths.themes),
         None => hidegit_ui::theme::Custom::default(),
     };
@@ -310,7 +317,7 @@ fn boot(
     // decides: `LC_ALL`, `LC_MESSAGES`, `LANG`. There is no setting for it —
     // an application that disagrees with the system about its own language is
     // a bug report nobody can reproduce.
-    let text = match &paths {
+    let text = match paths {
         Some(paths) => {
             hidegit_ui::i18n::Catalogue::load(&paths.locales, &hidegit_ui::i18n::from_environment())
         }
@@ -356,7 +363,7 @@ fn boot(
     // Said once, on the start after it happened, and named so it can be found.
     // hideGit survives most panics, so this is deliberately not "hideGit
     // crashed" — the window may well have stayed open and shown a toast.
-    if let Some(path) = &unannounced_panic {
+    if let Some(path) = unannounced_panic {
         ui.app.toast(&hidegit_ui::message::UiError {
             summary: "Something went wrong the last time hideGit ran".to_owned(),
             details: format!(
@@ -365,6 +372,34 @@ fn boot(
             ),
         });
     }
+
+    (ui, task)
+}
+
+fn boot(
+    initial: Vec<PathBuf>,
+    paths: Option<Paths>,
+    config: Config,
+    session: Session,
+) -> (Shell, Task<ShellMessage>) {
+    let Session {
+        recents,
+        geometry,
+        announced_panic,
+        unannounced_panic,
+        announced_update,
+        last_update_check,
+        panes,
+    } = session;
+
+    let (ui, task) = application(
+        initial,
+        paths.as_ref(),
+        &config,
+        recents,
+        panes,
+        unannounced_panic.as_deref(),
+    );
 
     // At most once a day, and never when it is off. Off the UI thread like
     // everything else that touches a network.

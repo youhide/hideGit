@@ -394,6 +394,17 @@ pub enum Message {
     WindowFocused(bool),
 }
 
+impl Message {
+    /// Whether this is the message that says nothing happened.
+    ///
+    /// Dismissing a toast that was never raised is how a key bound to nothing
+    /// answers, and a view has to be able to tell, to leave the key to whatever
+    /// else might want it.
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Self::ToastDismissed(u64::MAX))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum RepoMessage {
     // ---- user intent ----
