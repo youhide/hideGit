@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Packages the two macOS release builds as hideGit.app, one universal binary,
+# in a .dmg in dist/.
+#
+# With a Developer ID Application certificate in the keychain, the application
+# and the .dmg are signed with it. With an App Store Connect API key in
+# NOTARY_KEY, NOTARY_KEY_ID and NOTARY_ISSUER, both are notarized and their
+# tickets stapled, so macOS opens them without a warning, even offline. Without
+# them the ad-hoc signature `bundle-macos` made stays, which is enough here.
+#
+# Usage: scripts/package-macos.sh VERSION
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=$1
+target=${CARGO_TARGET_DIR:-target}
+dmg=dist/hideGit-$version-macos-universal.dmg
+mkdir -p dist target/release
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+
+# `bundle-macos` reads target/release/hidegit, so the fused binary goes where a
+# plain `cargo build --release` would have put it.
+lipo -create -output target/release/hidegit \
+    "$target/aarch64-apple-darwin/release/hidegit" \
+    "$target/x86_64-apple-darwin/release/hidegit"
+cargo run --locked -p xtask -- bundle-macos
+app=$stage/hideGit.app
+ditto target/release/bundle/hideGit.app "$app"
+plutil -lint "$app/Contents/Info.plist"
+
+identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
+    | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
+notarize() {
+    xcrun notarytool submit "$1" --wait \
+        --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+}
+
+if [[ -n $identity ]]; then
+    echo "Signing with the Developer ID certificate"
+    # The hardened runtime is what notarization asks for.
+    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+else
+    echo "No Developer ID certificate: keeping the ad-hoc signature"
+fi
+codesign --verify --strict --verbose=2 "$app"
+
+notary=false
+if [[ -n $identity && -n ${NOTARY_KEY:-} && -n ${NOTARY_KEY_ID:-} && -n ${NOTARY_ISSUER:-} ]]; then
+    notary=true
+    # The application first, so that its own ticket is stapled: it then opens
+    # offline once copied out of the disk image.
+    zip=$stage/hideGit.zip
+    ditto -c -k --keepParent "$app" "$zip"
+    notarize "$zip"
+    rm "$zip"
+    xcrun stapler staple "$app"
+fi
+
+ln -s /Applications "$stage/Applications"
+hdiutil create -volname hideGit -srcfolder "$stage" -ov -format UDZO "$dmg"
+
+if [[ -n $identity ]]; then
+    codesign --force --timestamp --sign "$identity" "$dmg"
+fi
+if $notary; then
+    notarize "$dmg"
+    xcrun stapler staple "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+fi
+ls -l dist

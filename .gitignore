@@ -22,6 +22,8 @@ CLAUDE.local.md
 .env
 .env.local
 *.local.toml
+# Where the notary key is, for scripts/release.sh.
+/scripts/release.env
 
 # --- Editors / IDEs -----------------------------------------------------
 /.idea/

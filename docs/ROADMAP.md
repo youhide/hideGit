@@ -499,14 +499,13 @@ Everything between "works" and "someone who does not write Rust can install it".
   linking to it.
 
   It **cannot** use `/releases/latest`. That route skips pre-releases and every hideGit release is
-  one — the binaries are unsigned, which is said plainly rather than hidden behind a stable-looking
-  tag — so with nothing but pre-releases it answers 404. That was checked against the live
+  one until 1.0, so with nothing but pre-releases it answers 404. That was checked against the live
   repository, not assumed. The full list is read instead and the newest usable entry taken from it,
   by version rather than by publication order: GitHub sorts by creation, so a patch to an older line
   published after a newer release comes first.
 
-  On by default, unlike panic reports, and the reason is specific: hideGit ships unsigned archives
-  from GitHub Releases and no operating system will ever update them, so a build with a bug in it
+  On by default, unlike panic reports, and the reason is specific: hideGit ships from GitHub
+  Releases and no operating system will ever update it, so a build with a bug in it
   has no other way of learning there is a fix. It is a read — nothing about the machine or what is
   done with it is sent — which is the line the telemetry entry below draws, and it stays on the
   right side of it. Switchable from the settings panel, which says what it contacts
@@ -516,22 +515,16 @@ Everything between "works" and "someone who does not write Rust can install it".
   (`cargo run -p xtask -- bundle-macos`), and a Linux `.desktop` entry with a hicolor icon set
   (`packaging/linux/install.sh`).
 
-  **Downloadable archives have landed** — a universal macOS `.app`, a Windows `.exe` and a Linux
-  tarball, built and published by tag from `.github/workflows/release.yml`. They are **unsigned**,
-  deliberately and temporarily: waiting for a certificate would have meant no downloads at all,
-  and every alternative to a warning dialog costs money this project does not have yet. What that
-  means in practice, and what signing would take, is written down in [RELEASING.md](./RELEASING.md)
-  rather than left for someone to rediscover.
+  **Downloads have landed** — a universal macOS application, a Windows `.exe` and a Linux tarball,
+  published by tag. Up to 0.0.3 all of them were unsigned.
 
-  One thing that turned out not to be optional: the macOS bundle is **ad-hoc signed**. arm64 macOS
-  will not execute a Mach-O carrying no signature at all, and `lipo` strips the signature the linker
-  applies — so a universal build without that step would fail to launch on every Apple Silicon Mac,
-  which is most of them. An ad-hoc signature is free and anonymous; it is not the notarisation that
-  quiets Gatekeeper.
+  **Signing and notarisation on macOS have landed**, for the releases after 0.0.3: a `.dmg` built by
+  `scripts/release.sh` on a Mac that holds the certificate, so neither it nor the notary key is given
+  to GitHub. A bundle built from source is still **ad-hoc signed**, which is not optional: arm64 macOS
+  will not execute a Mach-O carrying no signature at all, and `lipo` strips the one the linker
+  applies.
 
-  What remains here is signing, notarisation, and the installers themselves — and they belong in the
-  same piece of work, since an unsigned `.dmg` adds a step for the user without removing the warning
-  it would have been justified by.
+  What remains here is a Windows installer, and `.deb` and `.rpm` packages.
 - Benchmarks in CI so a performance regression fails a build rather than being noticed by a user.
   **Landed**, and what it gates is a *ratio*, not a time: `--quick` on every pull request and the
   full suite on `main` and weekly, with `xtask bench-check` failing if laying out a visible window

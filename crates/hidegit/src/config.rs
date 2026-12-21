@@ -104,9 +104,9 @@ pub struct DiagnosticsConfig {
     /// Ask GitHub, at most once a day, whether there is a newer hideGit.
     ///
     /// On, unlike `panic_reports`, and for a reason specific to this project:
-    /// hideGit ships unsigned archives from GitHub Releases and no operating
-    /// system will ever update them, so a build with a bug in it has no other
-    /// way of learning there is a fix. It is a read — nothing about the machine
+    /// hideGit ships from GitHub Releases and no operating system will ever
+    /// update it, so a build with a bug in it has no other way of learning
+    /// there is a fix. It is a read — nothing about the machine
     /// or what is done with it is sent — and it never installs anything.
     pub check_for_updates: bool,
     /// Write a report to disk when hideGit panics.

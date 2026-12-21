@@ -79,7 +79,7 @@ refused rather than being retried with `--force`.
 | ✅ | Multi-repository tabs, command palette, shortcut reference, remappable shortcuts, custom themes | [M6](./docs/ROADMAP.md#m6--polish--release) |
 | 🟡 | Accessibility: focus ring, keyboard routes and contrast are done | [M6](./docs/ROADMAP.md#m6--polish--release) |
 | ⛔ | Screen-reader support — iced 0.14 has no accessibility surface to build on | [M6](./docs/ROADMAP.md#m6--polish--release) |
-| ⛔ | Signed installers — needs a paid certificate. Downloads are unsigned and say so | [M6](./docs/ROADMAP.md#m6--polish--release) |
+| 🟡 | Signed and notarized on macOS from the next release. Windows is unsigned and says so | [M6](./docs/ROADMAP.md#m6--polish--release) |
 | ✅ | Submodules: both commits when they disagree, plus update and init | [Post-1.0](./docs/ROADMAP.md#post-10) |
 | ✅ | Worktrees: what each checkout holds, add, remove and prune | [Post-1.0](./docs/ROADMAP.md#post-10) |
 | ✅ | Git LFS: sizes instead of pointers, and which objects are not fetched | [Post-1.0](./docs/ROADMAP.md#post-10) |
@@ -150,19 +150,15 @@ Download the archive for your platform from
 
 | Platform | File |
 |---|---|
-| macOS 11+, Intel and Apple Silicon | `hidegit-<version>-macos-universal.zip` |
+| macOS 11+, Intel and Apple Silicon | `hideGit-<version>-macos-universal.dmg` |
 | Windows 10+ | `hidegit-<version>-windows-x86_64.zip` |
 | Linux, glibc 2.35 or newer | `hideGit-<version>-x86_64.AppImage`, or `hidegit-<version>-linux-x86_64.tar.gz` |
 
-**These builds are not signed with a developer certificate**, so macOS and Windows each ask once
-whether you meant to run it. That is the trade for shipping downloads now rather than when there is
-a certificate to pay for; [RELEASING.md](./docs/RELEASING.md) explains what changes when there is.
-
-- **macOS** — unzip, drag `hideGit.app` to Applications, open it. The first launch is refused: go to
-  System Settings → Privacy & Security, find the message about hideGit, and choose **Open Anyway**.
-  Control-click → Open stopped working as a bypass in macOS 15.
-- **Windows** — unzip and run `hidegit.exe`. SmartScreen says "Windows protected your PC"; choose
-  **More info** → **Run anyway**.
+- **macOS** — open the disk image and drag hideGit to Applications. It is signed and notarized.
+  Releases up to 0.0.3 were neither, and came as a `.zip`: for those, allow the first launch under
+  System Settings → Privacy & Security → **Open Anyway**.
+- **Windows** — unzip and run `hidegit.exe`. It is not signed, so SmartScreen says "Windows protected
+  your PC"; choose **More info** → **Run anyway**.
 - **Linux** — `chmod +x` the AppImage and run it; nothing to unpack and nothing to install. Or take
   the tarball, run `./hidegit`, and `PREFIX=~/.local ./install.sh` for a launcher entry and icons.
 
@@ -171,9 +167,8 @@ a certificate to pay for; [RELEASING.md](./docs/RELEASING.md) explains what chan
   still come from your distribution and always will. Bundling a graphics driver is how an AppImage
   ends up running only on the machine that built it.
 
-Every release carries a `SHA256SUMS.txt` to check a download against. There are no `.dmg` or `.msi`
-packages — an unsigned installer would add a step without removing the warning that justifies it —
-and no Flatpak, for a different reason: a sandbox cannot see the credential helpers, hooks and LFS
+Every release carries a `SHA256SUMS.txt` to check a download against. There is no
+Windows installer yet, and no Flatpak: a sandbox cannot see the credential helpers, hooks and LFS
 setup that hideGit deliberately borrows from your own `git`. See
 [RELEASING.md](./docs/RELEASING.md#why-there-is-no-flatpak).
 
@@ -193,7 +188,7 @@ need the usual windowing and font development packages (`libxkbcommon-dev`, `lib
 ### Installing locally
 
 For a build from source that behaves like an installed application rather than a binary in
-`target/`. These are the same steps the release workflow runs.
+`target/`.
 
 **macOS.** A window icon does nothing here — macOS has no per-window icons and reads the Dock icon
 from an application bundle — so there is a task that builds one:

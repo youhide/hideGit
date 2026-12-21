@@ -7,16 +7,14 @@
 //! right side of.
 //!
 //! **It cannot use `/releases/latest`.** That route ignores pre-releases, and
-//! every hideGit release is one — the binaries are unsigned, which is said
-//! plainly rather than hidden behind a stable-looking tag. With nothing but
-//! pre-releases the route returns 404, checked against the live repository
-//! rather than assumed. So the full list is read and the newest usable entry
-//! taken from it.
+//! every hideGit release is one until 1.0. With nothing but pre-releases the
+//! route returns 404, checked against the live repository rather than assumed.
+//! So the full list is read and the newest usable entry taken from it.
 //!
 //! On by default, and switchable. That is a deliberate call rather than a
-//! drift: hideGit ships unsigned archives from GitHub Releases and no operating
-//! system will ever update them, so a build with a bug in it has no other way
-//! of learning there is a fix.
+//! drift: hideGit ships from GitHub Releases and no operating system will ever
+//! update it, so a build with a bug in it has no other way of learning there is
+//! a fix.
 
 use serde::Deserialize;
 
