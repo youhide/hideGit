@@ -42,6 +42,12 @@ the same tile.
 to a crate that depends on no toolkit, `hidegit-app`, and GPUI becomes a second view of it before it
 becomes the only one. The order of work is in [GPUI_MIGRATION.md](../GPUI_MIGRATION.md).
 
+**The window gets simpler on the way.** Changes and History in one column, the selected file or commit
+beside it, and one bar for repository, branch and sync. The sidebar tree becomes a branch selector.
+The graph stops being the centre of the window and becomes the History view, in the column or widened
+over the whole window. Moving the old layout across first and simplifying it later would build it
+twice.
+
 iced stays the interface that ships until the GPUI one does everything it does.
 
 ## Alternatives considered
@@ -77,6 +83,8 @@ same thing.
   may travel to hideTerm.
 - **The multi-line text area has to be written.** iced had one; GPUI does not. The conflict resolver
   and the commit message need it.
+- **The graph is one click away instead of always there.** People who opened hideGit for the graph lose
+  that; the widened view, which is remembered, is the answer to them.
 - **The orange identity and the raven icon end here.**
 - ADR-0009's decision — a menu built from the command table — survives. Its mechanism, `muda`, does
   not, and gets its own superseding record when it is removed.

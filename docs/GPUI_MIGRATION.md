@@ -105,6 +105,54 @@ config file select Dracula and Alucard, and custom theme files in today's format
 Body text is the system UI font at 14px, dense rows at 13px or 12px. Hashes, diffs and blame use the
 monospaced font.
 
+## The window
+
+Simple first: somebody who has never opened hideGit can commit and push without being shown anything
+else. What the application can do beyond that is one click further in, not on the first screen.
+
+![Four mockups: changes, history, the branch selector open, and the empty state in the light theme](./mockups/window.png)
+
+The mockup settles structure and proportion. The components are the ones above, and its shortcuts are
+illustrative: the real ones stay as they are.
+
+**One bar, 52px, that answers three questions.** It is also the title bar, so it carries the traffic
+lights and drags the window.
+
+| Cell | Shows | Click |
+|---|---|---|
+| Repository | The open repository | A list of the open ones, then recent ones, with open and clone. It replaces the tabs, and their shortcuts keep working |
+| Branch | The branch, or Git's own words when detached or mid-operation | The branch selector |
+| Sync | The one thing to do next: fetch, pull N, push N, publish the branch. While it runs, its progress and Cancel | Does it. A menu beside it holds the others, force push with lease among them |
+
+To the right: search and commands, pull request alerts, settings.
+
+**The branch selector replaces the sidebar.** A panel with one search field over four lists: branches
+(local, then by remote), pull requests, tags and stashes. Worktrees and submodules get a list of their
+own when the repository has any. Everything the sidebar's rows could do is in the row's menu, and
+merge and rebase sit at the bottom.
+
+**The left column is 300px, resizable, with two views.**
+
+- **Changes**: a filter, the files with a checkbox each, and the commit composer always at the bottom.
+  **The checkbox is Git's index**, not a selection of our own: ticking stages, unticking unstages, a
+  half-ticked box is a partly staged file, and `git add` in a terminal shows up here. When nothing is
+  staged the button says **Commit all N files** and stages them first, so the simple path needs no
+  knowledge of the index and the label never hides what will happen. Conflicted files come first and
+  open the resolver.
+- **History**: the commits with their graph beside them, two lines to a commit. The button next to the
+  search field widens the graph over the whole window, with one line to a commit and every column, for
+  reading a complicated history. The choice is remembered.
+
+**The right side is whatever is selected**: a file's diff, with checkboxes on its lines and stage and
+discard on each hunk, or a commit with its message, its files and their diffs.
+
+**An empty working directory says what to do next** instead of showing an empty diff: push, open a
+pull request, the review somebody asked for, open in the editor. At most four, and only those that
+apply. The strongest one is filled with the accent.
+
+A repository in the middle of a merge, rebase or cherry-pick shows a banner under the bar with
+continue, skip and abort, whichever view is open.
+
 ## Steps
 
 ### 1. Cut the seams
@@ -154,22 +202,25 @@ has a test that drives it through GPUI's test context.
 
 ### 4. Shell
 
-Title bar with repository tabs, toolbar, sidebar, the three draggable dividers, banners, toasts and
-the welcome screen. The sidebar keeps every rule in UI_SPEC: ahead and behind, worktrees, submodules,
-pull requests, the row actions.
+The bar with its three cells, the repository list, the branch selector, the left column with its two
+views and the draggable divider, the empty state, banners, toasts and the welcome screen. Every rule
+UI_SPEC gives the sidebar has a home in the selector: ahead and behind, worktrees, submodules, pull
+requests, the row actions. What the sync cell offers is decided in `hidegit-app`, with a test for each
+state.
 
 ### 5. Commit graph
 
-`layout_visible()` and the row arithmetic stay in `hidegit-app`. The view paints only visible rows,
-with lanes, merges and badges as paths and quads. Scrollbar, hit testing, badge dragging and the
-overflow indicator behave as they do now.
+Both forms of History: in the column, and widened over the window. `layout_visible()` and the row
+arithmetic stay in `hidegit-app`. The view paints only visible rows, with lanes, merges and badges as
+paths and quads. Scrollbar, hit testing, badge dragging and the overflow indicator behave as they do
+now.
 
 **Done when** scrolling a 100,000-commit repository stays at 60fps, measured on a Mac.
 
 ### 6. Detail, diff, staging, blame
 
 The commit detail with its file filter, unified and side-by-side diffs with highlighting, staging by
-file, hunk and line, the commit composer, and blame. Needs a multi-line text area with selection,
+file, hunk and line with the checkboxes described above, the commit composer, and blame. Needs a multi-line text area with selection,
 clipboard, undo and input methods, which GPUI does not provide. Long diffs are virtualised.
 
 ### 7. Layers and settings
