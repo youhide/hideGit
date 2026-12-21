@@ -9,14 +9,18 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-# `Model::fixed` and what it keeps, for tests outside this crate.
-fixtures = ["hidegit-app/fixtures"]
+# `Model::fixed` and a made-up repository, for tests outside this crate and for
+# pictures.
+fixtures = ["hidegit-app/fixtures", "dep:time"]
 
 [dependencies]
 futures = { version = "0.3", default-features = false, features = ["std"] }
 gpui.workspace = true
 gpui_platform.workspace = true
 hidegit-app.workspace = true
+hidegit-core.workspace = true
+hidegit-forge.workspace = true
+time = { workspace = true, optional = true }
 # GPUI has an executor of its own. This one runs what `hidegit-app` hands over,
 # because `spawn_blocking`, its timers and the forge client need tokio.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
@@ -29,6 +33,11 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 hidegit-app = { workspace = true, features = ["fixtures"] }
 hidegit-core = { workspace = true, features = ["fake"] }
+time.workspace = true
+
+[[example]]
+name = "window"
+required-features = ["fixtures"]
 
 [lints]
 workspace = true

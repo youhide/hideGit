@@ -4451,6 +4451,8 @@ dependencies = [
  "gpui_platform",
  "hidegit-app",
  "hidegit-core",
+ "hidegit-forge",
+ "time",
  "tokio",
  "tracing",
  "unicode-segmentation",

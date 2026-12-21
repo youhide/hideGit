@@ -219,6 +219,10 @@ reviewed, and how the screenshots will be made.
 **Done when** the gallery opens from `cargo run -p hidegit-gpui --example gallery` and each component
 has a test that drives it through GPUI's test context.
 
+`cargo run -p hidegit-gpui --features fixtures --example window` opens the window over a made-up
+repository, as far as it is built. Both examples take `-- --shot <folder>`, which writes pictures in
+each theme instead of opening anything.
+
 ### 4. Shell
 
 The bar with its three cells, the repository list, the branch selector, the left column with its two

@@ -18,16 +18,24 @@ macro_rules! secondary {
     };
 }
 
+pub mod bar;
+pub mod branches;
 #[cfg(test)]
 mod bridge_tests;
+pub mod changes;
+pub mod chrome;
 pub mod components;
 pub mod icons;
 pub mod keys;
 pub mod menu;
 pub mod model;
+pub mod picker;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod sample;
 pub mod text_field;
 pub mod theme;
 pub mod window;
+mod words;
 
 pub use icons::{Assets, Icon, icon};
 pub use model::Model;

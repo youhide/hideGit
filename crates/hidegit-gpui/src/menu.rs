@@ -86,6 +86,7 @@ pub struct Menu {
     focus: FocusHandle,
     /// Where it hangs from: the parent element, or this point in the window.
     position: Option<Point<Pixels>>,
+    chosen: bool,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -104,7 +105,13 @@ impl Menu {
             selected: None,
             focus: cx.focus_handle(),
             position: None,
+            chosen: false,
         }
+    }
+
+    /// Whether it closed because something in it was chosen.
+    pub fn was_chosen(&self) -> bool {
+        self.chosen
     }
 
     /// Opens at a point in the window, as a context menu does.
@@ -155,6 +162,7 @@ impl Menu {
             return;
         }
         let on_choose = item.on_choose.clone();
+        self.chosen = true;
         cx.emit(DismissEvent);
         // After this update, so the handler is free to touch whatever owns the
         // menu, and to open something in its place.
