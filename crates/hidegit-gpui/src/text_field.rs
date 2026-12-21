@@ -484,9 +484,16 @@ impl TextField {
     }
 
     fn offset_at(&self, position: Point<Pixels>) -> usize {
-        self.drawn.as_ref().map_or(0, |drawn| {
+        let at = self.drawn.as_ref().map_or(0, |drawn| {
             drawn.offset(position - drawn.bounds.origin + self.scroll)
-        })
+        });
+        // What was drawn is not always the text: an empty field draws its
+        // placeholder, and the text may have changed since the last frame.
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
     }
 
     fn on_mouse_down(

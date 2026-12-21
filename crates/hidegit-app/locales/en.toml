@@ -332,6 +332,7 @@
 "window.maximize" = "Maximize"
 "window.restore" = "Restore"
 "window.close" = "Close"
+"window.quit" = "Quit hideGit"
 
 # ---- Finding a repository or a branch ------------------------------------
 

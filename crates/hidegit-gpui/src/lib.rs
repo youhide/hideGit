@@ -47,4 +47,5 @@ pub use window::run;
 /// Registers what the controls need. Call it once, when the application starts.
 pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
+    menu::bind_keys(cx);
 }

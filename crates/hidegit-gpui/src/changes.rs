@@ -11,7 +11,7 @@ use gpui::{
 };
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
 use hidegit_app::message::{Message, RepoMessage};
-use hidegit_app::state::{DetailPane, OpenRepo};
+use hidegit_app::state::{COMPOSER_FIELD_IDS, DetailPane, FILE_FILTER_ID, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
 use crate::components::{Button, Checkbox, Checked};
@@ -464,7 +464,16 @@ fn split(path: &Path) -> (Option<String>, String) {
 }
 
 impl Render for Changes {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for (name, field) in [
+            (FILE_FILTER_ID, &self.filter),
+            (COMPOSER_FIELD_IDS[0], &self.subject),
+            (COMPOSER_FIELD_IDS[1], &self.body),
+        ] {
+            let handle = field.focus_handle(cx);
+            self.model
+                .update(cx, |model, cx| model.field(name, &handle, window, cx));
+        }
         let theme = cx.theme();
         let Some(repo) = self.repo(cx) else {
             return div().into_any_element();

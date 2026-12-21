@@ -702,6 +702,12 @@ impl Bar {
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((Open::Repositories(picker) | Open::Branches(picker), _)) = &self.open {
+            let handle = picker.focus_handle(cx);
+            self.model.update(cx, |model, cx| {
+                model.field("hidegit-picker-field", &handle, window, cx);
+            });
+        }
         let theme = cx.theme();
         let state = &self.model.read(cx).state().app;
         let repo = active(state);

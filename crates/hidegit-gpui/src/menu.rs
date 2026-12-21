@@ -7,12 +7,48 @@ use std::rc::Rc;
 
 use gpui::{
     Anchor, App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, Pixels, Point, Render, Role, SharedString, Window, anchored,
+    KeyBinding, MouseButton, Pixels, Point, Render, Role, SharedString, Window, actions, anchored,
     deferred, div, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
 use crate::theme::ActiveTheme;
+
+const KEY_CONTEXT: &str = "Menu";
+
+actions!(
+    menu,
+    [
+        /// Highlights the next entry.
+        Next,
+        /// Highlights the previous entry.
+        Previous,
+        /// Highlights the first entry.
+        First,
+        /// Highlights the last entry.
+        Last,
+        /// Does what the highlighted entry says.
+        Choose,
+        /// Closes the menu.
+        Dismiss
+    ]
+);
+
+/// Bindings rather than a key listener: the window binds the same keys, and a
+/// binding wins over a listener however deep the listener is.
+pub(crate) fn bind_keys(cx: &mut App) {
+    let menu = Some(KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("down", Next, menu),
+        KeyBinding::new("up", Previous, menu),
+        KeyBinding::new("home", First, menu),
+        KeyBinding::new("end", Last, menu),
+        KeyBinding::new("enter", Choose, menu),
+        KeyBinding::new("space", Choose, menu),
+        KeyBinding::new("escape", Dismiss, menu),
+        KeyBinding::new("tab", Dismiss, menu),
+    ]);
+}
 
 type OnChoose = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -168,29 +204,6 @@ impl Menu {
         // menu, and to open something in its place.
         window.defer(cx, move |window, cx| on_choose(window, cx));
     }
-
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "down" => self.step(true, cx),
-            "up" => self.step(false, cx),
-            "home" => {
-                self.selected = None;
-                self.step(true, cx);
-            }
-            "end" => {
-                self.selected = None;
-                self.step(false, cx);
-            }
-            "enter" | "space" => {
-                if let Some(index) = self.selected {
-                    self.choose(index, window, cx);
-                }
-            }
-            "escape" | "tab" => cx.emit(DismissEvent),
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
 }
 
 impl Render for Menu {
@@ -263,7 +276,23 @@ impl Render for Menu {
             .debug_selector(|| "menu".into())
             .role(Role::Menu)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &Next, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(false, cx)))
+            .on_action(cx.listener(|this, _: &First, _, cx| {
+                this.selected = None;
+                this.step(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Last, _, cx| {
+                this.selected = None;
+                this.step(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Choose, window, cx| {
+                if let Some(index) = this.selected {
+                    this.choose(index, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(DismissEvent)))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             // A press on the menu is not a press on what lies under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

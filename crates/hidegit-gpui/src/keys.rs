@@ -112,9 +112,9 @@ pub fn shell(model: &Entity<Model>, focus: &FocusHandle, cx: &App) -> Div {
     let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
 
     let pressed = {
-        let model = model.clone();
+        let (model, focus) = (model.clone(), focus.clone());
         move |press: &Press, window: &mut Window, cx: &mut App| {
-            pressed(&model, &press.0, window, cx);
+            pressed(&model, &focus, &press.0, window, cx);
         }
     };
     let unbound = {
@@ -134,7 +134,13 @@ pub fn shell(model: &Entity<Model>, focus: &FocusHandle, cx: &App) -> Div {
         .children(follows_pointer.then(|| pointer(model.clone())))
 }
 
-fn pressed(model: &Entity<Model>, chord: &str, window: &mut Window, cx: &mut App) {
+fn pressed(
+    model: &Entity<Model>,
+    focus: &FocusHandle,
+    chord: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some((key, modifiers)) = shortcuts::parse(chord) else {
         return cx.propagate();
     };
@@ -145,6 +151,12 @@ fn pressed(model: &Entity<Model>, chord: &str, window: &mut Window, cx: &mut App
     // character as well as the rest. What moves around or leaves it still counts.
     let types = matches!(key, Key::Character(_) | Key::Named(Named::Space));
     if types && !modifiers.command() && app.is_typing(window) {
+        return cx.propagate();
+    }
+
+    // They press the button or tick the checkbox that has the keyboard.
+    let presses = matches!(key, Key::Named(Named::Space | Named::Enter));
+    if presses && !modifiers.command() && !focus.is_focused(window) {
         return cx.propagate();
     }
 

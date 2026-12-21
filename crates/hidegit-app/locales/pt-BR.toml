@@ -303,6 +303,7 @@
 "window.maximize" = "Maximizar"
 "window.restore" = "Restaurar"
 "window.close" = "Fechar"
+"window.quit" = "Sair do hideGit"
 
 # ---- Encontrar um repositório ou uma branch ------------------------------
 

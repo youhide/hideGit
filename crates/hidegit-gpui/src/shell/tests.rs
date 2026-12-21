@@ -3,6 +3,7 @@
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
+use hidegit_app::keymap::Keymap;
 use hidegit_app::layout::Layout;
 
 use super::*;
@@ -14,7 +15,10 @@ struct Bench<'a> {
 }
 
 fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
-    cx.update(crate::init);
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
     let model = cx.new(|cx| Model::fixed(state, cx));
     let (_, cx) = cx.add_window_view({
         let model = model.clone();
@@ -210,4 +214,46 @@ fn with_no_repository_open_it_offers_to_open_one(cx: &mut TestAppContext) {
     bench.click("recent-0");
     assert!(matches!(bench.last(), Message::OpenRepository(path)
         if path.ends_with("hideterm")));
+}
+
+/// The window binds the arrows, Enter and Escape, and an open menu needs them.
+#[gpui::test]
+fn an_open_menu_has_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync-more");
+    assert!(bench.drawn("menu"));
+    bench.cx.simulate_keystrokes("down down up");
+    assert!(bench.sent().is_empty(), "{:?}", bench.sent());
+    bench.cx.simulate_keystrokes("escape");
+    assert!(!bench.drawn("menu"));
+
+    bench.cx.simulate_keystrokes("j");
+    assert_eq!(
+        bench.sent().len(),
+        1,
+        "the window hears its shortcuts again"
+    );
+}
+
+/// `s` stages and `j` moves; in a field they are letters, the first one included.
+#[gpui::test]
+fn what_is_typed_in_the_message_is_not_a_shortcut(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let composer = bench.cx.debug_bounds("composer").expect("it is drawn");
+    let subject = point(composer.center().x, composer.top() + px(24.));
+    bench.cx.simulate_click(subject, Modifiers::default());
+    bench.cx.simulate_keystrokes("j s space j");
+    bench.cx.run_until_parked();
+    assert!(
+        bench
+            .sent()
+            .iter()
+            .all(|message| matches!(message, Message::Repo(0, RepoMessage::SubjectChanged(_)))),
+        "{:?}",
+        bench.sent()
+    );
+    let subject = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].draft.subject.clone()
+    });
+    assert_eq!(subject, "js j");
 }

@@ -2,9 +2,9 @@
 //! to the right of it, and what floats over them.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FontWeight, IntoElement,
-    MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
+    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::commands::clone_prompt;
@@ -24,6 +24,7 @@ use crate::chrome;
 use crate::components::{Button, IconButton, Segmented, caption};
 use crate::history::History;
 use crate::icons::{Icon, icon};
+use crate::keys;
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 use crate::words::fill;
@@ -40,7 +41,9 @@ pub struct Shell {
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
-    _model: Subscription,
+    /// What has the keyboard when no field does.
+    focus: FocusHandle,
+    _subscriptions: [Subscription; 3],
 }
 
 impl std::fmt::Debug for Shell {
@@ -53,14 +56,34 @@ impl std::fmt::Debug for Shell {
 
 impl Shell {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let changed = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let mut title = model.read(cx).state().title();
+        let subscriptions = [
+            cx.observe_in(&model, window, move |this, model, window, cx| {
+                let now = model.read(cx).state().title();
+                if now != title {
+                    window.set_window_title(&now);
+                    title = now;
+                }
+                this.refresh(cx);
+            }),
+            // Something always has to have the keyboard, or no shortcut is heard
+            // until the next click: a panel that closes takes its focus along.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                cx.set_global(Theme::for_appearance(window.appearance()));
+                window.refresh();
+            }),
+        ];
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let mut this = Self {
             bar: cx.new(|cx| Bar::new(model.clone(), cx)),
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
             model,
             past: false,
-            _model: changed,
+            focus,
+            _subscriptions: subscriptions,
         };
         this.refresh(cx);
         this
@@ -742,10 +765,8 @@ impl Render for Shell {
         let state = &self.model.read(cx).state().app;
         let active = state.active.zip(state.active_repo());
 
-        div()
+        keys::shell(&self.model, &self.focus, cx)
             .debug_selector(|| "shell".into())
-            .relative()
-            .size_full()
             .flex()
             .flex_col()
             .bg(theme.window)
