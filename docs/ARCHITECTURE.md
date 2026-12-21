@@ -261,6 +261,14 @@ says how much is left, never a key and never a blank. There is no i18n crate beh
 [ADR-0008](./adr/0008-translations-as-toml-catalogues.md) for why, and for what would have to change
 for a language with more than two plural forms.
 
+`Catalogue::fill` puts values into a string by name, in one pass, so a branch called `{remote}` is shown
+as it is spelled. The command and shortcut tables hold keys, and so does anything `update` returns
+before it is known which language it will be read in. Tests keep the languages covering the same keys
+and names, and keep the code and the catalogue from naming a string the other does not have.
+
+Nothing decides what to do by reading an error's text, because that text may be translated or
+reworded: `UiError::kind` says which failures `update` has to tell apart.
+
 Two things are deliberately outside it. `hidegit-core` returns typed errors and holds no user-facing
 strings at all, so the whole translation surface is one crate. And Git's own stderr reaches the user
 verbatim — a paraphrase of a Git error is worse than the error, and worse again in a second language.

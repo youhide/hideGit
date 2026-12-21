@@ -365,11 +365,8 @@ fn application(
     // crashed" — the window may well have stayed open and shown a toast.
     if let Some(path) = unannounced_panic {
         ui.app.toast(&hidegit_ui::message::UiError::new(
-            "Something went wrong the last time hideGit ran",
-            format!(
-                "A report was written to:\n{path}\n\nIt is local — nothing was sent \
-                 anywhere. Read it before attaching it to an issue."
-            ),
+            ui.app.text.get("toast.panic.title"),
+            ui.app.text.fill("toast.panic.body", &[("path", &path)]),
         ));
     }
 
@@ -557,13 +554,16 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             if let Some(update) = update
                 && shell.announced_update.as_deref() != Some(update.tag.as_str())
             {
-                shell.ui.app.toast(&hidegit_ui::message::UiError::new(
-                    format!("hideGit {} is available", update.tag),
-                    format!(
-                        "You are running {}.\n\n{}\n\nNothing was downloaded and nothing \
-                         will be — hideGit does not install its own updates.",
-                        env!("CARGO_PKG_VERSION"),
-                        update.url
+                let app = &mut shell.ui.app;
+                app.toast(&hidegit_ui::message::UiError::new(
+                    app.text
+                        .fill("toast.update.title", &[("version", &update.tag)]),
+                    app.text.fill(
+                        "toast.update.body",
+                        &[
+                            ("current", &env!("CARGO_PKG_VERSION")),
+                            ("url", &update.url),
+                        ],
                     ),
                 ));
                 shell.announced_update = Some(update.tag);
@@ -591,7 +591,8 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             #[cfg(target_os = "macos")]
             {
                 let keymap = std::sync::Arc::clone(&shell.ui.app.keymap);
-                match menu::Bar::install(&keymap, shell.ui.app.active) {
+                let app = &shell.ui.app;
+                match menu::Bar::install(&keymap, &app.text, app.active) {
                     Ok(bar) => shell.menu = Some(bar),
                     // Never fatal. Losing the menu bar costs discoverability;
                     // refusing to run costs everything.

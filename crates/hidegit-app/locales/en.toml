@@ -17,9 +17,13 @@
 #
 # See docs/adr/0008-translations-as-toml-catalogues.md.
 #
-# **Not everything the interface shows is here, yet.** The catalogue was added
-# in M6 with the settings panel converted to prove it; the rest of the screens
-# still carry their strings inline. New user-facing text goes here.
+# **Not everything the interface shows is here, yet.** What `hidegit-app` says
+# is: its questions, its toasts, the commands and the shortcuts. The iced screens
+# still carry most of their own strings inline, and go away with iced. New
+# user-facing text goes here.
+#
+# A name in braces is filled in when the string is shown. A translation has to
+# keep the same names, in any order. A test enforces that too.
 #
 # What never belongs here: Git's own output, which reaches the user verbatim on
 # purpose, and anything that came out of a repository — branch names, paths,
@@ -82,3 +86,218 @@
 
 "empty.no-file-matches" = "No file matches that."
 "empty.clear-filter" = "Clear the filter"
+
+# ---- The platform's folder picker ----
+
+"picker.open" = "Open a repository"
+"picker.clone" = "Clone into…"
+"picker.worktree" = "Check out into…"
+
+# ---- Connecting to GitHub ----
+
+"connect.title" = "Connect to GitHub"
+"connect.browser" = "Sign in with a browser…"
+"connect.paste" = "Paste a personal access token…"
+"connect.token.title" = "Personal access token"
+"connect.token.confirm" = "Connect"
+"connect.token.label" = "A token with read access to your repositories and pull requests"
+"connect.token.placeholder" = "github_pat_… or ghp_…"
+
+# ---- Questions ----
+#
+# Questions asked before something that cannot be taken back. A title, what
+# is at stake, and the button that says yes. Names in {braces} are filled in and
+# keep their spelling; the order is free.
+
+"dialog.sign-out.title" = "Sign out?"
+"dialog.sign-out.body" = "hideGit will forget the token for {who} and stop showing pull requests. Signing back in goes through the browser again."
+"dialog.sign-out.confirm" = "Sign out"
+"dialog.sign-out.who" = "GitHub as {login}"
+"dialog.discard.title" = "Discard changes?"
+"dialog.discard.confirm" = "Discard"
+"dialog.discard.one" = "Changes to {path} will be lost. This cannot be undone."
+"dialog.discard.many" = "Changes to {count} files will be lost. This cannot be undone."
+"dialog.delete-branch.title" = "Delete {name}?"
+"dialog.delete-branch.unmerged" = "{name} may have commits that no other branch points at. Deleting it makes them unreachable."
+"dialog.delete-branch.level" = "{name} is level with its upstream, so nothing is lost."
+"dialog.delete-branch.confirm" = "Delete"
+"dialog.remove-worktree.title" = "Remove the worktree at {name}?"
+"dialog.remove-worktree.branch-stays" = "The directory and its registration go. {branch} stays, and becomes checkoutable here again."
+"dialog.remove-worktree.body" = "The directory and its registration go."
+"dialog.remove-worktree.confirm" = "Remove"
+"dialog.force-push.title" = "Force push {branch} to {remote}?"
+"dialog.force-push.with-lease" = "This replaces {remote}/{branch} with your version. It refuses if the remote moved since your last fetch."
+"dialog.force-push.body" = "This replaces {remote}/{branch} with your version even if someone else has pushed since your last fetch. Their commits would become unreachable."
+"dialog.force-push.confirm-with-lease" = "Force push"
+"dialog.force-push.confirm" = "Force"
+"dialog.drop-stash.title" = "Drop this stash?"
+"dialog.drop-stash.body" = "“{message}” will be lost. This cannot be undone."
+"dialog.drop-stash.confirm" = "Drop"
+"dialog.rebase.title-autosquash" = "Rebase onto {onto}, squashing fixups?"
+"dialog.rebase.title" = "Rebase onto {onto}?"
+"dialog.rebase.body" = "Every commit on this branch that is not already on {onto} is rewritten with a new id. If the branch is pushed, the next push has to be forced."
+"dialog.rebase.body-autosquash" = "{rewritten} Commits whose message begins with `fixup!` or `squash!` are folded into the commit they name."
+"dialog.rebase.confirm" = "Rebase"
+"dialog.hard-reset.title" = "Hard reset to {commit}?"
+"dialog.hard-reset.clean" = "Commits after this one are left with no branch pointing at them. The reflog can still reach them."
+"dialog.hard-reset.one" = "{count} uncommitted change is discarded, with nothing to undo it. Commits after this one stay reachable through the reflog."
+"dialog.hard-reset.many" = "{count} uncommitted changes are discarded, with nothing to undo it. Commits after this one stay reachable through the reflog."
+"dialog.hard-reset.confirm" = "Hard reset"
+"dialog.abort.title" = "Abort the {operation}?"
+"dialog.abort.body" = "The repository goes back to exactly where it was before the {operation} started. Every conflict resolved so far is discarded."
+"dialog.abort.confirm" = "Abort {operation}"
+"dialog.remove-remote.title" = "Remove {name}?"
+"dialog.remove-remote.body" = "Its remote-tracking branches go too, and any local branch that tracks {name} stops knowing where it came from. Nothing on the remote itself is touched."
+"dialog.remove-remote.confirm" = "Remove"
+"dialog.delete-tag.title" = "Delete {name}?"
+"dialog.delete-tag.body" = "{name} is removed here only. A remote that already has it keeps it until the deletion is pushed."
+"dialog.delete-tag.confirm" = "Delete"
+
+# ---- What is running, in the banner over the repository ----
+
+"operation.clone" = "Cloning into {path}"
+"operation.submodule.set-up" = "Setting up {path}"
+"operation.submodule.update" = "Updating {path}"
+"operation.fetch" = "Fetching"
+"operation.pull" = "Pulling"
+"operation.push" = "Pushing {name} to {remote}"
+
+# ---- What can be done with a commit, or with a branch dropped on another ----
+
+"sheet.branches.title" = "{source} → {target}"
+"sheet.branches.merge" = "Merge {other} into {head}"
+"sheet.branches.rebase-interactively" = "Rebase {head} onto {other}, interactively…"
+"sheet.branches.rebase" = "Rebase {head} onto {other}…"
+"sheet.commit.cherry-pick" = "Cherry-pick onto this branch"
+"sheet.commit.revert" = "Revert"
+"sheet.commit.reset-soft" = "Reset to {commit}, keeping the changes staged"
+"sheet.commit.reset-mixed" = "Reset to {commit}, keeping the changes"
+"sheet.commit.reset-hard" = "Reset to {commit}, discarding the changes"
+
+# ---- Things worth interrupting for: a line, and the detail behind it ----
+
+"toast.translation.title" = "The {language} translation is incomplete"
+"toast.translation.body" = "{reason}\n\nIt is in the locales directory next to config.toml."
+"toast.shortcut.title" = "The shortcut for “{command}” was not used"
+"toast.shortcut.body" = "{reason}\n\nIt is under `[shortcuts]` in config.toml. Every other shortcut still works."
+"toast.theme.title" = "Theme “{file}” was not loaded"
+"toast.theme.body" = "{reason}\n\nIt is in the themes directory next to config.toml. Every other theme still works."
+"toast.theme-unknown.title" = "No theme called “{theme}”"
+"toast.theme-unknown.body" = "`theme.name` in config.toml is set to “{theme}”, which is not a theme hideGit knows. Using {used} instead.\n\nThe themes available are {known}."
+"toast.lfs.title" = "This repository uses Git LFS, and git-lfs is not installed"
+"toast.lfs.body" = "Large files are checked out as pointer text rather than as their contents. Installing git-lfs and running `git lfs pull` replaces them."
+"toast.push-refused.title" = "The remote refused {refused}"
+"toast.push-refused.body" = "Updated: {updated}\nRefused: {refused}"
+"toast.submodule-stuck.title" = "{path} did not move"
+"toast.submodule-stuck.body" = "git reported no error, and {path} is still not at the commit the superproject records."
+"toast.detached.title" = "A detached HEAD has no branch to merge or rebase"
+"toast.detached.body" = "Check out a branch first."
+"toast.neither-branch.title" = "Neither {source} nor {target} is checked out, so there is nothing to merge or rebase"
+"toast.neither-branch.body" = "Check out {source} or {target} first."
+"toast.panic.title" = "Something went wrong the last time hideGit ran"
+"toast.panic.body" = "A report was written to:\n{path}\n\nIt is local — nothing was sent anywhere. Read it before attaching it to an issue."
+"toast.update.title" = "hideGit {version} is available"
+"toast.update.body" = "You are running {current}.\n\n{url}\n\nNothing was downloaded and nothing will be — hideGit does not install its own updates."
+
+# ---- The groups of the command palette and of the shortcut reference ----
+
+"section.repositories" = "Repositories"
+"section.remotes" = "Remotes"
+"section.working-directory" = "Working directory"
+"section.history" = "History"
+"section.pull-requests" = "Pull requests"
+"section.navigation" = "Navigation"
+"section.after-g" = "After G"
+"section.diff" = "Diff"
+"section.conflicts" = "Conflicts"
+"section.search" = "While the search panel is up"
+"section.palette" = "While the command palette is up"
+"section.panel" = "While a panel is up"
+
+# ---- Commands: the palette, and the menu bar on macOS ----
+
+"command.open" = "Open a repository"
+"command.clone" = "Clone a repository"
+"command.settings" = "Settings"
+"command.shortcuts" = "Keyboard shortcuts"
+"command.fetch" = "Fetch every remote"
+"command.pull" = "Pull"
+"command.push" = "Push"
+"command.commit" = "Commit"
+"command.commit-and-push" = "Commit and push"
+"command.discard" = "Discard the selected changes"
+"command.search" = "Search commits"
+"command.diff-mode" = "Toggle unified and side-by-side diff"
+"command.continue" = "Continue the operation in progress"
+"command.refresh-pull-requests" = "Refresh pull requests"
+"command.connect" = "Connect to GitHub"
+
+# ---- The clone prompt ----
+
+"prompt.clone.confirm" = "Choose a folder…"
+"prompt.clone.url" = "URL"
+
+# ---- The shortcut reference: what each key does ----
+
+"shortcut.open" = "Open a repository"
+"shortcut.clone" = "Clone a repository"
+"shortcut.tab" = "Switch repository tab"
+"shortcut.settings" = "Settings"
+"shortcut.list" = "This list"
+"shortcut.palette" = "Command palette"
+"shortcut.move" = "Move the selection"
+"shortcut.page" = "Move by 20"
+"shortcut.panes" = "Cycle panes: sidebar → graph → detail"
+"shortcut.search" = "Search commits"
+"shortcut.chord" = "Start a chord — the next key completes it"
+"shortcut.working-directory" = "Go to the working directory"
+"shortcut.stage" = "Stage or unstage the selected file"
+"shortcut.commit" = "Commit"
+"shortcut.commit-and-push" = "Commit and push"
+"shortcut.discard" = "Discard — always asks"
+"shortcut.fetch" = "Fetch every remote, pruning"
+"shortcut.pull" = "Pull"
+"shortcut.push" = "Push"
+"shortcut.hunk" = "Next / previous hunk"
+"shortcut.diff-mode" = "Unified ⇄ side-by-side"
+"shortcut.conflict" = "Next / previous conflict"
+"shortcut.continue" = "Continue the operation"
+"shortcut.results.move" = "Move through the results"
+"shortcut.results.go" = "Go to the selected commit"
+"shortcut.results.close" = "Close the search"
+"shortcut.commands.move" = "Move through the commands"
+"shortcut.commands.run" = "Run the selected command"
+"shortcut.commands.close" = "Close the palette"
+"shortcut.panel.close" = "Close it"
+
+# ---- The switches for pull request alerts: things that happen to the reader ----
+
+"alert.enabled" = "Show desktop notifications"
+"alert.review-requested" = "A review is requested from you"
+"alert.review-submitted" = "Someone reviews your pull request"
+"alert.commented" = "Someone comments on your pull request"
+"alert.checks-failed" = "CI fails on your pull request"
+"alert.checks-passed" = "CI passes on your pull request"
+"alert.conflicting" = "Your pull request starts conflicting"
+"alert.merged" = "Your pull request is merged"
+"alert.closed" = "Your pull request is closed"
+
+# ---- What opening a repository is doing ----
+
+"opening.start" = "Opening…"
+"opening.refs" = "Reading branches and tags…"
+"opening.worktree" = "Reading the working directory…"
+"opening.counting" = "Counting commits…"
+"opening.history" = "Reading history…"
+
+# ---- Why a rebase plan cannot start ----
+
+"plan.blocked.empty" = "There is nothing to rebase onto that branch."
+"plan.blocked.first" = "The first step cannot squash or fixup — there is nothing above it."
+"plan.blocked.all-dropped" = "Every commit is dropped, which would leave the branch with nothing."
+
+# ---- Where HEAD is, and an operation that has not reported yet ----
+
+"head.unborn" = "{branch} (no commits yet)"
+"head.detached" = "detached at {commit}"
+"operation.starting" = "starting…"

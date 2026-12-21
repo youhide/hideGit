@@ -33,7 +33,7 @@ pub enum UiRequest {
     Copy(String),
     /// Raises the platform's own folder picker. `None` when it is cancelled.
     PickFolder {
-        title: &'static str,
+        title: String,
         reply: Reply<Option<PathBuf>>,
     },
 }

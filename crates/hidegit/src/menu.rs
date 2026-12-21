@@ -36,6 +36,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use hidegit_ui::Message;
+use hidegit_ui::i18n::Catalogue;
 use hidegit_ui::widget::palette::COMMANDS;
 
 /// One line of a menu.
@@ -210,17 +211,18 @@ pub fn enabled(id: &str, active: Option<usize>) -> bool {
 /// the key, so a menu that advertised the default chord of a command somebody
 /// had moved would not merely be wrong on screen: it would shadow their
 /// remapping with the binding they had replaced.
-pub fn label(
+pub fn label<'a>(
     id: &str,
     keymap: &hidegit_ui::keymap::Keymap,
-) -> Option<(&'static str, Option<String>)> {
+    text: &'a Catalogue,
+) -> Option<(&'a str, Option<String>)> {
     let command = COMMANDS.iter().find(|command| command.id == id)?;
     let chord = keymap
         .chord_for(command)
         .map(str::to_owned)
         .or_else(|| command.chord.map(str::to_owned));
 
-    Some((command.title, chord))
+    Some((text.get(command.title), chord))
 }
 
 #[cfg(target_os = "macos")]
@@ -230,7 +232,7 @@ pub use platform::Bar;
 mod platform {
     use muda::{AboutMetadata, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator};
 
-    use super::{BAR, Entry, Standard};
+    use super::{BAR, Catalogue, Entry, Standard};
 
     /// The menu bar, once it is on screen.
     ///
@@ -266,6 +268,7 @@ mod platform {
         /// answer to the window having opened.
         pub fn install(
             keymap: &hidegit_ui::keymap::Keymap,
+            text: &Catalogue,
             active: Option<usize>,
         ) -> Result<Self, muda::Error> {
             let menu = muda::Menu::new();
@@ -288,7 +291,7 @@ mod platform {
                             items.push((*label, item));
                         }
                         Entry::Command(id) => {
-                            let Some((title, chord)) = super::label(id, keymap) else {
+                            let Some((title, chord)) = super::label(id, keymap, text) else {
                                 continue;
                             };
                             // A chord that will not parse costs the shortcut,
@@ -436,7 +439,8 @@ mod tests {
         // remapping with the binding it replaced.
         let keymap = hidegit_ui::keymap::Keymap::parse([("push", "Cmd+U")]);
 
-        let (title, chord) = label("push", &keymap).expect("push is a command");
+        let text = Catalogue::default();
+        let (title, chord) = label("push", &keymap, &text).expect("push is a command");
 
         assert_eq!(title, "Push");
         assert_eq!(chord.as_deref(), Some("Cmd+U"));
@@ -444,7 +448,12 @@ mod tests {
 
     #[test]
     fn an_entry_falls_back_to_the_chord_it_ships_with() {
-        let (_, chord) = label("push", &hidegit_ui::keymap::Keymap::default()).unwrap();
+        let (_, chord) = label(
+            "push",
+            &hidegit_ui::keymap::Keymap::default(),
+            &Catalogue::default(),
+        )
+        .unwrap();
 
         assert_eq!(chord.as_deref(), Some("Cmd+Shift+U"));
     }
@@ -458,8 +467,9 @@ mod tests {
         // failure — but it should not be happening to anything that ships.
         let keymap = hidegit_ui::keymap::Keymap::default();
 
+        let text = Catalogue::default();
         for id in command_ids() {
-            let Some((_, Some(chord))) = label(id, &keymap) else {
+            let Some((_, Some(chord))) = label(id, &keymap, &text) else {
                 continue;
             };
 

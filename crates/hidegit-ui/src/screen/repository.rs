@@ -8,6 +8,7 @@ use iced::widget::{Space, button, canvas, column, container, responsive, row, te
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
+use crate::i18n::Catalogue;
 use crate::layout::Split;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
@@ -31,12 +32,12 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let repo_message = move |m: RepoMessage| Message::Repo(index, m);
 
-    let mut stack = column![toolbar(repo, palette).map(repo_message)];
+    let mut stack = column![toolbar(repo, &app.text, palette).map(repo_message)];
 
     // A network operation in flight gets its own banner, above the one about
     // repository state: it is the thing that is happening right now.
     if let Some(pending) = &repo.pending {
-        stack = stack.push(progress_banner(pending, palette).map(repo_message));
+        stack = stack.push(progress_banner(pending, &app.text, palette).map(repo_message));
     }
 
     // A repository mid-operation says so, permanently and undismissably: the
@@ -173,7 +174,11 @@ fn graph_pane<'a>(
         .into()
 }
 
-fn toolbar<'a>(repo: &'a OpenRepo, palette: &'a Palette) -> Element<'a, RepoMessage> {
+fn toolbar<'a>(
+    repo: &'a OpenRepo,
+    strings: &'a Catalogue,
+    palette: &'a Palette,
+) -> Element<'a, RepoMessage> {
     let surface = palette.surface;
 
     let loaded = if repo.graph.loading_more {
@@ -196,7 +201,7 @@ fn toolbar<'a>(repo: &'a OpenRepo, palette: &'a Palette) -> Element<'a, RepoMess
                     ..Font::DEFAULT
                 }),
             text("·").size(metrics::text::BODY).color(palette.muted),
-            text(repo.head_label())
+            text(repo.head_label(strings))
                 .size(metrics::text::BODY)
                 .color(palette.accent),
             Space::new().width(Length::Fixed(16.0)),
@@ -348,6 +353,7 @@ fn action<'a>(
 /// `UI_SPEC.md` rules out.
 fn progress_banner<'a>(
     pending: &'a crate::state::Operation,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, RepoMessage> {
     let accent = palette.accent;
@@ -391,7 +397,7 @@ fn progress_banner<'a>(
                     weight: iced::font::Weight::Semibold,
                     ..Font::DEFAULT
                 }),
-            text(pending.detail())
+            text(pending.detail(strings))
                 .size(metrics::text::CODE)
                 .color(palette.muted),
             bar,

@@ -5,6 +5,7 @@
 //! which chord runs it. Commands are the same messages the rest of the interface
 //! dispatches, not a second implementation of them.
 
+use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
 
 /// One entry.
@@ -18,6 +19,7 @@ pub struct Command {
     /// The name this command answers to in `config.toml`. Stable: renaming one
     /// silently unbinds whatever somebody had mapped to it.
     pub id: &'static str,
+    /// Catalogue keys, both: what they say is `Catalogue::get`'s to answer.
     pub title: &'static str,
     pub section: &'static str,
     /// The chord that also runs it, exactly as the shortcut reference spells
@@ -26,18 +28,17 @@ pub struct Command {
     pub message: fn(Option<usize>) -> Option<Message>,
 }
 
-/// The prompt `Cmd+Shift+O` raises, built in one place so the palette and the
-/// binding cannot describe the clone dialog differently.
-pub fn clone_prompt() -> Message {
-    Message::PromptRequested(Box::new(crate::state::Prompt {
+/// The prompt `Cmd+Shift+O` raises.
+pub fn clone_prompt(text: &Catalogue) -> crate::state::Prompt {
+    crate::state::Prompt {
         kind: crate::state::PromptKind::Clone,
-        title: "Clone a repository".to_owned(),
-        confirm_label: "Choose a folder…".to_owned(),
+        title: text.get("command.clone").to_owned(),
+        confirm_label: text.get("prompt.clone.confirm").to_owned(),
         fields: vec![crate::state::PromptField::new(
-            "URL",
+            text.get("prompt.clone.url"),
             "https://github.com/owner/repo.git",
         )],
-    }))
+    }
 }
 
 /// Turns a repository-scoped message into one, given somewhere to send it.
@@ -48,50 +49,50 @@ fn repo(active: Option<usize>, message: RepoMessage) -> Option<Message> {
 pub const COMMANDS: &[Command] = &[
     Command {
         id: "open",
-        title: "Open a repository",
-        section: "Repositories",
+        title: "command.open",
+        section: "section.repositories",
         chord: Some("Cmd+O"),
         message: |_| Some(Message::OpenDialogRequested),
     },
     Command {
         id: "clone",
-        title: "Clone a repository",
-        section: "Repositories",
+        title: "command.clone",
+        section: "section.repositories",
         chord: Some("Cmd+Shift+O"),
-        message: |_| Some(clone_prompt()),
+        message: |_| Some(Message::ClonePromptRequested),
     },
     Command {
         id: "settings",
-        title: "Settings",
-        section: "Repositories",
+        title: "command.settings",
+        section: "section.repositories",
         chord: Some("Cmd+,"),
         message: |_| Some(Message::SettingsRequested),
     },
     Command {
         id: "shortcuts",
-        title: "Keyboard shortcuts",
-        section: "Repositories",
+        title: "command.shortcuts",
+        section: "section.repositories",
         chord: Some("Cmd+/"),
         message: |_| Some(Message::ShortcutsRequested),
     },
     Command {
         id: "fetch",
-        title: "Fetch every remote",
-        section: "Remotes",
+        title: "command.fetch",
+        section: "section.remotes",
         chord: Some("Cmd+Shift+F"),
         message: |active| repo(active, RepoMessage::FetchRequested),
     },
     Command {
         id: "pull",
-        title: "Pull",
-        section: "Remotes",
+        title: "command.pull",
+        section: "section.remotes",
         chord: Some("Cmd+Shift+P"),
         message: |active| repo(active, RepoMessage::PullRequested),
     },
     Command {
         id: "push",
-        title: "Push",
-        section: "Remotes",
+        title: "command.push",
+        section: "section.remotes",
         chord: Some("Cmd+Shift+U"),
         message: |active| {
             repo(
@@ -104,43 +105,43 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "commit",
-        title: "Commit",
-        section: "Working directory",
+        title: "command.commit",
+        section: "section.working-directory",
         chord: Some("Cmd+Enter"),
         message: |active| repo(active, RepoMessage::CommitRequested),
     },
     Command {
         id: "commit-and-push",
-        title: "Commit and push",
-        section: "Working directory",
+        title: "command.commit-and-push",
+        section: "section.working-directory",
         chord: Some("Cmd+Shift+Enter"),
         message: |active| repo(active, RepoMessage::CommitAndPushRequested),
     },
     Command {
         id: "discard",
-        title: "Discard the selected changes",
-        section: "Working directory",
+        title: "command.discard",
+        section: "section.working-directory",
         chord: Some("Cmd+Backspace"),
         message: |active| repo(active, RepoMessage::DiscardSelectedRequested),
     },
     Command {
         id: "search",
-        title: "Search commits",
-        section: "History",
+        title: "command.search",
+        section: "section.history",
         chord: Some("Cmd+F"),
         message: |active| repo(active, RepoMessage::SearchRequested),
     },
     Command {
         id: "diff-mode",
-        title: "Toggle unified and side-by-side diff",
-        section: "History",
+        title: "command.diff-mode",
+        section: "section.history",
         chord: Some("Cmd+D"),
         message: |active| repo(active, RepoMessage::DiffModeToggled),
     },
     Command {
         id: "continue",
-        title: "Continue the operation in progress",
-        section: "History",
+        title: "command.continue",
+        section: "section.history",
         chord: Some("Cmd+Shift+."),
         message: |active| {
             repo(
@@ -151,15 +152,15 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "refresh-pull-requests",
-        title: "Refresh pull requests",
-        section: "Pull requests",
+        title: "command.refresh-pull-requests",
+        section: "section.pull-requests",
         chord: None,
         message: |active| repo(active, RepoMessage::PrsRefreshRequested),
     },
     Command {
         id: "connect",
-        title: "Connect to GitHub",
-        section: "Pull requests",
+        title: "command.connect",
+        section: "section.pull-requests",
         chord: None,
         message: |_| Some(Message::ConnectRequested),
     },
@@ -167,16 +168,18 @@ pub const COMMANDS: &[Command] = &[
 
 /// The commands a query matches, in table order.
 ///
-/// Substring, case-insensitive, over the title. Not fuzzy: a fuzzy match that
+/// Substring, case-insensitive, over the title as it is shown. Not fuzzy: a fuzzy match that
 /// puts "Discard the selected changes" under `push` because the letters appear
 /// in order is worse than no match at all, and this list is fifteen rows, not
 /// fifteen hundred.
-pub fn matching(query: &str, active: Option<usize>) -> Vec<&'static Command> {
+pub fn matching(query: &str, active: Option<usize>, text: &Catalogue) -> Vec<&'static Command> {
     let needle = query.trim().to_lowercase();
 
     COMMANDS
         .iter()
         .filter(|command| (command.message)(active).is_some())
-        .filter(|command| needle.is_empty() || command.title.to_lowercase().contains(&needle))
+        .filter(|command| {
+            needle.is_empty() || text.get(command.title).to_lowercase().contains(&needle)
+        })
         .collect()
 }

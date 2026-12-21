@@ -173,19 +173,19 @@ impl AlertToggle {
         Self::PrClosed,
     ];
 
-    /// The label the screen shows, in the second person: these are things that
+    /// The catalogue key of its label, which is in the second person: these are things that
     /// happen to *you*, which is why they are worth a notification at all.
-    pub fn label(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
-            Self::Enabled => "Show desktop notifications",
-            Self::ReviewRequested => "A review is requested from you",
-            Self::ReviewSubmitted => "Someone reviews your pull request",
-            Self::PrCommented => "Someone comments on your pull request",
-            Self::ChecksFailed => "CI fails on your pull request",
-            Self::ChecksPassed => "CI passes on your pull request",
-            Self::PrConflicting => "Your pull request starts conflicting",
-            Self::PrMerged => "Your pull request is merged",
-            Self::PrClosed => "Your pull request is closed",
+            Self::Enabled => "alert.enabled",
+            Self::ReviewRequested => "alert.review-requested",
+            Self::ReviewSubmitted => "alert.review-submitted",
+            Self::PrCommented => "alert.commented",
+            Self::ChecksFailed => "alert.checks-failed",
+            Self::ChecksPassed => "alert.checks-passed",
+            Self::PrConflicting => "alert.conflicting",
+            Self::PrMerged => "alert.merged",
+            Self::PrClosed => "alert.closed",
         }
     }
 
@@ -301,6 +301,9 @@ pub enum Message {
     /// `Enter` in a sheet: choose the highlighted row, if one is highlighted.
     SheetAccepted,
     SheetDismissed,
+    /// `Cmd+Shift+O`: ask what to clone. A message of its own because its prompt
+    /// has text in it, which only `update` can look up.
+    ClonePromptRequested,
     /// Raises a modal that collects text before acting.
     PromptRequested(Box<Prompt>),
     /// A prompt field changed, by index.

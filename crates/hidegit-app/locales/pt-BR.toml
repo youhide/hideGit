@@ -57,3 +57,218 @@
 
 "empty.no-file-matches" = "Nenhum arquivo corresponde."
 "empty.clear-filter" = "Limpar o filtro"
+
+# ---- O seletor de pastas do sistema ----
+
+"picker.open" = "Abrir um repositório"
+"picker.clone" = "Clonar em…"
+"picker.worktree" = "Fazer checkout em…"
+
+# ---- Conexão com o GitHub ----
+
+"connect.title" = "Conectar ao GitHub"
+"connect.browser" = "Entrar pelo navegador…"
+"connect.paste" = "Colar um personal access token…"
+"connect.token.title" = "Personal access token"
+"connect.token.confirm" = "Conectar"
+"connect.token.label" = "Um token com acesso de leitura aos seus repositórios e pull requests"
+"connect.token.placeholder" = "github_pat_… ou ghp_…"
+
+# ---- Perguntas ----
+#
+# Perguntas feitas antes do que não tem volta: um título, o que está em jogo e o
+# botão que confirma. Os nomes entre {chaves} são preenchidos e não mudam; a
+# ordem é livre.
+
+"dialog.sign-out.title" = "Sair da conta?"
+"dialog.sign-out.body" = "A hideGit vai esquecer o token de {who} e parar de mostrar pull requests. Para entrar de novo, é preciso passar pelo navegador outra vez."
+"dialog.sign-out.confirm" = "Sair"
+"dialog.sign-out.who" = "GitHub como {login}"
+"dialog.discard.title" = "Descartar alterações?"
+"dialog.discard.confirm" = "Descartar"
+"dialog.discard.one" = "As alterações em {path} serão perdidas. Isso não pode ser desfeito."
+"dialog.discard.many" = "As alterações em {count} arquivos serão perdidas. Isso não pode ser desfeito."
+"dialog.delete-branch.title" = "Apagar {name}?"
+"dialog.delete-branch.unmerged" = "{name} pode ter commits para os quais nenhum outro branch aponta. Apagá-lo deixa esses commits inacessíveis."
+"dialog.delete-branch.level" = "{name} está igual ao upstream, então nada se perde."
+"dialog.delete-branch.confirm" = "Apagar"
+"dialog.remove-worktree.title" = "Remover a worktree em {name}?"
+"dialog.remove-worktree.branch-stays" = "O diretório e o registro dele somem. {branch} continua existindo e pode voltar a ser usado aqui."
+"dialog.remove-worktree.body" = "O diretório e o registro dele somem."
+"dialog.remove-worktree.confirm" = "Remover"
+"dialog.force-push.title" = "Fazer force push de {branch} para {remote}?"
+"dialog.force-push.with-lease" = "Isso substitui {remote}/{branch} pela sua versão. O push é recusado se o remote mudou desde o seu último fetch."
+"dialog.force-push.body" = "Isso substitui {remote}/{branch} pela sua versão mesmo que outra pessoa tenha feito push desde o seu último fetch. Os commits dela ficariam inacessíveis."
+"dialog.force-push.confirm-with-lease" = "Fazer force push"
+"dialog.force-push.confirm" = "Forçar"
+"dialog.drop-stash.title" = "Descartar este stash?"
+"dialog.drop-stash.body" = "“{message}” será perdido. Isso não pode ser desfeito."
+"dialog.drop-stash.confirm" = "Descartar"
+"dialog.rebase.title-autosquash" = "Fazer rebase sobre {onto}, juntando os fixups?"
+"dialog.rebase.title" = "Fazer rebase sobre {onto}?"
+"dialog.rebase.body" = "Todo commit deste branch que ainda não está em {onto} é reescrito com um novo id. Se o branch já foi enviado, o próximo push terá de ser forçado."
+"dialog.rebase.body-autosquash" = "{rewritten} Commits cuja mensagem começa com `fixup!` ou `squash!` são incorporados ao commit que citam."
+"dialog.rebase.confirm" = "Fazer rebase"
+"dialog.hard-reset.title" = "Fazer hard reset para {commit}?"
+"dialog.hard-reset.clean" = "Os commits depois deste ficam sem nenhum branch apontando para eles. O reflog ainda os alcança."
+"dialog.hard-reset.one" = "{count} alteração sem commit é descartada, sem como desfazer. Os commits depois deste continuam acessíveis pelo reflog."
+"dialog.hard-reset.many" = "{count} alterações sem commit são descartadas, sem como desfazer. Os commits depois deste continuam acessíveis pelo reflog."
+"dialog.hard-reset.confirm" = "Fazer hard reset"
+"dialog.abort.title" = "Abortar {operation}?"
+"dialog.abort.body" = "O repositório volta exatamente para onde estava antes de {operation} começar. Todo conflito já resolvido é descartado."
+"dialog.abort.confirm" = "Abortar {operation}"
+"dialog.remove-remote.title" = "Remover {name}?"
+"dialog.remove-remote.body" = "Os branches de rastreamento dele também somem, e todo branch local que acompanha {name} deixa de saber de onde veio. Nada no remote em si é alterado."
+"dialog.remove-remote.confirm" = "Remover"
+"dialog.delete-tag.title" = "Apagar {name}?"
+"dialog.delete-tag.body" = "{name} é removida só aqui. Um remote que já a tem continua com ela até que a remoção seja enviada."
+"dialog.delete-tag.confirm" = "Apagar"
+
+# ---- O que está em andamento, na faixa sobre o repositório ----
+
+"operation.clone" = "Clonando em {path}"
+"operation.submodule.set-up" = "Preparando {path}"
+"operation.submodule.update" = "Atualizando {path}"
+"operation.fetch" = "Fazendo fetch"
+"operation.pull" = "Fazendo pull"
+"operation.push" = "Fazendo push de {name} para {remote}"
+
+# ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
+
+"sheet.branches.title" = "{source} → {target}"
+"sheet.branches.merge" = "Fazer merge de {other} em {head}"
+"sheet.branches.rebase-interactively" = "Fazer rebase de {head} sobre {other}, interativamente…"
+"sheet.branches.rebase" = "Fazer rebase de {head} sobre {other}…"
+"sheet.commit.cherry-pick" = "Fazer cherry-pick neste branch"
+"sheet.commit.revert" = "Reverter"
+"sheet.commit.reset-soft" = "Fazer reset para {commit}, mantendo as alterações em stage"
+"sheet.commit.reset-mixed" = "Fazer reset para {commit}, mantendo as alterações"
+"sheet.commit.reset-hard" = "Fazer reset para {commit}, descartando as alterações"
+
+# ---- O que vale uma interrupção: uma linha e o detalhe por trás dela ----
+
+"toast.translation.title" = "A tradução {language} está incompleta"
+"toast.translation.body" = "{reason}\n\nEla está no diretório locales, ao lado do config.toml."
+"toast.shortcut.title" = "O atalho de “{command}” não foi usado"
+"toast.shortcut.body" = "{reason}\n\nEle está em `[shortcuts]`, no config.toml. Todos os outros atalhos continuam funcionando."
+"toast.theme.title" = "O tema “{file}” não foi carregado"
+"toast.theme.body" = "{reason}\n\nEle está no diretório themes, ao lado do config.toml. Todos os outros temas continuam funcionando."
+"toast.theme-unknown.title" = "Não há tema chamado “{theme}”"
+"toast.theme-unknown.body" = "`theme.name` no config.toml está como “{theme}”, que não é um tema que a hideGit conhece. Usando {used} no lugar.\n\nOs temas disponíveis são {known}."
+"toast.lfs.title" = "Este repositório usa Git LFS, e o git-lfs não está instalado"
+"toast.lfs.body" = "No checkout, os arquivos grandes vêm como texto de ponteiro, e não com o conteúdo. Instalar o git-lfs e rodar `git lfs pull` os substitui."
+"toast.push-refused.title" = "O remote recusou {refused}"
+"toast.push-refused.body" = "Atualizados: {updated}\nRecusados: {refused}"
+"toast.submodule-stuck.title" = "{path} não saiu do lugar"
+"toast.submodule-stuck.body" = "O git não relatou erro, e {path} ainda não está no commit que o superprojeto registra."
+"toast.detached.title" = "Um detached HEAD não tem branch para merge ou rebase"
+"toast.detached.body" = "Faça checkout de um branch primeiro."
+"toast.neither-branch.title" = "Nem {source} nem {target} está em checkout, então não há o que juntar com merge ou rebase"
+"toast.neither-branch.body" = "Faça checkout de {source} ou de {target} primeiro."
+"toast.panic.title" = "Algo deu errado na última vez que a hideGit rodou"
+"toast.panic.body" = "Um relatório foi gravado em:\n{path}\n\nEle é local — nada foi enviado para lugar nenhum. Leia antes de anexá-lo a uma issue."
+"toast.update.title" = "A hideGit {version} está disponível"
+"toast.update.body" = "Você está usando a {current}.\n\n{url}\n\nNada foi baixado e nada será — a hideGit não instala as próprias atualizações."
+
+# ---- Os grupos da paleta de comandos e da lista de atalhos ----
+
+"section.repositories" = "Repositórios"
+"section.remotes" = "Remotes"
+"section.working-directory" = "Diretório de trabalho"
+"section.history" = "Histórico"
+"section.pull-requests" = "Pull requests"
+"section.navigation" = "Navegação"
+"section.after-g" = "Depois de G"
+"section.diff" = "Diff"
+"section.conflicts" = "Conflitos"
+"section.search" = "Com a busca aberta"
+"section.palette" = "Com a paleta de comandos aberta"
+"section.panel" = "Com um painel aberto"
+
+# ---- Comandos: a paleta e a barra de menus no macOS ----
+
+"command.open" = "Abrir um repositório"
+"command.clone" = "Clonar um repositório"
+"command.settings" = "Configurações"
+"command.shortcuts" = "Atalhos de teclado"
+"command.fetch" = "Fazer fetch de todos os remotes"
+"command.pull" = "Fazer pull"
+"command.push" = "Fazer push"
+"command.commit" = "Fazer commit"
+"command.commit-and-push" = "Fazer commit e push"
+"command.discard" = "Descartar as alterações selecionadas"
+"command.search" = "Buscar commits"
+"command.diff-mode" = "Alternar entre diff unificado e lado a lado"
+"command.continue" = "Continuar a operação em andamento"
+"command.refresh-pull-requests" = "Atualizar os pull requests"
+"command.connect" = "Conectar ao GitHub"
+
+# ---- O diálogo de clonar ----
+
+"prompt.clone.confirm" = "Escolher uma pasta…"
+"prompt.clone.url" = "URL"
+
+# ---- A lista de atalhos: o que cada tecla faz ----
+
+"shortcut.open" = "Abrir um repositório"
+"shortcut.clone" = "Clonar um repositório"
+"shortcut.tab" = "Trocar de aba de repositório"
+"shortcut.settings" = "Configurações"
+"shortcut.list" = "Esta lista"
+"shortcut.palette" = "Paleta de comandos"
+"shortcut.move" = "Mover a seleção"
+"shortcut.page" = "Mover de 20 em 20"
+"shortcut.panes" = "Percorrer os painéis: barra lateral → grafo → detalhe"
+"shortcut.search" = "Buscar commits"
+"shortcut.chord" = "Sequência: a próxima tecla a completa"
+"shortcut.working-directory" = "Ir para o diretório de trabalho"
+"shortcut.stage" = "Colocar ou tirar o arquivo selecionado do stage"
+"shortcut.commit" = "Fazer commit"
+"shortcut.commit-and-push" = "Fazer commit e push"
+"shortcut.discard" = "Descartar — sempre pergunta"
+"shortcut.fetch" = "Fazer fetch de todos os remotes, com prune"
+"shortcut.pull" = "Fazer pull"
+"shortcut.push" = "Fazer push"
+"shortcut.hunk" = "Próximo hunk / hunk anterior"
+"shortcut.diff-mode" = "Unificado ⇄ lado a lado"
+"shortcut.conflict" = "Próximo conflito / conflito anterior"
+"shortcut.continue" = "Continuar a operação"
+"shortcut.results.move" = "Percorrer os resultados"
+"shortcut.results.go" = "Ir para o commit selecionado"
+"shortcut.results.close" = "Fechar a busca"
+"shortcut.commands.move" = "Percorrer os comandos"
+"shortcut.commands.run" = "Executar o comando selecionado"
+"shortcut.commands.close" = "Fechar a paleta"
+"shortcut.panel.close" = "Fechar o painel"
+
+# ---- Os botões dos avisos de pull request: coisas que acontecem com quem lê ----
+
+"alert.enabled" = "Mostrar notificações na área de trabalho"
+"alert.review-requested" = "Um review é pedido a você"
+"alert.review-submitted" = "Alguém faz review do seu pull request"
+"alert.commented" = "Alguém comenta no seu pull request"
+"alert.checks-failed" = "O CI falha no seu pull request"
+"alert.checks-passed" = "O CI passa no seu pull request"
+"alert.conflicting" = "Seu pull request passa a ter conflitos"
+"alert.merged" = "É feito o merge do seu pull request"
+"alert.closed" = "Seu pull request é fechado"
+
+# ---- O que a abertura de um repositório está fazendo ----
+
+"opening.start" = "Abrindo…"
+"opening.refs" = "Lendo branches e tags…"
+"opening.worktree" = "Lendo o diretório de trabalho…"
+"opening.counting" = "Contando commits…"
+"opening.history" = "Lendo o histórico…"
+
+# ---- Por que um plano de rebase não pode começar ----
+
+"plan.blocked.empty" = "Não há o que levar para esse branch."
+"plan.blocked.first" = "O primeiro passo não pode ser squash nem fixup — não há nada acima dele."
+"plan.blocked.all-dropped" = "Todos os commits seriam descartados, o que deixaria o branch sem nada."
+
+# ---- Onde o HEAD está, e uma operação que ainda não deu notícia ----
+
+"head.unborn" = "{branch} (sem commits ainda)"
+"head.detached" = "detached em {commit}"
+"operation.starting" = "começando…"

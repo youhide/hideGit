@@ -13,6 +13,7 @@ use iced::{Center, Fill, Length};
 
 use crate::Element;
 use crate::format;
+use crate::i18n::Catalogue;
 use crate::message::Message;
 use crate::metrics;
 use crate::state::OpenRepo;
@@ -25,6 +26,7 @@ const TAB_WIDTH: f32 = 190.0;
 pub fn view<'a>(
     repos: &'a [OpenRepo],
     active: Option<usize>,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Option<Element<'a, Message>> {
     // One repository needs no tabs to choose between.
@@ -35,7 +37,7 @@ pub fn view<'a>(
     let tabs = row(repos
         .iter()
         .enumerate()
-        .map(|(index, repo)| tab(repo, index, active == Some(index), palette))
+        .map(|(index, repo)| tab(repo, index, active == Some(index), strings, palette))
         .collect::<Vec<_>>())
     .spacing(metrics::HAIR)
     .align_y(Center);
@@ -55,6 +57,7 @@ fn tab<'a>(
     repo: &'a OpenRepo,
     index: usize,
     active: bool,
+    strings: &Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
     // The name and the branch, because two checkouts of the same repository are
@@ -65,9 +68,12 @@ fn tab<'a>(
             text(format::truncate(&repo.name(), TAB_WIDTH - 46.0))
                 .size(metrics::text::CODE)
                 .color(if active { palette.text } else { palette.muted }),
-            text(format::truncate(&repo.head_label(), TAB_WIDTH - 46.0))
-                .size(metrics::text::MICRO)
-                .color(palette.muted),
+            text(format::truncate(
+                &repo.head_label(strings),
+                TAB_WIDTH - 46.0
+            ))
+            .size(metrics::text::MICRO)
+            .color(palette.muted),
         ]
         .spacing(metrics::HAIR),
     )

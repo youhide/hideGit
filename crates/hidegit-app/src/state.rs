@@ -26,6 +26,7 @@ use hidegit_forge::{
     PullRequestDetail, RepoRef, Schedule, Watcher,
 };
 
+use crate::i18n::Catalogue;
 use crate::message::{Message, UiError};
 use crate::theme::Theme;
 
@@ -530,9 +531,9 @@ impl Operation {
     /// `UI_SPEC.md` requires a real unit rather than an indeterminate spinner, so
     /// before the first report this says what it is waiting for rather than
     /// inventing a number.
-    pub fn detail(&self) -> String {
+    pub fn detail(&self, text: &Catalogue) -> String {
         match &self.progress {
-            None => "starting…".to_owned(),
+            None => text.get("operation.starting").to_owned(),
             Some(update) => match update.total {
                 Some(total) => format!("{} {}/{}", update.phase, update.done, total),
                 None => format!("{} {}", update.phase, update.done),
@@ -785,16 +786,17 @@ pub enum OpenPhase {
 }
 
 impl OpenPhase {
-    pub fn label(self) -> &'static str {
+    /// The catalogue key of what it says.
+    pub fn key(self) -> &'static str {
         match self {
-            Self::Opening => "Opening…",
-            Self::Refs => "Reading branches and tags…",
-            Self::Worktree => "Reading the working directory…",
+            Self::Opening => "opening.start",
+            Self::Refs => "opening.refs",
+            Self::Worktree => "opening.worktree",
             // The expensive one on a large repository: a topological walk of
             // the whole history, measured at 1.19 s over a hundred thousand
             // commits. It is named because it is where the wait happens.
-            Self::Counting => "Counting commits…",
-            Self::History => "Reading history…",
+            Self::Counting => "opening.counting",
+            Self::History => "opening.history",
         }
     }
 }
@@ -994,7 +996,7 @@ impl RebaseEditor {
     /// button deserves to know which.
     pub fn blocked(&self) -> Option<&'static str> {
         if self.steps.is_empty() {
-            return Some("There is nothing to rebase onto that branch.");
+            return Some("plan.blocked.empty");
         }
         // `squash` and `fixup` fold into the commit above them, so a plan that
         // opens with one has nothing to fold into and Git refuses it outright.
@@ -1002,10 +1004,10 @@ impl RebaseEditor {
             self.steps.first().map(|s| s.action),
             Some(RebaseAction::Squash) | Some(RebaseAction::Fixup)
         ) {
-            return Some("The first step cannot squash or fixup — there is nothing above it.");
+            return Some("plan.blocked.first");
         }
         if self.kept() == 0 {
-            return Some("Every commit is dropped, which would leave the branch with nothing.");
+            return Some("plan.blocked.all-dropped");
         }
         None
     }
@@ -1138,11 +1140,13 @@ impl Draft {
 
 impl OpenRepo {
     /// The branch name to show in the toolbar.
-    pub fn head_label(&self) -> String {
+    pub fn head_label(&self, text: &Catalogue) -> String {
         match &self.head {
             Head::Branch { name, .. } => name.short.clone(),
-            Head::Unborn { name } => format!("{} (no commits yet)", name.short),
-            Head::Detached { target } => format!("detached at {}", target.short(7)),
+            Head::Unborn { name } => text.fill("head.unborn", &[("branch", &name.short)]),
+            Head::Detached { target } => {
+                text.fill("head.detached", &[("commit", &target.short(7))])
+            }
         }
     }
 
@@ -1305,7 +1309,7 @@ pub struct App {
     ///
     /// Held here so a widget reaches it the way it reaches the palette: through
     /// `App`, with no global and no macro that hides where the text came from.
-    pub text: crate::i18n::Catalogue,
+    pub text: Catalogue,
     /// The shortcuts the user remapped, in front of the built-in bindings.
     ///
     /// Shared because the key subscription carries it in its identity, and a
@@ -1389,7 +1393,7 @@ impl Default for App {
             theme: Theme::default(),
             themes: Theme::built_in(),
             settings_open: false,
-            text: crate::i18n::Catalogue::default(),
+            text: Catalogue::default(),
             opening: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),

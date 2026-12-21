@@ -66,111 +66,107 @@ pub struct Group {
 /// nothing teaches people the application is broken.
 pub const REFERENCE: &[Group] = &[
     Group {
-        title: "Repositories",
+        title: "section.repositories",
         bindings: &[
-            Binding::one("Cmd+O", &["Cmd+O"], "Open a repository"),
-            Binding::one("Cmd+Shift+O", &["Cmd+Shift+O"], "Clone a repository"),
+            Binding::one("Cmd+O", &["Cmd+O"], "shortcut.open"),
+            Binding::one("Cmd+Shift+O", &["Cmd+Shift+O"], "shortcut.clone"),
             Binding::one(
                 "Cmd+1 … Cmd+9",
                 &[
                     "Cmd+1", "Cmd+2", "Cmd+3", "Cmd+4", "Cmd+5", "Cmd+6", "Cmd+7", "Cmd+8", "Cmd+9",
                 ],
-                "Switch repository tab",
+                "shortcut.tab",
             ),
-            Binding::one("Cmd+,", &["Cmd+,"], "Settings"),
-            Binding::one("Cmd+/", &["Cmd+/"], "This list"),
-            Binding::one("Cmd+P", &["Cmd+P"], "Command palette"),
+            Binding::one("Cmd+,", &["Cmd+,"], "shortcut.settings"),
+            Binding::one("Cmd+/", &["Cmd+/"], "shortcut.list"),
+            Binding::one("Cmd+P", &["Cmd+P"], "shortcut.palette"),
         ],
     },
     Group {
-        title: "Navigation",
+        title: "section.navigation",
         bindings: &[
-            Binding::one("↑ / ↓", &["Up", "Down"], "Move the selection"),
-            Binding::one("PageUp / PageDown", &["PageUp", "PageDown"], "Move by 20"),
+            Binding::one("↑ / ↓", &["Up", "Down"], "shortcut.move"),
             Binding::one(
-                "Tab / Shift+Tab",
-                &["Tab", "Shift+Tab"],
-                "Cycle panes: sidebar → graph → detail",
+                "PageUp / PageDown",
+                &["PageUp", "PageDown"],
+                "shortcut.page",
             ),
-            Binding::one("Cmd+F", &["Cmd+F"], "Search commits"),
-            Binding::one("G", &["G"], "Start a chord — the next key completes it"),
+            Binding::one("Tab / Shift+Tab", &["Tab", "Shift+Tab"], "shortcut.panes"),
+            Binding::one("Cmd+F", &["Cmd+F"], "shortcut.search"),
+            Binding::one("G", &["G"], "shortcut.chord"),
         ],
     },
     Group {
-        title: "After G",
+        title: "section.after-g",
         bindings: &[
-            Binding::one("W", &["W"], "Go to the working directory").in_context(Context::Chord)
+            Binding::one("W", &["W"], "shortcut.working-directory").in_context(Context::Chord)
         ],
     },
     Group {
-        title: "Working directory",
+        title: "section.working-directory",
         bindings: &[
-            Binding::one("Space", &["Space"], "Stage or unstage the selected file"),
-            Binding::one("Cmd+Enter", &["Cmd+Enter"], "Commit"),
-            Binding::one("Cmd+Shift+Enter", &["Cmd+Shift+Enter"], "Commit and push"),
-            Binding::one("Cmd+Backspace", &["Cmd+Backspace"], "Discard — always asks"),
-        ],
-    },
-    Group {
-        title: "Remotes",
-        bindings: &[
+            Binding::one("Space", &["Space"], "shortcut.stage"),
+            Binding::one("Cmd+Enter", &["Cmd+Enter"], "shortcut.commit"),
             Binding::one(
-                "Cmd+Shift+F",
-                &["Cmd+Shift+F"],
-                "Fetch every remote, pruning",
+                "Cmd+Shift+Enter",
+                &["Cmd+Shift+Enter"],
+                "shortcut.commit-and-push",
             ),
-            Binding::one("Cmd+Shift+P", &["Cmd+Shift+P"], "Pull"),
-            Binding::one("Cmd+Shift+U", &["Cmd+Shift+U"], "Push"),
+            Binding::one("Cmd+Backspace", &["Cmd+Backspace"], "shortcut.discard"),
         ],
     },
     Group {
-        title: "Diff",
+        title: "section.remotes",
         bindings: &[
-            Binding::one("J / K", &["J", "K"], "Next / previous hunk"),
-            Binding::one("Cmd+D", &["Cmd+D"], "Unified ⇄ side-by-side"),
+            Binding::one("Cmd+Shift+F", &["Cmd+Shift+F"], "shortcut.fetch"),
+            Binding::one("Cmd+Shift+P", &["Cmd+Shift+P"], "shortcut.pull"),
+            Binding::one("Cmd+Shift+U", &["Cmd+Shift+U"], "shortcut.push"),
         ],
     },
     Group {
-        title: "Conflicts",
+        title: "section.diff",
         bindings: &[
-            Binding::one(
-                "Cmd+] / Cmd+[",
-                &["Cmd+]", "Cmd+["],
-                "Next / previous conflict",
-            ),
+            Binding::one("J / K", &["J", "K"], "shortcut.hunk"),
+            Binding::one("Cmd+D", &["Cmd+D"], "shortcut.diff-mode"),
+        ],
+    },
+    Group {
+        title: "section.conflicts",
+        bindings: &[
+            Binding::one("Cmd+] / Cmd+[", &["Cmd+]", "Cmd+["], "shortcut.conflict"),
             // Two chords for one key: with Shift held a US layout reports
             // `>`, and the binding accepts both rather than depending on the
             // keyboard.
             Binding::one(
                 "Cmd+Shift+.",
                 &["Cmd+Shift+.", "Cmd+Shift+>"],
-                "Continue the operation",
+                "shortcut.continue",
             ),
         ],
     },
     Group {
-        title: "While the search panel is up",
+        title: "section.search",
         bindings: &[
-            Binding::one("↑ / ↓", &["Up", "Down"], "Move through the results")
+            Binding::one("↑ / ↓", &["Up", "Down"], "shortcut.results.move")
                 .in_context(Context::Search),
-            Binding::one("Enter", &["Enter"], "Go to the selected commit")
-                .in_context(Context::Search),
-            Binding::one("Esc", &["Esc"], "Close the search").in_context(Context::Search),
+            Binding::one("Enter", &["Enter"], "shortcut.results.go").in_context(Context::Search),
+            Binding::one("Esc", &["Esc"], "shortcut.results.close").in_context(Context::Search),
         ],
     },
     Group {
-        title: "While the command palette is up",
+        title: "section.palette",
         bindings: &[
-            Binding::one("↑ / ↓", &["Up", "Down"], "Move through the commands")
+            Binding::one("↑ / ↓", &["Up", "Down"], "shortcut.commands.move")
                 .in_context(Context::Command),
-            Binding::one("Enter", &["Enter"], "Run the selected command")
-                .in_context(Context::Command),
-            Binding::one("Esc", &["Esc"], "Close the palette").in_context(Context::Command),
+            Binding::one("Enter", &["Enter"], "shortcut.commands.run").in_context(Context::Command),
+            Binding::one("Esc", &["Esc"], "shortcut.commands.close").in_context(Context::Command),
         ],
     },
     Group {
-        title: "While a panel is up",
-        bindings: &[Binding::one("Esc", &["Esc"], "Close it").in_context(Context::Panel)],
+        title: "section.panel",
+        bindings: &[
+            Binding::one("Esc", &["Esc"], "shortcut.panel.close").in_context(Context::Panel)
+        ],
     },
 ];
 

@@ -27,6 +27,7 @@ use futures::channel::mpsc;
 use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::i18n::Catalogue;
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
 use crate::message::{
@@ -208,7 +209,7 @@ fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message
 }
 
 /// Asks for a folder with the platform's own picker.
-fn pick_folder(title: &'static str) -> Task<Option<PathBuf>> {
+fn pick_folder(title: String) -> Task<Option<PathBuf>> {
     Task::ask(|reply| UiRequest::PickFolder { title, reply })
 }
 
@@ -297,11 +298,8 @@ impl Hidegit {
         // screen, and then the interface carries on in English.
         for problem in &text.problems {
             this.app.toast(&UiError::new(
-                format!("The {} translation is incomplete", problem.locale),
-                format!(
-                    "{}\n\nIt is in the locales directory next to config.toml.",
-                    problem.reason
-                ),
+                text.fill("toast.translation.title", &[("language", &problem.locale)]),
+                text.fill("toast.translation.body", &[("reason", &problem.reason)]),
             ));
         }
         this.app.text = text;
@@ -311,12 +309,12 @@ impl Hidegit {
         // saying out loud and not worth a window that does not open.
         for problem in &keymap.problems {
             this.app.toast(&UiError::new(
-                format!("The shortcut for “{}” was not used", problem.action),
-                format!(
-                    "{}\n\nIt is under `[shortcuts]` in config.toml. Every other \
-                     shortcut still works.",
-                    problem.reason
-                ),
+                this.app
+                    .text
+                    .fill("toast.shortcut.title", &[("command", &problem.action)]),
+                this.app
+                    .text
+                    .fill("toast.shortcut.body", &[("reason", &problem.reason)]),
             ));
         }
         this.app.keymap = keymap.shared();
@@ -325,10 +323,14 @@ impl Hidegit {
         // reported as the parse error it is rather than only as the "no theme
         // called that" that follows from it.
         for problem in &custom.problems {
-            this.app.toast(&UiError::new(format!("Theme “{}” was not loaded", problem.file), format!(
-                    "{}\n\nIt is in the themes directory next to config.toml.                      Every other theme still works.",
-                    problem.reason
-                )));
+            this.app.toast(&UiError::new(
+                this.app
+                    .text
+                    .fill("toast.theme.title", &[("file", &problem.file)]),
+                this.app
+                    .text
+                    .fill("toast.theme.body", &[("reason", &problem.reason)]),
+            ));
         }
 
         // An unknown name falls back rather than refusing to start: a typo in a
@@ -348,12 +350,16 @@ impl Hidegit {
                 );
                 let known: Vec<&str> = this.app.themes.iter().map(|t| t.name.as_str()).collect();
                 this.app.toast(&UiError::new(
-                    format!("No theme called “{theme}”"),
-                    format!(
-                        "`theme.name` in config.toml is set to “{theme}”, which is not a theme \
-                         hideGit knows. Using {} instead.\n\nThe themes available are {}.",
-                        crate::theme::Theme::DARK_NAME,
-                        known.join(", "),
+                    this.app
+                        .text
+                        .fill("toast.theme-unknown.title", &[("theme", &theme)]),
+                    this.app.text.fill(
+                        "toast.theme-unknown.body",
+                        &[
+                            ("theme", &theme),
+                            ("used", &crate::theme::Theme::DARK_NAME),
+                            ("known", &known.join(", ")),
+                        ],
                     ),
                 ));
             }
@@ -434,7 +440,8 @@ impl Hidegit {
 
             Message::PaletteStepped(by) => {
                 if let Some(palette) = &mut self.app.palette {
-                    let count = commands::matching(&palette.query, self.app.active).len();
+                    let count =
+                        commands::matching(&palette.query, self.app.active, &self.app.text).len();
                     // Clamped rather than wrapped, like every other list here.
                     palette.selected = palette
                         .selected
@@ -448,7 +455,7 @@ impl Hidegit {
                 let Some(palette) = &self.app.palette else {
                     return Task::none();
                 };
-                let chosen = commands::matching(&palette.query, self.app.active)
+                let chosen = commands::matching(&palette.query, self.app.active, &self.app.text)
                     .get(palette.selected)
                     .and_then(|command| (command.message)(self.app.active));
 
@@ -542,11 +549,13 @@ impl Hidegit {
             }
 
             Message::OpenDialogRequested => {
-                pick_folder("Open a repository").map(|picked| match picked {
-                    Some(path) => Message::OpenRepository(path),
-                    // A cancelled picker is not an event worth reporting.
-                    None => Message::ToastDismissed(u64::MAX),
-                })
+                pick_folder(self.app.text.get("picker.open").to_owned()).map(
+                    |picked| match picked {
+                        Some(path) => Message::OpenRepository(path),
+                        // A cancelled picker is not an event worth reporting.
+                        None => Message::ToastDismissed(u64::MAX),
+                    },
+                )
             }
 
             Message::OpenRepository(path) => {
@@ -664,20 +673,29 @@ impl Hidegit {
             }
 
             Message::ConnectRequested => {
-                self.app.sheet = Some(ActionSheet::new("Connect to GitHub")
-                    .item("Sign in with a browser…", Message::DeviceFlowRequested)
-                    .item(
-                        "Paste a personal access token…",
-                        Message::PromptRequested(Box::new(Prompt {
-                            kind: PromptKind::PersonalAccessToken,
-                            title: "Personal access token".to_owned(),
-                            confirm_label: "Connect".to_owned(),
-                            fields: vec![PromptField::new(
-                                "A token with read access to your repositories and pull requests",
-                                "github_pat_… or ghp_…",
-                            )],
-                        })),
-                    ));
+                self.app.sheet = Some(
+                    ActionSheet::new(self.app.text.get("connect.title"))
+                        .item(
+                            self.app.text.get("connect.browser"),
+                            Message::DeviceFlowRequested,
+                        )
+                        .item(
+                            self.app.text.get("connect.paste"),
+                            Message::PromptRequested(Box::new(Prompt {
+                                kind: PromptKind::PersonalAccessToken,
+                                title: self.app.text.get("connect.token.title").to_owned(),
+                                confirm_label: self
+                                    .app
+                                    .text
+                                    .get("connect.token.confirm")
+                                    .to_owned(),
+                                fields: vec![PromptField::new(
+                                    self.app.text.get("connect.token.label"),
+                                    self.app.text.get("connect.token.placeholder"),
+                                )],
+                            })),
+                        ),
+                );
                 Task::none()
             }
 
@@ -727,20 +745,19 @@ impl Hidegit {
             }
 
             Message::DisconnectRequested => {
-                let who = self
-                    .app
-                    .forge
-                    .identity
-                    .as_ref()
-                    .map_or_else(|| "GitHub".to_owned(), |i| format!("GitHub as {}", i.login));
+                let who = self.app.forge.identity.as_ref().map_or_else(
+                    || "GitHub".to_owned(),
+                    |i| {
+                        self.app
+                            .text
+                            .fill("dialog.sign-out.who", &[("login", &i.login)])
+                    },
+                );
 
                 self.app.confirming = Some(Confirmation {
-                    title: "Sign out?".to_owned(),
-                    body: format!(
-                        "hideGit will forget the token for {who} and stop showing pull requests. \
-                         Signing back in goes through the browser again."
-                    ),
-                    confirm_label: "Sign out".to_owned(),
+                    title: self.app.text.get("dialog.sign-out.title").to_owned(),
+                    body: self.app.text.fill("dialog.sign-out.body", &[("who", &who)]),
+                    confirm_label: self.app.text.get("dialog.sign-out.confirm").to_owned(),
                     action: Box::new(Message::DisconnectConfirmed),
                 });
                 Task::none()
@@ -830,6 +847,11 @@ impl Hidegit {
                 Task::none()
             }
 
+            Message::ClonePromptRequested => {
+                let prompt = commands::clone_prompt(&self.app.text);
+                Task::done(Message::PromptRequested(Box::new(prompt)))
+            }
+
             Message::PromptRequested(prompt) => {
                 self.app.prompt = Some(*prompt);
 
@@ -874,8 +896,10 @@ impl Hidegit {
             // Asking for the folder with the platform's own picker rather than a
             // second text field: pointing at a directory beats typing a path, and
             // the picker is the one part of this the OS does better.
-            Message::CloneRequested(url) => pick_folder("Clone into…")
-                .map(move |picked| Message::CloneDestinationPicked(url.clone(), picked)),
+            Message::CloneRequested(url) => {
+                pick_folder(self.app.text.get("picker.clone").to_owned())
+                    .map(move |picked| Message::CloneDestinationPicked(url.clone(), picked))
+            }
 
             Message::CloneDestinationPicked(url, Some(parent)) => {
                 if self.cloning.is_some() {
@@ -889,7 +913,10 @@ impl Hidegit {
                 let cancel = CancelToken::new();
                 self.cloning = Some(Operation {
                     id: 0,
-                    label: format!("Cloning into {}", into.display()),
+                    label: self
+                        .app
+                        .text
+                        .fill("operation.clone", &[("path", &into.display())]),
                     cancel: cancel.clone(),
                     progress: None,
                 });
@@ -1058,9 +1085,8 @@ impl Hidegit {
         // what is missing is the whole fix.
         if opened.needs_lfs {
             self.app.toast(&UiError::new(
-                "This repository uses Git LFS, and git-lfs is not installed",
-                "Large files are checked out as pointer text rather than as their \
-                          contents. Installing git-lfs and running `git lfs pull` replaces them.",
+                self.app.text.get("toast.lfs.title"),
+                self.app.text.get("toast.lfs.body"),
             ));
         }
 
@@ -1671,9 +1697,9 @@ impl Hidegit {
             // would be the wrong shape.
             RepoMessage::DiscardRequested(paths) => {
                 self.app.confirming = Some(Confirmation {
-                    title: "Discard changes?".to_owned(),
-                    body: describe_discard(&paths),
-                    confirm_label: "Discard".to_owned(),
+                    title: self.app.text.get("dialog.discard.title").to_owned(),
+                    body: describe_discard(&paths, &self.app.text),
+                    confirm_label: self.app.text.get("dialog.discard.confirm").to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::DiscardConfirmed(paths))),
                 });
                 Task::none()
@@ -1728,16 +1754,20 @@ impl Hidegit {
                     .is_none_or(|drift| drift.ahead > 0);
 
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Delete {name}?"),
+                    title: self
+                        .app
+                        .text
+                        .fill("dialog.delete-branch.title", &[("name", &name)]),
                     body: if unmerged {
-                        format!(
-                            "{name} may have commits that no other branch points at. \
-                             Deleting it makes them unreachable."
-                        )
+                        self.app
+                            .text
+                            .fill("dialog.delete-branch.unmerged", &[("name", &name)])
                     } else {
-                        format!("{name} is level with its upstream, so nothing is lost.")
+                        self.app
+                            .text
+                            .fill("dialog.delete-branch.level", &[("name", &name)])
                     },
-                    confirm_label: "Delete".to_owned(),
+                    confirm_label: self.app.text.get("dialog.delete-branch.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
                         // Never forced from here: the safe form runs first, and
@@ -1766,18 +1796,25 @@ impl Hidegit {
                     });
 
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Remove the worktree at {name}?"),
+                    title: self
+                        .app
+                        .text
+                        .fill("dialog.remove-worktree.title", &[("name", &name)]),
                     // Says what comes back as well as what goes: the branch is
                     // the thing the user is likely to want, and "it stays" is
                     // the reassurance that makes this safe to accept.
                     body: match held {
-                        Some(branch) => format!(
-                            "The directory and its registration go. {branch} stays, and becomes \
-                             checkoutable here again."
+                        Some(branch) => self.app.text.fill(
+                            "dialog.remove-worktree.branch-stays",
+                            &[("branch", &branch)],
                         ),
-                        None => "The directory and its registration go.".to_owned(),
+                        None => self.app.text.get("dialog.remove-worktree.body").to_owned(),
                     },
-                    confirm_label: "Remove".to_owned(),
+                    confirm_label: self
+                        .app
+                        .text
+                        .get("dialog.remove-worktree.confirm")
+                        .to_owned(),
                     action: Box::new(Message::Repo(
                         index,
                         // Never forced from here: the safe form runs first, and
@@ -1796,13 +1833,14 @@ impl Hidegit {
             // The platform's own picker rather than a second text field, for the
             // reason cloning uses one: pointing at a directory beats typing a
             // path, and the picker is the part of this the OS does better.
-            RepoMessage::WorktreeDestinationRequested(branch) => pick_folder("Check out into…")
-                .map(move |picked| {
+            RepoMessage::WorktreeDestinationRequested(branch) => {
+                pick_folder(self.app.text.get("picker.worktree").to_owned()).map(move |picked| {
                     Message::Repo(
                         index,
                         RepoMessage::WorktreeDestinationPicked(branch.clone(), picked),
                     )
-                }),
+                })
+            }
 
             RepoMessage::WorktreeDestinationPicked(branch, Some(parent)) => {
                 // Into a folder named after the branch, inside the one that was
@@ -1837,9 +1875,13 @@ impl Hidegit {
             RepoMessage::SubmoduleUpdateRequested { path, init } => {
                 let backend = Arc::clone(&repo.backend);
                 let label = if init {
-                    format!("Setting up {}", path.display())
+                    self.app
+                        .text
+                        .fill("operation.submodule.set-up", &[("path", &path.display())])
                 } else {
-                    format!("Updating {}", path.display())
+                    self.app
+                        .text
+                        .fill("operation.submodule.update", &[("path", &path.display())])
                 };
                 let opts = SubmoduleUpdate {
                     init,
@@ -1881,20 +1923,28 @@ impl Hidegit {
                     tags: false,
                     all_remotes: true,
                 };
-                self.start_operation(index, "Fetching".to_owned(), move |progress, cancel| {
-                    backend
-                        .fetch("", &opts, progress, cancel)
-                        .map(OperationOutcome::Fetched)
-                })
+                self.start_operation(
+                    index,
+                    self.app.text.get("operation.fetch").to_owned(),
+                    move |progress, cancel| {
+                        backend
+                            .fetch("", &opts, progress, cancel)
+                            .map(OperationOutcome::Fetched)
+                    },
+                )
             }
 
             RepoMessage::PullRequested => {
                 let backend = Arc::clone(&repo.backend);
-                self.start_operation(index, "Pulling".to_owned(), move |progress, cancel| {
-                    backend
-                        .pull(&PullOpts::default(), progress, cancel)
-                        .map(OperationOutcome::Pulled)
-                })
+                self.start_operation(
+                    index,
+                    self.app.text.get("operation.pull").to_owned(),
+                    move |progress, cancel| {
+                        backend
+                            .pull(&PullOpts::default(), progress, cancel)
+                            .map(OperationOutcome::Pulled)
+                    },
+                )
             }
 
             // A plain push acts. A forced one asks first, and names the branch and
@@ -1909,22 +1959,30 @@ impl Hidegit {
 
                 let lease = force == ForceMode::WithLease;
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Force push {} to {}?", target.branch, target.remote),
+                    title: self.app.text.fill(
+                        "dialog.force-push.title",
+                        &[("branch", &target.branch), ("remote", &target.remote)],
+                    ),
                     body: if lease {
-                        format!(
-                            "This replaces {}/{} with your version. It refuses if the remote \
-                             moved since your last fetch.",
-                            target.remote, target.branch
+                        self.app.text.fill(
+                            "dialog.force-push.with-lease",
+                            &[("remote", &target.remote), ("branch", &target.branch)],
                         )
                     } else {
-                        format!(
-                            "This replaces {}/{} with your version even if someone else has \
-                             pushed since your last fetch. Their commits would become \
-                             unreachable.",
-                            target.remote, target.branch
+                        self.app.text.fill(
+                            "dialog.force-push.body",
+                            &[("remote", &target.remote), ("branch", &target.branch)],
                         )
                     },
-                    confirm_label: if lease { "Force push" } else { "Force" }.to_owned(),
+                    confirm_label: self
+                        .app
+                        .text
+                        .get(if lease {
+                            "dialog.force-push.confirm-with-lease"
+                        } else {
+                            "dialog.force-push.confirm"
+                        })
+                        .to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::PushConfirmed { force })),
                 });
                 Task::none()
@@ -1941,7 +1999,10 @@ impl Hidegit {
                     set_upstream: target.set_upstream,
                 };
                 let remote = target.remote;
-                let label = format!("Pushing {} to {remote}", target.branch);
+                let label = self.app.text.fill(
+                    "operation.push",
+                    &[("name", &target.branch), ("remote", &remote)],
+                );
 
                 self.start_operation(index, label, move |progress, cancel| {
                     backend
@@ -1978,10 +2039,15 @@ impl Hidegit {
                         {
                             let rejected = push.rejected.join(", ");
                             self.app.toast(&UiError::new(
-                                format!("The remote refused {rejected}"),
-                                format!(
-                                    "Updated: {}\nRefused: {rejected}",
-                                    push.updated.join(", ")
+                                self.app
+                                    .text
+                                    .fill("toast.push-refused.title", &[("refused", &rejected)]),
+                                self.app.text.fill(
+                                    "toast.push-refused.body",
+                                    &[
+                                        ("updated", &push.updated.join(", ")),
+                                        ("refused", &rejected),
+                                    ],
                                 ),
                             ));
                         }
@@ -1994,11 +2060,13 @@ impl Hidegit {
                         } = &outcome
                         {
                             self.app.toast(&UiError::new(
-                                format!("{} did not move", path.display()),
-                                format!(
-                                    "git reported no error, and {} is still not at the commit \
-                                     the superproject records.",
-                                    path.display()
+                                self.app.text.fill(
+                                    "toast.submodule-stuck.title",
+                                    &[("path", &path.display())],
+                                ),
+                                self.app.text.fill(
+                                    "toast.submodule-stuck.body",
+                                    &[("path", &path.display())],
                                 ),
                             ));
                         }
@@ -2067,9 +2135,12 @@ impl Hidegit {
                     .unwrap_or_else(|| format!("stash@{{{at}}}"));
 
                 self.app.confirming = Some(Confirmation {
-                    title: "Drop this stash?".to_owned(),
-                    body: format!("“{describe}” will be lost. This cannot be undone."),
-                    confirm_label: "Drop".to_owned(),
+                    title: self.app.text.get("dialog.drop-stash.title").to_owned(),
+                    body: self
+                        .app
+                        .text
+                        .fill("dialog.drop-stash.body", &[("message", &describe)]),
+                    confirm_label: self.app.text.get("dialog.drop-stash.confirm").to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(at))),
                 });
                 Task::none()
@@ -2279,7 +2350,7 @@ impl Hidegit {
                 if repo.state.is_in_progress() {
                     return Task::none();
                 }
-                self.app.sheet = Some(commit_sheet(index, id));
+                self.app.sheet = Some(commit_sheet(index, id, &self.app.text));
                 Task::none()
             }
 
@@ -2296,25 +2367,30 @@ impl Hidegit {
                     hidegit_core::model::Head::Branch { name, .. } => name.short.clone(),
                     _ => {
                         self.app.toast(&UiError::new(
-                            "A detached HEAD has no branch to merge or rebase",
-                            "Check out a branch first.",
+                            self.app.text.get("toast.detached.title"),
+                            self.app.text.get("toast.detached.body"),
                         ));
                         return Task::none();
                     }
                 };
 
-                let other =
-                    if target == head {
-                        source.clone()
-                    } else if source == head {
-                        target.clone()
-                    } else {
-                        self.app.toast(&UiError::new(format!(
-                            "Neither {source} nor {target} is checked out, so there is nothing to \
-                             merge or rebase"
-                        ), format!("Check out {source} or {target} first.")));
-                        return Task::none();
-                    };
+                let other = if target == head {
+                    source.clone()
+                } else if source == head {
+                    target.clone()
+                } else {
+                    self.app.toast(&UiError::new(
+                        self.app.text.fill(
+                            "toast.neither-branch.title",
+                            &[("source", &source), ("target", &target)],
+                        ),
+                        self.app.text.fill(
+                            "toast.neither-branch.body",
+                            &[("source", &source), ("target", &target)],
+                        ),
+                    ));
+                    return Task::none();
+                };
 
                 // Both operations act on the branch that is checked out, so the
                 // *direction* of the drag does not change what is on offer —
@@ -2323,25 +2399,37 @@ impl Hidegit {
                 // because a gesture is exactly the thing whose direction people
                 // misread.
                 self.app.sheet = Some(
-                    ActionSheet::new(format!("{source} → {target}"))
-                        .item(
-                            format!("Merge {other} into {head}"),
-                            Message::Repo(index, RepoMessage::MergeRequested(other.clone())),
-                        )
-                        .item(
-                            format!("Rebase {head} onto {other}…"),
-                            Message::Repo(
-                                index,
-                                RepoMessage::RebaseRequested {
-                                    onto: other.clone(),
-                                    autosquash: false,
-                                },
-                            ),
-                        )
-                        .item(
-                            format!("Rebase {head} onto {other}, interactively…"),
-                            Message::Repo(index, RepoMessage::RebasePlanRequested(other)),
+                    ActionSheet::new(self.app.text.fill(
+                        "sheet.branches.title",
+                        &[("source", &source), ("target", &target)],
+                    ))
+                    .item(
+                        self.app.text.fill(
+                            "sheet.branches.merge",
+                            &[("other", &other), ("head", &head)],
                         ),
+                        Message::Repo(index, RepoMessage::MergeRequested(other.clone())),
+                    )
+                    .item(
+                        self.app.text.fill(
+                            "sheet.branches.rebase",
+                            &[("head", &head), ("other", &other)],
+                        ),
+                        Message::Repo(
+                            index,
+                            RepoMessage::RebaseRequested {
+                                onto: other.clone(),
+                                autosquash: false,
+                            },
+                        ),
+                    )
+                    .item(
+                        self.app.text.fill(
+                            "sheet.branches.rebase-interactively",
+                            &[("head", &head), ("other", &other)],
+                        ),
+                        Message::Repo(index, RepoMessage::RebasePlanRequested(other)),
+                    ),
                 );
                 Task::none()
             }
@@ -2369,28 +2457,29 @@ impl Hidegit {
             },
 
             RepoMessage::RebaseRequested { onto, autosquash } => {
-                let rewritten = format!(
-                    "Every commit on this branch that is not already on {onto} is rewritten \
-                     with a new id. If the branch is pushed, the next push has to be forced."
-                );
+                let rewritten = self.app.text.fill("dialog.rebase.body", &[("onto", &onto)]);
                 self.app.confirming = Some(Confirmation {
                     title: if autosquash {
-                        format!("Rebase onto {onto}, squashing fixups?")
+                        self.app
+                            .text
+                            .fill("dialog.rebase.title-autosquash", &[("onto", &onto)])
                     } else {
-                        format!("Rebase onto {onto}?")
+                        self.app
+                            .text
+                            .fill("dialog.rebase.title", &[("onto", &onto)])
                     },
                     // The extra sentence, not a different one: squashing is a
                     // rebase plus a reordering, and the warning about rewritten
                     // ids applies just as much.
                     body: if autosquash {
-                        format!(
-                            "{rewritten} Commits whose message begins with `fixup!` or `squash!` \
-                             are folded into the commit they name."
+                        self.app.text.fill(
+                            "dialog.rebase.body-autosquash",
+                            &[("rewritten", &rewritten)],
                         )
                     } else {
                         rewritten
                     },
-                    confirm_label: "Rebase".to_owned(),
+                    confirm_label: self.app.text.get("dialog.rebase.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
                         RepoMessage::RebaseConfirmed { onto, autosquash },
@@ -2536,25 +2625,25 @@ impl Hidegit {
 
                 let changes = repo.status.change_count();
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Hard reset to {}?", to.short(7)),
+                    title: self
+                        .app
+                        .text
+                        .fill("dialog.hard-reset.title", &[("commit", &to.short(7))]),
                     body: if changes == 0 {
-                        "Commits after this one are left with no branch pointing at them. The \
-                         reflog can still reach them."
-                            .to_owned()
+                        self.app.text.get("dialog.hard-reset.clean").to_owned()
                     } else {
                         // Naming the count is the difference between a warning
                         // and a warning someone reads.
-                        format!(
-                            "{changes} uncommitted {} discarded, with nothing to undo it. Commits \
-                             after this one stay reachable through the reflog.",
+                        self.app.text.fill(
                             if changes == 1 {
-                                "change is"
+                                "dialog.hard-reset.one"
                             } else {
-                                "changes are"
+                                "dialog.hard-reset.many"
                             },
+                            &[("count", &changes)],
                         )
                     },
-                    confirm_label: "Hard reset".to_owned(),
+                    confirm_label: self.app.text.get("dialog.hard-reset.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
                         RepoMessage::ResetConfirmed { to, mode },
@@ -2715,12 +2804,18 @@ impl Hidegit {
                     // HEAD back. It says what it will do before doing it.
                     let verb = operation_verb(repo.state);
                     self.app.confirming = Some(Confirmation {
-                        title: format!("Abort the {verb}?"),
-                        body: format!(
-                            "The repository goes back to exactly where it was before the {verb} \
-                             started. Every conflict resolved so far is discarded."
-                        ),
-                        confirm_label: format!("Abort {verb}"),
+                        title: self
+                            .app
+                            .text
+                            .fill("dialog.abort.title", &[("operation", &verb)]),
+                        body: self
+                            .app
+                            .text
+                            .fill("dialog.abort.body", &[("operation", &verb)]),
+                        confirm_label: self
+                            .app
+                            .text
+                            .fill("dialog.abort.confirm", &[("operation", &verb)]),
                         action: Box::new(Message::Repo(index, RepoMessage::SequenceAbortConfirmed)),
                     });
                     return Task::none();
@@ -2776,13 +2871,15 @@ impl Hidegit {
 
             RepoMessage::RemoteRemoveRequested(name) => {
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Remove {name}?"),
-                    body: format!(
-                        "Its remote-tracking branches go too, and any local branch \
-                         that tracks {name} stops knowing where it came from. \
-                         Nothing on the remote itself is touched."
-                    ),
-                    confirm_label: "Remove".to_owned(),
+                    title: self
+                        .app
+                        .text
+                        .fill("dialog.remove-remote.title", &[("name", &name)]),
+                    body: self
+                        .app
+                        .text
+                        .fill("dialog.remove-remote.body", &[("name", &name)]),
+                    confirm_label: self.app.text.get("dialog.remove-remote.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
                         RepoMessage::RemoteRemoveConfirmed(name),
@@ -2804,12 +2901,15 @@ impl Hidegit {
 
             RepoMessage::TagDeleteRequested(name) => {
                 self.app.confirming = Some(Confirmation {
-                    title: format!("Delete {name}?"),
-                    body: format!(
-                        "{name} is removed here only. A remote that already has it \
-                         keeps it until the deletion is pushed."
-                    ),
-                    confirm_label: "Delete".to_owned(),
+                    title: self
+                        .app
+                        .text
+                        .fill("dialog.delete-tag.title", &[("name", &name)]),
+                    body: self
+                        .app
+                        .text
+                        .fill("dialog.delete-tag.body", &[("name", &name)]),
+                    confirm_label: self.app.text.get("dialog.delete-tag.confirm").to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::TagDeleteConfirmed(name))),
                 });
                 Task::none()
@@ -2829,7 +2929,10 @@ impl Hidegit {
                     force: ForceMode::None,
                     set_upstream: false,
                 };
-                let label = format!("Pushing {name} to {remote}");
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.push", &[("name", &name), ("remote", &remote)]);
 
                 self.start_operation(index, label, move |progress, cancel| {
                     backend
@@ -3621,7 +3724,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         Key::Named(Named::Backspace) if command => repo(RepoMessage::DiscardSelectedRequested),
         // Checked before the unshifted `o`, or `Cmd+Shift+O` would open a picker.
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("o") => {
-            commands::clone_prompt()
+            Message::ClonePromptRequested
         }
         Key::Character(c) if command && c.as_str() == "f" && !shift => {
             repo(RepoMessage::SearchRequested)
@@ -3819,22 +3922,22 @@ fn open_repository(
 ///
 /// Built here rather than in the detail widget because a sheet is an
 /// application-level [`Message`] and the detail pane speaks [`RepoMessage`].
-fn commit_sheet(index: usize, id: ObjectId) -> ActionSheet {
+fn commit_sheet(index: usize, id: ObjectId, text: &Catalogue) -> ActionSheet {
     let short = id.short(7);
     ActionSheet::new(short.clone())
         .item(
-            "Cherry-pick onto this branch",
+            text.get("sheet.commit.cherry-pick"),
             Message::Repo(index, RepoMessage::CherryPickRequested(id)),
         )
         .item(
-            "Revert",
+            text.get("sheet.commit.revert"),
             Message::Repo(index, RepoMessage::RevertRequested(id)),
         )
         // The three resets are spelled out rather than hidden behind one
         // "Reset" with a mode picker: the difference between them is the
         // difference between keeping your work and losing it.
         .item(
-            format!("Reset to {short}, keeping the changes staged"),
+            text.fill("sheet.commit.reset-soft", &[("commit", &short)]),
             Message::Repo(
                 index,
                 RepoMessage::ResetRequested {
@@ -3844,7 +3947,7 @@ fn commit_sheet(index: usize, id: ObjectId) -> ActionSheet {
             ),
         )
         .item(
-            format!("Reset to {short}, keeping the changes"),
+            text.fill("sheet.commit.reset-mixed", &[("commit", &short)]),
             Message::Repo(
                 index,
                 RepoMessage::ResetRequested {
@@ -3854,7 +3957,7 @@ fn commit_sheet(index: usize, id: ObjectId) -> ActionSheet {
             ),
         )
         .destructive(
-            format!("Reset to {short}, discarding the changes"),
+            text.fill("sheet.commit.reset-hard", &[("commit", &short)]),
             Message::Repo(
                 index,
                 RepoMessage::ResetRequested {
@@ -3965,12 +4068,11 @@ fn borrowed(paths: &[PathBuf]) -> Vec<&std::path::Path> {
 }
 
 /// Names what a discard will destroy, rather than asking "are you sure?".
-fn describe_discard(paths: &[PathBuf]) -> String {
-    let what = match paths {
-        [one] => format!("Changes to {} will be lost.", one.display()),
-        many => format!("Changes to {} files will be lost.", many.len()),
-    };
-    format!("{what} This cannot be undone.")
+fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
+    match paths {
+        [one] => text.fill("dialog.discard.one", &[("path", &one.display())]),
+        many => text.fill("dialog.discard.many", &[("count", &many.len())]),
+    }
 }
 
 /// Rereads everything a change to the repository can affect.
@@ -4695,7 +4797,7 @@ mod tests {
         ));
 
         let why = plan_of(&app).blocked().expect("it cannot run");
-        assert!(why.contains("nothing above it"), "got {why:?}");
+        assert!(why == "plan.blocked.first", "got {why:?}");
     }
 
     #[test]
@@ -4711,7 +4813,7 @@ mod tests {
         let plan = plan_of(&app);
         assert_eq!(plan.kept(), 0);
         assert!(
-            plan.blocked().is_some_and(|w| w.contains("nothing")),
+            plan.blocked() == Some("plan.blocked.all-dropped"),
             "a branch with every commit dropped is not what anyone means"
         );
     }
@@ -5672,7 +5774,7 @@ mod tests {
             OpenPhase::Counting,
             OpenPhase::History,
         ] {
-            assert!(!phase.label().is_empty(), "{phase:?}");
+            assert!(!phase.key().is_empty(), "{phase:?}");
         }
     }
 
@@ -6066,10 +6168,11 @@ mod tests {
     fn the_palette_matches_a_fragment_of_a_title_in_any_case() {
         use crate::commands as palette;
 
+        let text = Catalogue::default();
         let titles = |query: &str| -> Vec<&str> {
-            palette::matching(query, Some(0))
+            palette::matching(query, Some(0), &text)
                 .into_iter()
-                .map(|command| command.title)
+                .map(|command| text.get(command.title))
                 .collect()
         };
 
@@ -6091,19 +6194,19 @@ mod tests {
         // offering it: it reads as the application being broken.
         use crate::commands as palette;
 
-        let without = palette::matching("", None);
+        let without = palette::matching("", None, &Catalogue::default());
         assert!(
-            without.iter().all(|command| command.title != "Push"),
+            without.iter().all(|command| command.id != "push"),
             "Push needs a repository"
         );
         assert!(
-            without.iter().any(|command| command.title == "Settings"),
+            without.iter().any(|command| command.id == "settings"),
             "Settings does not"
         );
         assert!(
-            palette::matching("", Some(0))
+            palette::matching("", Some(0), &Catalogue::default())
                 .iter()
-                .any(|command| command.title == "Push")
+                .any(|command| command.id == "push")
         );
     }
 
@@ -6154,7 +6257,7 @@ mod tests {
         for _ in 0..50 {
             let _ = app.update(Message::PaletteStepped(1));
         }
-        let last = crate::commands::matching("", Some(0)).len() - 1;
+        let last = crate::commands::matching("", Some(0), &Catalogue::default()).len() - 1;
         assert_eq!(app.app.palette.as_ref().unwrap().selected, last);
 
         // The old index pointed into a list that no longer exists; keeping it
@@ -8003,7 +8106,10 @@ mod tests {
         ));
 
         let banner = app.app.repos[0].pending.as_ref().expect("still running");
-        assert_eq!(banner.detail(), "Receiving objects 42/100");
+        assert_eq!(
+            banner.detail(&Catalogue::default()),
+            "Receiving objects 42/100"
+        );
         assert_eq!(banner.fraction(), Some(0.42));
     }
 
@@ -8013,7 +8119,7 @@ mod tests {
         let _ = pending(&mut app, 1);
 
         let banner = app.app.repos[0].pending.as_ref().unwrap();
-        assert_eq!(banner.detail(), "starting…");
+        assert_eq!(banner.detail(&Catalogue::default()), "starting…");
         assert_eq!(
             banner.fraction(),
             None,

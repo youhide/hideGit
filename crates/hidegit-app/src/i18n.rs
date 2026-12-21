@@ -18,6 +18,7 @@
 //! and never an empty label.
 
 use std::collections::BTreeMap;
+use std::fmt::{Display, Write as _};
 use std::path::Path;
 
 /// The English catalogue, and the only place a user-facing string is written.
@@ -165,6 +166,38 @@ impl Catalogue {
         self.get(if count == 1 { one } else { other })
     }
 
+    /// The string for `key`, with each `{name}` in it replaced by its value.
+    ///
+    /// Read once from left to right, so a value is never searched for names: a
+    /// branch may be called `{remote}`, and it comes out spelled that way. A name
+    /// with no value stays as written, which a test keeps from happening in
+    /// anything hideGit ships.
+    pub fn fill(&self, key: &str, values: &[(&str, &dyn Display)]) -> String {
+        let mut rest = self.get(key);
+        let mut filled = String::with_capacity(rest.len());
+
+        while let Some(open) = rest.find('{') {
+            let value = rest[open..].find('}').and_then(|close| {
+                let name = &rest[open + 1..open + close];
+                let (_, value) = values.iter().find(|(known, _)| *known == name)?;
+                Some((open + close + 1, value))
+            });
+            match value {
+                Some((after, value)) => {
+                    filled.push_str(&rest[..open]);
+                    let _ = write!(filled, "{value}");
+                    rest = &rest[after..];
+                }
+                None => {
+                    filled.push_str(&rest[..=open]);
+                    rest = &rest[open + 1..];
+                }
+            }
+        }
+        filled.push_str(rest);
+        filled
+    }
+
     /// Every key, for the test that keeps the catalogue and the code in step.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.english.keys().map(String::as_str)
@@ -283,6 +316,106 @@ mod tests {
                 "{tag} has keys English does not, which are dead: {extra:?}"
             );
         }
+    }
+
+    /// The names between braces in a string, sorted.
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names: Vec<&str> = text
+            .split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn a_translation_fills_in_the_same_names_english_does() {
+        // A name spelled wrong reaches the screen as `{branhc}`.
+        let english = parse(ENGLISH).expect("English parses");
+        for (tag, text) in BUNDLED {
+            let strings = parse(text).expect("it parses");
+            for (key, original) in &english {
+                assert_eq!(
+                    placeholders(&strings[key]),
+                    placeholders(original),
+                    "{tag}: {key}"
+                );
+            }
+        }
+    }
+
+    /// Every string literal in the sources that is spelled like a key.
+    fn literals_like_keys() -> std::collections::BTreeSet<String> {
+        fn read(dir: &Path, found: &mut std::collections::BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).expect("readable").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    // The tests here make keys up.
+                    && !path.ends_with("i18n.rs")
+                {
+                    let source = std::fs::read_to_string(&path).expect("readable");
+                    let is_key = |text: &&str| {
+                        text.contains('.')
+                            && text
+                                .chars()
+                                .all(|c| c.is_ascii_lowercase() || c == '.' || c == '-')
+                    };
+                    found.extend(source.split('"').filter(is_key).map(str::to_owned));
+                }
+            }
+        }
+
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut found = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(crates).expect("readable").flatten() {
+            read(&entry.path().join("src"), &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn the_code_and_the_catalogue_name_the_same_strings() {
+        let english = parse(ENGLISH).expect("English parses");
+        let used = literals_like_keys();
+
+        let unused: Vec<_> = english.keys().filter(|key| !used.contains(*key)).collect();
+        assert!(unused.is_empty(), "nothing shows {unused:?}");
+
+        // Only under a prefix the catalogue has, because `config.toml` is
+        // spelled like a key too.
+        let prefixes: Vec<&str> = english
+            .keys()
+            .filter_map(|key| key.split_once('.').map(|(prefix, _)| prefix))
+            .collect();
+        let missing: Vec<_> = used
+            .iter()
+            .filter(|key| {
+                let prefix = key.split_once('.').map_or("", |(prefix, _)| prefix);
+                prefixes.contains(&prefix) && !english.contains_key(*key)
+            })
+            .collect();
+        assert!(missing.is_empty(), "no text for {missing:?}");
+    }
+
+    #[test]
+    fn a_value_is_never_searched_for_names() {
+        // Branch names come out of repositories, and this is a legal one.
+        let catalogue = Catalogue::default();
+        assert_eq!(
+            catalogue.fill(
+                "sheet.branches.merge",
+                &[("other", &"{head}"), ("head", &"main")]
+            ),
+            "Merge {head} into main"
+        );
+        assert_eq!(
+            catalogue.fill("sheet.branches.merge", &[("other", &"topic")]),
+            "Merge topic into {head}",
+            "a name with no value stays, rather than leaving a hole"
+        );
     }
 
     #[test]
