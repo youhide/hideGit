@@ -680,7 +680,17 @@ impl GitBackend for HybridBackend {
         // Takes the remote's tracking refs and its `branch.*.remote` config with
         // it, which is why the gitoxide snapshot has to be dropped afterwards —
         // `write` does that.
-        self.write(GitCommand::new("remote").arg("remove").operands([name]))
+        //
+        // `git remote remove` parses no options on 2.34, which Ubuntu 22.04 has,
+        // nor on 2.30, and answers `--` with its usage. Only a name with a leading
+        // dash could be read as an option, so only that one is separated: 2.39
+        // removes it, and the older two refuse it rather than misreading it.
+        let command = GitCommand::new("remote").arg("remove");
+        self.write(if name.starts_with('-') {
+            command.operands([name])
+        } else {
+            command.arg(name)
+        })
     }
 
     fn fetch(
