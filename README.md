@@ -6,6 +6,8 @@
 
 A cross-platform desktop Git client written in Rust, with pull request alerts built in.
 
+**[Website](https://youhide.github.io/hideGit/)** · [Documentation](https://youhide.github.io/hideGit/docs/) · [Releases](https://github.com/youhide/hideGit/releases)
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](./docs/ROADMAP.md)
 
