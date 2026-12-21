@@ -14,9 +14,8 @@ use std::rc::Rc;
 use hidegit_core::graph::{EdgeRole, NodeKind};
 use hidegit_core::model::{RefKind, RefName};
 use iced::widget::canvas::{self, Frame, Path, Stroke, Text};
-use iced::{Font, Pixels, Point, Rectangle, Renderer, Size, Vector, mouse};
+use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Vector, mouse};
 
-use crate::colour::Rgb;
 use crate::format;
 use crate::message::RepoMessage;
 use crate::metrics;
@@ -447,10 +446,7 @@ impl GraphCanvas<'_> {
                     }),
                 };
 
-                frame.stroke(
-                    &path,
-                    Stroke::default().with_color(colour.into()).with_width(1.6),
-                );
+                frame.stroke(&path, Stroke::default().with_color(colour).with_width(1.6));
             }
 
             // The half of this node's own lane that descends into it. Edges
@@ -461,7 +457,7 @@ impl GraphCanvas<'_> {
                 frame.stroke(
                     &Path::line(Point::new(x, top), Point::new(x, middle)),
                     Stroke::default()
-                        .with_color(self.palette.lane(row.lane).into())
+                        .with_color(self.palette.lane(row.lane))
                         .with_width(1.6),
                 );
             }
@@ -478,7 +474,7 @@ impl GraphCanvas<'_> {
             frame.fill_text(Text {
                 content: format::truncate(&commit.summary, summary_width),
                 position: Point::new(x, middle),
-                color: self.palette.text.into(),
+                color: self.palette.text,
                 size: Pixels(SUMMARY_SIZE),
                 font: Font::DEFAULT,
                 align_y: iced::alignment::Vertical::Center,
@@ -493,7 +489,7 @@ impl GraphCanvas<'_> {
             frame.fill_text(Text {
                 content: meta,
                 position: Point::new(size.width - SCROLLBAR_WIDTH - 8.0, middle),
-                color: self.palette.muted.into(),
+                color: self.palette.muted,
                 size: Pixels(META_SIZE),
                 font: Font::DEFAULT,
                 align_x: iced::alignment::Horizontal::Right.into(),
@@ -523,7 +519,7 @@ impl GraphCanvas<'_> {
                 );
                 frame.stroke(
                     &Path::circle(centre, NODE_RADIUS + 0.5),
-                    Stroke::default().with_color(colour.into()).with_width(2.0),
+                    Stroke::default().with_color(colour).with_width(2.0),
                 );
             }
             NodeKind::Root => {
@@ -539,7 +535,7 @@ impl GraphCanvas<'_> {
                 // partially loaded history does not read as a truncated one.
                 frame.fill(
                     &Path::circle(centre, NODE_RADIUS),
-                    Rgb { a: 0.35, ..colour },
+                    Color { a: 0.35, ..colour },
                 );
             }
         }
@@ -564,12 +560,12 @@ impl GraphCanvas<'_> {
                 Size::new(width, height),
                 4.0.into(),
             ),
-            Rgb { a: 0.18, ..colour },
+            Color { a: 0.18, ..colour },
         );
         frame.fill_text(Text {
             content: label,
             position: Point::new(x + 6.0, middle),
-            color: colour.into(),
+            color: colour,
             size: Pixels(META_SIZE),
             font: Font::DEFAULT,
             align_y: iced::alignment::Vertical::Center,
@@ -629,7 +625,7 @@ impl GraphCanvas<'_> {
         frame.fill_rectangle(
             Point::new(x, 0.0),
             Size::new(SCROLLBAR_WIDTH, size.height),
-            Rgb {
+            Color {
                 a: 0.35,
                 ..self.palette.surface
             },
@@ -641,7 +637,7 @@ impl GraphCanvas<'_> {
                 Size::new(SCROLLBAR_WIDTH - 3.0, thumb.height),
                 3.0.into(),
             ),
-            Rgb {
+            Color {
                 a: 0.55,
                 ..self.palette.muted
             },
@@ -722,7 +718,7 @@ mod tests {
         // before the layout: this is reached from `mouse_interaction`, so the
         // cheap answer has to be the common one.
         let view = view_with(100, 0.0);
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
@@ -737,7 +733,7 @@ mod tests {
         // that do exist. Hit-tested through the same `text_left` the drawing
         // uses, so the box that responds is the box on screen.
         let view = view_with_a_badge();
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
@@ -754,7 +750,7 @@ mod tests {
     #[test]
     fn a_click_maps_to_a_row_by_arithmetic() {
         let view = view_with(100, 0.0);
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
@@ -765,7 +761,7 @@ mod tests {
     #[test]
     fn hit_testing_accounts_for_the_scroll_offset() {
         let view = view_with(100, 20.0);
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
@@ -779,7 +775,7 @@ mod tests {
     #[test]
     fn a_click_past_the_end_of_history_selects_nothing() {
         let view = view_with(3, 0.0);
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 
@@ -803,7 +799,7 @@ mod tests {
     #[test]
     fn lanes_past_the_column_budget_collapse_instead_of_shrinking_everything() {
         let view = view_with(1, 0.0);
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let cache = Rc::default();
         let canvas = canvas_for(&view, &palette, &cache);
 

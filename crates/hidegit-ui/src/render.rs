@@ -1,6 +1,6 @@
 //! Every screen state, laid out headlessly.
 //!
-//! The rest of `app.rs`'s tests drive `update` and assert on the state that
+//! `hidegit-app`'s tests drive `update` and assert on the state that
 //! comes out, which is half of what a UI does. The other half — turning that
 //! state into a widget tree and laying it out — ran zero times under test, so
 //! roughly four thousand lines of `view` code across the widgets and both
@@ -12,13 +12,16 @@
 //! constructing a [`Simulator`] runs the full layout pass — the same one the
 //! window runs. A test here therefore fails if a `view` panics, and can also
 //! ask what actually reached the screen.
-//!
-//! These live in their own file rather than in `app.rs`'s test module because
-//! that file is already long enough to be hard to move around in.
 
-use super::*;
-use crate::message::QuietBound;
+use std::path::PathBuf;
+
+use hidegit_app::fixtures::*;
+use hidegit_core::model::{Diff, Head, ObjectId, RefKind, RefName, WorktreeStatus};
+
+use crate::Hidegit;
+use crate::message::{CommitLoad, Message, QuietBound, RepoMessage, StatusLoad};
 use crate::screen::window::{Graphs, view};
+use crate::state::{Section, Selection};
 
 /// Lays the whole interface out the way the window would.
 ///
@@ -295,10 +298,7 @@ fn the_command_palette_lays_out_with_its_commands_and_their_chords() {
 
     shows(&app, "Remotes");
     shows(&app, "Push");
-    shows(
-        &app,
-        crate::widget::shortcuts::chord_label("Cmd+Shift+U").as_str(),
-    );
+    shows(&app, crate::shortcuts::chord_label("Cmd+Shift+U").as_str());
 }
 
 #[test]
@@ -553,13 +553,10 @@ fn the_reference_prints_the_chord_a_command_answers_to_now() {
     app.app.keymap = crate::keymap::Keymap::parse([("push", "Cmd+U")]).shared();
     let _ = app.update(Message::ShortcutsRequested);
 
-    shows(
-        &app,
-        crate::widget::shortcuts::chord_label("Cmd+U").as_str(),
-    );
+    shows(&app, crate::shortcuts::chord_label("Cmd+U").as_str());
     let mut ui = render(&app);
     assert!(
-        ui.find(crate::widget::shortcuts::chord_label("Cmd+Shift+U").as_str())
+        ui.find(crate::shortcuts::chord_label("Cmd+Shift+U").as_str())
             .is_err(),
         "the chord it no longer answers to is gone"
     );
@@ -573,10 +570,7 @@ fn the_shortcut_reference_lays_out_with_its_bindings() {
     shows(&app, "Keyboard shortcuts");
     shows(&app, "Remotes");
     shows(&app, "Push");
-    shows(
-        &app,
-        crate::widget::shortcuts::chord_label("Cmd+Shift+U").as_str(),
-    );
+    shows(&app, crate::shortcuts::chord_label("Cmd+Shift+U").as_str());
 }
 
 #[test]

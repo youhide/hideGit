@@ -1,10 +1,10 @@
 //! Watching a repository for changes made outside hideGit.
 //!
-//! The raw watcher lives here rather than in `hidegit-ui` because it is
+//! The raw watcher lives here rather than in `hidegit-app` because it is
 //! repository knowledge — which paths matter and which are noise — and this
 //! crate is where that belongs. It deliberately stops at "something changed":
-//! turning that into a `Subscription` needs `iced`, which this crate must never
-//! depend on, so `hidegit-ui` wraps it.
+//! turning that into a message needs to know what a message is, which this crate
+//! does not, so `hidegit-app` wraps it.
 //!
 //! Two things make this harder than watching a directory.
 //!

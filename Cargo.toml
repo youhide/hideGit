@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/hidegit",
+    "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
     "crates/hidegit-ui",
@@ -11,6 +12,7 @@ members = [
 # pipeline nobody asked for.
 default-members = [
     "crates/hidegit",
+    "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
     "crates/hidegit-ui",
@@ -36,6 +38,7 @@ authors = ["The hideGit contributors"]
 # Only the load-bearing versions are pinned deliberately; see
 # docs/ARCHITECTURE.md#third-party-crates.
 [workspace.dependencies]
+hidegit-app = { path = "crates/hidegit-app", version = "0.0.3" }
 hidegit-core = { path = "crates/hidegit-core", version = "0.0.3" }
 hidegit-forge = { path = "crates/hidegit-forge", version = "0.0.3" }
 hidegit-ui = { path = "crates/hidegit-ui", version = "0.0.3" }

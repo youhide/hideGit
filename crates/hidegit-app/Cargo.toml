@@ -1,0 +1,42 @@
+[package]
+name = "hidegit-app"
+description = "hideGit's state, messages and update, with no toolkit in them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# Ready-made applications for the tests of whichever crate draws them.
+fixtures = ["hidegit-core/fake"]
+
+[dependencies]
+hidegit-core.workspace = true
+hidegit-forge.workspace = true
+# The streams behind `Task`. Only what a stream needs: no executor, because
+# tokio is the one that runs them.
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+open = "5.4.0"
+# Custom themes are TOML files in the config directory. Parsed here rather than
+# in the shell so the field list stays next to the `Palette` it fills in.
+serde = { version = "1", features = ["derive"] }
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "local-offset", "macros"] }
+tokio = { version = "1", features = ["rt", "time"] }
+toml = "0.9"
+tracing.workspace = true
+# syntect, with the grammars it does not ship — TOML and TypeScript among them.
+# Its regex engine is the pure-Rust one, so nothing here needs a C compiler.
+two-face = { version = "0.4", default-features = false, features = ["syntect-default-fancy"] }
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+hidegit-core = { workspace = true, features = ["fake"] }
+hidegit-forge = { workspace = true, features = ["fake"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

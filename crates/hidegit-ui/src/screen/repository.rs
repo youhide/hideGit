@@ -8,7 +8,6 @@ use iced::widget::{Space, button, canvas, column, container, responsive, row, te
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::layout::Split;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
@@ -54,7 +53,7 @@ pub fn view<'a>(
     // three; before this only the graph showed it, through the tint on its
     // selected row, so two of the three positions looked identical.
     let ring = move |pane: Pane, element: Element<'a, Message>| -> Element<'a, Message> {
-        let border = crate::theme::focus_ring(repo.focus == pane, palette).into();
+        let border = crate::theme::focus_ring(repo.focus == pane, palette);
         container(element)
             .style(move |_| container::Style {
                 border,
@@ -331,7 +330,7 @@ fn action<'a>(
             .style(move |_| container::Style {
                 background: Some(palette.background.into()),
                 border: iced::Border {
-                    color: palette.border.into(),
+                    color: palette.border,
                     width: 1.0,
                     radius: 4.0.into(),
                 },
@@ -411,7 +410,7 @@ fn progress_banner<'a>(
     .width(Fill)
     .padding(Padding::from([6, 14]))
     .style(move |_| container::Style {
-        background: Some(Rgb { a: 0.12, ..accent }.into()),
+        background: Some(iced::Color { a: 0.12, ..accent }.into()),
         ..container::Style::default()
     })
     .into()
@@ -500,8 +499,8 @@ fn operation_banner<'a>(
                     .into(),
                 ),
                 text_color: match status {
-                    button::Status::Disabled => muted.into(),
-                    _ => background.into(),
+                    button::Status::Disabled => muted,
+                    _ => background,
                 },
                 border: iced::Border {
                     radius: 3.0.into(),
@@ -522,9 +521,9 @@ fn operation_banner<'a>(
                 .padding([3, 9])
                 .style(move |_, _| button::Style {
                     background: Some(surface.into()),
-                    text_color: text_colour.into(),
+                    text_color: text_colour,
                     border: iced::Border {
-                        color: border.into(),
+                        color: border,
                         width: 1.0,
                         radius: 3.0.into(),
                     },
@@ -540,7 +539,7 @@ fn operation_banner<'a>(
         .width(Fill)
         .padding(Padding::from([6, 14]))
         .style(move |_| container::Style {
-            background: Some(Rgb { a: 0.15, ..warning }.into()),
+            background: Some(iced::Color { a: 0.15, ..warning }.into()),
             ..container::Style::default()
         })
         .into()

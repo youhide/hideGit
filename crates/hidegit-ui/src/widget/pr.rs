@@ -9,10 +9,9 @@ use hidegit_forge::{
     CheckState, MergeState, PrRole, PullRequest, PullRequestDetail, ReviewState, ReviewVerdict,
 };
 use iced::widget::{Space, button, column, container, row, scrollable, text, tooltip};
-use iced::{Center, Fill, Font, Padding};
+use iced::{Center, Color, Fill, Font, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::format;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
@@ -286,7 +285,7 @@ fn open_button<'a>(index: usize, number: u64, palette: Palette) -> Element<'a, M
         .style(move |_| container::Style {
             background: Some(palette.background.into()),
             border: iced::Border {
-                color: palette.border.into(),
+                color: palette.border,
                 width: 1.0,
                 radius: 4.0.into(),
             },
@@ -301,7 +300,7 @@ fn open_button<'a>(index: usize, number: u64, palette: Palette) -> Element<'a, M
 ///
 /// Colour alone would not do: `Passing` and `Failing` differ only in hue, and
 /// the glyph is what carries the meaning for anyone who cannot tell them apart.
-fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Rgb) {
+fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Color) {
     match state {
         // Not "no checks have run" — nothing is configured, so nothing is said.
         CheckState::None => (" ", palette.muted),
@@ -311,7 +310,7 @@ fn check_marks(state: CheckState, palette: Palette) -> (&'static str, Rgb) {
     }
 }
 
-fn review_marks(state: ReviewState, palette: Palette) -> (&'static str, Rgb) {
+fn review_marks(state: ReviewState, palette: Palette) -> (&'static str, Color) {
     match state {
         ReviewState::NotRequired => (" ", palette.muted),
         ReviewState::Required => ("◍", palette.muted),
@@ -452,7 +451,7 @@ pub fn detail<'a>(detail: &'a PullRequestDetail, palette: &'a Palette) -> Elemen
     .into()
 }
 
-fn fact<'a>(label: String, colour: Rgb) -> Element<'a, RepoMessage> {
+fn fact<'a>(label: String, colour: Color) -> Element<'a, RepoMessage> {
     text(label).size(12.0).color(colour).into()
 }
 
@@ -487,7 +486,7 @@ fn merge_label(state: MergeState) -> String {
     }
 }
 
-fn merge_colour(state: MergeState, palette: Palette) -> Rgb {
+fn merge_colour(state: MergeState, palette: Palette) -> Color {
     match state {
         MergeState::Mergeable => palette.success,
         MergeState::Conflicting => palette.warning,
@@ -582,7 +581,7 @@ mod tests {
     fn no_checks_configured_shows_nothing_rather_than_a_pending_marker() {
         // "Nothing is configured" and "nothing has reported yet" look identical
         // if both get a spinner, and they mean different things.
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         assert_eq!(check_marks(CheckState::None, palette).0, " ");
         assert_ne!(check_marks(CheckState::Pending, palette).0, " ");
     }
@@ -590,7 +589,7 @@ mod tests {
     #[test]
     fn check_and_review_state_are_distinguishable_without_colour() {
         // Colour alone would leave passing and failing differing only in hue.
-        let palette = Palette::DARK;
+        let palette = *crate::theme::painted(&hidegit_app::Palette::DARK);
         let glyphs = [
             check_marks(CheckState::Passing, palette).0,
             check_marks(CheckState::Failing, palette).0,

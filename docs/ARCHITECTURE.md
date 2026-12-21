@@ -45,7 +45,11 @@ Three ideas carry the design:
                       └────────────────┬────────────────┘
                                        │
                       ┌────────────────▼────────────────┐
-                      │           hidegit-ui            │  iced: screens, widgets, theme
+                      │           hidegit-ui            │  iced: screens, widgets
+                      └────────────────┬────────────────┘
+                                       │
+                      ┌────────────────▼────────────────┐
+                      │           hidegit-app           │  state, messages, update: no toolkit
                       └───────┬─────────────────┬───────┘
                               │                 │
               ┌───────────────▼──────┐   ┌──────▼────────────────┐
@@ -58,7 +62,8 @@ Three ideas carry the design:
                   └─────┘  └──────────┘         └──────────┘
 ```
 
-Dependencies point downward only. `hidegit-core` depends on neither `iced` nor `hidegit-forge`.
+Dependencies point downward only. `hidegit-core` depends on neither `iced` nor `hidegit-forge`, and
+`hidegit-app` depends on no toolkit.
 
 ## Crate layout
 
@@ -66,7 +71,8 @@ Dependencies point downward only. `hidegit-core` depends on neither `iced` nor `
 |---|---|---|
 | `hidegit-core` | Git domain types, `GitBackend` and its hybrid implementation, commit graph layout, diff model | `iced`, `hidegit-forge`, any HTTP client |
 | `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling | `iced` |
-| `hidegit-ui` | State, messages, `update`, theme and key bindings; and the screens, widgets and commit-graph canvas that draw them in iced | — |
+| `hidegit-app` | State, messages, `update`, key bindings, the command and shortcut tables, theme colours, syntax highlighting, translations | Any GUI toolkit, even optionally |
+| `hidegit-ui` | The screens, widgets and commit-graph canvas that draw them in iced | — |
 | `hidegit` | Binary: CLI arguments, config loading, logging/tracing setup, window bootstrap, the native menu bar | — |
 
 The rule about `hidegit-core` is the one that will be under pressure. When a graph layout function
@@ -75,18 +81,13 @@ data and let `hidegit-ui` decide, not to reach upward.
 
 ### The toolkit boundary
 
-`hidegit-ui` is two halves that do not mix, ahead of the move described in
-[ADR-0010](./adr/0010-gpui-for-the-ui.md):
-
-| Half | Modules | Names a toolkit type |
-|---|---|---|
-| What the application is and does | `app`, `state`, `message`, `task`, `running`, `keyboard`, `keymap`, `colour`, `theme`, `highlight`, `forge`, `watcher`, `alerts`, `layout`, `i18n` | Never |
-| How it is drawn | `screen/`, `widget/` | iced |
-| What joins them | `adapter` | Both |
+`hidegit-app` says what the application is and does; `hidegit-ui` draws it, and its `adapter` module
+carries out what `update` asks for. The split is what lets a second view exist, which is the point of
+[ADR-0010](./adr/0010-gpui-for-the-ui.md).
 
 `update` cannot do everything itself, and what it cannot do it describes:
 
-- **A [`Task`](../crates/hidegit-ui/src/task.rs)** is a stream of messages still to come. An item is
+- **A [`Task`](../crates/hidegit-app/src/task.rs)** is a stream of messages still to come. An item is
   either a message or a `UiRequest`, for what only a window can do: put the cursor in a field, say
   whether anybody is typing, write to the clipboard, pick a folder. A request with an answer carries
   the channel to send it down, so the answer arrives like any other message.
@@ -98,11 +99,12 @@ data and let `hidegit-ui` decide, not to reach upward.
 State that only drawing needs stays with the drawing. The graphs already drawn are kept in
 `screen::window`, which compares each one's `Revision` with the repository's to know when to draw it
 again. The resolver's cursor and selection are inside `widget::text_area`; `update` hears only what
-the text became.
+the text became. The theme's colours are decided and tested in `hidegit-app`, and `hidegit-ui`'s
+`theme` converts each palette once into the type its widgets take.
 
-`widget::palette`'s `COMMANDS`, `widget::shortcuts`' table and `widget::tabs::tab_for_digit` are the
-exception: data `update` reads, in files that also draw. They move with the first half when it
-becomes a crate of its own.
+The `fixtures` feature of `hidegit-app` holds ready-made applications — a conflicted repository, a
+rebase being planned — so that the tests of `update` and the tests of a view start from the same
+states.
 
 ### Third-party crates
 
@@ -245,7 +247,7 @@ whether anybody is signed in. It goes through octocrab's generic `get` with hide
 release type rather than octocrab's `Release`, which carries three dozen fields this does not read
 and every one of which would have to be faked in a test.
 
-**User-facing text is keys in the code and strings in a catalogue.** `hidegit-ui::i18n` loads
+**User-facing text is keys in the code and strings in a catalogue.** `hidegit-app::i18n` loads
 `locales/<tag>.toml` from beside `config.toml`, falling back per key to the English catalogue
 compiled into the binary — so a half-finished translation shows English where it is unfinished and
 says how much is left, never a key and never a blank. There is no i18n crate behind it; see
@@ -281,7 +283,7 @@ Not speculative abstraction. It exists for three concrete reasons:
    that says the move did not change behaviour.
 2. **It makes the split auditable.** One file answers "what do we shell out for, and why is this
    one still on the CLI side?" Without the seam, the answer is scattered across the codebase.
-3. **It enables a fake.** A `FakeBackend` lets `hidegit-ui` be tested against scripted repository
+3. **It enables a fake.** A `FakeBackend` lets `hidegit-app` be tested against scripted repository
    states, including error states that are painful to produce with a real repository.
 
 `fetch` sits on the CLI side despite gitoxide implementing it, because fetch and push share
@@ -490,7 +492,7 @@ implementation before 1.0; see [ADR-0003](./adr/0003-forge-github-first.md).
 
 The trait is deliberately narrow — list pull requests, fetch one, create one, report poll state.
 Anything beyond that opens the browser. Its data model is provider-neutral, so a GitLab merge
-request is translated into a `PullRequest` at the boundary and `hidegit-ui` never branches on
+request is translated into a `PullRequest` at the boundary and `hidegit-app` never branches on
 provider.
 
 ```rust
@@ -621,10 +623,10 @@ widens, below 5% polling stops until reset and says so in the UI. `Retry-After` 
 exactly. Network failures back off exponentially from 30s to a 30-minute ceiling with jitter, and
 never produce a notification — a failed poll updates a status indicator.
 
-**The scheduler lives in `hidegit-forge`; the timer that drives it lives in `hidegit-ui`.**
+**The scheduler lives in `hidegit-forge`; the timer that drives it is `hidegit-app`'s to ask for.**
 An interval is arithmetic and a transition is a comparison — neither needs a window, and both are
 miserable to test through a toolkit. It is the same split `hidegit_core::watch` and
-`hidegit-ui`'s `watcher` already use for the filesystem. The interval is part of the timer's
+`hidegit-app`'s `watcher` already use for the filesystem. The interval is part of the timer's
 identity, so a failure or a thin budget replaces the timer rather than being noticed on the next
 tick.
 
@@ -740,7 +742,8 @@ full window event stream — which is the whole reason the position was missed.
 |---|---|
 | `hidegit-core` | Unit tests against fixture repositories created by a test helper. Every `GitBackend` method covered including error paths. Graph layout tested against handwritten expected layouts. |
 | `hidegit-forge` | HTTP mocked. No test touches the network or needs a real token. |
-| `hidegit-ui` | State transitions and message handling with no toolkit at all, and iced 0.14's headless testing for the views. No pixel assertions. |
+| `hidegit-app` | State transitions and message handling, with no toolkit at all. |
+| `hidegit-ui` | iced 0.14's headless testing for the views, starting from `hidegit-app`'s fixtures. No pixel assertions. |
 | Cross-platform | CI runs the suite on Linux, macOS and Windows, because the subprocess boundary genuinely differs. |
 
 Fixture repositories are built programmatically rather than committed as binary blobs, so a test
@@ -799,8 +802,8 @@ Stated plainly, because a reader should meet these here rather than discover the
    reading every thread on every pull request on every poll, which is the N+1
    [ADR-0006](./adr/0006-poll-pull-requests-over-graphql.md) exists to avoid.
 8. **iced 0.14 is pre-1.0.** The final experimental release before 1.0, so a breaking upgrade is
-   expected. Isolating iced types to `hidegit-ui`'s views and their adapter keeps that blast radius
-   to the half of one crate that is being replaced anyway.
+   expected. Isolating iced types to `hidegit-ui` keeps that blast radius to one crate, and one that
+   is being replaced anyway.
 9. **Opening a very large repository takes over a second.** Ordering 100,000 commits topologically
    measures at 1.19s, and it happens before the first screen can be drawn. Scrolling is fast once
    open — laying out a visible window costs 52µs — but the initial pass is real. It is no longer

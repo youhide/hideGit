@@ -1,32 +1,15 @@
-//! The interface: what hideGit shows, and what it does when somebody acts on it.
+//! iced screens and widgets, and the commit-graph canvas.
 //!
-//! The application state, message shapes and screen inventory follow
-//! `docs/UI_SPEC.md`.
-//!
-//! Two halves, on purpose. [`app`], [`state`], [`message`] and what they use know
-//! no toolkit: they say what happened, what should run, and what only a window
-//! can do. [`screen`] and [`widget`] draw it, and [`adapter`] is the one module
-//! that translates between the two. Nothing in the first half may name a type
-//! from the second half's toolkit.
+//! What hideGit is and does lives in `hidegit-app`, which knows no toolkit. This
+//! draws it, and [`adapter`] carries out what it asks for. The screen inventory
+//! follows `docs/UI_SPEC.md`. iced types are confined to this crate on purpose.
 
 pub mod adapter;
-pub mod alerts;
-pub mod app;
-pub mod colour;
-pub mod forge;
 pub mod format;
-pub mod highlight;
-pub mod i18n;
-pub mod keyboard;
-pub mod keymap;
-pub mod layout;
-pub mod message;
 pub mod metrics;
-pub mod running;
-pub mod state;
-pub mod task;
+#[cfg(test)]
+mod render;
 pub mod theme;
-pub mod watcher;
 
 pub mod screen {
     pub mod repository;
@@ -56,7 +39,8 @@ pub mod widget {
 }
 
 pub use adapter::Element;
-pub use app::Hidegit;
-pub use message::{Message, RepoMessage};
-pub use task::Task;
+pub use hidegit_app::{
+    Hidegit, Message, RepoMessage, Task, app, commands, highlight, i18n, keyboard, keymap, layout,
+    message, running, shortcuts, state, task, watcher,
+};
 pub use theme::{Palette, Theme};

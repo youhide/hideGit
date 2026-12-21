@@ -15,7 +15,6 @@ use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::message::RepoMessage;
 use crate::metrics;
 use crate::state::Resolver;
@@ -176,7 +175,7 @@ fn side<'a>(
     label: &str,
     which: &'a str,
     lines: &'a [String],
-    tint: Rgb,
+    tint: iced::Color,
     palette: &'a Palette,
 ) -> Element<'a, RepoMessage> {
     // The side is named in its own colour and nowhere else. Filling the pane
@@ -464,14 +463,14 @@ fn preset_style(active: bool, status: button::Status, palette: &Palette) -> butt
     button::Style {
         background: Some(background.into()),
         text_color: if active {
-            palette.background.into()
+            palette.background
         } else if matches!(status, button::Status::Disabled) {
-            palette.muted.into()
+            palette.muted
         } else {
-            palette.text.into()
+            palette.text
         },
         border: iced::Border {
-            color: palette.border.into(),
+            color: palette.border,
             width: 1.0,
             radius: 3.0.into(),
         },

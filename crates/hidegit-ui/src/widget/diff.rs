@@ -12,13 +12,12 @@ use iced::widget::{Space, button, column, container, rich_text, row, scrollable,
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::format;
 use crate::highlight::{Painter, Piece};
 use crate::message::RepoMessage;
 use crate::metrics;
 use crate::state::DiffMode;
-use crate::theme::Palette;
+use crate::theme::{Palette, colour};
 use crate::widget::common;
 
 const GUTTER_WIDTH: f32 = 44.0;
@@ -157,10 +156,10 @@ fn unified<'a>(
         body = body.push(hunk_header(hunk, index, palette, staging));
 
         for (position, line) in hunk.lines.iter().enumerate() {
-            let (marker, colour, background) = match line.kind {
-                LineKind::Added => ("+", palette.text, Some(palette.added)),
-                LineKind::Removed => ("−", palette.text, Some(palette.removed)),
-                LineKind::Context => (" ", palette.muted, None),
+            let (marker, ink, background) = match line.kind {
+                LineKind::Added => ("+", palette.source.text, Some(palette.added)),
+                LineKind::Removed => ("−", palette.source.text, Some(palette.removed)),
+                LineKind::Context => (" ", palette.source.muted, None),
             };
 
             let numbers = row![
@@ -175,8 +174,8 @@ fn unified<'a>(
                 text(marker)
                     .size(metrics::text::CODE)
                     .font(mono())
-                    .color(colour),
-                line_text(painter.line(line.kind, line.text.as_str(), colour)),
+                    .color(colour(ink)),
+                line_text(painter.line(line.kind, line.text.as_str(), ink)),
             ]
             .spacing(6);
 
@@ -193,7 +192,7 @@ fn unified<'a>(
 
             let background = match (chosen, background) {
                 (true, Some(base)) => Some(lighten(base)),
-                (true, None) => Some(Rgb {
+                (true, None) => Some(iced::Color {
                     a: 0.22,
                     ..palette.accent
                 }),
@@ -235,9 +234,9 @@ fn unified<'a>(
 /// and an addition teal — trading the added/removed reading for the selection
 /// one rather than adding to it. Raising the line's own lightness keeps red red
 /// and green green, and the margin bar carries the accent instead.
-fn lighten(base: Rgb) -> Rgb {
+fn lighten(base: iced::Color) -> iced::Color {
     const FACTOR: f32 = 2.1;
-    Rgb {
+    iced::Color {
         r: (base.r * FACTOR).min(1.0),
         g: (base.g * FACTOR).min(1.0),
         b: (base.b * FACTOR).min(1.0),
@@ -331,13 +330,13 @@ fn side_by_side<'a>(
 
     for hunk in hunks {
         for line in &hunk.lines {
-            let colour = match line.kind {
-                LineKind::Context => palette.muted,
-                _ => palette.text,
+            let ink = match line.kind {
+                LineKind::Context => palette.source.muted,
+                _ => palette.source.text,
             };
             coloured.insert(
                 std::ptr::from_ref(line),
-                painter.line(line.kind, line.text.as_str(), colour),
+                painter.line(line.kind, line.text.as_str(), ink),
             );
         }
     }
@@ -504,7 +503,7 @@ fn hunk_header<'a>(
         .style(move |_| container::Style {
             background: Some(
                 if focused {
-                    Rgb { a: 0.18, ..accent }
+                    iced::Color { a: 0.18, ..accent }
                 } else {
                     surface
                 }
@@ -529,14 +528,14 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
         .style(move |_, status| {
             let background = match status {
                 button::Status::Hovered | button::Status::Pressed => Some(
-                    Rgb {
+                    iced::Color {
                         a: 0.22,
                         ..palette.accent
                     }
                     .into(),
                 ),
                 _ => Some(
-                    Rgb {
+                    iced::Color {
                         a: 0.12,
                         ..palette.accent
                     }
@@ -545,7 +544,7 @@ fn action<'a>(label: &str, message: RepoMessage, palette: &Palette) -> Element<'
             };
             button::Style {
                 background,
-                text_color: palette.text.into(),
+                text_color: palette.text,
                 border: iced::Border {
                     radius: 4.0.into(),
                     ..iced::Border::default()
@@ -568,14 +567,14 @@ fn line_text<'a>(pieces: Vec<Piece<'a>>) -> Element<'a, RepoMessage> {
         [only] => text(only.text)
             .size(metrics::text::CODE)
             .font(code_font(only))
-            .color(only.color)
+            .color(colour(only.color))
             .into(),
         _ => rich_text(
             pieces
                 .iter()
                 .map(|piece| {
                     iced::widget::text::Span::<()>::new(piece.text)
-                        .color(piece.color)
+                        .color(colour(piece.color))
                         .font(code_font(piece))
                 })
                 .collect::<Vec<_>>(),
@@ -605,7 +604,7 @@ fn code_font(piece: &Piece<'_>) -> Font {
 /// A painter for this file, or a plain one when the diff is too big to colour.
 fn painter_for(file: &FileDiff, hunks: &[Hunk], palette: &Palette) -> Painter {
     let lines = hunks.iter().map(|hunk| hunk.lines.len()).sum();
-    Painter::new(&file.path, lines, palette)
+    Painter::new(&file.path, lines, &palette.source)
 }
 
 /// The coloured pieces of a line, looked up by identity.
@@ -626,7 +625,7 @@ fn code_line<'a>(
     lineno: Option<u32>,
     content: Vec<Piece<'a>>,
     marker: &'static str,
-    background: Option<Rgb>,
+    background: Option<iced::Color>,
     palette: &Palette,
 ) -> Element<'a, RepoMessage> {
     let colour = if background.is_some() {
@@ -659,7 +658,7 @@ fn code_line<'a>(
 }
 
 fn blank_line<'a>(palette: &Palette) -> Element<'a, RepoMessage> {
-    let background = Rgb {
+    let background = iced::Color {
         a: 0.35,
         ..palette.surface
     };

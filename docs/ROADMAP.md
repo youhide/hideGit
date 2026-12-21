@@ -341,7 +341,7 @@ Everything between "works" and "someone who does not write Rust can install it".
   file; an unknown key is refused rather than ignored, because a silently dropped `acccent` is the
   same failure as the one above. A file that cannot be used is skipped with its reason on screen and
   never prevents startup
-- Syntax highlighting in the diff. **Landed**, as syntect through `iced::highlighter` driven a line
+- Syntax highlighting in the diff. **Landed**, as syntect driven a line
   at a time with **two parsers, one per side** — feeding one parser a removed line and then the added
   line replacing it leaves both wrong. Every colour is lifted to WCAG AA against the row it sits on:
   the worst colour in each of the five syntect themes measures between 2.33:1 and 2.62:1 against

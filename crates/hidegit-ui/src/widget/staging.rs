@@ -18,7 +18,6 @@ use iced::{Center, Fill, Font, Length, Padding};
 use hidegit_core::model::{ChangeStatus, Conflict, Diff, FileChange, RepoState, WorktreeStatus};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::message::RepoMessage;
 use crate::metrics;
 use crate::state::{COMPOSER_FIELD_IDS, DiffMode, Draft, Resolver, Section, StagingRow};
@@ -210,7 +209,7 @@ fn file_row<'a>(
     section: Section,
     index: usize,
     selected: Option<StagingRow>,
-    accent: Rgb,
+    accent: iced::Color,
     palette: &Palette,
 ) -> Element<'a, RepoMessage> {
     let row_id = StagingRow { section, index };
@@ -301,7 +300,7 @@ fn action_button<'a>(
             .style(move |_| container::Style {
                 background: Some(palette.surface.into()),
                 border: iced::Border {
-                    color: palette.border.into(),
+                    color: palette.border,
                     width: 1.0,
                     radius: 4.0.into(),
                 },

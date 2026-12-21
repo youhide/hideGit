@@ -28,6 +28,7 @@ use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
 use crate::keyboard;
+use crate::keymap::tab_for_digit;
 use crate::message::{
     CommitLoad, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page, PrsLoad,
     Refreshed, RepoMessage, StatusLoad, UiError,
@@ -39,8 +40,7 @@ use crate::state::{
     RebaseEditor, Resolver, Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
-use crate::widget::tabs::tab_for_digit;
-use crate::{alerts, forge, watcher, widget};
+use crate::{alerts, commands, forge, watcher};
 
 /// How many search hits to stop at.
 ///
@@ -440,7 +440,7 @@ impl Hidegit {
 
             Message::PaletteStepped(by) => {
                 if let Some(palette) = &mut self.app.palette {
-                    let count = widget::palette::matching(&palette.query, self.app.active).len();
+                    let count = commands::matching(&palette.query, self.app.active).len();
                     // Clamped rather than wrapped, like every other list here.
                     palette.selected = palette
                         .selected
@@ -454,7 +454,7 @@ impl Hidegit {
                 let Some(palette) = &self.app.palette else {
                     return Task::none();
                 };
-                let chosen = widget::palette::matching(&palette.query, self.app.active)
+                let chosen = commands::matching(&palette.query, self.app.active)
                     .get(palette.selected)
                     .and_then(|command| (command.message)(self.app.active));
 
@@ -3633,7 +3633,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         Key::Named(Named::Backspace) if command => repo(RepoMessage::DiscardSelectedRequested),
         // Checked before the unshifted `o`, or `Cmd+Shift+O` would open a picker.
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("o") => {
-            widget::palette::clone_prompt()
+            commands::clone_prompt()
         }
         Key::Character(c) if command && c.as_str() == "f" && !shift => {
             repo(RepoMessage::SearchRequested)
@@ -4039,109 +4039,17 @@ fn load_commit(backend: &dyn GitBackend, id: ObjectId) -> Result<CommitLoad, Git
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     mod drive;
-    mod render;
 
     use super::*;
+    use crate::fixtures::*;
     use hidegit_core::FakeBackend;
     use hidegit_core::model::{
-        ChangeStatus, Commit, Diff, FileChange, Head, RefKind, RefName, Refs, RepoState, Signature,
-        WorktreeStatus,
+        ChangeStatus, Commit, Diff, Head, RefKind, RefName, Refs, RepoState, WorktreeStatus,
     };
     use hidegit_core::ops::RebaseAction;
     use time::OffsetDateTime;
-
-    fn commits(count: usize) -> Vec<Commit> {
-        let who = Signature {
-            name: "test".into(),
-            email: "t@example.invalid".into(),
-            time: OffsetDateTime::UNIX_EPOCH,
-        };
-        (0..count)
-            .map(|i| Commit {
-                id: ObjectId::from_hex(&format!("{i:040x}")).unwrap(),
-                parents: if i + 1 < count {
-                    vec![ObjectId::from_hex(&format!("{:040x}", i + 1)).unwrap()]
-                } else {
-                    Vec::new()
-                },
-                summary: format!("commit {i}"),
-                body: None,
-                author: who.clone(),
-                committer: who.clone(),
-                time: OffsetDateTime::UNIX_EPOCH,
-                refs: Vec::new(),
-            })
-            .collect()
-    }
-
-    fn opened(count: usize) -> OpenedRepository {
-        let history = commits(count);
-        OpenedRepository {
-            path: PathBuf::from("/fake"),
-            backend: Arc::new(FakeBackend::new().with_commits(history.clone())),
-            head: Head::Branch {
-                name: RefName {
-                    kind: RefKind::LocalBranch,
-                    full: "refs/heads/main".into(),
-                    short: "main".into(),
-                },
-                target: history[0].id,
-            },
-            refs: Refs::default(),
-            state: RepoState::Clean,
-            status: WorktreeStatus::default(),
-            stashes: Vec::new(),
-            remotes: Vec::new(),
-            submodules: Vec::new(),
-            worktrees: Vec::new(),
-            needs_lfs: false,
-            total: count,
-            first_page: history,
-        }
-    }
-
-    fn change(path: &str, status: ChangeStatus) -> FileChange {
-        FileChange {
-            path: PathBuf::from(path),
-            status,
-        }
-    }
-
-    /// A working directory with one file in each of the three plain lists.
-    fn dirty() -> WorktreeStatus {
-        WorktreeStatus {
-            staged: vec![change("staged.txt", ChangeStatus::Added)],
-            unstaged: vec![change("changed.txt", ChangeStatus::Modified)],
-            untracked: vec![PathBuf::from("new.txt")],
-            conflicted: Vec::new(),
-            state: RepoState::Clean,
-        }
-    }
-
-    fn app_with(count: usize) -> Hidegit {
-        let mut app = Hidegit::default();
-        let _ = app.update(Message::RepositoryOpened(Box::new(Ok(opened(count)))));
-        app
-    }
-
-    /// An app on branch `main` with a `feature` branch to drag.
-    fn app_with_branches() -> Hidegit {
-        let mut app = app_with(3);
-        {
-            let repo = app.app.repos.get_mut(0).unwrap();
-            repo.head = Head::Branch {
-                name: RefName {
-                    kind: RefKind::LocalBranch,
-                    full: "refs/heads/main".to_owned(),
-                    short: "main".to_owned(),
-                },
-                target: repo.graph.commits[0].id,
-            };
-        }
-        app
-    }
 
     #[test]
     fn dropping_a_branch_asks_before_anything_runs() {
@@ -4533,19 +4441,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// An app with a three-commit plan open, onto `main`.
-    fn app_planning() -> Hidegit {
-        let mut app = app_with(3);
-        let commits = app.app.active_repo().unwrap().graph.commits.clone();
-        // Oldest first, as `rebase_preview` returns them.
-        let oldest_first: Vec<_> = commits.into_iter().rev().collect();
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::RebasePlanLoaded(Box::new(Ok(("main".to_owned(), oldest_first)))),
-        ));
-        app
-    }
-
     fn plan_of(app: &Hidegit) -> &crate::state::RebaseEditor {
         app.app.active_repo().unwrap().plan.as_ref().unwrap()
     }
@@ -4880,38 +4775,6 @@ pub(crate) mod tests {
         assert_eq!(on_screen, handed_over);
     }
 
-    /// A repository stopped mid-merge with one conflicted path.
-    fn conflicted() -> WorktreeStatus {
-        WorktreeStatus {
-            staged: Vec::new(),
-            unstaged: Vec::new(),
-            untracked: Vec::new(),
-            conflicted: vec![hidegit_core::model::Conflict {
-                path: PathBuf::from("shared.txt"),
-                kind: hidegit_core::model::ConflictKind::BothModified,
-            }],
-            state: RepoState::Merging,
-        }
-    }
-
-    const MARKED: &str = "before\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\nafter\n";
-
-    /// An app mid-merge with the resolver already open on `shared.txt`.
-    fn app_resolving() -> Hidegit {
-        let mut app = app_with(3);
-        {
-            let repo = app.app.repos.get_mut(0).unwrap();
-            repo.status = conflicted();
-            repo.state = RepoState::Merging;
-        }
-        let file = hidegit_core::conflict::parse(MARKED).expect("the fixture parses");
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::ConflictFileLoaded(Box::new(Ok((PathBuf::from("shared.txt"), file)))),
-        ));
-        app
-    }
-
     #[test]
     fn a_loaded_conflict_starts_undecided() {
         let app = app_resolving();
@@ -5182,10 +5045,6 @@ pub(crate) mod tests {
     // staged" was not covered anywhere: four of its messages had never been
     // dispatched by a test.
 
-    fn resolver_of(app: &Hidegit) -> &crate::state::Resolver {
-        app.app.active_repo().unwrap().resolver.as_ref().unwrap()
-    }
-
     #[test]
     fn opening_the_editor_seeds_it_rather_than_starting_blank() {
         // Editing starts from what the current choice would produce. A blank
@@ -5276,27 +5135,6 @@ pub(crate) mod tests {
     // Every blame message was unreachable from the test suite: the feature was
     // covered in `hidegit-core`, where the attribution happens, and not at all
     // in the layer that decides when to ask and what to do with the answer.
-
-    fn blame_load(path: &str) -> crate::message::BlameLoad {
-        let history = commits(2);
-        crate::message::BlameLoad {
-            path: PathBuf::from(path),
-            at: history[0].id,
-            lines: vec![
-                hidegit_core::ops::BlameLine {
-                    commit: history[0].id,
-                    lineno: 1,
-                    text: "first".to_owned(),
-                },
-                hidegit_core::ops::BlameLine {
-                    commit: history[1].id,
-                    lineno: 2,
-                    text: "second".to_owned(),
-                },
-            ],
-            commits: history,
-        }
-    }
 
     #[test]
     fn a_loaded_blame_keeps_the_revision_it_was_taken_at() {
@@ -5858,34 +5696,6 @@ pub(crate) mod tests {
 
     // ---- focus, and what the arrows reach --------------------------------
 
-    /// An app whose detail pane is the staging view, with two changed files and
-    /// one conflict.
-    fn app_staging() -> Hidegit {
-        use hidegit_core::model::{ChangeStatus, Conflict, ConflictKind, FileChange};
-
-        let mut app = app_with(2);
-        let repo = app.app.repos.get_mut(0).unwrap();
-        let change = |path: &str| FileChange {
-            path: std::path::PathBuf::from(path),
-            status: ChangeStatus::Modified,
-        };
-
-        repo.status.conflicted = vec![Conflict {
-            path: std::path::PathBuf::from("both.rs"),
-            kind: ConflictKind::BothModified,
-        }];
-        repo.status.staged = vec![change("staged.rs")];
-        repo.status.unstaged = vec![change("changed.rs")];
-        repo.status.untracked = vec![std::path::PathBuf::from("new.rs")];
-        repo.detail = crate::state::DetailPane::WorkingDirectory {
-            staged: Box::default(),
-            unstaged: Box::default(),
-            selected: None,
-            lines: Default::default(),
-        };
-        app
-    }
-
     #[test]
     fn the_staging_rows_are_walked_in_the_order_the_pane_draws_them() {
         // Conflicts first, then staged, changed, untracked. The keyboard has to
@@ -5982,38 +5792,6 @@ pub(crate) mod tests {
     }
 
     // ---- the file filter -------------------------------------------------
-
-    /// A commit touching four files, two of them under `src/`.
-    fn app_showing_a_commit() -> Hidegit {
-        use hidegit_core::model::{ChangeStatus, CommitDetail, DiffStats, FileChange};
-
-        let mut app = app_with(2);
-        let repo = app.app.repos.get_mut(0).unwrap();
-        let change = |path: &str| FileChange {
-            path: std::path::PathBuf::from(path),
-            status: ChangeStatus::Modified,
-        };
-
-        repo.detail = crate::state::DetailPane::Commit {
-            detail: Box::new(CommitDetail {
-                commit: repo.graph.commits[0].clone(),
-                changes: vec![
-                    change("README.md"),
-                    change("src/app.rs"),
-                    change("Cargo.toml"),
-                    change("src/theme.rs"),
-                ],
-                stats: DiffStats {
-                    files_changed: 4,
-                    insertions: 10,
-                    deletions: 2,
-                },
-            }),
-            diff: Box::new(hidegit_core::model::Diff::default()),
-            file: 0,
-        };
-        app
-    }
 
     #[test]
     fn typing_a_filter_records_it_and_takes_the_keyboard() {
@@ -6304,7 +6082,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_palette_matches_a_fragment_of_a_title_in_any_case() {
-        use crate::widget::palette;
+        use crate::commands as palette;
 
         let titles = |query: &str| -> Vec<&str> {
             palette::matching(query, Some(0))
@@ -6329,7 +6107,7 @@ pub(crate) mod tests {
     fn a_command_with_no_repository_to_act_on_is_absent_rather_than_inert() {
         // Offering a row that does nothing when pressed is worse than not
         // offering it: it reads as the application being broken.
-        use crate::widget::palette;
+        use crate::commands as palette;
 
         let without = palette::matching("", None);
         assert!(
@@ -6394,7 +6172,7 @@ pub(crate) mod tests {
         for _ in 0..50 {
             let _ = app.update(Message::PaletteStepped(1));
         }
-        let last = crate::widget::palette::matching("", Some(0)).len() - 1;
+        let last = crate::commands::matching("", Some(0)).len() - 1;
         assert_eq!(app.app.palette.as_ref().unwrap().selected, last);
 
         // The old index pointed into a list that no longer exists; keeping it
@@ -6407,14 +6185,14 @@ pub(crate) mod tests {
     fn every_chord_the_palette_prints_is_one_the_reference_lists() {
         // Two tables naming the same bindings. This is what stops the palette
         // teaching a chord the keyboard does not have.
-        let listed: std::collections::BTreeSet<&str> = crate::widget::shortcuts::REFERENCE
+        let listed: std::collections::BTreeSet<&str> = crate::shortcuts::REFERENCE
             .iter()
             .flat_map(|group| group.bindings)
             .flat_map(|binding| binding.chords)
             .copied()
             .collect();
 
-        for command in crate::widget::palette::COMMANDS {
+        for command in crate::commands::COMMANDS {
             if let Some(chord) = command.chord {
                 assert!(
                     listed.contains(chord),
@@ -6584,7 +6362,7 @@ pub(crate) mod tests {
     }
 
     /// What the reference claims about a context, as canonical chords.
-    fn listed_in(context: crate::widget::shortcuts::Context) -> std::collections::BTreeSet<String> {
+    fn listed_in(context: crate::shortcuts::Context) -> std::collections::BTreeSet<String> {
         let cx = KeyContext {
             active: Some(0),
             pane: Some(crate::state::Pane::Graph),
@@ -6592,7 +6370,7 @@ pub(crate) mod tests {
             ..KeyContext::default()
         };
 
-        crate::widget::shortcuts::REFERENCE
+        crate::shortcuts::REFERENCE
             .iter()
             .flat_map(|group| group.bindings)
             .filter(|binding| binding.context == context)
@@ -6610,7 +6388,7 @@ pub(crate) mod tests {
         // for a binding that does not exist fails here, and so does a binding
         // added without a row — a reference that quietly drifts is worse than
         // none, because it is believed.
-        use crate::widget::shortcuts::Context;
+        use crate::shortcuts::Context;
 
         let screen = KeyContext {
             active: Some(0),
@@ -6662,7 +6440,7 @@ pub(crate) mod tests {
         // The two fields can only differ where a row deliberately covers
         // several presses — the nine tab keys, or the two characters a layout
         // reports for the same physical key.
-        for binding in crate::widget::shortcuts::REFERENCE
+        for binding in crate::shortcuts::REFERENCE
             .iter()
             .flat_map(|group| group.bindings)
         {
@@ -6814,17 +6592,6 @@ pub(crate) mod tests {
             crate::theme::Palette::DARK,
             "a typo falls back rather than leaving the window unthemed"
         );
-    }
-
-    /// An app with `count` repositories open, each at a distinct path.
-    pub(crate) fn app_with_tabs(count: usize) -> Hidegit {
-        let mut app = Hidegit::default();
-        for n in 0..count {
-            let mut opened = opened(5);
-            opened.path = PathBuf::from(format!("/fake/repo-{n}"));
-            let _ = app.update(Message::RepositoryOpened(Box::new(Ok(opened))));
-        }
-        app
     }
 
     fn sheet_of(app: &Hidegit) -> &ActionSheet {

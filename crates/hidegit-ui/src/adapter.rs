@@ -1,23 +1,21 @@
 //! Where hideGit's own types become iced's.
 //!
-//! `update`, the state and the messages know nothing about a toolkit, and this
-//! is the only module that knows about both sides. It runs a [`Task`], starts
-//! what [`Hidegit::running`] lists, and translates keys, colours and the theme.
-//! The views in [`screen`](crate::screen) and [`widget`](crate::widget) are
-//! iced's already and need only the colours.
+//! `hidegit-app` knows nothing about a toolkit. This runs the [`Task`]s it
+//! returns, starts what [`Hidegit::running`] lists, and translates keys and the
+//! theme. The colours the views paint with are translated in
+//! [`theme`](crate::theme).
 
 use iced::advanced::widget::operation::focusable;
 use iced::advanced::widget::{Id, operate};
 use iced::{Subscription, mouse, window};
 
 use crate::app::{Hidegit, Keys};
-use crate::colour::Rgb;
 use crate::keyboard::key::Named;
 use crate::keyboard::{Key, Modifiers};
 use crate::message::{LayoutMessage, Message, RepoMessage};
 use crate::running::Running;
 use crate::task::{Item, Task, UiRequest};
-use crate::theme::Ring;
+use crate::theme::painted;
 use crate::watcher;
 
 /// The element type every view in this crate returns.
@@ -174,51 +172,18 @@ fn modifiers(held: iced::keyboard::Modifiers) -> Modifiers {
 /// The theme iced's own widgets style themselves from.
 pub fn theme(app: &Hidegit) -> iced::Theme {
     let theme = &app.app.theme;
+    let palette = painted(&theme.palette);
     iced::Theme::custom(
         theme.name.clone(),
         iced::theme::Palette {
-            background: theme.palette.background.into(),
-            text: theme.palette.text.into(),
-            primary: theme.palette.accent.into(),
-            success: theme.palette.success.into(),
-            warning: theme.palette.warning.into(),
-            danger: theme.palette.danger.into(),
+            background: palette.background,
+            text: palette.text,
+            primary: palette.accent,
+            success: palette.success,
+            warning: palette.warning,
+            danger: palette.danger,
         },
     )
-}
-
-impl From<Rgb> for iced::Color {
-    fn from(Rgb { r, g, b, a }: Rgb) -> Self {
-        Self { r, g, b, a }
-    }
-}
-
-impl From<iced::Color> for Rgb {
-    fn from(iced::Color { r, g, b, a }: iced::Color) -> Self {
-        Self { r, g, b, a }
-    }
-}
-
-impl From<Rgb> for iced::Background {
-    fn from(colour: Rgb) -> Self {
-        Self::Color(colour.into())
-    }
-}
-
-impl From<Rgb> for iced::widget::canvas::Fill {
-    fn from(colour: Rgb) -> Self {
-        iced::Color::from(colour).into()
-    }
-}
-
-impl From<Ring> for iced::Border {
-    fn from(ring: Ring) -> Self {
-        Self {
-            color: ring.color.into(),
-            width: ring.width,
-            radius: 0.0.into(),
-        }
-    }
 }
 
 #[cfg(test)]

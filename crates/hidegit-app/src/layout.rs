@@ -31,8 +31,7 @@
 //!
 //! `extent` is the one measurement the view has to supply, because the size of
 //! the space being divided cannot be derived from a pointer delta. It is taken
-//! at the moment of the grab, from the `responsive` wrapper in
-//! [`screen::repository`](crate::screen::repository), and it is what turns a
+//! at the moment of the grab, by whatever laid the panes out, and it is what turns a
 //! pixel delta into a fraction and what bounds a pixel width.
 
 /// A divider that can be dragged, named for the pane that moves when it is.

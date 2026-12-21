@@ -23,9 +23,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::commands::{COMMANDS, Command};
 use crate::keyboard::{Key, Modifiers};
 use crate::message::Message;
-use crate::widget::palette::{COMMANDS, Command};
 
 /// A line of `[shortcuts]` that could not be used, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -75,7 +75,7 @@ impl Keymap {
     /// loud and worth ignoring; it is not worth a window that does not open.
     pub fn parse<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut map = Self::default();
-        let built_in = crate::widget::shortcuts::built_in_chords();
+        let built_in = crate::shortcuts::built_in_chords();
 
         for (action, chord) in entries {
             let Some(command) = COMMANDS.iter().find(|c| c.id == action) else {
@@ -89,7 +89,7 @@ impl Keymap {
                 continue;
             };
 
-            let Some((key, modifiers)) = crate::widget::shortcuts::parse(chord) else {
+            let Some((key, modifiers)) = crate::shortcuts::parse(chord) else {
                 map.problems.push(Problem {
                     action: action.to_owned(),
                     reason: format!(
@@ -163,7 +163,7 @@ impl Keymap {
                 .iter()
                 .find(|c| c.id == *id)
                 .and_then(|c| c.chord)
-                .and_then(crate::widget::shortcuts::parse)
+                .and_then(crate::shortcuts::parse)
                 .is_some_and(|(k, m)| k == *key && m == modifiers)
         })
     }
@@ -195,13 +195,27 @@ impl Keymap {
     }
 }
 
+/// The tab a `Cmd+<n>` press means, if there is one.
+///
+/// `Cmd+1` is the first tab. There is no `Cmd+0`, and a number past the last
+/// tab does nothing rather than clamping to it: jumping somewhere unintended is
+/// worse than nothing happening, especially when the keys are next to each
+/// other.
+pub fn tab_for_digit(digit: char, open: usize) -> Option<usize> {
+    let n = digit.to_digit(10)? as usize;
+    if n == 0 || n > open {
+        return None;
+    }
+    Some(n - 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keyboard::key::{Key, Named};
 
     fn press(chord: &str) -> (Key, Modifiers) {
-        crate::widget::shortcuts::parse(chord).expect("a chord the tests wrote")
+        crate::shortcuts::parse(chord).expect("a chord the tests wrote")
     }
 
     #[test]
@@ -332,17 +346,34 @@ mod tests {
     #[test]
     fn a_chord_parses_case_insensitively_and_names_the_keys_it_knows() {
         assert_eq!(
-            crate::widget::shortcuts::parse("Cmd+Shift+U"),
-            crate::widget::shortcuts::parse("Cmd+Shift+u")
+            crate::shortcuts::parse("Cmd+Shift+U"),
+            crate::shortcuts::parse("Cmd+Shift+u")
         );
         assert_eq!(
-            crate::widget::shortcuts::parse("Ctrl+O"),
-            crate::widget::shortcuts::parse("Cmd+o"),
+            crate::shortcuts::parse("Ctrl+O"),
+            crate::shortcuts::parse("Cmd+o"),
             "the file may spell it either way"
         );
         assert_eq!(
-            crate::widget::shortcuts::parse("Enter"),
+            crate::shortcuts::parse("Enter"),
             Some((Key::Named(Named::Enter), Modifiers::default()))
         );
+    }
+
+    #[test]
+    fn the_digits_map_to_tabs_from_one() {
+        assert_eq!(tab_for_digit('1', 3), Some(0));
+        assert_eq!(tab_for_digit('3', 3), Some(2));
+    }
+
+    #[test]
+    fn a_digit_past_the_last_tab_does_nothing() {
+        // Clamping to the last tab would move you somewhere you did not ask for,
+        // and `4` and `3` are adjacent keys.
+        assert_eq!(tab_for_digit('4', 3), None);
+        assert_eq!(tab_for_digit('9', 0), None);
+        // There is no zeroth tab.
+        assert_eq!(tab_for_digit('0', 3), None);
+        assert_eq!(tab_for_digit('x', 3), None);
     }
 }

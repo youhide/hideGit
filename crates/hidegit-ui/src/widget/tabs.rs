@@ -12,7 +12,6 @@ use iced::widget::{Space, button, container, row, text};
 use iced::{Center, Fill, Length};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::format;
 use crate::message::Message;
 use crate::metrics;
@@ -80,13 +79,13 @@ fn tab<'a>(
             background: Some(
                 match status {
                     button::Status::Hovered => palette.danger,
-                    _ => Rgb::TRANSPARENT,
+                    _ => iced::Color::TRANSPARENT,
                 }
                 .into(),
             ),
             text_color: match status {
-                button::Status::Hovered => palette.background.into(),
-                _ => palette.muted.into(),
+                button::Status::Hovered => palette.background,
+                _ => palette.muted,
             },
             border: iced::Border {
                 radius: metrics::radius::SMALL.into(),
@@ -104,11 +103,11 @@ fn tab<'a>(
                 match (active, status) {
                     (true, _) => palette.surface,
                     (false, button::Status::Hovered) => palette.selection_idle,
-                    _ => Rgb::TRANSPARENT,
+                    _ => iced::Color::TRANSPARENT,
                 }
                 .into(),
             ),
-            text_color: palette.text.into(),
+            text_color: palette.text,
             ..button::Style::default()
         })
         .on_press(Message::RepositorySelected(index));
@@ -121,7 +120,7 @@ fn tab<'a>(
                 if active {
                     palette.surface
                 } else {
-                    Rgb::TRANSPARENT
+                    iced::Color::TRANSPARENT
                 }
                 .into(),
             ),
@@ -129,9 +128,9 @@ fn tab<'a>(
             // into a grid and hides which one you are looking at.
             border: iced::Border {
                 color: if active {
-                    border.into()
+                    border
                 } else {
-                    Rgb::TRANSPARENT.into()
+                    iced::Color::TRANSPARENT
                 },
                 width: 1.0,
                 radius: iced::border::top_left(metrics::radius::SMALL)
@@ -140,40 +139,4 @@ fn tab<'a>(
             ..container::Style::default()
         })
         .into()
-}
-
-/// The tab a `Cmd+<n>` press means, if there is one.
-///
-/// `Cmd+1` is the first tab. There is no `Cmd+0`, and a number past the last
-/// tab does nothing rather than clamping to it: jumping somewhere unintended is
-/// worse than nothing happening, especially when the keys are next to each
-/// other.
-pub fn tab_for_digit(digit: char, open: usize) -> Option<usize> {
-    let n = digit.to_digit(10)? as usize;
-    if n == 0 || n > open {
-        return None;
-    }
-    Some(n - 1)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_digits_map_to_tabs_from_one() {
-        assert_eq!(tab_for_digit('1', 3), Some(0));
-        assert_eq!(tab_for_digit('3', 3), Some(2));
-    }
-
-    #[test]
-    fn a_digit_past_the_last_tab_does_nothing() {
-        // Clamping to the last tab would move you somewhere you did not ask for,
-        // and `4` and `3` are adjacent keys.
-        assert_eq!(tab_for_digit('4', 3), None);
-        assert_eq!(tab_for_digit('9', 0), None);
-        // There is no zeroth tab.
-        assert_eq!(tab_for_digit('0', 3), None);
-        assert_eq!(tab_for_digit('x', 3), None);
-    }
 }

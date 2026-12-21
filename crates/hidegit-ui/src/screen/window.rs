@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use iced::widget::{canvas, column, stack};
 
-use crate::app::Hidegit;
+use crate::Hidegit;
 use crate::message::Message;
 use crate::state::{App, Revision, Screen};
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 use crate::{Element, widget};
 
 /// The commit graphs as they were last drawn, one per open tab.
@@ -55,7 +55,7 @@ impl Graphs {
 /// Everything in the window, from the screen up through every layer over it.
 pub fn view<'a>(state: &'a Hidegit, graphs: &Graphs) -> Element<'a, Message> {
     let app = &state.app;
-    let palette = &app.theme.palette;
+    let palette = theme::painted(&app.theme.palette);
     graphs.fit(app.repos.len());
 
     // A clone has no repository to hang a banner off, so it goes above the
@@ -113,7 +113,7 @@ pub fn view<'a>(state: &'a Hidegit, graphs: &Graphs) -> Element<'a, Message> {
 
 /// The screen itself, without the modal and toast layers.
 fn screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> {
-    let palette = &app.theme.palette;
+    let palette = theme::painted(&app.theme.palette);
 
     let body = repository_screen(app, graphs);
     match widget::tabs::view(&app.repos, app.active, palette) {
@@ -124,7 +124,7 @@ fn screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> {
 
 /// The screen itself, without the tab bar above it.
 fn repository_screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> {
-    let palette = &app.theme.palette;
+    let palette = theme::painted(&app.theme.palette);
 
     match (app.screen, app.active) {
         (Screen::Repository, Some(index)) => {
@@ -158,7 +158,7 @@ fn repository_screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::tests::app_with_tabs;
+    use hidegit_app::fixtures::app_with_tabs;
 
     /// Shows each tab in turn, as somebody clicking through them would.
     fn look_at_every_tab(app: &mut Hidegit, graphs: &Graphs) {

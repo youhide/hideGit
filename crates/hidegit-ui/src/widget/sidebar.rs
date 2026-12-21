@@ -17,7 +17,6 @@ use iced::widget::{Space, button, column, container, row, scrollable, text, tool
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::message::{Message, RepoMessage};
 use crate::metrics;
 use crate::state::{ActionSheet, App, OpenRepo, Prompt, PromptField, PromptKind, Selection};
@@ -1100,7 +1099,7 @@ fn hinted<'a>(
             .style(move |_| container::Style {
                 background: Some(palette.background.into()),
                 border: iced::Border {
-                    color: palette.border.into(),
+                    color: palette.border,
                     width: 1.0,
                     radius: 4.0.into(),
                 },
@@ -1199,7 +1198,7 @@ pub(crate) fn item_style(
         // its own — it is a neutral darkening on light and a neutral lightening
         // on dark, with no hue to go muddy.
         (false, button::Status::Hovered) => Some(
-            Rgb {
+            iced::Color {
                 a: 0.08,
                 ..palette.text
             }
@@ -1210,7 +1209,7 @@ pub(crate) fn item_style(
 
     button::Style {
         background,
-        text_color: palette.text.into(),
+        text_color: palette.text,
         ..button::Style::default()
     }
 }

@@ -2995,6 +2995,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidegit-app"
+version = "0.0.3"
+dependencies = [
+ "futures",
+ "hidegit-core",
+ "hidegit-forge",
+ "open",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "two-face",
+]
+
+[[package]]
 name = "hidegit-core"
 version = "0.0.3"
 dependencies = [
@@ -3033,21 +3051,16 @@ name = "hidegit-ui"
 version = "0.0.3"
 dependencies = [
  "futures",
+ "hidegit-app",
  "hidegit-core",
  "hidegit-forge",
  "iced",
  "iced_runtime",
  "iced_test",
- "open",
  "rfd",
- "serde",
  "tempfile",
- "thiserror 2.0.19",
  "time",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
- "two-face",
 ]
 
 [[package]]

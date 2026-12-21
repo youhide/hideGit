@@ -1334,7 +1334,7 @@ pub struct App {
     /// Why the last settings change did not reach the file, if it did not.
     ///
     /// Set by whoever owns the file — the shell, not the interface — because
-    /// `hidegit-ui` has no business knowing where `config.toml` lives. Carried
+    /// `hidegit-app` has no business knowing where `config.toml` lives. Carried
     /// as text rather than a typed error for the same reason: the crate that
     /// writes the file is the one that can say what went wrong, and this crate
     /// only has to show it.
@@ -1373,7 +1373,7 @@ pub struct App {
     /// Reopen at the size and position the window was last closed at.
     ///
     /// Held here only so the settings panel can show and change it. The window
-    /// itself belongs to the shell — `hidegit-ui` never reads it, and nothing
+    /// itself belongs to the shell — `hidegit-app` never reads it, and nothing
     /// in this crate behaves differently either way.
     pub remember_geometry: bool,
     next_toast_id: u64,

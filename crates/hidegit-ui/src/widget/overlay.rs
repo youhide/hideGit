@@ -15,7 +15,6 @@ use iced::widget::{Space, button, column, container, row, scrollable, stack, tex
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::message::Message;
 use crate::metrics;
 use crate::state::{ActionSheet, Confirmation, PROMPT_FIELD_IDS, Prompt, SheetItem, Toast};
@@ -150,7 +149,7 @@ pub fn clone_banner<'a>(
     .width(Fill)
     .padding(Padding::from([6, 14]))
     .style(move |_| container::Style {
-        background: Some(Rgb { a: 0.12, ..accent }.into()),
+        background: Some(iced::Color { a: 0.12, ..accent }.into()),
         ..container::Style::default()
     })
     .into()
@@ -204,7 +203,7 @@ pub fn opening_banner<'a>(
         .width(Fill)
         .padding(Padding::from([6, 14]))
         .style(move |_| container::Style {
-            background: Some(Rgb { a: 0.12, ..accent }.into()),
+            background: Some(iced::Color { a: 0.12, ..accent }.into()),
             ..container::Style::default()
         })
         .into()
@@ -418,7 +417,7 @@ fn scrim<'a>(card: iced::widget::Container<'a, Message>, palette: Palette) -> El
         .style(move |_| container::Style {
             background: Some(palette.surface.into()),
             border: iced::Border {
-                color: palette.border.into(),
+                color: palette.border,
                 width: 1.0,
                 radius: 8.0.into(),
             },
@@ -530,7 +529,7 @@ fn one_toast<'a>(toast: &'a Toast, palette: Palette) -> Element<'a, Message> {
         .style(move |_| container::Style {
             background: Some(palette.surface.into()),
             border: iced::Border {
-                color: palette.danger.into(),
+                color: palette.danger,
                 width: 1.0,
                 radius: 6.0.into(),
             },

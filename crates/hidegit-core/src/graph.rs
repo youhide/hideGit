@@ -1,7 +1,7 @@
 //! Commit graph layout: commits in, geometry out.
 //!
 //! A pure function. No I/O, no colours, no pixels — `hidegit-core` assigns
-//! lane **indices** and `hidegit-ui` maps those to theme colours and draws
+//! lane **indices**, `hidegit-app` maps those to theme colours and a view draws
 //! them. That boundary is what makes this testable: layout is compared against
 //! handwritten expected output in tests that read as descriptions of a
 //! history, with no window, no GPU and no screenshots.

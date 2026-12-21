@@ -159,9 +159,9 @@ fn header<'a>(blame: &'a BlameView, palette: &'a Palette) -> Element<'a, RepoMes
                         }
                         .into(),
                     ),
-                    text_color: palette.text.into(),
+                    text_color: palette.text,
                     border: iced::Border {
-                        color: palette.border.into(),
+                        color: palette.border,
                         width: 1.0,
                         radius: 3.0.into(),
                     },

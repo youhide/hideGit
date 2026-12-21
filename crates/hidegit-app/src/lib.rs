@@ -1,0 +1,35 @@
+//! What hideGit is and does, with nothing said about how it is drawn.
+//!
+//! State, the messages that change it, `update`, the key bindings, the theme's
+//! colours, the translations. The shapes follow `docs/UI_SPEC.md`.
+//!
+//! No toolkit may be a dependency here, not even an optional one. What only a
+//! window can do is asked for with a [`UiRequest`](task::UiRequest), and what
+//! should be going on is listed by [`Hidegit::running`]; a view carries both out
+//! in whatever toolkit it is written in.
+
+pub mod alerts;
+pub mod app;
+pub mod colour;
+pub mod commands;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
+pub mod forge;
+pub mod format;
+pub mod highlight;
+pub mod i18n;
+pub mod keyboard;
+pub mod keymap;
+pub mod layout;
+pub mod message;
+pub mod running;
+pub mod shortcuts;
+pub mod state;
+pub mod task;
+pub mod theme;
+pub mod watcher;
+
+pub use app::Hidegit;
+pub use message::{Message, RepoMessage};
+pub use task::Task;
+pub use theme::{Palette, Theme};

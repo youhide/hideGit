@@ -5,7 +5,6 @@ use iced::widget::{Space, button, column, container, row, scrollable, text, text
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
-use crate::colour::Rgb;
 use crate::format;
 use crate::message::{RepoMessage, UiError};
 use crate::metrics;
@@ -171,11 +170,11 @@ fn commit<'a>(
                     background: Some(
                         match status {
                             button::Status::Hovered => surface,
-                            _ => Rgb::TRANSPARENT,
+                            _ => iced::Color::TRANSPARENT,
                         }
                         .into(),
                     ),
-                    text_color: muted.into(),
+                    text_color: muted,
                     border: iced::Border {
                         radius: 3.0.into(),
                         ..iced::Border::default()
@@ -300,7 +299,7 @@ fn commit<'a>(
             let background = match (is_selected, status) {
                 (true, _) => Some(palette_copy.selection.into()),
                 (false, button::Status::Hovered) => Some(
-                    Rgb {
+                    iced::Color {
                         a: 0.07,
                         ..palette_copy.text
                     }
@@ -310,7 +309,7 @@ fn commit<'a>(
             };
             button::Style {
                 background,
-                text_color: palette_copy.text.into(),
+                text_color: palette_copy.text,
                 ..button::Style::default()
             }
         })
@@ -325,11 +324,11 @@ fn commit<'a>(
                         background: Some(
                             match status {
                                 button::Status::Hovered => palette_copy.border,
-                                _ => Rgb::TRANSPARENT,
+                                _ => iced::Color::TRANSPARENT,
                             }
                             .into(),
                         ),
-                        text_color: palette_copy.muted.into(),
+                        text_color: palette_copy.muted,
                         border: iced::Border {
                             radius: 3.0.into(),
                             ..iced::Border::default()

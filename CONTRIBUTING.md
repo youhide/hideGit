@@ -48,16 +48,19 @@ crates/
   hidegit-core/    Git domain model and the GitBackend implementation.
                    No UI, no async runtime, no network. Testable headless.
   hidegit-forge/   Forge trait + GitHub implementation. Auth, PR polling.
-  hidegit-ui/      iced views, widgets, theme, the commit-graph canvas.
+  hidegit-app/     State, messages, update, key bindings, theme colours and
+                   translations. No toolkit.
+  hidegit-ui/      iced views and widgets, the commit-graph canvas.
   hidegit/         Binary. Wiring, configuration, logging.
 docs/              Architecture, roadmap, feature specs, ADRs.
 ```
 
-Dependencies point in one direction only: `hidegit` → `hidegit-ui` → `hidegit-core`, and
-`hidegit-ui` → `hidegit-forge` → `hidegit-core`. **`hidegit-core` depends on neither iced nor
+Dependencies point in one direction only: `hidegit` → `hidegit-ui` → `hidegit-app` →
+`hidegit-forge` → `hidegit-core`. **`hidegit-core` depends on neither iced nor
 `hidegit-forge`.** A pull request that adds a UI or network dependency to `hidegit-core` will be
 asked to move that code somewhere else — keeping the core free of both is what makes it testable
-without a window or a token.
+without a window or a token. For the same reason **`hidegit-app` depends on no GUI toolkit**, not
+even an optional one.
 
 ## Checks your pull request must pass
 
@@ -130,7 +133,8 @@ See [assets/README.md](./assets/README.md) for what that produces and why each f
 |---|---|
 | `hidegit-core` | Unit tests against fixture repositories built by a test helper. Every `GitBackend` method has coverage, including the error paths. |
 | `hidegit-forge` | HTTP interactions mocked. No test may reach the network or require a real token. |
-| `hidegit-ui` | Two halves. State transitions and message handling go in `app.rs`'s test module. Laying the interface out goes in `app/tests/render.rs`, which builds each screen state through `iced_test` against a real headless renderer. Rendering is not asserted pixel by pixel. |
+| `hidegit-app` | State transitions and message handling, in the test module of the file they belong to — `app.rs` for `update`. States other tests start from go in `fixtures.rs`. |
+| `hidegit-ui` | Laying the interface out goes in `render.rs`, which builds each screen state through `iced_test` against a real headless renderer. Rendering is not asserted pixel by pixel. |
 
 A `view` that panics ends the process, so a state that can be reached needs a test that lays it out.
 `render.rs` asserts on text a user would look for rather than only on the absence of a panic: a
@@ -141,9 +145,7 @@ nothing else would pass against it.
 executes one to completion and returns the messages it produced, so a test can assert the operation
 happened rather than that a button carried the message that would have caused it — the strongest
 assertion available before it existed. Reach for it whenever `update` answers with `blocking(…)` and
-the state that comes back says nothing about what was asked for. It is the one place that touches
-`iced_runtime`, deliberately: that is an internal crate of a pre-1.0 toolkit, and confining it to a
-single file means an iced upgrade moves one import rather than every test.
+the state that comes back says nothing about what was asked for.
 
 Anything touching the commit graph layout needs a test. It is the component most likely to regress
 subtly and the one users notice first — see [COMMIT_GRAPH.md](./docs/COMMIT_GRAPH.md).
@@ -172,7 +174,7 @@ agree the trait is stable enough to build against.
 
 ## User-facing text
 
-New strings go in `crates/hidegit-ui/locales/en.toml` with a key, not inline at the call site. The
+New strings go in `crates/hidegit-app/locales/en.toml` with a key, not inline at the call site. The
 code reads them through `app.text.get("some.key")`; see
 [ADR-0008](./docs/adr/0008-translations-as-toml-catalogues.md).
 

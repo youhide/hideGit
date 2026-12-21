@@ -10,7 +10,7 @@
 //!    not change behaviour.
 //! 2. **It makes the split auditable.** One file answers "what do we shell out
 //!    for, and why is this one still on the CLI side?"
-//! 3. **It enables a fake.** [`FakeBackend`] lets `hidegit-ui` be tested
+//! 3. **It enables a fake.** [`FakeBackend`] lets `hidegit-app` be tested
 //!    against scripted repository states, including error states that are
 //!    painful to produce with a real repository.
 //!
