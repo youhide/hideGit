@@ -12,7 +12,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 [![CI](https://github.com/youhide/hideGit/actions/workflows/ci.yml/badge.svg)](https://github.com/youhide/hideGit/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
-[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org)
+[![Rust stable](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-pre--alpha-yellow)
 
@@ -123,7 +123,7 @@ The full reasoning, including how this changes as gitoxide matures, is in
 | | Minimum |
 |---|---|
 | Git | 2.30 or newer, on `PATH` |
-| Rust | 1.88 or newer (to build from source) |
+| Rust | current stable (to build from source) |
 | Platforms | macOS 11+, Windows 10+, Linux with Vulkan / OpenGL 3.3 |
 
 ## Installing

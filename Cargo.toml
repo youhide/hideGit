@@ -4,6 +4,7 @@ members = [
     "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
+    "crates/hidegit-gpui",
     "crates/hidegit-ui",
     "xtask",
 ]
@@ -22,15 +23,9 @@ resolver = "3"
 [workspace.package]
 version = "0.0.3"
 edition = "2024"
-# Raised from 1.85 in M4. `octocrab` itself declares 1.85, but it depends on
-# `jsonwebtoken`, which reaches `time 0.3.47`, which needs 1.88 — so the
-# effective floor is set by a transitive dependency rather than by anything
-# hideGit writes. Stated here because the number is otherwise unexplainable.
-#
-# Enforced by the `rust 1.88 (the declared floor)` job in CI, which pins that
-# exact patch release and checks the workspace against it. A declared floor
-# nothing compiles against is a number, not a promise.
-rust-version = "1.88"
+# Set by GPUI, which uses `str::trim_prefix`. Close enough to the current stable
+# that CI, which builds with stable, has no separate job for it. See ADR-0010.
+rust-version = "1.100"
 license = "GPL-3.0-only"
 repository = "https://github.com/youhide/hideGit"
 authors = ["The hideGit contributors"]
@@ -49,12 +44,20 @@ hidegit-ui = { path = "crates/hidegit-ui", version = "0.0.3" }
 # on because M6's blame view is a read, and reads go through gitoxide.
 gix = { version = "0.86", features = ["blame"] }
 iced = "0.14"
+# GPUI breaks its API between releases, so it is pinned exactly and upgraded on
+# purpose, to the version hideTerm uses. See ADR-0010.
+gpui = "=0.3.0"
+# The X11 and Wayland backends are opt-in: without them a Linux build starts
+# headless and never opens a window.
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
 # The filesystem watcher behind automatic status refresh. Debounced: an editor
 # save is several events, and a `git` command is hundreds.
 notify-debouncer-full = "0.6"
 thiserror = "2"
 time = "0.3"
 tracing = "0.1"
+# Where a caret may stop: between what a reader sees as characters and words.
+unicode-segmentation = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

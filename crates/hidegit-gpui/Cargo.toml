@@ -1,0 +1,21 @@
+[package]
+name = "hidegit-gpui"
+description = "The GPUI interface of hideGit: design tokens, icons and components."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+gpui.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# `test-support` is what draws a window into a picture; see the gallery.
+gpui_platform = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
