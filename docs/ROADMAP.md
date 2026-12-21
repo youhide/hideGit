@@ -296,7 +296,8 @@ Three things fell out of building it that the plan did not anticipate.
 `git reset --hard -- HEAD~1` asks to reset a path named `HEAD~1` and fails with "Cannot do hard reset
 with paths"; `git rev-parse` without `--verify` prints the marker back as though it were a revision.
 Commands taking revisions and no paths use `--end-of-options`, which ends flag parsing without making
-that claim. `merge`, `cherry-pick` and `revert` accept `--` and keep it. Which one a command wants is
+that claim — except `reset`, which refuses it as late as Git 2.43 and is given a resolved object id
+instead. `merge`, `cherry-pick` and `revert` accept `--` and keep it. Which one a command wants is
 not derivable from its signature — each was run to find out. [SECURITY.md](../SECURITY.md) records it,
 because the reflex to reach for `--` everywhere is a security habit producing a correctness bug.
 

@@ -142,6 +142,17 @@ impl HybridBackend {
             .ok_or_else(|| GitError::RefNotFound("HEAD".to_owned()))
     }
 
+    /// The commit a revision names, looking through an annotated tag.
+    fn commit_of(&self, revision: &str) -> Result<ObjectId, GitError> {
+        let found = GitCommand::new("rev-parse")
+            .arg("--verify")
+            .revisions([format!("{revision}^{{commit}}")])
+            .cwd(&self.workdir)
+            .run()?;
+        ObjectId::from_hex(found.trimmed_stdout().trim())
+            .ok_or_else(|| GitError::RefNotFound(revision.to_owned()))
+    }
+
     /// True when `id` has more than one parent.
     ///
     /// This is how a merge tells a fast-forward from a merge commit: the two
@@ -1070,13 +1081,25 @@ impl GitBackend for HybridBackend {
     fn reset(&self, target: &StartPoint, mode: ResetMode) -> Result<(), GitError> {
         self.guard_index()?;
 
-        // No `--` and no pathspec: this is the whole-tree reset. A path-scoped
-        // `git reset` means something different — it unstages — and that is
-        // `unstage`, which is a separate method for exactly that reason.
+        // By id, never by name. A name that begins with a dash would be read as
+        // an option, and `git reset` refused the `--end-of-options` that says
+        // otherwise as late as 2.43. An object id cannot be mistaken for an
+        // option on any version.
+        let id = match target {
+            StartPoint::Commit(id) => *id,
+            StartPoint::Head | StartPoint::Ref(_) => self.commit_of(&Self::start_point(target))?,
+        };
+
+        // The `--` comes *after* the commit and nothing follows it: this is the
+        // whole-tree reset, and it stays one when a file happens to be named
+        // like the commit. A path-scoped `git reset` means something different —
+        // it unstages — and that is `unstage`, which is a separate method for
+        // exactly that reason.
         self.write(
             GitCommand::new("reset")
                 .arg(mode.flag())
-                .revisions([Self::start_point(target)]),
+                .arg(id.to_hex())
+                .arg("--"),
         )
     }
 
