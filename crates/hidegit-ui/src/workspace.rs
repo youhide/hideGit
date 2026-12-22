@@ -4,17 +4,19 @@
 use gpui::{App, Div, Entity, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::message::{ErrorKind, Message, UiError};
-use hidegit_app::state::{App as State, head_label};
+use hidegit_app::message::{ErrorKind, Message, RepoMessage, UiError};
+use hidegit_app::state::{App as State, Selection, head_label};
+use hidegit_app::workspaces::making::{Coming, MakingMessage, Source};
 use hidegit_app::workspaces::rounds::{Action, Step};
 use hidegit_app::workspaces::{
     Drift, Member, Need, Totals, Workspace, WorkspaceMessage, is_at_rest,
 };
-use hidegit_core::model::MemberSummary;
+use hidegit_core::model::{Head, MemberSummary};
 use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
+use hidegit_core::redact::without_passwords;
 
 use crate::bar::{branch_caption, sends};
-use crate::components::{Accessible as _, Button, IconButton, Reads as _, Tone};
+use crate::components::{Accessible as _, Button, IconButton, Notice, Reads as _, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
@@ -181,6 +183,7 @@ fn actions(
         let key = match round.action {
             Action::Fetch => "workspace.fetching",
             Action::Pull => "workspace.pulling",
+            Action::Bring => "making.bringing",
         };
         let how_far = text.fill(key, &[("over", &tally.over), ("count", &tally.all)]);
         let stop = sends(model, WorkspaceMessage::Stopped.into());
@@ -198,6 +201,7 @@ fn actions(
     }
     let begin = |action| sends(model, WorkspaceMessage::Begun(action).into());
     let (fetch, pull) = (begin(Action::Fetch), begin(Action::Pull));
+    let add = sends(model, MakingMessage::Asked { is_new: false }.into());
     place
         .child(
             Button::new("workspace-fetch-all", say("workspace.fetch-all"))
@@ -208,6 +212,10 @@ fn actions(
             Button::new("workspace-pull-all", say("workspace.pull-all"))
                 .icon(Icon::ArrowDown)
                 .on_click(move |_, window, cx| pull(window, cx)),
+        )
+        .child(
+            IconButton::new("workspace-add", Icon::Plus, say("command.add-repository"))
+                .on_click(move |_, window, cx| add(window, cx)),
         )
 }
 
@@ -227,6 +235,7 @@ fn outcome(
     let (done, nothing) = match round.action {
         Action::Fetch => ("workspace.fetched", "workspace.nothing-to-fetch"),
         Action::Pull => ("workspace.pulled", "workspace.nothing-to-pull"),
+        Action::Bring => ("making.brought", "making.brought"),
     };
     let left = text.plural(
         tally.left,
@@ -307,6 +316,18 @@ pub(crate) fn overview(
             .when(line > 0, |row| row.border_t_1().border_color(theme.border))
             .child(row(model, index, member, name, state, theme))
     });
+    // What is not there needs nothing that the table can be narrowed to.
+    let is_all = state.need(workspace).is_none();
+    let is_idle = !workspace.is_under_way();
+    let is_first = workspace.members.is_empty();
+    let coming = workspace.coming.iter().filter(|_| is_all).enumerate();
+    let coming = coming.map(|(index, one)| {
+        div()
+            .when(index > 0 || !is_first, |row| {
+                row.border_t_1().border_color(theme.border)
+            })
+            .child(self::coming(model, index, one, is_idle, state, theme))
+    });
     let page = div()
         .debug_selector(|| "workspace".into())
         .w_full()
@@ -333,6 +354,7 @@ pub(crate) fn overview(
         )
         .child(line(model, workspace, state, theme).pt_1().pb_3())
         .children(outcome(model, workspace, state, theme))
+        .children(first_commit(model, state))
         .child(
             div()
                 .flex()
@@ -359,7 +381,8 @@ pub(crate) fn overview(
                 .border_color(theme.border)
                 .bg(theme.sidebar)
                 .overflow_hidden()
-                .children(rows),
+                .children(rows)
+                .children(coming),
         );
     div()
         .id("workspace")
@@ -370,6 +393,101 @@ pub(crate) fn overview(
         .items_center()
         .p_6()
         .child(page)
+}
+
+/// One that is not there yet: from where it comes, and what can be done about it.
+fn coming(
+    model: &Entity<Model>,
+    index: usize,
+    one: &Coming,
+    is_idle: bool,
+    state: &State,
+    theme: Theme,
+) -> impl IntoElement + use<> {
+    let text = &state.text;
+    let say = |key: &str| text.get(key).to_owned();
+    let name = one.place.to_string();
+    let from = match &one.source {
+        Source::Clone { url, .. } => without_passwords(url).into_owned(),
+        Source::Move { from } => from.display().to_string(),
+    };
+    let note = one.step.as_ref().and_then(|step| Note::of(step, state));
+    let under_way = matches!(one.step, Some(Step::UnderWay(_)));
+    let again = match (&one.source, &one.step) {
+        (_, Some(_)) => "making.again",
+        (Source::Clone { .. }, None) => "making.clone",
+        (Source::Move { .. }, None) => "making.move",
+    };
+    let bring = sends(
+        model,
+        MakingMessage::Brought(Some(one.place.clone())).into(),
+    );
+    let forget = sends(model, MakingMessage::Forgotten(one.place.clone()).into());
+    let remove = text.fill("making.remove", &[("name", &name)]);
+    let buttons = is_idle.then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new(("coming-bring", index), say(again))
+                    .compact()
+                    .on_click(move |_, window, cx| bring(window, cx)),
+            )
+            .child(
+                IconButton::new(("coming-forget", index), Icon::Close, remove)
+                    .on_click(move |_, window, cx| forget(window, cx)),
+            )
+    });
+    div()
+        .debug_selector(|| format!("coming-{index}"))
+        .px_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(px(38.))
+                .child(match under_way {
+                    true => motion::spinner(px(16.), theme.accent),
+                    false => icon(Icon::Folder, px(16.), theme.divider),
+                })
+                .child(
+                    column(None)
+                        .text_color(theme.muted)
+                        .font_weight(FontWeight::MEDIUM)
+                        .reads(("coming-name", index), name),
+                )
+                .children(buttons),
+        )
+        .child(
+            div()
+                .pl(px(28.))
+                .mt(px(-6.))
+                .pb_2()
+                .text_xs()
+                .text_color(theme.muted)
+                // Whole, because it is what somebody agrees to.
+                .child(div().reads(("coming-from", index), from))
+                .children(note.map(|note| note.drawn(theme))),
+        )
+}
+
+/// The first commit of a repository that was just made is for the person to make.
+fn first_commit(model: &Entity<Model>, state: &State) -> Option<impl IntoElement + use<>> {
+    let index = state.active?;
+    let repo = state.active_repo()?;
+    if !matches!(repo.head, Head::Unborn { .. }) || repo.status.is_clean() {
+        return None;
+    }
+    let text = &state.text;
+    let said = text.get("making.first-commit").to_owned();
+    let changes = RepoMessage::Selected(Selection::WorkingDirectory);
+    let go = sends(model, Message::Repo(index, changes));
+    let go = Button::new("first-commit", text.get("making.see-changes").to_owned())
+        .on_click(move |_, window, cx| go(window, cx));
+    Some(div().mb_2().child(Notice::new(said).action(go)))
 }
 
 /// Where the last round is with one, below its name.
@@ -383,6 +501,17 @@ struct Note {
 }
 
 impl Note {
+    fn drawn(self, theme: Theme) -> Div {
+        let details = (!self.details.is_empty()).then(|| {
+            let details = div().pt_1().font_family(MONOSPACE);
+            details.text_color(theme.muted).child(self.details)
+        });
+        div()
+            .text_color(self.tone.map_or(theme.muted, |tone| tone.color(&theme)))
+            .child(self.said)
+            .children(details)
+    }
+
     fn of(step: &Step, state: &State) -> Option<Self> {
         let text = &state.text;
         let say = |key: &str| text.get(key).to_owned();
@@ -397,6 +526,7 @@ impl Note {
             Step::Busy => (say("workspace.left.busy"), Some(Tone::Warning)),
             // The columns say it.
             Step::Ended(Ok(Done::Fetched | Done::UpToDate)) => return None,
+            Step::Ended(Ok(Done::Arrived)) => (say("making.arrived"), Some(Tone::Success)),
             Step::Ended(Ok(Done::Pulled(count))) => {
                 let (one, other) = ("workspace.pulled-one.one", "workspace.pulled-one.other");
                 (many(*count, one, other), Some(Tone::Success))
@@ -594,12 +724,7 @@ fn row(
                 .mt(px(-6.))
                 .pb_2()
                 .text_xs()
-                .text_color(note.tone.map_or(theme.muted, |tone| tone.color(&theme)))
-                .child(note.said)
-                .when(!note.details.is_empty(), |said| {
-                    let details = div().pt_1().font_family(MONOSPACE);
-                    said.child(details.text_color(theme.muted).child(note.details))
-                })
+                .child(note.drawn(theme))
         }))
 }
 

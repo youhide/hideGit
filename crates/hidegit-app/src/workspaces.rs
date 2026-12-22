@@ -15,8 +15,11 @@ use crate::message::{Message, RepoMessage, UiError};
 use crate::state::{App, OpenRepo, Selection};
 use crate::task::Task;
 
+pub mod making;
 pub mod rounds;
 
+use hidegit_core::ops::Done;
+use making::{Coming, MakingMessage};
 use rounds::{Action, Round, Step};
 
 /// How many repositories are read at a time.
@@ -52,6 +55,8 @@ pub enum WorkspaceMessage {
     Stopped,
     /// What came of the last round was read.
     Dismissed,
+    /// Something about making one, or adding to it.
+    Making(MakingMessage),
 }
 
 impl From<WorkspaceMessage> for Message {
@@ -66,8 +71,12 @@ pub struct Workspace {
     pub root: Member,
     /// By path.
     pub members: Vec<Member>,
+    /// Those that are to be in it, and are not there yet.
+    pub coming: Vec<Coming>,
     /// It is being read, and one more round would say the same.
     reading: bool,
+    /// It was just made, and nothing of it is open yet.
+    is_opening: bool,
     /// The only ones that the overview shows.
     filter: Option<Need>,
     /// The last thing done to all of them, until it is dismissed.
@@ -98,7 +107,9 @@ impl Workspace {
         Self {
             root: Member::new(root),
             members: members.into_iter().map(Member::new).collect(),
+            coming: Vec::new(),
             reading: false,
+            is_opening: false,
             filter: None,
             round: None,
         }
@@ -282,6 +293,10 @@ impl Totals {
     }
 }
 
+fn has_arrived(step: Option<&Step>) -> bool {
+    matches!(step, Some(Step::Ended(Ok(Done::Arrived))))
+}
+
 /// Reads off the pool for blocking work.
 async fn read<T: Send + 'static>(
     what: impl FnOnce() -> Result<T, GitError> + Send + 'static,
@@ -333,7 +348,7 @@ impl Hidegit {
     pub(crate) fn leave_workspaces(&mut self) {
         let repos = &self.app.repos;
         self.app.workspaces.retain(|one| {
-            let is_open = repos.iter().any(|repo| one.has(&repo.path));
+            let is_open = one.is_opening || repos.iter().any(|repo| one.has(&repo.path));
             if !is_open {
                 one.stop();
             }
@@ -376,10 +391,14 @@ impl Hidegit {
                 Task::none()
             }
             WorkspaceMessage::Begun(action) => {
+                let Some(root) = self.app.around().map(|one| one.root.path.clone()) else {
+                    return Task::none();
+                };
                 // What comes of it is said there.
                 let go = self.go_to_overview();
-                Task::batch([go, self.begin_round(action)])
+                Task::batch([go, self.begin_round(&root, action, &[])])
             }
+            WorkspaceMessage::Making(message) => self.update_making(message),
             WorkspaceMessage::Step { round, path, step } => self.step(round, &path, step),
             WorkspaceMessage::Stopped => {
                 if let Some(workspace) = self.around_mut() {
@@ -438,11 +457,28 @@ impl Hidegit {
         path: &Path,
         found: Option<hidegit_core::Workspace>,
     ) -> Task<Message> {
+        if let Some(made) = self
+            .app
+            .workspaces
+            .iter_mut()
+            .find(|one| one.root.path == *path)
+        {
+            made.is_opening = false;
+        }
         if let Some(found) = found {
             return self.join(found);
         }
-        // Its members are gone, if it had any.
-        self.app.workspaces.retain(|one| one.root.path != *path);
+        // Its members are gone, if it had any. Some may be on their way.
+        self.app.workspaces.retain_mut(|one| {
+            let is_other = one.root.path != *path;
+            if !is_other {
+                one.members.clear();
+            }
+            is_other || !one.coming.is_empty()
+        });
+        if self.app.workspaces.iter().any(|one| one.root.path == *path) {
+            return self.sum_up_again(path);
+        }
         self.leave_overview(path)
     }
 
@@ -455,12 +491,39 @@ impl Hidegit {
         let was_reading = before.as_ref().is_some_and(|before| before.reading);
         if let Some(before) = before {
             (now.filter, now.round) = (before.filter, before.round);
+            now.coming = before.coming;
+            now.is_opening = before.is_opening;
             for old in std::iter::once(before.root).chain(before.members) {
                 if let Some(member) = now.all_mut().find(|member| member.path == old.path) {
                     *member = old;
+                } else if has_arrived(old.step.as_ref()) {
+                    // The folders were looked at before it was there.
+                    now.members.push(old);
                 }
             }
         }
+        // One that has arrived takes the place of its row, with what is said there.
+        let root = now.root.path.clone();
+        for one in now
+            .coming
+            .iter()
+            .filter(|one| has_arrived(one.step.as_ref()))
+        {
+            let path = one.place.below(&root);
+            let known = now.members.iter().position(|member| member.path == path);
+            let at = known.unwrap_or_else(|| {
+                now.members.push(Member::new(path));
+                now.members.len() - 1
+            });
+            now.members[at].step = one.step.clone();
+        }
+        now.members.sort_by(|one, other| one.path.cmp(&other.path));
+        let is_here = |one: &Coming| {
+            let path = one.place.below(&root);
+            now.members.iter().any(|member| member.path == path)
+        };
+        let is_done = |one: &Coming| one.step.as_ref().is_none_or(Step::is_over);
+        now.coming.retain(|one| !(is_here(one) && is_done(one)));
         // One that is new has not been read by the round that is under way.
         let paths: Vec<_> = now
             .all()

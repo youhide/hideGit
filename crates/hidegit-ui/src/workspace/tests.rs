@@ -195,3 +195,52 @@ fn the_list_has_the_members_and_finds_them(cx: &mut TestAppContext) {
         "{last:?}"
     );
 }
+
+#[gpui::test]
+fn those_that_are_not_there_yet_say_where_they_come_from(cx: &mut TestAppContext) {
+    let mut during = bench(cx, sample::arriving());
+    let heard = during.heard();
+    for said in [
+        "Getting: 2 of 4",
+        "https://example.invalid/team/docs.git",
+        "The first commit is yours to make",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    assert!(!during.draws("coming-bring-1"), "one round at a time");
+    during.click("first-commit");
+    assert!(format!("{:?}", during.last()).contains("WorkingDirectory"));
+
+    let mut state = sample::arriving();
+    let workspace = &mut state.app.workspaces[0];
+    workspace.coming.remove(0);
+    workspace.coming[1].step = None;
+    let mut after = bench(cx, state);
+    after.click("coming-bring-0");
+    let sent = format!("{:?}", after.last());
+    assert!(sent.contains("Brought") && sent.contains("docs"), "{sent}");
+    // And adding more to it.
+    let mut quiet = bench(cx, sample::workspace());
+    quiet.click("workspace-add");
+    assert!(format!("{:?}", quiet.last()).contains("Asked { is_new: false }"));
+}
+
+#[gpui::test]
+fn the_dialog_takes_addresses_and_says_what_becomes_of_a_folder(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::gathering());
+    let heard = bench.heard();
+    for said in [
+        "/work/app stays as it is",
+        "Not committed there: 3. Commits not pushed: 2",
+        "/work/infra is moved here with everything in it",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    assert!(!bench.draws("gather-move-2"), "it has other worktrees");
+    bench.click("gather-move-1");
+    assert!(format!("{:?}", bench.last()).contains("Moved(1, true)"));
+    bench.click("layer-confirm");
+    assert!(format!("{:?}", bench.last()).contains("Accepted"));
+    press_keys(bench.cx, "escape");
+    assert!(format!("{:?}", bench.last()).contains("Dismissed"));
+}

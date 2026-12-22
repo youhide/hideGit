@@ -183,6 +183,8 @@ pub enum Done {
     Pulled(usize),
     /// There was nothing to pull.
     UpToDate,
+    /// It was not there, and is now.
+    Arrived,
     /// It is as it was.
     Left(LeftAlone),
 }

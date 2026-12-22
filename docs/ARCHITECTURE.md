@@ -359,6 +359,17 @@ In `hidegit-app`, `workspaces::rounds` runs one of them in all, four at a time. 
 
 Ten repositories beside 3,660 other folders are found in 5 ms, and all summed up in 10 ms one after the other.
 
+### Making a workspace
+
+`hidegit_core::gather` writes what the dialog asks for, and is functions too. A `Place` is where a repository goes in a
+workspace: one or two plain names of folders. It can only be made by checking them, with the rules gitoxide has for all
+systems at once, so that `..`, an absolute path, `.git` in any of its spellings and the names that Windows reserves are
+no places. Before anything is put there, every folder on the way is looked at, and a link or a file is refused. The
+line in `.gitignore` is written first, so that the outer repository never shows the new one as something to commit.
+
+In `hidegit-app` one that is not there yet is a `Coming`, with where it comes from and how far it is, and
+`workspaces::rounds` brings it as it fetches the others.
+
 ### The areas of a repository
 
 `GitBackend::areas` reads the index and the manifests at the root as they are staged, and parses them. No package

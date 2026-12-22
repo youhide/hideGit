@@ -499,6 +499,13 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("areas", sample::monorepo(), |_, _, _| {}),
         ("areas-pt", in_portuguese(sample::monorepo()), |_, _, _| {}),
         ("areas-history", sample::area_history(true), |_, _, _| {}),
+        ("gathering", sample::gathering(), |_, _, _| {}),
+        (
+            "gathering-pt",
+            in_portuguese(sample::gathering()),
+            |_, _, _| {},
+        ),
+        ("arriving", sample::arriving(), |_, _, _| {}),
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

@@ -31,7 +31,8 @@ Three things were looked at before deciding:
 ## Decision
 
 **A repository with other repositories in its folders is a workspace, and they are its members.** There is nothing to
-set up, and hideGit writes nothing about it, in the repository or anywhere else.
+set up, and hideGit writes nothing about it, in the repository or anywhere else. Where somebody asks hideGit to make
+one, or to add to one, it writes the line in `.gitignore` that they would.
 
 - **A member is a folder with a `.git` folder of its own**, one or two levels down. A `.git` *file* is a worktree or a
   submodule. One the index of the outer repository records is a submodule too, whatever its `.git` is. Both are shown

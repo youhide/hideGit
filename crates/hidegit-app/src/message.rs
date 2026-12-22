@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::conflicts::Whole;
 use hidegit_core::ask::Secret;
 use hidegit_core::conflict::{ConflictFile, Resolution};
+use hidegit_core::gather::Unmovable;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
@@ -71,6 +72,12 @@ pub enum ErrorKind {
     NotOwned,
     /// Its own configuration has its files in another folder.
     FilesElsewhere,
+    /// Something is where a repository was to be put.
+    InTheWay,
+    /// A name that no folder of a workspace can have.
+    BadPlace,
+    /// A repository that stays where it is.
+    Unmovable(Unmovable),
     /// The forge does not accept the token.
     SignedOut,
     /// A commit or a tag had to be signed, and could not be.
@@ -107,6 +114,9 @@ impl From<GitError> for UiError {
             GitError::NotARepository(_) => ErrorKind::NotARepository,
             GitError::NotOwned(_) => ErrorKind::NotOwned,
             GitError::FilesElsewhere(_) => ErrorKind::FilesElsewhere,
+            GitError::InTheWay(_) => ErrorKind::InTheWay,
+            GitError::BadPlace(_) => ErrorKind::BadPlace,
+            GitError::Unmovable(_, why) => ErrorKind::Unmovable(*why),
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
@@ -133,7 +143,8 @@ impl From<GitError> for UiError {
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
-            GitError::NotARepository(path) => path.display().to_string(),
+            GitError::NotARepository(path) | GitError::InTheWay(path) => path.display().to_string(),
+            GitError::BadPlace(name) => name.clone(),
             GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
         };

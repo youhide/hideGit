@@ -35,6 +35,7 @@ use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
+use crate::workspaces::making::{Gathering, why_not};
 
 /// How many commits one background load fetches.
 ///
@@ -1619,6 +1620,8 @@ pub struct App {
     pub chord: Option<char>,
     /// The command palette, if it is up.
     pub palette: Option<CommandPalette>,
+    /// What is to be in a workspace, while the dialog about it is up.
+    pub gathering: Option<Gathering>,
     /// The keyboard shortcut reference is open.
     ///
     /// Its own flag rather than a mode of the settings panel: it is opened from
@@ -1701,6 +1704,7 @@ impl Default for App {
             keymap: std::sync::Arc::default(),
             chord: None,
             palette: None,
+            gathering: None,
             shortcuts_open: false,
             settings_error: None,
             toasts: Vec::new(),
@@ -1851,6 +1855,15 @@ impl App {
                 let title = self.text.fill("toast.not-a-repository.title", &what);
                 (title, String::new())
             }
+            ErrorKind::InTheWay => {
+                let what = [("path", &error.about as &dyn Display)];
+                (self.text.fill("toast.in-the-way", &what), String::new())
+            }
+            ErrorKind::BadPlace => {
+                let what = [("name", &error.about as &dyn Display)];
+                (self.text.fill("toast.bad-place", &what), String::new())
+            }
+            ErrorKind::Unmovable(why) => (why_not(why, &self.text), String::new()),
             ErrorKind::Command => {
                 let what = [("command", &error.about as &dyn Display)];
                 (self.text.fill("toast.command.title", &what), String::new())

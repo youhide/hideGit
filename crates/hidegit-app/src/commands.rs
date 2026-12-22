@@ -10,6 +10,7 @@ use crate::message::{Message, RepoMessage};
 use crate::tools::{FILES_KEY, Kind};
 use crate::updates::UpdateMessage;
 use crate::workspaces::WorkspaceMessage;
+use crate::workspaces::making::MakingMessage;
 use crate::workspaces::rounds::Action;
 
 /// One entry.
@@ -85,6 +86,13 @@ pub const COMMANDS: &[Command] = &[
         section: "section.repositories",
         chord: Some("Cmd+Shift+O"),
         message: |_| Some(Message::ClonePromptRequested),
+    },
+    Command {
+        id: "new-workspace",
+        title: "command.new-workspace",
+        section: "section.repositories",
+        chord: None,
+        message: |_| Some(MakingMessage::Asked { is_new: true }.into()),
     },
     Command {
         id: "settings",
@@ -176,6 +184,16 @@ pub const COMMANDS: &[Command] = &[
         section: "section.workspace",
         chord: None,
         message: |front| workspace(front, WorkspaceMessage::Begun(Action::Pull)),
+    },
+    Command {
+        id: "add-repository",
+        title: "command.add-repository",
+        section: "section.workspace",
+        chord: None,
+        message: |front| {
+            let add = MakingMessage::Asked { is_new: false };
+            workspace(front, WorkspaceMessage::Making(add))
+        },
     },
     Command {
         id: "commit",

@@ -109,6 +109,7 @@ const BAR: &[(&str, &[Entry])] = &[
         &[
             Asks("open"),
             Asks("clone"),
+            Asks("new-workspace"),
             Separator,
             Command("open-editor"),
             Command("open-terminal"),
@@ -149,6 +150,7 @@ const BAR: &[(&str, &[Entry])] = &[
             Separator,
             Command("fetch-all"),
             Command("pull-all"),
+            Asks("add-repository"),
             Separator,
             Command("commit"),
             Command("commit-and-push"),
@@ -327,7 +329,16 @@ mod tests {
 
     #[test]
     fn what_asks_for_more_ends_in_an_ellipsis_whatever_the_platform_and_language() {
-        let asking = ["settings", "updates", "open", "clone", "discard", "connect"];
+        let asking = [
+            "settings",
+            "updates",
+            "open",
+            "clone",
+            "discard",
+            "connect",
+            "new-workspace",
+            "add-repository",
+        ];
         for (tag, mac) in [
             ("en", true),
             ("en", false),

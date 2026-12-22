@@ -50,6 +50,7 @@ use crate::state::{
 };
 use crate::task::{Task, UiRequest};
 use crate::workspaces::WorkspaceMessage;
+use crate::workspaces::making::MakingMessage;
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
 /// How many search hits to stop at.
@@ -311,7 +312,7 @@ fn cloning_into(
 }
 
 /// Asks for a folder with the platform's own picker.
-fn pick_folder(title: String) -> Task<Option<PathBuf>> {
+pub(crate) fn pick_folder(title: String) -> Task<Option<PathBuf>> {
     Task::ask(|reply| UiRequest::PickFolder { title, reply })
 }
 
@@ -1283,7 +1284,10 @@ impl Hidegit {
 
         // One that is around others opens on what there is to say of them.
         let around = |one: &hidegit_core::Workspace| one.root == opened.path;
-        let selection = match opened.workspace.as_ref().is_some_and(around) {
+        // Also when they are only on their way.
+        let made = self.app.workspaces.iter();
+        let is_made = made.into_iter().any(|one| one.root.path == opened.path);
+        let selection = match is_made || opened.workspace.as_ref().is_some_and(around) {
             true => Selection::Overview,
             false => Selection::WorkingDirectory,
         };
@@ -4411,6 +4415,8 @@ impl Hidegit {
             Some(Modal::Confirmation)
         } else if self.app.prompt.is_some() {
             Some(Modal::Prompt)
+        } else if self.app.gathering.is_some() {
+            Some(Modal::Gathering)
         } else if self.app.sheet.is_some() {
             Some(Modal::Sheet)
         } else {
@@ -4446,6 +4452,8 @@ impl Keys {
 /// Which modal layer is on top, for deciding what a key means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    /// What is to be in a workspace.
+    Gathering,
     /// Git or `ssh` waits for an answer.
     Question,
     Confirmation,
@@ -4806,6 +4814,7 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     use keyboard::key::{Key, Named};
 
     match (key, modal) {
+        (Key::Named(Named::Escape), Modal::Gathering) => MakingMessage::Dismissed.into(),
         // Enter in its field answers. Without one it would trust a server that nobody
         // has looked at, so here it does nothing.
         (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,
@@ -5103,7 +5112,7 @@ fn picked_lines(repo: &OpenRepo) -> PatchSelection {
 /// The last path segment with any `.git` suffix removed, which is what `git clone`
 /// itself does. Falls back to `repository` for a URL with nothing usable in it,
 /// rather than cloning into a folder called `""`.
-fn repository_name(url: &str) -> String {
+pub(crate) fn repository_name(url: &str) -> String {
     let trimmed = url.trim_end_matches('/');
     let last = trimmed
         .rsplit(['/', ':'])

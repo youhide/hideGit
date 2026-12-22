@@ -12,6 +12,7 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
 use hidegit_app::workspaces::folder_name;
+use hidegit_app::workspaces::making::MakingMessage;
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::ForceMode;
 use hidegit_forge::PrRole;
@@ -108,9 +109,10 @@ impl Bar {
     pub fn open_repositories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let lists = self.repositories(cx);
         let text = self.model.read(cx).state().app.text.clone();
-        let (open, clone) = (
+        let (open, clone, gather) = (
             self.sends(Message::OpenDialogRequested),
             self.sends(Message::ClonePromptRequested),
+            self.sends(MakingMessage::Asked { is_new: true }.into()),
         );
         let picker = cx.new(|cx| {
             Picker::new(
@@ -130,6 +132,14 @@ impl Bar {
                 text.get("repositories.clone").to_owned(),
                 clone,
             ))
+            .action(
+                Action::new(
+                    Icon::Plus,
+                    text.get("command.new-workspace").to_owned() + "…",
+                    gather,
+                )
+                .small(),
+            )
         });
         self.show(picker, Open::Repositories, window, cx);
     }

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use futures::StreamExt as _;
 use hidegit_app::task::Item;
+use hidegit_app::workspaces::making::{From, MakingMessage};
 use hidegit_app::workspaces::rounds::{Action, Step, Tally};
 use hidegit_app::workspaces::{Need, Totals, WorkspaceMessage};
 use hidegit_app::{Hidegit, Message, Task};
@@ -169,4 +170,140 @@ fn one_that_is_busy_or_fails_or_waits_does_not_hold_the_others_up() {
         (workspace.tally().failed, workspace.is_under_way()),
         (3, false)
     );
+}
+
+fn say(app: &mut Hidegit, message: MakingMessage) {
+    let task = app.update(message.into());
+    settle(app, task);
+}
+
+fn typed(app: &mut Hidegit, from: &std::path::Path) {
+    let url = from.display().to_string();
+    say(app, MakingMessage::Typed(url));
+    say(app, MakingMessage::Added);
+}
+
+/// A repository in a folder of that name.
+fn named(folder: &std::path::Path, name: &str) -> PathBuf {
+    let from = fixture().commit("a").build();
+    let from = from.path().to_str().unwrap();
+    Repo::git_in(folder, ["clone", "--quiet", from, name]);
+    // Where it comes from is gone in a moment.
+    Repo::git_in(&folder.join(name), ["remote", "remove", "origin"]);
+    folder.join(name)
+}
+
+#[test]
+fn a_workspace_is_made_from_what_the_dialog_says() {
+    let folder = tempfile::tempdir().unwrap();
+    // As it is found on the disk, which a link can lead to.
+    let work = folder.path().canonicalize().unwrap();
+    let work = hidegit_core::gather::look(&named(&work, "api"))
+        .unwrap()
+        .path;
+    let work = work.parent().unwrap().to_path_buf();
+    let (app_at, docs_at) = (named(&work, "app"), named(&work, "docs"));
+    std::fs::write(app_at.join("new.txt"), "new\n").unwrap();
+    std::fs::write(docs_at.join("new.txt"), "new\n").unwrap();
+
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, docs_at.clone());
+    say(&mut app, MakingMessage::Asked { is_new: true });
+    let folder = app.app.gathering.as_ref().unwrap().folder.clone();
+    assert_eq!(folder.as_deref(), Some(&*work), "beside the last one");
+    say(&mut app, MakingMessage::Named("product".to_owned()));
+    typed(&mut app, &work.join("api"));
+    typed(&mut app, &work.join("api"));
+    for picked in [&app_at, &docs_at, &app_at] {
+        say(&mut app, MakingMessage::DiskPicked(Some(picked.clone())));
+    }
+    say(&mut app, MakingMessage::Moved(3, true));
+    let gathering = app.app.gathering.as_ref().unwrap();
+    let names: Vec<_> = gathering
+        .members
+        .iter()
+        .map(|one| one.place.as_str())
+        .collect();
+    assert_eq!(names, ["api", "api-2", "app", "docs"], "nothing twice");
+    assert!(matches!(
+        gathering.members[2].from,
+        From::Disk {
+            is_moved: false,
+            ..
+        }
+    ));
+    say(&mut app, MakingMessage::Accepted);
+
+    assert!(app.app.gathering.is_none() && app.app.toasts.is_empty());
+    let root = work.join("product");
+    assert_eq!(app.app.repos.len(), 1, "the one that moved was closed");
+    assert_eq!(app.app.active_repo().unwrap().path, root);
+    let workspace = app.app.overview_shown().expect("it opens on its overview");
+    assert_eq!(workspace.coming, []);
+    assert_eq!(workspace.members.len(), 4);
+    let arrived = |step: &Option<Step>| *step == Some(Step::Ended(Ok(Done::Arrived)));
+    assert!(workspace.members.iter().all(|one| arrived(&one.step)));
+
+    assert!(app_at.is_dir() && !docs_at.exists());
+    assert!(root.join("docs/new.txt").is_file() && !root.join("app/new.txt").exists());
+    let ignored = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert_eq!(ignored, "/api/\n/api-2/\n/app/\n/docs/\n");
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(readme.starts_with("# product\n") && readme.ends_with("- docs\n"));
+    let status = &app.app.active_repo().unwrap().status;
+    assert_eq!(status.untracked.len(), 2, "the first commit is not made");
+}
+
+#[test]
+fn one_that_fails_keeps_its_row_and_can_be_tried_again() {
+    let repo = followed();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    say(&mut app, MakingMessage::Asked { is_new: false });
+    typed(&mut app, &elsewhere.path().join("web"));
+    // What is typed counts, with or without the button beside it.
+    let tool = named(elsewhere.path(), "tool").display().to_string();
+    say(&mut app, MakingMessage::Typed(tool));
+    say(&mut app, MakingMessage::Accepted);
+
+    let workspace = &app.app.workspaces[0];
+    assert_eq!(workspace.members.len(), 4);
+    let [web] = &workspace.coming[..] else {
+        panic!("{:?}", workspace.coming);
+    };
+    assert!(matches!(web.step, Some(Step::Ended(Err(_)))));
+    let (place, tally) = (web.place.clone(), workspace.tally());
+    assert_eq!((tally.done, tally.failed), (1, 1));
+    assert!(app.app.toasts.is_empty(), "its row says it");
+
+    named(elsewhere.path(), "web");
+    say(&mut app, MakingMessage::Brought(Some(place)));
+    let workspace = &app.app.workspaces[0];
+    assert_eq!((workspace.members.len(), workspace.coming.len()), (5, 0));
+    let ignored = std::fs::read_to_string(repo.path().join(".gitignore")).unwrap();
+    assert!(ignored.starts_with("/api/\n/app/\n/docs/\n"), "{ignored}");
+    assert_eq!(ignored.matches("/web/").count(), 1, "{ignored}");
+}
+
+#[test]
+fn a_name_that_is_taken_leaves_the_dialog_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("product")).unwrap();
+    std::fs::write(folder.path().join("product/mine.txt"), "mine\n").unwrap();
+    let mut app = Hidegit::default();
+    say(&mut app, MakingMessage::Asked { is_new: true });
+    let picked = Some(folder.path().to_path_buf());
+    say(&mut app, MakingMessage::FolderPicked(picked));
+    typed(&mut app, &folder.path().join("api"));
+    for bad in ["", "a/b", "..", ".git"] {
+        say(&mut app, MakingMessage::Named(bad.to_owned()));
+        assert!(!app.app.gathering.as_ref().unwrap().is_ready(), "{bad:?}");
+    }
+    say(&mut app, MakingMessage::Named("product".to_owned()));
+    say(&mut app, MakingMessage::Accepted);
+    let gathering = app.app.gathering.as_ref().expect("to choose another name");
+    assert!(gathering.is_ready() && gathering.members.len() == 1);
+    assert!(app.app.toasts[0].summary.ends_with("is there already"));
+    assert!(app.app.repos.is_empty() && app.app.workspaces.is_empty());
 }

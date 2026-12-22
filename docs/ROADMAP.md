@@ -516,8 +516,8 @@ a terminal. **That is 1.0.**
 | An overview of its members, and the list in the bar | Landed |
 | Fetch all, and Pull all where it is simple | Landed |
 | Areas of a monorepo: changes and history by package | Landed |
-| Make a workspace, and add a repository to one | Next |
-| Save the list of repositories, and clone those that are missing | Planned |
+| Make a workspace, and add a repository to one | Landed |
+| Save the list of repositories, and clone those that are missing | Next |
 | One task across repositories: a branch, a commit and a pull request in each | Planned |
 
 ---

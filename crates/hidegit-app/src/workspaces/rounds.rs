@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 
 use futures::channel::mpsc;
 use futures::stream::{self, StreamExt as _};
+use hidegit_core::GitError;
 use hidegit_core::ask::Conversation;
+use hidegit_core::gather::{self, Place};
 use hidegit_core::ops::{CancelToken, Done, ProgressSink, ProgressUpdate};
 use hidegit_core::watch::Change;
 
+use super::making::Source;
 use super::{AT_ONCE, Workspace, WorkspaceMessage};
 use crate::Hidegit;
 use crate::asking::AtTheWindow;
@@ -24,6 +27,8 @@ use crate::task::Task;
 pub enum Action {
     Fetch,
     Pull,
+    /// Clone or move those here that are to be in it.
+    Bring,
 }
 
 /// Where a round is with one repository.
@@ -71,11 +76,11 @@ pub struct Tally {
 impl Workspace {
     pub fn tally(&self) -> Tally {
         let mut tally = Tally::default();
-        for step in self.all().filter_map(|member| member.step.as_ref()) {
+        for step in self.steps() {
             tally.all += 1;
             tally.over += usize::from(step.is_over());
             match step {
-                Step::Ended(Ok(Done::Fetched | Done::Pulled(_))) => tally.done += 1,
+                Step::Ended(Ok(Done::Fetched | Done::Pulled(_) | Done::Arrived)) => tally.done += 1,
                 Step::Busy | Step::Ended(Ok(Done::Left(_))) => tally.left += 1,
                 Step::Ended(Err(_)) => tally.failed += 1,
                 _ => {}
@@ -85,8 +90,12 @@ impl Workspace {
     }
 
     pub fn is_under_way(&self) -> bool {
-        let mut steps = self.all().filter_map(|member| member.step.as_ref());
-        steps.any(|step| !step.is_over())
+        self.steps().any(|step| !step.is_over())
+    }
+
+    fn steps(&self) -> impl Iterator<Item = &Step> {
+        let here = self.all().filter_map(|member| member.step.as_ref());
+        here.chain(self.coming.iter().filter_map(|one| one.step.as_ref()))
     }
 
     pub(crate) fn stop(&self) {
@@ -99,25 +108,31 @@ impl Workspace {
     pub(crate) fn forget_round(&mut self) {
         self.round = None;
         self.all_mut().for_each(|member| member.step = None);
+        self.coming.iter_mut().for_each(|one| one.step = None);
     }
 }
 
 impl Hidegit {
-    pub(super) fn begin_round(&mut self, action: Action) -> Task<Message> {
-        let Some(root) = self.app.around().map(|one| one.root.path.clone()) else {
-            return Task::none();
-        };
+    /// Does it to all of the workspace around `root`. Those to bring can be only some,
+    /// at `places`.
+    pub(super) fn begin_round(
+        &mut self,
+        root: &Path,
+        action: Action,
+        places: &[Place],
+    ) -> Task<Message> {
         self.next_operation_id += 1;
         let id = self.next_operation_id;
         let text = &self.app.text;
         let (label, asks_as) = match action {
             Action::Fetch => (text.get("operation.fetch"), "operation.fetch-from"),
             Action::Pull => (text.get("operation.pull"), "operation.pull-from"),
+            Action::Bring => ("", "operation.clone"),
         };
         let label = label.to_owned();
 
         let mut all = self.app.workspaces.iter_mut();
-        let Some(workspace) = all.find(|one| one.root.path == root) else {
+        let Some(workspace) = all.find(|one| one.root.path == *root) else {
             return Task::none();
         };
         if workspace.is_under_way() {
@@ -125,6 +140,27 @@ impl Hidegit {
         }
         workspace.forget_round();
         let (mut round, mut work) = (Round::new(id, action), Vec::new());
+        if action == Action::Bring {
+            for one in &mut workspace.coming {
+                if !places.is_empty() && !places.contains(&one.place) {
+                    continue;
+                }
+                let stop = CancelToken::new();
+                one.step = Some(Step::Waiting);
+                round.stops.push(stop.clone());
+                let asks_as = text.fill(asks_as, &[("path", &one.place)]);
+                let (place, source) = (one.place.clone(), one.source.clone());
+                let path = place.below(root);
+                let root = root.to_path_buf();
+                let what = Work::Bring(root, place, source);
+                work.push(self::one(id, what, path, asks_as, stop).boxed());
+            }
+            if work.is_empty() {
+                return Task::none();
+            }
+            workspace.round = Some(round);
+            return Task::stream(stream::iter(work).flatten_unordered(AT_ONCE));
+        }
         let names = workspace.all().map(|one| workspace.name_of(&one.path));
         let names: Vec<_> = names.collect();
         for (member, name) in workspace.all_mut().zip(names) {
@@ -132,7 +168,7 @@ impl Hidegit {
                 // Its row says why, and it would again.
                 Some(Err(_)) => continue,
                 // The one around the others often has no remote, and that is no news.
-                Some(Ok(summary)) if !summary.has_remote && member.path == root => continue,
+                Some(Ok(summary)) if !summary.has_remote && member.path == *root => continue,
                 _ => {}
             }
             let mut open = self.app.repos.iter_mut();
@@ -153,7 +189,11 @@ impl Hidegit {
             member.step = Some(Step::Waiting);
             round.stops.push(stop.clone());
             let asks_as = text.fill(asks_as, &[("remote", &name)]);
-            work.push(one(id, action, member.path.clone(), asks_as, stop).boxed());
+            let what = match action {
+                Action::Fetch => Work::Fetch,
+                _ => Work::Pull,
+            };
+            work.push(one(id, what, member.path.clone(), asks_as, stop).boxed());
         }
         workspace.round = Some(round);
         Task::stream(stream::iter(work).flatten_unordered(AT_ONCE))
@@ -162,10 +202,21 @@ impl Hidegit {
     pub(super) fn step(&mut self, round: u64, path: &Path, step: Step) -> Task<Message> {
         let mut all = self.app.workspaces.iter_mut();
         let of_it = |one: &&mut Workspace| one.round.as_ref().is_some_and(|it| it.id == round);
-        if let Some(workspace) = all.find(of_it)
-            && let Some(member) = workspace.all_mut().find(|member| member.path == path)
-        {
-            member.step = Some(step.clone());
+        if let Some(workspace) = all.find(of_it) {
+            let root = workspace.root.path.clone();
+            let mut coming = workspace.coming.iter_mut();
+            if let Some(one) = coming.find(|one| one.place.below(&root) == path) {
+                let has_ended = step.is_over();
+                one.step = Some(step);
+                // Then it is found there, and is a member like any other.
+                return match has_ended {
+                    true => self.look_around(root),
+                    false => Task::none(),
+                };
+            }
+            if let Some(member) = workspace.all_mut().find(|member| member.path == path) {
+                member.step = Some(step.clone());
+            }
         }
 
         // It can be open without being so when the round began.
@@ -212,10 +263,17 @@ impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ProgressSink for ToItsRow<F
     }
 }
 
+/// What is done in one of them.
+enum Work {
+    Fetch,
+    Pull,
+    Bring(PathBuf, Place, Source),
+}
+
 /// The round in one of them.
 fn one(
     round: u64,
-    action: Action,
+    work: Work,
     path: PathBuf,
     operation: String,
     stop: CancelToken,
@@ -237,9 +295,20 @@ fn one(
                 report: move |update| step(row.clone(), Step::UnderWay(Some(update))),
                 conversation: Conversation::with(person),
             };
-            match action {
-                Action::Fetch => hidegit_core::fetch_one(&at, &sink, &stop),
-                Action::Pull => hidegit_core::pull_one(&at, &sink, &stop),
+            match work {
+                Work::Fetch => hidegit_core::fetch_one(&at, &sink, &stop),
+                Work::Pull => hidegit_core::pull_one(&at, &sink, &stop),
+                Work::Bring(root, place, Source::Clone { url, branch }) => {
+                    let branch = branch.as_deref();
+                    gather::clone_member(&root, &place, &url, branch, &sink, &stop)
+                        .map(|()| Done::Arrived)
+                }
+                Work::Bring(root, place, Source::Move { from }) => {
+                    if stop.is_cancelled() {
+                        return Err(GitError::Cancelled { stale_lock: None });
+                    }
+                    gather::move_member(&root, &place, &from).map(|()| Done::Arrived)
+                }
             }
         });
         let began = step(path.clone(), Step::UnderWay(None));

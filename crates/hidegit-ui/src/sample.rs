@@ -801,3 +801,91 @@ pub fn area_history(is_reading: bool) -> Hidegit {
     app.app.repos[0].selection = Some(Selection::Commit(first));
     app
 }
+
+/// The dialog for a new workspace, with one to clone and two from this machine.
+pub fn gathering() -> Hidegit {
+    use hidegit_app::workspaces::making::{From, Gathering, Wanted};
+    use hidegit_core::gather::{OnDisk, Place, Unmovable};
+
+    let mut app = workspace();
+    let summary = app.app.workspaces[0].members[0].summary.clone();
+    let summary = summary.and_then(Result::ok).expect("it was read");
+    app.app.repos[0].path = "/work/hidegit".into();
+    app.app.workspaces.clear();
+    app.app.repos[0].selection = Some(Selection::WorkingDirectory);
+    let disk = |name: &str, unmovable, is_moved| Wanted {
+        place: Place::new(name).expect("a plain name"),
+        from: From::Disk {
+            found: Box::new(OnDisk {
+                path: PathBuf::from("/work").join(name),
+                summary: summary.clone(),
+                url: Some(format!("git@example.invalid:team/{name}.git")),
+                unmovable,
+            }),
+            is_moved,
+        },
+    };
+    let url = "https://example.invalid/team/api.git";
+    app.app.gathering = Some(Gathering {
+        name: "product".to_owned(),
+        folder: Some("/work".into()),
+        members: vec![
+            Wanted {
+                place: Place::new("api").expect("a plain name"),
+                from: From::Url(url.to_owned()),
+            },
+            disk("app", None, false),
+            disk("docs", Some(Unmovable::HasWorktrees), false),
+            disk("infra", None, true),
+        ],
+        ..Gathering::default()
+    });
+    app
+}
+
+/// A workspace that was just made, with one that arrived, one that failed and two on
+/// their way.
+pub fn arriving() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::making::{Coming, Source};
+    use hidegit_app::workspaces::rounds::{Action, Round, Step};
+    use hidegit_core::gather::Place;
+    use hidegit_core::ops::{Done, ProgressUpdate};
+    use hidegit_core::{AuthError, AuthProblem, GitError};
+
+    let mut app = workspace();
+    let workspace = &mut app.app.workspaces[0];
+    workspace.members.truncate(1);
+    workspace.members[0].step = Some(Step::Ended(Ok(Done::Arrived)));
+    workspace.round = Some(Round::new(1, Action::Bring));
+    let refused = GitError::Auth(AuthError {
+        problem: AuthProblem::NoCredentials,
+        remote: "https://example.invalid/team/docs.git".to_owned(),
+        said: "fatal: could not read Username".to_owned(),
+    });
+    let receiving = ProgressUpdate {
+        phase: "Receiving objects".to_owned(),
+        done: 420,
+        total: Some(1_000),
+    };
+    let steps = [
+        ("app", Step::UnderWay(Some(receiving))),
+        ("docs", Step::Ended(Err(UiError::from(refused)))),
+        ("infra", Step::Waiting),
+    ];
+    workspace.coming = steps
+        .map(|(name, step)| Coming {
+            place: Place::new(name).expect("a plain name"),
+            source: Source::Clone {
+                url: format!("https://example.invalid/team/{name}.git"),
+                branch: None,
+            },
+            step: Some(step),
+        })
+        .to_vec();
+    app.app.repos[0].head = Head::Unborn {
+        name: local("main"),
+    };
+    app.app.repos[0].status.untracked = vec![".gitignore".into(), "README.md".into()];
+    app
+}

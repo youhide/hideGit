@@ -213,7 +213,7 @@ pub(crate) fn heading(
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
-                .reads("area-name", name),
+                .reads(("area-name", id.1), name),
         )
         .child(count.to_string())
 }

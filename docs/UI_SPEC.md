@@ -231,6 +231,24 @@ under way is left out.
 
 There is no push for all and no commit to all.
 
+**A new workspace is made in a dialog**, from the list of repositories, the menus or the command palette. It takes a name
+and a folder, which is the one of the repository that was worked on last unless another is chosen, and the repositories:
+an address each, or one that is on this machine. hideGit makes the outer repository, with a line for each in
+`.gitignore` and a short README, and opens it. The repositories are rows of the overview from then on, and arrive there.
+The first commit is for the person to make, and a line above the table says so.
+
+One that is on this machine is **cloned anew from where it comes from, and its folder stays as it is**. The dialog says
+what stays only there: the number of files that are not committed and of commits that are not pushed. A switch moves the
+folder instead, with everything in it. That is one step for the file system, and refused where it would not be, on
+another disk, and where something knows the repository by its path: a worktree, a submodule, or another worktree of it. An
+open one is closed first.
+
+*Add a repository*, the button after *Pull all*, does the same for the workspace that is there. The line for
+`.gitignore` is added at the end, and only if the rules that are there do not cover the folder already.
+
+A repository that fails keeps its row, with what Git said, *Try again*, and a way to take it off. Two with the same name
+get a number. What is in the way is never written over.
+
 ### Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
