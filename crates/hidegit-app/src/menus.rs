@@ -150,6 +150,7 @@ const BAR: &[(&str, &[Entry])] = &[
             Separator,
             Command("fetch-all"),
             Command("pull-all"),
+            Asks("start-task"),
             Asks("add-repository"),
             Command("save-list"),
             Separator,
@@ -339,6 +340,7 @@ mod tests {
             "connect",
             "new-workspace",
             "add-repository",
+            "start-task",
         ];
         for (tag, mac) in [
             ("en", true),

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use futures::stream::{self, StreamExt as _};
 use hidegit_core::GitError;
 use hidegit_core::listed::List;
-use hidegit_core::model::{Head, MemberSummary, RepoState};
+use hidegit_core::model::{Head, MemberSummary, RepoState, WorktreeStatus};
 
 use crate::Hidegit;
 use crate::message::{Message, RepoMessage, UiError};
@@ -18,10 +18,12 @@ use crate::task::Task;
 
 pub mod making;
 pub mod rounds;
+pub mod tasks;
 
 use hidegit_core::ops::Done;
 use making::{Coming, MakingMessage};
 use rounds::{Action, Round, Step};
+use tasks::{Doing, TaskMessage};
 
 /// How many repositories are read at a time.
 const AT_ONCE: usize = 4;
@@ -35,7 +37,8 @@ pub enum WorkspaceMessage {
     },
     SummedUp {
         path: PathBuf,
-        summary: Result<MemberSummary, UiError>,
+        /// With the files that it counts.
+        summary: Result<(MemberSummary, WorktreeStatus), UiError>,
     },
     /// All of the workspace around `root` was read.
     Read {
@@ -58,6 +61,8 @@ pub enum WorkspaceMessage {
     Dismissed,
     /// Something about making one, or adding to it.
     Making(MakingMessage),
+    /// Something about a task in several of them.
+    Task(TaskMessage),
 }
 
 impl From<WorkspaceMessage> for Message {
@@ -84,6 +89,8 @@ pub struct Workspace {
     filter: Option<Need>,
     /// The last thing done to all of them, until it is dismissed.
     pub round: Option<Round>,
+    /// The task of several of its members that is on screen.
+    pub doing: Doing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +98,8 @@ pub struct Member {
     pub path: PathBuf,
     /// `None` until it was read.
     pub summary: Option<Result<MemberSummary, UiError>>,
+    /// The files that it counts.
+    pub status: Option<WorktreeStatus>,
     /// Where the last round is with it.
     pub step: Option<Step>,
 }
@@ -100,6 +109,7 @@ impl Member {
         Self {
             path,
             summary: None,
+            status: None,
             step: None,
         }
     }
@@ -116,6 +126,7 @@ impl Workspace {
             is_opening: false,
             filter: None,
             round: None,
+            doing: Doing::default(),
         }
     }
 
@@ -177,6 +188,7 @@ fn sum_of(repo: &OpenRepo) -> MemberSummary {
         upstream,
         divergence: branch.and_then(|branch| repo.divergence_of(branch)),
         fetched: None,
+        trunk: None,
     }
 }
 
@@ -229,9 +241,12 @@ impl App {
         let Some(open) = open.find(|repo| repo.path == member.path) else {
             return read;
         };
-        let fetched = read.and_then(Result::ok).and_then(|read| read.fetched);
+        // What an open one does not keep.
+        let read = read.and_then(Result::ok);
+        let (fetched, trunk) = read.map_or((None, None), |read| (read.fetched, read.trunk));
         Some(Ok(MemberSummary {
             fetched,
+            trunk,
             ..sum_of(open)
         }))
     }
@@ -375,10 +390,14 @@ impl Hidegit {
             WorkspaceMessage::SummedUp { path, summary } => {
                 for workspace in &mut self.app.workspaces {
                     if let Some(member) = workspace.all_mut().find(|member| member.path == path) {
-                        member.summary = Some(summary.clone());
+                        let (summary, status) = match summary.clone() {
+                            Ok((summary, status)) => (Ok(summary), Some(status)),
+                            Err(error) => (Err(error), None),
+                        };
+                        (member.summary, member.status) = (Some(summary), status);
                     }
                 }
-                Task::none()
+                self.read_open_file_again(&path)
             }
             WorkspaceMessage::Read { root } => {
                 let mut all = self.app.workspaces.iter_mut();
@@ -400,9 +419,10 @@ impl Hidegit {
                 };
                 // What comes of it is said there.
                 let go = self.go_to_overview();
-                Task::batch([go, self.begin_round(&root, action, &[])])
+                Task::batch([go, self.begin_with_all(&root, action)])
             }
             WorkspaceMessage::Making(message) => self.update_making(message),
+            WorkspaceMessage::Task(message) => self.update_task(message),
             WorkspaceMessage::Step { round, path, step } => self.step(round, &path, step),
             WorkspaceMessage::Stopped => {
                 if let Some(workspace) = self.around_mut() {
@@ -427,9 +447,12 @@ impl Hidegit {
     }
 
     fn go_to_overview(&mut self) -> Task<Message> {
-        let Some(root) = self.app.around().map(|one| one.root.path.clone()) else {
+        let Some(workspace) = self.around_mut() else {
             return Task::none();
         };
+        // The table, and not a file that was open in place of it.
+        workspace.doing.open = None;
+        let root = workspace.root.path.clone();
         match self.app.repos.iter().position(|repo| repo.path == root) {
             Some(index) => {
                 let show = RepoMessage::Selected(Selection::Overview);
@@ -496,6 +519,7 @@ impl Hidegit {
         let was_reading = before.as_ref().is_some_and(|before| before.reading);
         if let Some(before) = before {
             (now.filter, now.round) = (before.filter, before.round);
+            now.doing = before.doing;
             now.coming = before.coming;
             now.is_opening = before.is_opening;
             for old in std::iter::once(before.root).chain(before.members) {
@@ -547,7 +571,7 @@ impl Hidegit {
 
 async fn sum_up(path: PathBuf) -> WorkspaceMessage {
     let at = path.clone();
-    let summary = read(move || hidegit_core::summary(&at)).await;
+    let summary = read(move || hidegit_core::look_over(&at)).await;
     WorkspaceMessage::SummedUp { path, summary }
 }
 

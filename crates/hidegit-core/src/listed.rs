@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::backend;
 use crate::error::GitError;
 use crate::gather::{self, Place};
+use crate::model::is_branch_name;
 use crate::ops::{CancelToken, ProgressSink};
 
 /// What the file is called.
@@ -32,7 +33,7 @@ impl Listed {
     pub fn new(path: &str, url: &str, branch: Option<&str>) -> Result<Self, Why> {
         let place = Place::new(path).map_err(|_| Why::Path)?;
         check_address(url)?;
-        if branch.is_some_and(|branch| !is_branch(branch)) {
+        if branch.is_some_and(|branch| !is_branch_name(branch)) {
             return Err(Why::Branch);
         }
         Ok(Self {
@@ -202,11 +203,6 @@ impl List {
         let path = entry.path.clone();
         self.refused.push(Refused { path, why });
     }
-}
-
-fn is_branch(said: &str) -> bool {
-    let full = format!("refs/heads/{said}");
-    !said.starts_with('-') && gix::validate::reference::name(full.as_str().into()).is_ok()
 }
 
 /// Whether an address is one that a list may have.

@@ -35,6 +35,7 @@ mod gather;
 mod plan;
 mod reference;
 pub mod settings;
+mod task;
 
 use settings::Settings;
 
@@ -74,6 +75,10 @@ enum Layer {
     Gather,
     /// The addresses of what is about to be cloned.
     CloneAll,
+    /// A task in several repositories.
+    BeginTask,
+    /// What a commit in each of them comes to.
+    CommitAll,
     Sheet,
     Plan,
     Search,
@@ -93,6 +98,8 @@ impl Layer {
             (app.prompt.is_some(), Self::Prompt),
             (app.gathering.is_some(), Self::Gather),
             (app.cloning.is_some(), Self::CloneAll),
+            (app.starting.is_some(), Self::BeginTask),
+            (app.committing.is_some(), Self::CommitAll),
             (app.sheet.is_some(), Self::Sheet),
             (planning, Self::Plan),
             (searching, Self::Search),
@@ -126,6 +133,7 @@ pub struct Layers {
     answer: Option<(u64, Option<Field>)>,
     finder: Option<Field>,
     gathering: Option<gather::Typed>,
+    beginning: Option<task::Beginning>,
     sheet: Option<(Entity<Menu>, Subscription)>,
     /// The message of the plan's selected commit, while that is a reword.
     reword: Option<plan::Reword>,
@@ -165,6 +173,7 @@ impl Layers {
             answer: None,
             finder: None,
             gathering: None,
+            beginning: None,
             sheet: None,
             reword: None,
             planned: None,
@@ -225,6 +234,7 @@ impl Layers {
         let top = Layer::top(self.model.read(cx).state());
         self.keep_prompt(window, cx);
         self.keep_gathering(window, cx);
+        self.keep_beginning(window, cx);
         let is_next = self.keep_answer(window, cx);
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
@@ -259,7 +269,8 @@ impl Layers {
             Layer::Question => self.answer.as_ref().and_then(|(_, field)| field.as_ref()),
             Layer::Prompt => self.prompt.as_ref().and_then(|(_, fields)| fields.first()),
             Layer::Search | Layer::Palette => self.finder.as_ref(),
-            Layer::CloneAll => None,
+            Layer::CloneAll | Layer::CommitAll => None,
+            Layer::BeginTask => self.beginning.as_ref().map(|fields| &fields.name),
             Layer::Gather => {
                 let fields = self.gathering.as_ref();
                 fields.map(|fields| fields.name.as_ref().unwrap_or(&fields.url))
@@ -938,6 +949,8 @@ impl Render for Layers {
             Layer::Prompt => (self.asking(window, cx), None),
             Layer::Gather => (self.gather(window, cx), None),
             Layer::CloneAll => (self.clone_all(cx), None),
+            Layer::BeginTask => (self.begin_task(window, cx), None),
+            Layer::CommitAll => (self.commit_all(cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),

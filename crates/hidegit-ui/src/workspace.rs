@@ -184,6 +184,9 @@ fn actions(
             Action::Fetch => "workspace.fetching",
             Action::Pull => "workspace.pulling",
             Action::Bring => "making.bringing",
+            Action::Begin => "task.beginning",
+            Action::Commit => "task.committing",
+            Action::Push => "task.pushing",
         };
         let how_far = text.fill(key, &[("over", &tally.over), ("count", &tally.all)]);
         let stop = sends(model, WorkspaceMessage::Stopped.into());
@@ -236,6 +239,9 @@ fn outcome(
         Action::Fetch => ("workspace.fetched", "workspace.nothing-to-fetch"),
         Action::Pull => ("workspace.pulled", "workspace.nothing-to-pull"),
         Action::Bring => ("making.brought", "making.brought"),
+        Action::Begin => ("task.begun", "task.begun"),
+        Action::Commit => ("task.committed", "task.nothing-to-commit"),
+        Action::Push => ("task.pushed", "task.nothing-to-push"),
     };
     let left = text.plural(
         tally.left,
@@ -594,6 +600,21 @@ impl Note {
             Step::Busy => (say("workspace.left.busy"), Some(Tone::Warning)),
             // The columns say it.
             Step::Ended(Ok(Done::Fetched | Done::UpToDate)) => return None,
+            Step::Ended(Ok(Done::Branched { is_new })) => {
+                let key = match is_new {
+                    true => "task.branched",
+                    false => "task.gone-to",
+                };
+                (say(key), Some(Tone::Success))
+            }
+            Step::Ended(Ok(Done::Committed(id))) => {
+                let id = id.short(7);
+                (
+                    text.fill("task.committed-as", &[("id", &id)]),
+                    Some(Tone::Success),
+                )
+            }
+            Step::Ended(Ok(Done::Pushed)) => (say("task.pushed-it"), Some(Tone::Success)),
             Step::Ended(Ok(Done::Arrived)) => (say("making.arrived"), Some(Tone::Success)),
             Step::Ended(Ok(Done::Pulled(count))) => {
                 let (one, other) = ("workspace.pulled-one.one", "workspace.pulled-one.other");
@@ -608,6 +629,9 @@ impl Note {
                         many(*count, one, "workspace.left.changed.other")
                     }
                     LeftAlone::NoBranch => say("workspace.left.no-branch"),
+                    LeftAlone::NothingToCommit => say("task.left.nothing"),
+                    LeftAlone::NotAsShown => say("task.left.not-as-shown"),
+                    LeftAlone::OtherBranch => say("task.left.other-branch"),
                     LeftAlone::NoUpstream => say("workspace.left.no-upstream"),
                     LeftAlone::UpstreamGone => say("workspace.left.gone"),
                     LeftAlone::Diverged(apart) => text.fill(

@@ -655,6 +655,7 @@ pub fn workspace() -> Hidegit {
         upstream: apart.map(|_| format!("origin/{branch}")),
         divergence: apart.map(|(ahead, behind)| Divergence { ahead, behind }),
         fetched: Some(now - time::Duration::hours(hours)),
+        trunk: Some("main".to_owned()),
     };
     let rebasing = MemberSummary {
         state: RepoState::Rebasing,
@@ -941,5 +942,125 @@ pub fn cloning() -> Hidegit {
 
     let mut app = missing();
     let _ = app.update(MakingMessage::AllAsked.into());
+    app
+}
+
+/// Three repositories of a product on the same branch, with something changed in each.
+pub fn task() -> Hidegit {
+    let mut app = workspace();
+    let target = app.app.repos[0].graph.commits[0].id;
+    let change = |path: &str, status| hidegit_core::model::FileChange {
+        path: path.into(),
+        status,
+    };
+    let edited = |path: &str| change(path, ChangeStatus::Modified);
+    let on_it = [
+        (
+            "api",
+            WorktreeStatus {
+                unstaged: vec![edited("src/session.rs"), edited("src/token.rs")],
+                untracked: vec!["tests/login.rs".into()],
+                ..WorktreeStatus::default()
+            },
+        ),
+        (
+            "app",
+            WorktreeStatus {
+                staged: vec![edited("src/screens/login.tsx")],
+                unstaged: vec![edited("package.json")],
+                ..WorktreeStatus::default()
+            },
+        ),
+        ("docs", WorktreeStatus::default()),
+    ];
+    let workspace = &mut app.app.workspaces[0];
+    for (name, status) in on_it {
+        let path = PathBuf::from("/work/product").join(name);
+        let member = workspace.members.iter_mut().find(|one| one.path == path);
+        let member = member.expect("it is one of them");
+        if let Some(Ok(summary)) = &mut member.summary {
+            summary.head = Head::Branch {
+                name: local("feature/login"),
+                target,
+            };
+            summary.changes = status.change_count();
+        }
+        member.status = Some(status);
+    }
+    let doing = &mut workspace.doing;
+    doing.draft.subject = "Sign in with a passkey".to_owned();
+    let mut pull = pull_requests().app.repos[0].prs.items[0].clone();
+    pull.head = "feature/login".to_owned();
+    pull.number = 31;
+    doing.pulls.insert("/work/product/docs".into(), pull);
+    app
+}
+
+/// What a commit in two of them comes to.
+pub fn task_commit() -> Hidegit {
+    use hidegit_app::workspaces::tasks::TaskMessage;
+
+    let mut app = task();
+    let _ = app.update(TaskMessage::CommitAsked.into());
+    app
+}
+
+/// The dialog that begins a task.
+pub fn task_start() -> Hidegit {
+    use hidegit_app::workspaces::tasks::TaskMessage;
+    use hidegit_core::backend::Bases;
+
+    let mut app = workspace();
+    let _ = app.update(TaskMessage::StartAsked.into());
+    let _ = app.update(TaskMessage::Named("feature/login".to_owned()).into());
+    for name in [
+        "api",
+        "app",
+        "docs",
+        "infra",
+        "site",
+        "site-search",
+        "worker",
+        "",
+    ] {
+        let path = PathBuf::from("/work/product").join(name);
+        let path = path.components().collect();
+        let mut remotes = vec!["origin/main".to_owned(), "origin/next".to_owned()];
+        if name == "api" {
+            remotes.push("origin/feature/login".to_owned());
+        }
+        let bases = Bases {
+            usual: Some("origin/main".to_owned()),
+            locals: vec!["main".to_owned()],
+            remotes,
+        };
+        let _ = app.update(TaskMessage::BasesRead(path, Ok(bases)).into());
+    }
+    for at in [0, 1] {
+        let _ = app.update(TaskMessage::Joined(at, true).into());
+    }
+    app
+}
+
+/// A file of one of them, in place of the table.
+pub fn task_file() -> Hidegit {
+    use hidegit_app::state::{Section, StagingRow};
+    use hidegit_app::workspaces::tasks::OpenFile;
+
+    let mut app = task();
+    let changed = changed();
+    let file = match &changed.app.repos[0].detail {
+        DetailPane::WorkingDirectory { unstaged, .. } => unstaged.files[0].clone(),
+        other => panic!("the sample has its changes open: {other:?}"),
+    };
+    app.app.workspaces[0].doing.open = Some(OpenFile {
+        member: "/work/product/api".into(),
+        file: "src/session.rs".into(),
+        row: StagingRow {
+            section: Section::Unstaged,
+            index: 0,
+        },
+        diff: Some(Ok(Some(file))),
+    });
     app
 }

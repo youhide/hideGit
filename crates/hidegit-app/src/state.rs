@@ -36,6 +36,7 @@ use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
 use crate::workspaces::making::{Gathering, Pick, why_not};
+use crate::workspaces::tasks::{Plan, Starting};
 
 /// How many commits one background load fetches.
 ///
@@ -1630,6 +1631,10 @@ pub struct App {
     pub gathering: Option<Gathering>,
     /// What is cloned once somebody has seen from where.
     pub cloning: Option<Vec<Pick>>,
+    /// What a task is begun with.
+    pub starting: Option<Starting>,
+    /// What a commit in several repositories comes to, until somebody agrees.
+    pub committing: Option<Plan>,
     /// The keyboard shortcut reference is open.
     ///
     /// Its own flag rather than a mode of the settings panel: it is opened from
@@ -1714,6 +1719,8 @@ impl Default for App {
             palette: None,
             gathering: None,
             cloning: None,
+            starting: None,
+            committing: None,
             shortcuts_open: false,
             settings_error: None,
             toasts: Vec::new(),

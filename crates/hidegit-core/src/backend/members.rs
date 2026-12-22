@@ -11,16 +11,17 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::tasks::trunk;
 use super::{GitBackend as _, HybridBackend, gix_read};
 use crate::error::GitError;
 use crate::listed;
-use crate::model::{Head, MemberSummary, ObjectId, RepoState, Workspace};
+use crate::model::{Head, MemberSummary, ObjectId, RepoState, Workspace, WorktreeStatus};
 use crate::ops::{CancelToken, Done, FastForward, FetchOpts, Incoming, LeftAlone};
 use crate::ops::{MergeOpts, MergeOutcome, ProgressSink};
 
 /// What the configuration of the repository itself is believed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Trust {
+pub(super) enum Trust {
     /// Everything, for what runs no program, such as references.
     Settings,
     /// Nothing that matters. A status read runs the filters of a file whose time
@@ -158,6 +159,11 @@ fn recorded(root: &Path) -> Result<HashSet<PathBuf>, GitError> {
 
 /// Sums up the repository at `path`, without opening it for anything else.
 pub fn summary(path: &Path) -> Result<MemberSummary, GitError> {
+    look_over(path).map(|(summary, _)| summary)
+}
+
+/// The same, with the files that it counts.
+pub fn look_over(path: &Path) -> Result<(MemberSummary, WorktreeStatus), GitError> {
     let repo = open(path, Trust::Settings)?;
     let head = gix_read::head(&repo)?;
     let (upstream, divergence) = match &head {
@@ -168,7 +174,7 @@ pub fn summary(path: &Path) -> Result<MemberSummary, GitError> {
     // A fetch that failed leaves it empty, and says nothing of the one before.
     let fetched = fs::metadata(repo.git_dir().join("FETCH_HEAD"));
     let fetched = fetched.ok().filter(|file| file.len() > 0);
-    Ok(MemberSummary {
+    let summary = MemberSummary {
         head,
         state: status.state,
         changes: status.change_count(),
@@ -178,7 +184,9 @@ pub fn summary(path: &Path) -> Result<MemberSummary, GitError> {
         fetched: fetched
             .and_then(|file| file.modified().ok())
             .map(Into::into),
-    })
+        trunk: trunk(&repo),
+    };
+    Ok((summary, status))
 }
 
 /// What a branch follows, by its short name, and how far it is from it. There is no
@@ -289,7 +297,7 @@ pub fn pull_one(
 }
 
 /// One that waits for its turn does not begin once somebody has cancelled.
-fn begin(cancel: &CancelToken) -> Result<(), GitError> {
+pub(super) fn begin(cancel: &CancelToken) -> Result<(), GitError> {
     match cancel.is_cancelled() {
         true => Err(GitError::Cancelled { stale_lock: None }),
         false => Ok(()),
@@ -297,7 +305,7 @@ fn begin(cancel: &CancelToken) -> Result<(), GitError> {
 }
 
 /// Opens the repository at `path`, and not one above it, for reading and nothing else.
-fn open(path: &Path, trust: Trust) -> Result<gix::Repository, GitError> {
+pub(super) fn open(path: &Path, trust: Trust) -> Result<gix::Repository, GitError> {
     fn is_the_users(section: &gix::config::file::Metadata) -> bool {
         section.source.kind() != gix::config::source::Kind::Repository
     }

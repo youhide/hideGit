@@ -260,6 +260,23 @@ any more stays where it is.
 What the list may not say is in a warning, with the path and the reason, the first three of them. A file that cannot be
 read is one too, with what is wrong with it.
 
+**One task in several repositories** ([ADR-0018](./adr/0018-one-task-in-several-repositories.md)). Members that have the same
+branch checked out, other than the one that others are merged into, are a task, and the column beside the overview shows
+it. Without one it offers to start one.
+
+- **Starting one** asks for the name of the branch and which repositories take part. Each row has what its branch starts
+  from, `origin/main` or whatever the remote says, and a list to choose another from. What is in the way is said there
+  before anything runs: files that are not committed and go along, a branch of that name to go to, an operation that is
+  not finished, in which case there is nothing to tick.
+- **The column** has the branch, and below it each repository with its changed files. Its checkbox is whether anything is
+  done in it. With something staged in a repository only that goes into the commit, and the other files are quieter. A
+  file shows its diff in place of the table, without opening the repository. It is there to be read: staging a part of a
+  file is done in the repository. *Overview* or the cross brings the table back.
+- **Committing** lists what goes where first, and says that each is a commit of its own. What came of it is in the row of
+  each, as for *Fetch all*. The message is kept until it is in all that were chosen, and those that did not go through are
+  what the button is about then. A repository whose files changed after they were listed is left as it was.
+- **Pushing** sends the branch under its own name in those that are chosen, and never by force.
+
 ### Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
@@ -666,7 +683,7 @@ in hideGit's own test suite is exactly that. Where several remotes qualify, `ori
 configured with `origin` for your copy and `upstream` for the project, yours is the one you are
 working in.
 
-**Four states that look alike as an absence, and mean opposite things**, so each gets its own
+**Five states that look alike as an absence, and mean opposite things**, so each gets its own
 words and its own next action: not signed in → Connect; signed in but the app is not installed on this
 repository → Install, with the URL; installed, but not allowed to read pull requests → its settings on GitHub, with GitHub's
 words; installed with nothing open → "no open pull requests"; the last

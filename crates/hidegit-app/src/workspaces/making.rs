@@ -12,7 +12,7 @@ use hidegit_core::listed::{self, List, Listed, Saved};
 use hidegit_core::redact::without_passwords;
 use hidegit_core::watch::Change;
 
-use super::rounds::{Action, Step};
+use super::rounds::Step;
 use super::{Workspace, WorkspaceMessage, folder_name};
 use crate::Hidegit;
 use crate::app::{blocking, pick_folder, repository_name};
@@ -467,7 +467,7 @@ impl Hidegit {
             }
             closing.push(self.update(Message::RepositoryForgotten(from)));
         }
-        closing.push(self.begin_round(root, Action::Bring, picks));
+        closing.push(self.begin_bringing(root, picks));
         Task::batch(closing)
     }
 

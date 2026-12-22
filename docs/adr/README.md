@@ -70,3 +70,4 @@ before writing code.** The decision may well be wrong — [ADR-0002](./0002-git-
 in particular is expected to be superseded — but it should be reversed deliberately, not in
 passing.
 | [0017](./0017-a-list-of-repositories-when-asked.md) | A list of a workspace's repositories, when somebody asks for one | Accepted |
+| [0018](./0018-one-task-in-several-repositories.md) | One task in several repositories is several commits | Accepted |

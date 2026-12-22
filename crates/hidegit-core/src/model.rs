@@ -622,6 +622,17 @@ pub struct MemberSummary {
     pub divergence: Option<Divergence>,
     /// When it was last fetched. `None` when nothing tells.
     pub fetched: Option<time::OffsetDateTime>,
+    /// The branch that others are merged into, such as `main`. `None` when nothing
+    /// tells.
+    pub trunk: Option<String>,
+}
+
+/// Whether a branch can be called `name`.
+pub fn is_branch_name(name: &str) -> bool {
+    let full = format!("refs/heads/{name}");
+    // Git has one that begins with `-` for an option, and `HEAD` for something else.
+    let is_plain = !name.starts_with('-') && name != "HEAD";
+    is_plain && gix::validate::reference::name(full.as_str().into()).is_ok()
 }
 
 /// `paths`, and for each that is a renamed file in `changes`, the name it had.

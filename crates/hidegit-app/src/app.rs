@@ -51,6 +51,7 @@ use crate::state::{
 use crate::task::{Task, UiRequest};
 use crate::workspaces::WorkspaceMessage;
 use crate::workspaces::making::MakingMessage;
+use crate::workspaces::tasks::TaskMessage;
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
 /// How many search hits to stop at.
@@ -4429,6 +4430,10 @@ impl Hidegit {
             Some(Modal::Gathering)
         } else if self.app.cloning.is_some() {
             Some(Modal::Cloning)
+        } else if self.app.starting.is_some() {
+            Some(Modal::Starting)
+        } else if self.app.committing.is_some() {
+            Some(Modal::Committing)
         } else if self.app.sheet.is_some() {
             Some(Modal::Sheet)
         } else {
@@ -4468,6 +4473,10 @@ pub enum Modal {
     Gathering,
     /// The addresses that are about to be cloned.
     Cloning,
+    /// A branch for a task in several repositories.
+    Starting,
+    /// What a commit in several repositories comes to.
+    Committing,
     /// Git or `ssh` waits for an answer.
     Question,
     Confirmation,
@@ -4830,6 +4839,8 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     match (key, modal) {
         (Key::Named(Named::Escape), Modal::Gathering) => MakingMessage::Dismissed.into(),
         (Key::Named(Named::Escape), Modal::Cloning) => MakingMessage::AllDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Starting) => TaskMessage::StartDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Committing) => TaskMessage::CommitDismissed.into(),
         // Enter in its field answers. Without one it would trust a server that nobody
         // has looked at, so here it does nothing.
         (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,

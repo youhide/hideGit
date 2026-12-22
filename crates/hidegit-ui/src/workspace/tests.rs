@@ -306,3 +306,61 @@ fn saving_the_list_is_offered_until_all_are_in_it(cx: &mut TestAppContext) {
     workspace.list = hidegit_core::listed::List::parse(&said);
     assert!(!self::bench(cx, state).draws("list-save"));
 }
+
+#[gpui::test]
+fn those_on_one_branch_are_listed_with_what_is_changed_in_each(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    let heard = bench.heard();
+    for said in [
+        "3 repositories on this branch",
+        "src/session.rs, changed, goes into the commit",
+        "package.json, changed, stays out of the commit",
+        "#31, ",
+        "Commit in 2 repositories…",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    bench.click("task-file-1");
+    assert!(bench.draws("task-file-close") && !bench.draws("workspace"));
+    bench.click("task-file-close");
+    assert!(bench.draws("workspace"));
+
+    bench.click("task-member-0");
+    assert!(bench.heard().contains("Commit in 1 repository…"));
+    bench.click("task-commit");
+    assert!(
+        bench
+            .heard()
+            .contains("Only what is staged, 1 file: src/screens/login.tsx")
+    );
+    press_keys(bench.cx, "escape");
+    assert!(format!("{:?}", bench.last()).contains("CommitDismissed"));
+}
+
+#[gpui::test]
+fn beginning_a_task_says_what_is_in_the_way_of_each(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_start());
+    let heard = bench.heard();
+    for said in [
+        "It has this branch, and goes to it",
+        "12 files are not committed, and go along",
+        "An operation in it is not finished",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    assert!(!bench.draws("task-join-3"), "it cannot go anywhere");
+    assert!(!bench.draws("task-base-0"), "it is not made");
+    bench.click("task-base-1");
+    bench.click("picker-row-1");
+    assert!(format!("{:?}", bench.last()).contains("Based(1, \"origin/next\")"));
+    assert!(bench.heard().contains("from origin/next"));
+    bench.click("layer-confirm");
+    assert!(format!("{:?}", bench.last()).contains("StartAccepted"));
+}
+
+#[gpui::test]
+fn without_a_task_one_can_be_begun(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::workspace());
+    bench.click("task-start");
+    assert!(format!("{:?}", bench.last()).contains("StartAsked"));
+}

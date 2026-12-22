@@ -8,9 +8,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
-    Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    MouseButton, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, anchored, deferred, div, point, prelude::*, px, relative,
+    uniform_list,
 };
 
 use crate::components::{
@@ -717,4 +718,29 @@ impl Render for Picker {
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
+}
+/// `picker` below what was drawn at `bounds`, over everything else.
+pub(crate) fn dropped(
+    picker: &Entity<Picker>,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+) -> impl IntoElement + use<> {
+    let dismissed = picker.clone();
+    let all = window.viewport_size();
+    let below = point(bounds.left(), bounds.bottom() + px(4.));
+    // A press beside it closes it, and does nothing else.
+    let ground = div().w(all.width).h(all.height).occlude().on_mouse_down(
+        MouseButton::Left,
+        move |_, _, cx| {
+            dismissed.update(cx, |_, cx| cx.emit(DismissEvent));
+        },
+    );
+    let panel = anchored().position(below);
+    let panel = panel.snap_to_window_with_margin(px(8.));
+    div()
+        .absolute()
+        .child(deferred(
+            anchored().position(point(px(0.), px(0.))).child(ground),
+        ))
+        .child(deferred(panel.child(picker.clone())).with_priority(1))
 }

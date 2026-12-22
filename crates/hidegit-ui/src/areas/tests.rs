@@ -4,6 +4,8 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
 use hidegit_app::keymap::Keymap;
 
+use gpui::point;
+
 use super::*;
 use crate::shell::Shell;
 use crate::{keys, press_keys, sample};

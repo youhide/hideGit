@@ -65,7 +65,7 @@ fn verdict(verdict: ReviewVerdict) -> Sign {
     }
 }
 
-fn ink(tone: Tone, theme: &Theme) -> gpui::Hsla {
+pub(crate) fn ink(tone: Tone, theme: &Theme) -> gpui::Hsla {
     if tone == Tone::Neutral {
         theme.muted
     } else {

@@ -15,6 +15,7 @@ use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_app::workspaces::folder_name;
+use hidegit_app::workspaces::tasks::TaskMessage;
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
@@ -26,6 +27,7 @@ use crate::components::{
     Accessible as _, Button, IconButton, Reads as _, Segmented, prose, spoken,
 };
 use crate::detail::Detail;
+use crate::diff::DiffView;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
@@ -34,6 +36,7 @@ use crate::model::Model;
 use crate::motion;
 use crate::outside;
 use crate::resolver::{Resolver, WholeFile};
+use crate::task::TaskView;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 use crate::workspace;
 
@@ -81,6 +84,9 @@ pub struct Shell {
     changes: Entity<Changes>,
     history: Entity<History>,
     detail: Entity<Detail>,
+    /// Beside the overview, and a file of the task in place of it.
+    task: Entity<TaskView>,
+    task_diff: Entity<DiffView>,
     layers: Entity<Layers>,
     resolver: Entity<Resolver>,
     whole: Entity<WholeFile>,
@@ -140,6 +146,8 @@ impl Shell {
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
+            task: cx.new(|cx| TaskView::new(model.clone(), window, cx)),
+            task_diff: cx.new(|cx| DiffView::of_task(model.clone(), cx)),
             layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
             resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             whole: cx.new(|cx| WholeFile::new(model.clone(), cx)),
@@ -192,6 +200,10 @@ impl Shell {
                     commit.map(|commit| Selection::Commit(commit.id))
                 }
             };
+            // Pressed again, it is for the table and not for a file of the task.
+            if view == View::Overview {
+                model.send(TaskMessage::FileClosed.into(), window, cx);
+            }
             if let Some(selection) = selection {
                 let select = RepoMessage::Selected(selection);
                 model.send(Message::Repo(index, select), window, cx);
@@ -291,7 +303,7 @@ impl Shell {
                 ),
             )
             .child(div().flex_1().min_h_0().child(match self.view {
-                View::Overview => workspace::beside(text, cx).into_any_element(),
+                View::Overview => self.task.clone().into_any_element(),
                 View::Changes => self.changes.clone().into_any_element(),
                 View::History => self.history.clone().into_any_element(),
             }))
@@ -345,6 +357,9 @@ impl Shell {
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
         if let Some(around) = state.overview_shown() {
+            if around.doing.open.is_some() {
+                return self.task_diff.clone().into_any_element();
+            }
             return workspace::overview(&self.model, around, state, cx).into_any_element();
         }
         if repo.resolving().is_some() {

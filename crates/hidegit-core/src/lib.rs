@@ -30,7 +30,8 @@ pub mod watch;
 pub mod fixture;
 
 pub use backend::{
-    GitBackend, HybridBackend, fetch_one, is_repository, members, pull_one, summary, workspace_of,
+    GitBackend, HybridBackend, fetch_one, is_repository, look_over, members, pull_one, summary,
+    workspace_of,
 };
 pub use clone::clone_repository;
 pub use error::{AuthError, AuthProblem, GitError, SigningError, SigningProblem, Version};

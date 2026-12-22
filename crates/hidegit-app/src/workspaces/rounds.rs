@@ -8,28 +8,33 @@ use std::path::{Path, PathBuf};
 
 use futures::channel::mpsc;
 use futures::stream::{self, StreamExt as _};
-use hidegit_core::GitError;
 use hidegit_core::ask::Conversation;
 use hidegit_core::gather::{self, Place};
 use hidegit_core::listed::clone_listed;
-use hidegit_core::ops::{CancelToken, Done, ProgressSink, ProgressUpdate};
+use hidegit_core::ops::{CancelToken, CommitOpts, Done, ProgressSink, ProgressUpdate, ToCommit};
 use hidegit_core::watch::Change;
+use hidegit_core::{GitError, backend};
 
 use super::making::{Pick, Source};
-use super::{AT_ONCE, Workspace, WorkspaceMessage};
+use super::{AT_ONCE, Member, Workspace, WorkspaceMessage};
 use crate::Hidegit;
 use crate::asking::AtTheWindow;
 use crate::message::{Message, RepoMessage, UiError};
 use crate::state::Operation;
 use crate::task::Task;
 
-/// What can be done to all of them. No push: see ADR-0016.
+/// What can be done to several of them. To all of a workspace no commit and no push: see
+/// ADR-0016. The last three are for those of a task, chosen one by one: see ADR-0018.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Fetch,
     Pull,
     /// Clone or move those here that are to be in it.
     Bring,
+    /// Go to the branch of a task.
+    Begin,
+    Commit,
+    Push,
 }
 
 /// Where a round is with one repository.
@@ -68,7 +73,7 @@ impl Round {
 pub struct Tally {
     pub all: usize,
     pub over: usize,
-    /// Fetched or pulled.
+    /// Something came of it.
     pub done: usize,
     pub left: usize,
     pub failed: usize,
@@ -81,10 +86,10 @@ impl Workspace {
             tally.all += 1;
             tally.over += usize::from(step.is_over());
             match step {
-                Step::Ended(Ok(Done::Fetched | Done::Pulled(_) | Done::Arrived)) => tally.done += 1,
                 Step::Busy | Step::Ended(Ok(Done::Left(_))) => tally.left += 1,
                 Step::Ended(Err(_)) => tally.failed += 1,
-                _ => {}
+                Step::Ended(Ok(Done::UpToDate)) | Step::Waiting | Step::UnderWay(_) => {}
+                Step::Ended(Ok(_)) => tally.done += 1,
             }
         }
         tally
@@ -94,7 +99,7 @@ impl Workspace {
         self.steps().any(|step| !step.is_over())
     }
 
-    fn steps(&self) -> impl Iterator<Item = &Step> {
+    pub(super) fn steps(&self) -> impl Iterator<Item = &Step> {
         let here = self.all().filter_map(|member| member.step.as_ref());
         here.chain(self.coming.iter().filter_map(|one| one.step.as_ref()))
     }
@@ -114,90 +119,129 @@ impl Workspace {
 }
 
 impl Hidegit {
-    /// Does it to all of the workspace around `root`. Those to bring can be only some,
-    /// that are in `picks`.
+    /// Fetches or pulls all of the workspace around `root`.
+    pub(super) fn begin_with_all(&mut self, root: &Path, action: Action) -> Task<Message> {
+        let mut all = self.app.workspaces.iter();
+        let Some(workspace) = all.find(|one| one.root.path == *root) else {
+            return Task::none();
+        };
+        let is_worth_it = |member: &&Member| match &member.summary {
+            // Its row says why, and it would again.
+            Some(Err(_)) => false,
+            // The one around the others often has no remote, and that is no news.
+            Some(Ok(summary)) => summary.has_remote || member.path != *root,
+            None => true,
+        };
+        let work = workspace.all().filter(is_worth_it).map(|member| {
+            let work = match action {
+                Action::Pull => Work::Pull,
+                _ => Work::Fetch,
+            };
+            (member.path.clone(), work)
+        });
+        let work = work.collect();
+        self.begin_round(root, action, work)
+    }
+
+    /// Clones or moves what is in `picks` to the workspace around `root`.
+    pub(super) fn begin_bringing(&mut self, root: &Path, picks: &[Pick]) -> Task<Message> {
+        let Some((id, workspace)) = self.new_round(root) else {
+            return Task::none();
+        };
+        let (mut round, mut work) = (Round::new(id, Action::Bring), Vec::new());
+        for one in &mut workspace.coming {
+            if !picks.contains(&one.pick()) {
+                continue;
+            }
+            let stop = CancelToken::new();
+            one.step = Some(Step::Waiting);
+            round.stops.push(stop.clone());
+            let (place, source) = (one.place.clone(), one.source.clone());
+            work.push((place.below(root), place, source, stop));
+        }
+        if work.is_empty() {
+            return Task::none();
+        }
+        workspace.round = Some(round);
+        let text = &self.app.text;
+        let work = work.into_iter().map(|(path, place, source, stop)| {
+            let asks_as = text.fill("operation.clone", &[("path", &place)]);
+            let work = Work::Bring(root.to_path_buf(), place, source);
+            one(id, work, path, asks_as, stop).boxed()
+        });
+        Task::stream(stream::iter(work.collect::<Vec<_>>()).flatten_unordered(AT_ONCE))
+    }
+
+    /// The number of the next round over the workspace around `root`, and nothing left of
+    /// the last one. `None` while that is not over.
+    fn new_round(&mut self, root: &Path) -> Option<(u64, &mut Workspace)> {
+        let mut all = self.app.workspaces.iter_mut();
+        let workspace = all.find(|one| one.root.path == *root)?;
+        if workspace.is_under_way() {
+            return None;
+        }
+        workspace.forget_round();
+        self.next_operation_id += 1;
+        Some((self.next_operation_id, workspace))
+    }
+
+    /// Does `work` in the members that it names.
     pub(super) fn begin_round(
         &mut self,
         root: &Path,
         action: Action,
-        picks: &[Pick],
+        work: Vec<(PathBuf, Work)>,
     ) -> Task<Message> {
-        self.next_operation_id += 1;
-        let id = self.next_operation_id;
-        let text = &self.app.text;
+        let text = self.app.text.clone();
         let (label, asks_as) = match action {
-            Action::Fetch => (text.get("operation.fetch"), "operation.fetch-from"),
-            Action::Pull => (text.get("operation.pull"), "operation.pull-from"),
-            Action::Bring => ("", "operation.clone"),
+            Action::Fetch => ("operation.fetch", "operation.fetch-from"),
+            Action::Pull => ("operation.pull", "operation.pull-from"),
+            Action::Begin => ("operation.begin", "operation.begin"),
+            Action::Commit => ("operation.commit", "operation.commit"),
+            Action::Push => ("operation.push-task", "operation.push-from"),
+            Action::Bring => return Task::none(),
         };
-        let label = label.to_owned();
-
-        let mut all = self.app.workspaces.iter_mut();
-        let Some(workspace) = all.find(|one| one.root.path == *root) else {
+        let mut busy: Vec<PathBuf> = Vec::new();
+        for repo in &self.app.repos {
+            if repo.pending.is_some() || repo.working.is_some() {
+                busy.push(repo.path.clone());
+            }
+        }
+        let Some((id, workspace)) = self.new_round(root) else {
             return Task::none();
         };
-        if workspace.is_under_way() {
-            return Task::none();
-        }
-        workspace.forget_round();
-        let (mut round, mut work) = (Round::new(id, action), Vec::new());
-        if action == Action::Bring {
-            for one in &mut workspace.coming {
-                if !picks.contains(&one.pick()) {
-                    continue;
-                }
-                let stop = CancelToken::new();
-                one.step = Some(Step::Waiting);
-                round.stops.push(stop.clone());
-                let asks_as = text.fill(asks_as, &[("path", &one.place)]);
-                let (place, source) = (one.place.clone(), one.source.clone());
-                let path = place.below(root);
-                let root = root.to_path_buf();
-                let what = Work::Bring(root, place, source);
-                work.push(self::one(id, what, path, asks_as, stop).boxed());
-            }
-            if work.is_empty() {
-                return Task::none();
-            }
-            workspace.round = Some(round);
-            return Task::stream(stream::iter(work).flatten_unordered(AT_ONCE));
-        }
-        let names = workspace.all().map(|one| workspace.name_of(&one.path));
-        let names: Vec<_> = names.collect();
-        for (member, name) in workspace.all_mut().zip(names) {
-            match &member.summary {
-                // Its row says why, and it would again.
-                Some(Err(_)) => continue,
-                // The one around the others often has no remote, and that is no news.
-                Some(Ok(summary)) if !summary.has_remote && member.path == *root => continue,
-                _ => {}
-            }
-            let mut open = self.app.repos.iter_mut();
-            let open = open.find(|repo| repo.path == member.path);
-            if open.as_ref().is_some_and(|repo| repo.pending.is_some()) {
+        let (mut round, mut started) = (Round::new(id, action), Vec::new());
+        for (path, work) in work {
+            let name = workspace.name_of(&path);
+            let Some(member) = workspace.all_mut().find(|member| member.path == path) else {
+                continue;
+            };
+            if busy.contains(&path) {
                 member.step = Some(Step::Busy);
                 continue;
             }
+            member.step = Some(Step::Waiting);
             let stop = CancelToken::new();
-            if let Some(repo) = open {
+            round.stops.push(stop.clone());
+            let asks_as = text.fill(asks_as, &[("remote", &name)]);
+            started.push((path, work, asks_as, stop));
+        }
+        workspace.round = Some(round);
+        for repo in &mut self.app.repos {
+            let ours = started.iter().find(|(path, ..)| *path == repo.path);
+            if let Some((_, _, _, stop)) = ours {
                 repo.pending = Some(Operation {
                     id,
-                    label: label.clone(),
+                    label: text.get(label).to_owned(),
                     cancel: stop.clone(),
                     progress: None,
                 });
             }
-            member.step = Some(Step::Waiting);
-            round.stops.push(stop.clone());
-            let asks_as = text.fill(asks_as, &[("remote", &name)]);
-            let what = match action {
-                Action::Fetch => Work::Fetch,
-                _ => Work::Pull,
-            };
-            work.push(one(id, what, member.path.clone(), asks_as, stop).boxed());
         }
-        workspace.round = Some(round);
-        Task::stream(stream::iter(work).flatten_unordered(AT_ONCE))
+        let work = started
+            .into_iter()
+            .map(|(path, work, asks_as, stop)| one(id, work, path, asks_as, stop).boxed());
+        Task::stream(stream::iter(work.collect::<Vec<_>>()).flatten_unordered(AT_ONCE))
     }
 
     pub(super) fn step(&mut self, round: u64, path: &Path, step: Step) -> Task<Message> {
@@ -218,6 +262,7 @@ impl Hidegit {
             if let Some(member) = workspace.all_mut().find(|member| member.path == path) {
                 member.step = Some(step.clone());
             }
+            self.after_round(&root);
         }
 
         // It can be open without being so when the round began.
@@ -265,9 +310,23 @@ impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ProgressSink for ToItsRow<F
 }
 
 /// What is done in one of them.
-enum Work {
+#[derive(Debug)]
+pub(super) enum Work {
     Fetch,
     Pull,
+    Begin {
+        branch: String,
+        base: Option<String>,
+    },
+    Commit {
+        branch: String,
+        what: ToCommit,
+        message: String,
+        opts: CommitOpts,
+    },
+    Push {
+        branch: String,
+    },
     Bring(PathBuf, Place, Source),
 }
 
@@ -299,6 +358,16 @@ fn one(
             match work {
                 Work::Fetch => hidegit_core::fetch_one(&at, &sink, &stop),
                 Work::Pull => hidegit_core::pull_one(&at, &sink, &stop),
+                Work::Begin { branch, base } => {
+                    backend::begin_one(&at, &branch, base.as_deref(), &stop)
+                }
+                Work::Commit {
+                    branch,
+                    what,
+                    message,
+                    opts,
+                } => backend::commit_one(&at, &branch, &what, &message, opts, &stop),
+                Work::Push { branch } => backend::push_one(&at, &branch, &sink, &stop),
                 Work::Bring(root, place, Source::Clone { url }) => {
                     gather::clone_member(&root, &place, &url, &sink, &stop).map(|()| Done::Arrived)
                 }

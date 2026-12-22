@@ -28,6 +28,7 @@ pub mod branches;
 #[cfg(test)]
 mod bridge_tests;
 pub mod changes;
+mod choice;
 pub mod chrome;
 pub mod code;
 pub mod components;
@@ -56,6 +57,7 @@ pub mod resolver;
 pub mod sample;
 mod scroll;
 pub mod shell;
+mod task;
 pub mod text_field;
 pub mod theme;
 pub mod window;

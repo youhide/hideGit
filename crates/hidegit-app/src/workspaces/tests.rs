@@ -14,6 +14,7 @@ fn summary(changes: usize, apart: Option<(usize, usize)>) -> MemberSummary {
         upstream: apart.map(|_| "origin/main".to_owned()),
         divergence: apart.map(|(ahead, behind)| hidegit_core::model::Divergence { ahead, behind }),
         fetched: Some(time::OffsetDateTime::UNIX_EPOCH),
+        trunk: Some("main".to_owned()),
     }
 }
 
@@ -38,7 +39,7 @@ fn found(app: &mut Hidegit, members: &[&str]) -> bool {
 
 fn summed_up(app: &mut Hidegit, path: &str, summary: MemberSummary) {
     let path = path.into();
-    let summary = Ok(summary);
+    let summary = Ok((summary, WorktreeStatus::default()));
     let _ = app.update(WorkspaceMessage::SummedUp { path, summary }.into());
 }
 

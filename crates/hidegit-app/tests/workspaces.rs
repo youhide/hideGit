@@ -3,13 +3,16 @@
 use std::path::PathBuf;
 
 use futures::StreamExt as _;
+use hidegit_app::message::RepoMessage;
 use hidegit_app::task::Item;
 use hidegit_app::workspaces::making::{From, MakingMessage};
 use hidegit_app::workspaces::rounds::{Action, Step, Tally};
+use hidegit_app::workspaces::tasks::TaskMessage;
 use hidegit_app::workspaces::{Need, Totals, WorkspaceMessage};
 use hidegit_app::{Hidegit, Message, Task};
 use hidegit_core::fixture::{Fixture, Repo, fixture};
 use hidegit_core::ops::{Done, LeftAlone};
+use hidegit_core::watch::Change;
 
 /// Runs a task and everything that follows from it.
 fn settle(app: &mut Hidegit, task: Task<Message>) {
@@ -405,4 +408,181 @@ fn the_list_is_written_when_somebody_asks() {
     assert!(app.app.workspaces[0].list.has("api"));
     let status = &app.app.active_repo().unwrap().status;
     assert_eq!(status.untracked.len(), 1, "it is for the person to commit");
+}
+
+fn tell(app: &mut Hidegit, message: TaskMessage) {
+    let task = app.update(message.into());
+    settle(app, task);
+}
+
+/// Begins one called `login` in the members with these names.
+fn begun(app: &mut Hidegit, repo: &Repo, names: &[&str]) {
+    tell(app, TaskMessage::StartAsked);
+    tell(app, TaskMessage::Named("login".to_owned()));
+    let rows = app.app.starting.clone().unwrap().rows;
+    for name in names {
+        let path = repo.path().join(name);
+        let at = rows.iter().position(|row| row.path == path).unwrap();
+        tell(app, TaskMessage::Joined(at, true));
+    }
+    tell(app, TaskMessage::StartAccepted);
+}
+
+fn step_of(app: &Hidegit, name: &str) -> Option<Step> {
+    let workspace = &app.app.workspaces[0];
+    let mut all = workspace.all();
+    let member = all.find(|one| workspace.name_of(&one.path) == name);
+    member.unwrap().step.clone()
+}
+
+#[test]
+fn a_task_goes_from_a_branch_to_a_push_in_each_repository_by_itself() {
+    let repo = followed();
+    let at = |name: &str| repo.path().join(name);
+    let mut app = Hidegit::default();
+    // One of them is open, and the others are not.
+    open_for_real(&mut app, at("api"));
+    open_for_real(&mut app, repo.path().to_path_buf());
+    let root = app.app.active;
+    assert!(app.app.task(&app.app.workspaces[0]).is_none());
+
+    begun(&mut app, &repo, &["api", "app"]);
+    let branched = Some(Step::Ended(Ok(Done::Branched { is_new: true })));
+    assert_eq!(
+        (step_of(&app, "api"), step_of(&app, "app")),
+        (branched.clone(), branched)
+    );
+    let names = |app: &Hidegit| -> Vec<String> {
+        let workspace = &app.app.workspaces[0];
+        let task = app.app.task(workspace).expect("they are on one branch");
+        assert_eq!(task.branch, "login");
+        let members = task.members.iter();
+        members.map(|one| workspace.name_of(&one.path)).collect()
+    };
+    assert_eq!(names(&app), ["api", "app"]);
+
+    // A file of one that is not open.
+    let shown = app.app.workspaces[0].members[1].status.clone().unwrap();
+    let file = &hidegit_app::changes::ChangedFile::all(&shown)[0];
+    tell(&mut app, TaskMessage::FileOpened(at("app"), file.row));
+    let open = app.app.workspaces[0].doing.open.clone().unwrap();
+    let diff = open.diff.unwrap().unwrap().expect("it has lines");
+    assert_eq!(diff.path, PathBuf::from("new.txt"));
+    assert_eq!(
+        (app.app.repos.len(), app.app.active),
+        (2, root),
+        "nothing was opened"
+    );
+
+    // One message, and what goes where before anything does.
+    std::fs::write(at("api").join("a.txt"), "changed\n").unwrap();
+    // Of one that is open its watcher says so.
+    let changed = RepoMessage::RepositoryChanged(Change::Repository);
+    let task = app.update(Message::Repo(0, changed));
+    settle(&mut app, task);
+    tell(&mut app, TaskMessage::CommitAsked);
+    assert!(app.app.committing.is_none(), "there is no message yet");
+    tell(&mut app, TaskMessage::SubjectChanged("Sign in".to_owned()));
+    tell(&mut app, TaskMessage::CommitAsked);
+    let plan = app.app.committing.clone().unwrap();
+    let parts = plan
+        .parts
+        .iter()
+        .map(|part| (&*part.name, part.what.paths.len()));
+    assert_eq!(parts.collect::<Vec<_>>(), [("api", 1), ("app", 1)]);
+    let head = |name: &str| Repo::git_in(&at(name), ["log", "-1", "--format=%s"]);
+    assert_ne!(head("app"), "Sign in");
+    tell(&mut app, TaskMessage::CommitAccepted);
+    assert_eq!(
+        (head("api"), head("app")),
+        ("Sign in".into(), "Sign in".into())
+    );
+    let doing = &app.app.workspaces[0].doing;
+    assert!(doing.draft.subject.is_empty() && doing.open.is_none());
+
+    tell(&mut app, TaskMessage::PushAsked);
+    let pushed = Some(Step::Ended(Ok(Done::Pushed)));
+    assert_eq!(
+        (step_of(&app, "api"), step_of(&app, "app")),
+        (pushed.clone(), pushed)
+    );
+    assert_eq!(step_of(&app, "docs"), None, "it has no part in this");
+    for name in ["api", "app"] {
+        let far = repo.path().join(format!(".git/{name}.git"));
+        assert_eq!(
+            Repo::git_in(&far, ["log", "-1", "--format=%s", "login"]),
+            "Sign in"
+        );
+    }
+    assert!(app.app.toasts.is_empty(), "the rows say it");
+}
+
+#[cfg(unix)]
+#[test]
+fn when_one_refuses_the_others_stay_and_only_that_one_is_left_to_do() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = followed();
+    let at = |name: &str| repo.path().join(name);
+    let hook = at("app").join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho too long >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(at("docs").join("page.txt"), "page\n").unwrap();
+
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    begun(&mut app, &repo, &["app", "docs"]);
+    tell(&mut app, TaskMessage::SubjectChanged("Sign in".to_owned()));
+    tell(&mut app, TaskMessage::CommitAsked);
+    tell(&mut app, TaskMessage::CommitAccepted);
+
+    let Some(Step::Ended(Err(refused))) = step_of(&app, "app") else {
+        panic!("the hook runs");
+    };
+    assert!(refused.details.contains("too long"), "{refused:?}");
+    let made = step_of(&app, "docs");
+    assert!(matches!(made, Some(Step::Ended(Ok(Done::Committed(_))))));
+    let workspace = &app.app.workspaces[0];
+    assert_eq!(
+        workspace.doing.draft.subject, "Sign in",
+        "it is still needed"
+    );
+
+    std::fs::remove_file(&hook).unwrap();
+    tell(&mut app, TaskMessage::CommitAsked);
+    let plan = app.app.committing.clone().unwrap();
+    let left: Vec<_> = plan.parts.iter().map(|part| &*part.name).collect();
+    assert_eq!(left, ["app"]);
+    // Meanwhile somebody saves another file.
+    std::fs::write(at("app").join("late.txt"), "late\n").unwrap();
+    tell(&mut app, TaskMessage::CommitAccepted);
+    let left = Some(Step::Ended(Ok(Done::Left(LeftAlone::NotAsShown))));
+    assert_eq!(step_of(&app, "app"), left);
+    tell(&mut app, TaskMessage::CommitAsked);
+    tell(&mut app, TaskMessage::CommitAccepted);
+    assert!(app.app.workspaces[0].doing.draft.subject.is_empty());
+}
+
+#[test]
+fn a_task_is_only_begun_with_a_name_and_a_place_to_start_from() {
+    let repo = followed();
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    tell(&mut app, TaskMessage::StartAsked);
+    let is_ready = |app: &Hidegit| app.app.starting.as_ref().unwrap().is_ready();
+    let rows = app.app.starting.clone().unwrap().rows;
+    assert_eq!(rows.len(), 4, "the outer one can take part");
+    assert_eq!(rows[0].base.as_deref(), Some("origin/main"));
+    assert_eq!(rows[3].base.as_deref(), Some("main"), "it has no remote");
+    tell(&mut app, TaskMessage::Named("login".to_owned()));
+    assert!(!is_ready(&app), "nothing takes part");
+    tell(&mut app, TaskMessage::Joined(0, true));
+    assert!(is_ready(&app));
+    for bad in ["", "-x", "a b", "a..b", "HEAD"] {
+        tell(&mut app, TaskMessage::Named(bad.to_owned()));
+        assert!(!is_ready(&app), "{bad:?}");
+    }
+    tell(&mut app, TaskMessage::StartAccepted);
+    assert!(app.app.starting.is_some(), "nothing began");
 }

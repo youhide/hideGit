@@ -12,6 +12,7 @@ use crate::updates::UpdateMessage;
 use crate::workspaces::WorkspaceMessage;
 use crate::workspaces::making::MakingMessage;
 use crate::workspaces::rounds::Action;
+use crate::workspaces::tasks::TaskMessage;
 
 /// One entry.
 ///
@@ -184,6 +185,13 @@ pub const COMMANDS: &[Command] = &[
         section: "section.workspace",
         chord: None,
         message: |front| workspace(front, WorkspaceMessage::Begun(Action::Pull)),
+    },
+    Command {
+        id: "start-task",
+        title: "command.start-task",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Task(TaskMessage::StartAsked)),
     },
     Command {
         id: "add-repository",

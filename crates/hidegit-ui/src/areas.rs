@@ -2,8 +2,8 @@
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, Focusable as _, FontWeight,
-    IntoElement, MouseButton, Pixels, Render, Role, SharedString, Subscription, Window, anchored,
-    canvas, deferred, div, point, prelude::*, px,
+    IntoElement, Pixels, Render, Role, SharedString, Subscription, Window, canvas, div, prelude::*,
+    px,
 };
 use hidegit_app::areas::{area_of, shown};
 use hidegit_app::changes::ChangedFile;
@@ -14,7 +14,7 @@ use crate::bar::sends;
 use crate::components::Reads as _;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
-use crate::picker::{List, Picker, Row};
+use crate::picker::{List, Picker, Row, dropped};
 use crate::theme::{ActiveTheme, Theme};
 
 /// Which view it narrows.
@@ -129,26 +129,8 @@ impl Render for Areas {
             move |bounds, _, cx| this.update(cx, |this, _| this.bounds = bounds),
             |_, (), _, _| {},
         );
-        let list = self.open.as_ref().map(|(picker, _)| {
-            let dismissed = picker.clone();
-            let all = window.viewport_size();
-            let below = point(self.bounds.left(), self.bounds.bottom() + px(4.));
-            // A press beside it closes it, and does nothing else.
-            let ground = div().w(all.width).h(all.height).occlude().on_mouse_down(
-                MouseButton::Left,
-                move |_, _, cx| {
-                    dismissed.update(cx, |_, cx| cx.emit(DismissEvent));
-                },
-            );
-            let panel = anchored().position(below);
-            let panel = panel.snap_to_window_with_margin(px(8.));
-            div()
-                .absolute()
-                .child(deferred(
-                    anchored().position(point(px(0.), px(0.))).child(ground),
-                ))
-                .child(deferred(panel.child(picker.clone())).with_priority(1))
-        });
+        let list = self.open.as_ref();
+        let list = list.map(|(picker, _)| dropped(picker, self.bounds, window));
         div()
             .min_w_0()
             .child(

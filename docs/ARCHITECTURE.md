@@ -374,6 +374,18 @@ In `hidegit-app` one that is not there yet is a `Coming`, with where it comes fr
 made by checking the path, the address and the branch, and only a `Listed` can be cloned by it. The clone has
 `GIT_PROTOCOL_FROM_USER=0`. The rules are in [ADR-0017](./adr/0017-a-list-of-repositories-when-asked.md).
 
+### A task in several repositories
+
+`backend::tasks` does one repository at a time, and knows of no other: `begin_one`, `commit_one`, `push_one`. Each looks at
+the repository again before it does anything, and leaves it alone with a reason when it is not as it was shown.
+`workspaces::tasks` finds which members are on one branch, holds what somebody chose and wrote, and hands the work to
+`workspaces::rounds`, which already does something to a few repositories at a time and keeps what came of each. Nothing
+says that several were done together, because nothing can make that so
+([ADR-0018](./adr/0018-one-task-in-several-repositories.md)).
+
+A changed file of a member is read with `HybridBackend::open` when somebody presses it, which runs the filters that the
+member's configuration names. The summary of a member still runs none.
+
 ### The areas of a repository
 
 `GitBackend::areas` reads the index and the manifests at the root as they are staged, and parses them. No package
