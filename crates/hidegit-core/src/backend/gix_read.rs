@@ -1651,6 +1651,12 @@ fn index_entry<'a>(index: &'a gix::index::File, path: &Path) -> Option<&'a gix::
     index.entry_by_path(name.as_ref())
 }
 
+/// Whether the index has a submodule at `path`.
+pub(crate) fn is_submodule(repo: &gix::Repository, path: &Path) -> bool {
+    repo.index_or_empty()
+        .is_ok_and(|index| index_entry(&index, path).is_some_and(|entry| entry.mode.is_submodule()))
+}
+
 /// The content a path has in the index, or nothing if it is absent from it.
 fn index_side(
     repo: &gix::Repository,

@@ -146,6 +146,21 @@ impl HybridBackend {
         Ok(())
     }
 
+    /// What Git would delete to put a file at `path`.
+    fn in_the_way(&self, path: &Path) -> Option<PathBuf> {
+        let kind = |path: &Path| std::fs::symlink_metadata(self.workdir.join(path)).ok();
+        let above = path.ancestors().skip(1);
+        let instead = above
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .find(|folder| kind(folder).is_some_and(|what| !what.is_dir()));
+        if let Some(instead) = instead {
+            return Some(instead.to_path_buf());
+        }
+        let is_folder = kind(path).is_some_and(|what| what.is_dir());
+        // A submodule is a folder, and is where it belongs.
+        (is_folder && !gix_read::is_submodule(&self.repo(), path)).then(|| path.to_path_buf())
+    }
+
     /// A start point as the single operand `git` takes for one.
     ///
     /// `HEAD` is spelled out rather than omitted so every command that takes a
@@ -477,13 +492,20 @@ impl GitBackend for HybridBackend {
         // and has to be deleted outright. `git restore` fails on the latter,
         // so they are separated first rather than discovered by failure.
         let status = gix_read::status(&self.repo())?;
+        let is_tracked = |path: &Path| status.unstaged.iter().any(|change| change.path == path);
         let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
-            .partition(|p| status.untracked.iter().any(|u| u == *p));
+            .partition(|p| !is_tracked(p) && status.untracked.iter().any(|u| u == *p));
 
-        if !tracked.is_empty() {
-            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
+        // Before anything is touched.
+        for path in &tracked {
+            if let Some(there) = self.in_the_way(path)
+                && !untracked.contains(&there.as_path())
+            {
+                return Err(GitError::InTheWay(there));
+            }
         }
+
         if !untracked.is_empty() {
             // `-d` because an untracked entry may be a whole directory: the
             // status walk collapses one into a single row.
@@ -492,6 +514,9 @@ impl GitBackend for HybridBackend {
                     .args(["--force", "-d", "--quiet"])
                     .paths(&untracked),
             )?;
+        }
+        if !tracked.is_empty() {
+            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
         }
 
         Ok(())
@@ -1240,7 +1265,7 @@ impl GitBackend for HybridBackend {
         if stage.kind() != StageKind::Submodule
             && std::fs::symlink_metadata(&there).is_ok_and(|what| what.is_dir())
         {
-            return Err(GitError::FolderInTheWay(path.to_owned()));
+            return Err(GitError::InTheWay(path.to_owned()));
         }
 
         // The index first, by id. `git checkout --ours` and an `add` would do for

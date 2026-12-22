@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
+use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
 use hidegit_core::ops::Patch;
 use hidegit_core::patch::{self, Selection};
@@ -316,4 +317,27 @@ fn a_file_that_became_a_link_is_staged_whole_or_not_at_all() {
     assert!(patch::serialize(&diff, &Selection::hunk(0)).is_none());
     backend.stage(&[Path::new("a")]).unwrap();
     assert!(repo.sh("git ls-files -s a").starts_with("120000"));
+}
+
+/// `git restore` deletes whatever stands where the file goes. What was asked is
+/// to throw away the change to one file, and these are others, in no commit.
+#[test]
+fn discarding_never_deletes_what_took_the_place_of_the_file() {
+    let repo = Repo::holding("echo 1 > file; mkdir folder; echo 1 > folder/x");
+    repo.sh("rm file && mkdir file && echo precious > file/new");
+    repo.sh("rm -r folder && echo precious > folder");
+    let backend = repo.backend();
+    for (path, there) in [("file", "file"), ("folder/x", "folder")] {
+        let refused = backend.discard(&[Path::new(path)]);
+        let Err(GitError::InTheWay(what)) = refused else {
+            panic!("{path}: {refused:?}");
+        };
+        assert_eq!(what, Path::new(there));
+    }
+    assert_eq!(repo.sh("cat file/new folder"), "precious\nprecious");
+
+    // Asked for as well, it goes, and the file can come back.
+    let both = [Path::new("folder/x"), Path::new("folder")];
+    backend.discard(&both).unwrap();
+    assert_eq!(repo.sh("cat folder/x"), "1");
 }
