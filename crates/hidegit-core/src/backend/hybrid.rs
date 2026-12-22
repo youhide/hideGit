@@ -57,6 +57,17 @@ pub struct HybridBackend {
     walks: Mutex<HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>>,
 }
 
+/// Whether a signature of one of the kinds that `gpg.format` can name begins here.
+fn begins_signature(line: &str) -> bool {
+    matches!(
+        line,
+        "-----BEGIN PGP SIGNATURE-----"
+            | "-----BEGIN PGP MESSAGE-----"
+            | "-----BEGIN SIGNED MESSAGE-----"
+            | "-----BEGIN SSH SIGNATURE-----"
+    )
+}
+
 impl HybridBackend {
     /// Takes the walk cache, recovering it if a panic poisoned the lock.
     ///
@@ -201,7 +212,9 @@ impl HybridBackend {
         let name = format!("refs/tags/{name}");
         let show = GitCommand::new("cat-file").args(["tag", &name]);
         let object = show.cwd(&self.workdir).run()?.stdout;
-        if String::from_utf8_lossy(&object).contains("\n-----BEGIN ") {
+        // The message can hold some of its own, that somebody pasted into it.
+        let signatures = |text: &str| text.lines().filter(|line| begins_signature(line)).count();
+        if signatures(&String::from_utf8_lossy(&object)) > signatures(message) {
             return Ok(());
         }
         self.write(GitCommand::new("update-ref").args(["-d", &name]))?;

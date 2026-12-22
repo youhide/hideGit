@@ -147,6 +147,28 @@ fn a_tag_that_could_not_be_signed_is_not_made() {
     );
 }
 
+/// A certificate or a whole signature in the message made it pass for a signed one.
+#[test]
+fn a_signature_in_the_message_of_a_tag_is_not_that_of_the_tag() {
+    let Some(repo) = Repo::signing() else { return };
+    for pasted in [
+        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+        "-----BEGIN SSH SIGNATURE-----\nU1NI\n-----END SSH SIGNATURE-----",
+    ] {
+        let tag = TagSpec {
+            name: "v1".to_owned(),
+            at: StartPoint::Head,
+            message: Some(format!("the first\n\n{pasted}\n\nas agreed")),
+        };
+        repo.fails_at(1);
+        unsigned(repo.backend().create_tag(&tag));
+        assert_eq!(repo.sh("git tag --list"), "");
+        repo.fails_at(1_000);
+        repo.backend().create_tag(&tag).unwrap();
+        repo.sh("git tag -d v1");
+    }
+}
+
 #[test]
 fn a_commit_that_could_not_be_signed_leaves_everything_as_it_was() {
     let Some(repo) = Repo::signing() else { return };
