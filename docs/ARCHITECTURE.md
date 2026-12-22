@@ -832,11 +832,13 @@ Stated plainly, because a reader should meet these here rather than discover the
    takes away its locks and half-written packs, and killed after three seconds. Windows has no such
    request, so there `taskkill` ends them all at once, and nothing in the suite runs that.
    ([ADR-0005](./adr/0005-progress-and-cancellation.md))
-4. **Credential helpers and SSH passphrases are not covered by the test suite.** Every remote in it
-   is a bare repository on a local path, which needs no authentication. `GIT_TERMINAL_PROMPT=0` makes
-   a missing credential fail fast rather than hang, and the failure is classified into `AuthError` —
-   but that classification is only ever exercised against synthetic stderr. Real credentials stay a
-   manual check on a developer's machine.
+4. **Credentials are tested against servers of our own, on Unix.** `crates/hidegit-core/tests/network.rs`
+   starts OpenSSH and `git http-backend` with throwaway keys and passwords: a passphrase from the agent and
+   from `SSH_ASKPASS`, a credential helper with the right password, a wrong one and none, unknown and
+   changed servers, cancelling, a hook that refuses. The SSH part skips itself where OpenSSH is missing.
+   Nothing in it runs on Windows or reaches a hosting service, HTTPS differs from HTTP only by the
+   certificate, which was checked by hand, and `AuthError` still goes by the words of Git and `ssh`.
+   A helper or a proxy that never answers is waited for until Cancel, as Git itself does.
 5. **GitHub is the only forge, and will be until 1.0.** That is
    [ADR-0003](./adr/0003-forge-github-first.md)'s decision — GitHub only *before* 1.0, behind a
    `Forge` trait from the start — not the end of the subject. A second provider is expected after
