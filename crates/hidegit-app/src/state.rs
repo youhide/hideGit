@@ -1649,7 +1649,13 @@ impl App {
         // One where Git can ask. A clone has no remote yet, and no folder to be in.
         let is_url = error.remote.contains([':', '/']);
         let verb = if is_url { "ls-remote" } else { "fetch" };
-        let (remote, command) = if error.remote.is_empty() {
+        // Git LFS has a server of its own, which a fetch by hand would not ask.
+        let of_lfs = error.details.contains("batch response: ");
+        let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
+            (error.remote.clone(), "git lfs fetch".to_owned())
+        } else if of_lfs {
+            (error.remote.clone(), format!("git push {}", error.remote))
+        } else if error.remote.is_empty() {
             let name = self.text.get("auth.some-remote").to_owned();
             (name, "git fetch --all".to_owned())
         } else {

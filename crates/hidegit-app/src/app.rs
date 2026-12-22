@@ -9288,16 +9288,17 @@ mod tests {
     fn a_remote_that_lets_nobody_in_says_what_to_do_in_the_language_of_the_window() {
         use hidegit_core::{AuthError, AuthProblem};
 
-        let refused = |remote: &str| {
+        let said_by = |remote: &str, said: &str| {
             let mut app = app_with(1);
             app.app.text = crate::i18n::Catalogue::for_locale("pt-BR");
             app.app.toast(&UiError::from(GitError::Auth(AuthError {
                 problem: AuthProblem::UnknownHost,
                 remote: remote.to_owned(),
-                said: "Host key verification failed.\r\n".to_owned(),
+                said: said.to_owned(),
             })));
             app.app.toasts.remove(0)
         };
+        let refused = |remote: &str| said_by(remote, "Host key verification failed.\r\n");
         let toast = refused("work");
         assert_eq!(toast.summary, "O ssh ainda não conhece o servidor de work");
         assert!(
@@ -9313,6 +9314,15 @@ mod tests {
                 .details
                 .contains("`git ls-remote git@h.example:a/b.git`")
         );
+        // As Git LFS 3.8 says it, whose server a fetch does not ask.
+        let no = "batch response: Git credentials for https://h.example not found.";
+        let toast = said_by("work", &format!("Error downloading object: a.bin: {no}"));
+        assert!(
+            toast.details.contains("`git lfs fetch`"),
+            "{}",
+            toast.details
+        );
+        assert!(said_by("work", no).details.contains("`git push work`"));
     }
 
     #[test]
