@@ -451,6 +451,8 @@ pub enum Message {
     /// hideGit polls. A minimised window asking every minute is exactly what
     /// the interval table exists to prevent.
     WindowFocused(bool),
+    /// The update check answered: a newer release, or nothing.
+    UpdateChecked(Option<Box<hidegit_forge::update::Update>>),
 }
 
 impl Message {

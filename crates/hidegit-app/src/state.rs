@@ -1560,6 +1560,8 @@ pub struct App {
     pub panic_reports: bool,
     /// Ask GitHub, at most once a day, whether there is a newer hideGit.
     pub check_for_updates: bool,
+    /// The release the user was last told about, so they are told once.
+    pub announced_update: Option<String>,
     /// Reopen at the size and position the window was last closed at.
     ///
     /// Held here only so the settings panel can show and change it. The window
@@ -1611,6 +1613,7 @@ impl Default for App {
             git: crate::git::Choice::default(),
             panic_reports: false,
             check_for_updates: true,
+            announced_update: None,
             next_toast_id: 0,
         }
     }

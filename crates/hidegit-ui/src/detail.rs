@@ -1,0 +1,517 @@
+//! The right side of the window: whatever is selected.
+//!
+//! A commit shows its message, its files and the diff of one of them. The
+//! working directory shows the diff of the file that is open in the column.
+
+use std::ops::Range;
+
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, CursorStyle, Entity, Focusable as _, FontWeight,
+    IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use hidegit_app::format::timestamp;
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::layout::Split;
+use hidegit_app::message::{LayoutMessage, Message, RepoMessage, UiError};
+use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Selection};
+use hidegit_core::model::{ChangeStatus, CommitDetail};
+
+use crate::blame::Blame;
+use crate::changes::{mark, split};
+use crate::components::{Badge, IconButton, Tone, Tooltip};
+use crate::diff::{DiffView, changes, said};
+use crate::icons::Icon;
+use crate::model::Model;
+use crate::pull_request::PullRequestView;
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+const ROW: f32 = 28.;
+/// How much a long message may take before it scrolls.
+const MESSAGE: f32 = 180.;
+
+pub struct Detail {
+    model: Entity<Model>,
+    diff: Entity<DiffView>,
+    blame: Entity<Blame>,
+    pull_request: Entity<PullRequestView>,
+    filter: Entity<TextField>,
+    /// The files the filter leaves, as places in the commit's own list.
+    files: Vec<usize>,
+    scroll: UniformListScrollHandle,
+    _subscriptions: [Subscription; 2],
+}
+
+impl std::fmt::Debug for Detail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Detail")
+            .field("files", &self.files)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Detail {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hint = model.read(cx).state().app.text.get("changes.filter");
+        let hint = hint.to_owned();
+        let filter = cx.new(|cx| TextField::new(hint, window, cx));
+        let subscriptions = [
+            cx.observe(&model, |this, _, cx| this.refresh(cx)),
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this, field, event, window, cx| match event {
+                    TextFieldEvent::Edited => {
+                        let words = field.read(cx).text().to_owned();
+                        this.send(RepoMessage::FileFilterChanged(words), window, cx);
+                    }
+                    TextFieldEvent::Cancelled => window.blur(cx),
+                    _ => {}
+                },
+            ),
+        ];
+        let mut this = Self {
+            diff: cx.new(|cx| DiffView::new(model.clone(), cx)),
+            blame: cx.new(|cx| Blame::new(model.clone(), cx)),
+            pull_request: cx.new(|cx| PullRequestView::new(model.clone(), cx)),
+            model,
+            filter,
+            files: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn repo<'a>(&self, cx: &'a App) -> Option<&'a OpenRepo> {
+        self.model.read(cx).state().app.active_repo()
+    }
+
+    fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
+        self.model.update(cx, |model, cx| {
+            if let Some(index) = model.state().app.active {
+                model.send(Message::Repo(index, message), window, cx);
+            }
+        });
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(repo) = self.repo(cx) else {
+            return;
+        };
+        let words = repo.file_filter.clone();
+        let needle = words.trim().to_lowercase();
+        let files: Vec<usize> = match &repo.detail {
+            DetailPane::Commit { detail, .. } => detail
+                .changes
+                .iter()
+                .enumerate()
+                .filter(|(_, change)| {
+                    let path = change.path.to_string_lossy().to_lowercase();
+                    needle.split_whitespace().all(|word| path.contains(word))
+                })
+                .map(|(at, _)| at)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if files != self.files {
+            self.files = files;
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        self.filter
+            .update(cx, |field, cx| field.set_text(&words, cx));
+    }
+
+    /// The diff, or the blame that was opened from it.
+    fn reading(&self, repo: &OpenRepo) -> AnyElement {
+        if repo.blame.is_some() {
+            self.blame.clone().into_any_element()
+        } else {
+            self.diff.clone().into_any_element()
+        }
+    }
+
+    // ---- a commit ----
+
+    fn message(
+        &self,
+        detail: &CommitDetail,
+        repo: &OpenRepo,
+        text: &Catalogue,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let commit = &detail.commit;
+        let id = commit.id;
+        // A stash is a commit, but nobody cherry-picks one: it is applied or
+        // dropped, from where stashes are listed.
+        let stash = match repo.selection {
+            Some(Selection::Stash(at)) => repo.stashes.get(at),
+            _ => None,
+        };
+        let title = stash
+            .map_or(&commit.summary, |stash| &stash.message)
+            .clone();
+        let stashed = stash.map(|stash| {
+            let on = stash.branch.as_ref().map(|branch| {
+                div()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(text.fill("detail.stashed-on", &[("branch", branch)]))
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Badge::new(format!("stash@{{{}}}", stash.index)).tone(Tone::Warning))
+                .children(on)
+        });
+
+        let copy = SharedString::from(text.get("detail.copy-hash").to_owned());
+        let hash = div()
+            .id("commit-hash")
+            .debug_selector(|| "commit-hash".into())
+            .role(Role::Button)
+            .aria_label(copy.clone())
+            .px_1()
+            .rounded_sm()
+            .font_family(MONOSPACE)
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.hover).text_color(theme.text))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(copy.clone())).into())
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+            })
+            .child(id.short(8));
+
+        // They differ after a rebase, and that is worth saying.
+        let (author, committer) = (&commit.author, &commit.committer);
+        let applied =
+            (author.name != committer.name || author.time != committer.time) && stash.is_none();
+        let applied = applied.then(|| {
+            let date = timestamp(committer.time);
+            text.fill(
+                "detail.committed-by",
+                &[("name", &committer.name), ("date", &date)],
+            )
+        });
+        let merge = (commit.parents.len() > 1 && stash.is_none()).then(|| {
+            let parents: Vec<_> = commit.parents.iter().map(|id| id.short(8)).collect();
+            text.fill("detail.merge", &[("parents", &parents.join(", "))])
+        });
+        let small = |line: String| div().text_xs().text_color(theme.muted).child(line);
+        let body = commit.body.as_deref().map(str::trim).unwrap_or_default();
+        let stats = detail.stats;
+        let actions = stash.is_none().then(|| {
+            let label = text.get("detail.actions").to_owned();
+            IconButton::new("commit-actions", Icon::More, label).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.send(RepoMessage::CommitActionsRequested(id), window, cx);
+                },
+            ))
+        });
+
+        div()
+            .debug_selector(|| "commit-message".into())
+            .flex_none()
+            .pl_4()
+            .pr_3()
+            .py_3()
+            .flex()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(stashed)
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(author.name.clone())
+                            .child(timestamp(commit.time))
+                            .child(hash)
+                            .child(changes(stats.insertions, stats.deletions, theme)),
+                    )
+                    .children(applied.map(small))
+                    .children(merge.map(small))
+                    .when(!body.is_empty(), |message| {
+                        message.child(
+                            div()
+                                .id("commit-body")
+                                .debug_selector(|| "commit-body".into())
+                                .mt_1()
+                                .max_h(px(MESSAGE))
+                                .overflow_y_scroll()
+                                .child(body.to_owned()),
+                        )
+                    }),
+            )
+            .children(actions)
+    }
+
+    fn file(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let found = self.repo(cx).and_then(|repo| match &repo.detail {
+            DetailPane::Commit { detail, file, .. } => {
+                let at = *self.files.get(row)?;
+                Some((at, *file == at, detail.changes.get(at)?))
+            }
+            _ => None,
+        });
+        // The list can be one frame behind the commit it was made for.
+        let Some((at, open, change)) = found else {
+            return div().h(px(ROW)).into_any_element();
+        };
+        let (letter, color) = mark(
+            &hidegit_app::changes::What::Changed(change.status.clone()),
+            theme,
+        );
+        let (folder, name) = split(&change.path);
+        let label = match &change.status {
+            ChangeStatus::Renamed { from } | ChangeStatus::Copied { from } => {
+                format!("{} → {}", from.display(), change.path.display())
+            }
+            _ => change.path.display().to_string(),
+        };
+        let hint = SharedString::from(label);
+
+        div()
+            .id(("commit-file", at))
+            .debug_selector(|| format!("commit-file-{at}"))
+            .role(Role::ListBoxOption)
+            .aria_label(hint.clone())
+            .aria_selected(open)
+            .h(px(ROW))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .map(|row| {
+                if open {
+                    row.bg(theme.selection)
+                } else {
+                    row.hover(move |style| style.bg(theme.hover))
+                }
+            })
+            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(hint.clone())).into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.send(RepoMessage::FileSelected(at), window, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .children(folder.map(|folder| {
+                        div()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted)
+                            .child(folder)
+                    }))
+                    .child(div().flex_none().max_w_full().truncate().child(name)),
+            )
+            .child(div().flex_none().text_xs().text_color(color).child(letter))
+            .into_any_element()
+    }
+
+    fn files(
+        &self,
+        detail: &CommitDetail,
+        state: &State,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &state.text;
+        let (shown, count) = (self.files.len(), detail.changes.len());
+        let counted = if shown < count {
+            text.fill("detail.files.some", &[("shown", &shown), ("count", &count)])
+        } else if count == 1 {
+            text.fill("detail.files.one", &[("count", &count)])
+        } else {
+            text.fill("detail.files.other", &[("count", &count)])
+        };
+
+        div()
+            .debug_selector(|| "commit-files".into())
+            .flex_none()
+            .h_full()
+            .w(px(state.layout.files()))
+            .flex()
+            .flex_col()
+            .child(div().flex_none().p_2().child(self.filter.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(counted),
+            )
+            .child(if shown == 0 {
+                said(text.get("empty.no-file-matches").to_owned(), theme).into_any_element()
+            } else {
+                uniform_list(
+                    "commit-files",
+                    shown,
+                    cx.processor(|this, range: Range<usize>, _, cx| {
+                        range.map(|row| this.file(row, cx)).collect()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
+            })
+    }
+
+    fn divider(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let held = state.layout.dragging(Split::Files);
+        let model = self.model.clone();
+        div()
+            .id("files-divider")
+            .debug_selector(|| "files-divider".into())
+            .role(Role::Splitter)
+            .aria_label(state.text.get("view.resize").to_owned())
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(1.))
+            .bg(if held { theme.accent } else { theme.border })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(-3.))
+                    .h_full()
+                    .w(px(7.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        move |event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let message = if event.click_count == 2 {
+                                LayoutMessage::Reset(Split::Files)
+                            } else {
+                                let width = f32::from(window.viewport_size().width);
+                                LayoutMessage::Grabbed(Split::Files, width)
+                            };
+                            model.update(cx, |model, cx| {
+                                model.send(Message::Layout(message), window, cx);
+                            });
+                        },
+                    ),
+            )
+    }
+}
+
+impl Render for Detail {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let handle = self.filter.focus_handle(cx);
+        self.model.update(cx, |model, cx| {
+            model.field(FILE_FILTER_ID, &handle, window, cx);
+        });
+        let model = self.model.clone();
+        let state = &model.read(cx).state().app;
+        let text = &state.text;
+        let base = div()
+            .debug_selector(|| "detail".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.window)
+            .text_sm()
+            .text_color(theme.text);
+        let Some(repo) = state.active_repo() else {
+            return base;
+        };
+        match &repo.detail {
+            DetailPane::Commit { detail, .. } => {
+                let message = self.message(detail, repo, text, cx).into_any_element();
+                if detail.changes.is_empty() {
+                    let none = text.get("detail.no-files").to_owned();
+                    return base.child(message).child(said(none, theme));
+                }
+                let reading = self.reading(repo);
+                let divider = self.divider(state, cx).into_any_element();
+                base.child(message).child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(self.files(detail, state, cx))
+                        .child(divider)
+                        .child(div().flex_1().min_w_0().h_full().child(reading)),
+                )
+            }
+            DetailPane::WorkingDirectory { .. } => base.child(self.reading(repo)),
+            DetailPane::Loading => base.child(said(text.get("detail.loading").to_owned(), theme)),
+            DetailPane::Failed(error) => base.child(failure(error, theme)),
+            DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
+            DetailPane::Empty => base,
+        }
+    }
+}
+
+/// What went wrong, with Git's own words under it at whatever length they are.
+fn failure(error: &UiError, theme: Theme) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(600.))
+                .text_center()
+                .text_color(theme.danger)
+                .child(error.summary.clone()),
+        )
+        .when(!error.details.is_empty(), |pane| {
+            pane.child(
+                div()
+                    .id("failure-details")
+                    .debug_selector(|| "failure-details".into())
+                    .max_w(px(600.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .font_family(MONOSPACE)
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(error.details.clone()),
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests;

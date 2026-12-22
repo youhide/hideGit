@@ -1,0 +1,219 @@
+//! The changes view, driven by the pointer and the keyboard, and what it sent.
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use hidegit_app::Hidegit;
+use hidegit_app::state::{Section, StagingRow};
+use hidegit_core::model::RepoState;
+
+use super::*;
+use crate::sample;
+
+struct Bench<'a> {
+    model: Entity<Model>,
+    view: Entity<Changes>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(crate::init);
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (view, cx) = cx.add_window_view({
+        let model = model.clone();
+        |window, cx| Changes::new(model, window, cx)
+    });
+    Bench { model, view, cx }
+}
+
+impl Bench<'_> {
+    fn press(&mut self, selector: &'static str, button: MouseButton) {
+        self.cx.run_until_parked();
+        let at = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center();
+        self.cx
+            .simulate_mouse_down(at, button, Modifiers::default());
+        self.cx.simulate_mouse_up(at, button, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        self.press(selector, MouseButton::Left);
+    }
+
+    /// What was sent about the repository, leaving out where the keyboard is.
+    fn sent(&mut self) -> Vec<RepoMessage> {
+        self.model.read_with(self.cx, |model, _| {
+            model
+                .sent()
+                .iter()
+                .filter_map(|message| match message {
+                    Message::Repo(0, RepoMessage::EditingChanged(_)) => None,
+                    Message::Repo(0, message) => Some(message.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    fn type_in(&mut self, field: fn(&Changes) -> &Entity<TextField>, text: &str) {
+        self.view.update_in(self.cx, |view, window, cx| {
+            field(view).focus_handle(cx).focus(window, cx);
+        });
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
+    }
+}
+
+fn unstaged_only() -> Hidegit {
+    let mut state = sample::changed();
+    state.app.repos[0].status.staged.clear();
+    state
+}
+
+/// `README.md` is staged whole, `src/graph.rs` in part, and `notes.txt` is new.
+#[gpui::test]
+fn a_checkbox_stages_and_unstages_and_does_not_open_the_file(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("change-staged-0");
+    bench.click("change-staged-1");
+    bench.click("change-staged-2");
+    let sent = bench.sent();
+    assert!(
+        matches!(
+            &sent[..],
+            [
+                RepoMessage::UnstageRequested(readme),
+                RepoMessage::StageRequested(notes),
+                RepoMessage::StageRequested(graph),
+            ] if readme == &[Path::new("README.md")]
+                && notes == &[Path::new("notes.txt")]
+                && graph == &[Path::new("src/graph.rs")]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[gpui::test]
+fn pressing_a_file_opens_what_is_left_to_stage_in_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("change-2");
+    assert!(matches!(
+        bench.sent()[..],
+        [RepoMessage::StagingRowSelected(StagingRow {
+            section: Section::Unstaged,
+            index: 0
+        })]
+    ));
+}
+
+#[gpui::test]
+fn the_checkbox_above_them_all_takes_only_what_the_filter_shows(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, unstaged_only());
+    bench.type_in(|view| &view.filter, "GRAPH");
+    bench.click("changes-all");
+    let sent = bench.sent();
+    assert!(
+        matches!(&sent[..], [RepoMessage::StageRequested(paths)]
+            if paths == &[Path::new("src/graph.rs")]),
+        "{sent:?}"
+    );
+}
+
+#[gpui::test]
+fn a_message_and_enter_commit_what_is_staged(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("commit");
+    assert!(bench.sent().is_empty(), "not without a message");
+
+    bench.type_in(|view| &view.subject, "fix");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(RepoMessage::CommitRequested)
+    ));
+}
+
+#[gpui::test]
+fn with_nothing_staged_the_button_commits_everything(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, unstaged_only());
+    bench.type_in(|view| &view.subject, "fix");
+    bench.click("commit");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(RepoMessage::CommitAllRequested)
+    ));
+}
+
+#[gpui::test]
+fn nothing_can_be_committed_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].state = RepoState::Rebasing;
+    state.app.repos[0].draft.subject = "fix".to_owned();
+    let mut bench = bench(cx, state);
+    bench.click("commit");
+    assert!(bench.sent().is_empty());
+}
+
+/// The state writes the message in, and the fields have to show it.
+#[gpui::test]
+fn amending_brings_the_last_message_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("commit-amend");
+    let subject = bench
+        .view
+        .read_with(bench.cx, |view, cx| view.subject.read(cx).text().to_owned());
+    assert_eq!(subject, "commit 0");
+}
+
+#[gpui::test]
+fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.press("change-1", MouseButton::Right);
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [RepoMessage::DiscardRequested(paths)] if paths == &[Path::new("notes.txt")]
+    ));
+    assert!(bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.confirming.is_some()
+    }));
+}
+
+#[gpui::test]
+fn the_last_commit_is_undone_from_the_composer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::committed());
+    bench.click("undo-commit");
+    assert!(matches!(
+        bench.sent()[..],
+        [RepoMessage::UndoCommitRequested]
+    ));
+}
+
+#[gpui::test]
+fn what_is_listed_can_be_stashed_from_above_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("changes-stash");
+    bench.click("menu-item-1");
+    let prompt = bench.model.read_with(bench.cx, |model, _| {
+        model.sent().iter().find_map(|message| match message {
+            Message::PromptRequested(prompt) => Some(prompt.kind.clone()),
+            _ => None,
+        })
+    });
+    let expected = hidegit_app::state::PromptKind::StashPush {
+        include_untracked: true,
+    };
+    assert_eq!(prompt, Some(expected));
+}
+
+#[gpui::test]
+fn files_in_conflict_cannot_be_stashed(cx: &mut TestAppContext) {
+    let state = sample::conflicted();
+    let bench = bench(cx, state);
+    bench.cx.run_until_parked();
+    assert!(bench.cx.debug_bounds("changes-all").is_some());
+    assert!(bench.cx.debug_bounds("changes-stash").is_none());
+}

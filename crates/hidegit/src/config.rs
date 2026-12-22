@@ -62,7 +62,7 @@ pub struct Config {
     /// `command = "chord"`, overriding the built-in bindings.
     ///
     /// Held as plain strings: which command names exist and what a chord may
-    /// say belongs to `hidegit-ui`, which owns the bindings, and validating it
+    /// say belongs to `hidegit-app`, which owns the bindings, and validating it
     /// twice would mean two answers to the same question.
     pub shortcuts: std::collections::BTreeMap<String, String>,
 }
@@ -79,7 +79,7 @@ pub struct ThemeConfig {
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            name: hidegit_ui::theme::Theme::SYSTEM_NAME.to_owned(),
+            name: hidegit_app::theme::Theme::SYSTEM_NAME.to_owned(),
         }
     }
 }
@@ -203,16 +203,16 @@ pub struct Panes {
 impl Default for Panes {
     fn default() -> Self {
         Self {
-            sidebar: hidegit_ui::layout::Layout::SIDEBAR,
-            detail: hidegit_ui::layout::Layout::DETAIL,
-            files: hidegit_ui::layout::Layout::FILES,
+            sidebar: hidegit_app::layout::Layout::SIDEBAR,
+            detail: hidegit_app::layout::Layout::DETAIL,
+            files: hidegit_app::layout::Layout::FILES,
             wide_history: false,
         }
     }
 }
 
-impl From<hidegit_ui::layout::Layout> for Panes {
-    fn from(layout: hidegit_ui::layout::Layout) -> Self {
+impl From<hidegit_app::layout::Layout> for Panes {
+    fn from(layout: hidegit_app::layout::Layout) -> Self {
         Self {
             sidebar: layout.sidebar(),
             detail: layout.detail(),
@@ -222,7 +222,7 @@ impl From<hidegit_ui::layout::Layout> for Panes {
     }
 }
 
-impl From<Panes> for hidegit_ui::layout::Layout {
+impl From<Panes> for hidegit_app::layout::Layout {
     fn from(panes: Panes) -> Self {
         let mut layout = Self::restore(panes.sidebar, panes.detail, panes.files);
         layout.widen_history(panes.wide_history);
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(read.window.width, 1200.0);
         assert_eq!(read.recents.len(), 1);
         assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
-        assert!(hidegit_ui::layout::Layout::from(read.panes).wide_history());
+        assert!(hidegit_app::layout::Layout::from(read.panes).wide_history());
         assert_eq!(
             read.panes.sidebar, 310.0,
             "a dragged divider survives a restart"
@@ -518,7 +518,7 @@ mod tests {
         let read: State = load(&path);
 
         assert_eq!(read.window.width, 1200.0);
-        assert_eq!(read.panes.sidebar, hidegit_ui::layout::Layout::SIDEBAR);
+        assert_eq!(read.panes.sidebar, hidegit_app::layout::Layout::SIDEBAR);
     }
 
     #[test]

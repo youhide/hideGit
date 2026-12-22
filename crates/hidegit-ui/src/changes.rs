@@ -1,0 +1,619 @@
+//! The changes view of the left column: every changed file with a checkbox that
+//! is Git's index, and the commit composer always underneath.
+
+use std::ops::Range;
+use std::path::Path;
+
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
+use hidegit_core::model::ChangeStatus;
+
+use crate::bar::sends;
+use crate::branches;
+use crate::components::{Button, Checkbox, Checked, IconButton};
+use crate::icons::Icon;
+use crate::menu::{Menu, MenuItem};
+use crate::model::Model;
+use crate::outside;
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme::{ActiveTheme, Theme};
+
+const ROW: f32 = 28.;
+
+pub struct Changes {
+    model: Entity<Model>,
+    filter: Entity<TextField>,
+    subject: Entity<TextField>,
+    body: Entity<TextField>,
+    /// The files the filter leaves.
+    files: Vec<ChangedFile>,
+    scroll: UniformListScrollHandle,
+    menu: Option<(Entity<Menu>, Subscription)>,
+    _subscriptions: [Subscription; 4],
+}
+
+impl std::fmt::Debug for Changes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Changes")
+            .field("files", &self.files)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Changes {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let text = model.read(cx).state().app.text.clone();
+        let say = |key: &str| text.get(key).to_owned();
+        let filter = cx.new(|cx| TextField::new(say("changes.filter"), window, cx));
+        let subject = cx.new(|cx| TextField::new(say("commit.summary"), window, cx));
+        let body = cx.new(|cx| TextField::new(say("commit.description"), window, cx).multiline());
+
+        let subscriptions = [
+            cx.observe(&model, |this, _, cx| this.refresh(cx)),
+            cx.subscribe(&filter, |this, _, event, cx| {
+                if *event == TextFieldEvent::Edited {
+                    this.refresh(cx);
+                }
+            }),
+            cx.subscribe_in(&subject, window, |this, field, event, window, cx| {
+                let written = field.read(cx).text().to_owned();
+                this.on_field(*event, RepoMessage::SubjectChanged(written), window, cx);
+            }),
+            cx.subscribe_in(&body, window, |this, field, event, window, cx| {
+                let written = field.read(cx).text().to_owned();
+                this.on_field(*event, RepoMessage::BodyChanged(written), window, cx);
+            }),
+        ];
+        let mut this = Self {
+            model,
+            filter,
+            subject,
+            body,
+            files: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            menu: None,
+            _subscriptions: subscriptions,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn repo<'a>(&self, cx: &'a App) -> Option<&'a OpenRepo> {
+        self.model.read(cx).state().app.active_repo()
+    }
+
+    /// Reads the repository again: its files, and the message being written,
+    /// which amending fills in.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let words = self.filter.read(cx).text().to_lowercase();
+        let Some(repo) = self.repo(cx) else {
+            self.files.clear();
+            return;
+        };
+        let (subject, body) = (repo.draft.subject.clone(), repo.draft.body.clone());
+        self.files = ChangedFile::all(&repo.status);
+        self.files.retain(|file| {
+            let path = file.path.to_string_lossy().to_lowercase();
+            words.split_whitespace().all(|word| path.contains(word))
+        });
+        self.subject
+            .update(cx, |field, cx| field.set_text(&subject, cx));
+        self.body.update(cx, |field, cx| field.set_text(&body, cx));
+        cx.notify();
+    }
+
+    fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
+        self.model.update(cx, |model, cx| {
+            if let Some(index) = model.state().app.active {
+                model.send(Message::Repo(index, message), window, cx);
+            }
+        });
+    }
+
+    fn on_field(
+        &mut self,
+        event: TextFieldEvent,
+        written: RepoMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextFieldEvent::Edited => self.send(written, window, cx),
+            TextFieldEvent::Confirmed => self.commit(window, cx),
+            TextFieldEvent::Cancelled => window.blur(cx),
+            TextFieldEvent::Blurred => {
+                self.send(RepoMessage::EditingChanged(false), window, cx);
+            }
+        }
+    }
+
+    /// Does what the button says, from the button or from the keyboard.
+    fn commit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self
+            .repo(cx)
+            .and_then(|repo| Commit::of(repo).message(&repo.draft));
+        if let Some(message) = message {
+            self.send(message, window, cx);
+        }
+    }
+
+    /// Ticks or unticks every file shown. With a filter on, only those.
+    fn toggle_all(&self, stage: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let paths: Vec<_> = self
+            .files
+            .iter()
+            .filter(|file| !file.is_conflicted())
+            .filter(|file| {
+                if stage {
+                    file.staged != Staged::Everything
+                } else {
+                    file.staged != Staged::Nothing
+                }
+            })
+            .map(|file| file.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let message = if stage {
+            RepoMessage::StageRequested(paths)
+        } else {
+            RepoMessage::UnstageRequested(paths)
+        };
+        self.send(message, window, cx);
+    }
+
+    /// Opens the file `by` rows from the one that is open, or the first one.
+    pub fn step(&self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.files.len().checked_sub(1) else {
+            return;
+        };
+        let open = self.files.iter().position(|file| self.is_open(file, cx));
+        let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
+        if open != Some(to) {
+            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+            self.send(
+                RepoMessage::StagingRowSelected(self.files[to].row),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn is_open(&self, file: &ChangedFile, cx: &App) -> bool {
+        self.repo(cx).is_some_and(|repo| match &repo.detail {
+            DetailPane::WorkingDirectory {
+                selected: Some(row),
+                ..
+            } => file.holds(*row, &repo.status),
+            _ => false,
+        })
+    }
+
+    fn open_menu(
+        &mut self,
+        file: &ChangedFile,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = &self.model.read(cx).state().app.text;
+        let item = |key: &str, message: RepoMessage| {
+            let model = self.model.clone();
+            MenuItem::new(text.get(key).to_owned(), move |window, cx| {
+                model.update(cx, |model, cx| {
+                    if let Some(index) = model.state().app.active {
+                        model.send(Message::Repo(index, message.clone()), window, cx);
+                    }
+                });
+            })
+        };
+        let paths = vec![file.path.clone()];
+        let conflicted = file.is_conflicted();
+        let stage = item("changes.stage", RepoMessage::StageRequested(paths.clone()))
+            .icon(Icon::Plus)
+            .disabled(conflicted || file.staged == Staged::Everything);
+        let unstage = item(
+            "changes.unstage",
+            RepoMessage::UnstageRequested(paths.clone()),
+        )
+        .icon(Icon::Minus)
+        .disabled(conflicted || file.staged == Staged::Nothing);
+        // What is staged survives a discard, so a file that is staged whole has
+        // nothing to lose here.
+        let discard = item("changes.discard", RepoMessage::DiscardRequested(paths))
+            .icon(Icon::Trash)
+            .danger()
+            .disabled(conflicted || file.staged == Staged::Everything);
+
+        let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
+        let outside = outside::file_items(&self.model, &file.path, gone, cx);
+        let menu = cx.new(|cx| {
+            let menu = Menu::new(cx).at(at).item(stage).item(unstage).separator();
+            let menu = outside.into_iter().fold(menu, Menu::item);
+            menu.separator().item(discard)
+        });
+        self.show_menu(menu, window, cx);
+    }
+
+    /// Opens the ways to stash what is listed, under the button at `at`.
+    fn open_stashes(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.model.read(cx).state().app;
+        let Some(repo) = state.active_repo() else {
+            return;
+        };
+        let items = branches::stashes_to_make(repo)
+            .into_iter()
+            .map(|(all, key)| {
+                let prompt = branches::new_stash(all, &state.text);
+                let asks = Message::PromptRequested(Box::new(prompt));
+                MenuItem::new(state.text.get(key).to_owned(), sends(&self.model, asks))
+                    .icon(Icon::Stash)
+            });
+        let items: Vec<_> = items.collect();
+        let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
+        self.show_menu(menu, window, cx);
+    }
+
+    fn show_menu(&mut self, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.menu = None;
+            cx.notify();
+        });
+        self.menu = Some((menu, closed));
+        cx.notify();
+    }
+
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let file = &self.files[at];
+        let open = self.is_open(file, cx);
+        let (letter, color) = mark(&file.what, theme);
+        let (folder, name) = split(&file.path);
+        let shown = file.path.display().to_string();
+        let row = file.row;
+
+        div()
+            .id(("change", at))
+            .debug_selector(|| format!("change-{at}"))
+            .role(Role::ListBoxOption)
+            .aria_label(shown.clone())
+            .aria_selected(open)
+            .h(px(ROW))
+            .w_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .map(|this| {
+                if open {
+                    this.bg(theme.selection)
+                } else {
+                    this.hover(move |style| style.bg(theme.hover))
+                }
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.send(RepoMessage::StagingRowSelected(row), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if let Some(file) = this.files.get(at).cloned() {
+                        this.open_menu(&file, event.position, window, cx);
+                    }
+                }),
+            )
+            .child(if file.is_conflicted() {
+                // Nothing to tick until it is resolved.
+                div().size(px(16.)).flex_none().into_any_element()
+            } else {
+                Checkbox::new(
+                    ("change-staged", at),
+                    shown,
+                    checked(file.staged),
+                    cx.processor(move |this, _: bool, window, cx| {
+                        if let Some(message) = this.files.get(at).and_then(ChangedFile::toggled) {
+                            this.send(message, window, cx);
+                        }
+                    }),
+                )
+                .into_any_element()
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .children(folder.map(|folder| {
+                        // The folder gives way first: the name is what is read.
+                        div()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted)
+                            .child(folder)
+                    }))
+                    .child(div().flex_none().max_w_full().truncate().child(name)),
+            )
+            .child(div().flex_none().text_xs().text_color(color).child(letter))
+            .into_any_element()
+    }
+
+    fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let state = &self.model.read(cx).state().app;
+        let text = &state.text;
+        let stashes = state
+            .active_repo()
+            .is_some_and(|repo| !branches::stashes_to_make(repo).is_empty());
+        let stash = stashes.then(|| {
+            let label = text.get("changes.stash").to_owned();
+            IconButton::new("changes-stash", Icon::Stash, label).on_click(cx.listener(
+                |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_stashes(event.position(), window, cx);
+                },
+            ))
+        });
+        let count = self.files.len();
+        let label = text
+            .plural(count, "changes.count.one", "changes.count.other")
+            .replace("{count}", &count.to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_2()
+            .pb_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(self.filter.clone())
+            .child(
+                div()
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(Checkbox::new(
+                        "changes-all",
+                        text.get("changes.all").to_owned(),
+                        checked(staged_of(&self.files)),
+                        cx.processor(|this, stage: bool, window, cx| {
+                            this.toggle_all(stage, window, cx);
+                        }),
+                    ))
+                    .child(div().flex_1().child(label))
+                    .children(stash),
+            )
+    }
+
+    fn composer(&self, repo: &OpenRepo, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let commit = Commit::of(repo);
+        let ready = commit.message(&repo.draft).is_some();
+        let switch = |id: &'static str, key: &str, on: bool, message: fn(bool) -> RepoMessage| {
+            let label = SharedString::from(text.get(key).to_owned());
+            let model = self.model.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .text_color(theme.muted)
+                .child(Checkbox::new(
+                    id,
+                    label.clone(),
+                    if on { Checked::Yes } else { Checked::No },
+                    move |on, window, cx| {
+                        model.update(cx, |model, cx| {
+                            if let Some(index) = model.state().app.active {
+                                model.send(Message::Repo(index, message(on)), window, cx);
+                            }
+                        });
+                    },
+                ))
+                .child(label)
+        };
+        let this = cx.entity();
+        // Why the button is off, when it is not for want of a message.
+        let blocked = if repo.state.is_in_progress() {
+            Some("commit.blocked.in-progress")
+        } else if !repo.status.conflicted.is_empty() {
+            Some("commit.blocked.conflicts")
+        } else {
+            None
+        };
+
+        div()
+            .debug_selector(|| "composer".into())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(self.subject.clone())
+            .child(div().h(px(72.)).child(self.body.clone()))
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .px_1()
+                    .child(switch(
+                        "commit-amend",
+                        "commit.amend.switch",
+                        repo.draft.amend,
+                        RepoMessage::AmendToggled,
+                    ))
+                    .child(switch(
+                        "commit-sign-off",
+                        "commit.sign-off",
+                        repo.draft.sign_off,
+                        RepoMessage::SignOffToggled,
+                    )),
+            )
+            .children(blocked.map(|key| {
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(text.get(key).to_owned())
+            }))
+            .child(
+                Button::new("commit", commit.label(text))
+                    .primary()
+                    .full_width()
+                    .disabled(!ready)
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |this, cx| this.commit(window, cx));
+                    }),
+            )
+            .children(repo.undoable().map(|last| {
+                let subject = last.draft.subject.trim();
+                let model = self.model.clone();
+                div()
+                    .debug_selector(|| "last-commit".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(text.fill("commit.last", &[("subject", &subject)])),
+                    )
+                    .child(
+                        Button::new("undo-commit", text.get("commit.undo").to_owned())
+                            .icon(Icon::Undo)
+                            .compact()
+                            .on_click(move |_, window, cx| {
+                                model.update(cx, |model, cx| {
+                                    if let Some(index) = model.state().app.active {
+                                        let undo = RepoMessage::UndoCommitRequested;
+                                        model.send(Message::Repo(index, undo), window, cx);
+                                    }
+                                });
+                            }),
+                    )
+            }))
+    }
+}
+
+fn checked(staged: Staged) -> Checked {
+    match staged {
+        Staged::Nothing => Checked::No,
+        Staged::Partly => Checked::Partly,
+        Staged::Everything => Checked::Yes,
+    }
+}
+
+/// Git's own letter for what happened to a file, and its colour. The letter says
+/// it without the colour.
+pub(crate) fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
+    match what {
+        What::Conflicted => ("!".into(), theme.danger),
+        What::Untracked => ("?".into(), theme.success),
+        What::Changed(status) => (
+            status.code().to_string().into(),
+            match status {
+                ChangeStatus::Added | ChangeStatus::Copied { .. } => theme.success,
+                ChangeStatus::Deleted => theme.danger,
+                ChangeStatus::Modified
+                | ChangeStatus::Renamed { .. }
+                | ChangeStatus::TypeChange => theme.warning,
+            },
+        ),
+    }
+}
+
+/// A path as its folder, with the slash, and its name.
+pub(crate) fn split(path: &Path) -> (Option<String>, String) {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let folder = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| format!("{}/", parent.display()));
+    (folder, name)
+}
+
+impl Render for Changes {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for (name, field) in [
+            (CHANGES_FILTER_ID, &self.filter),
+            (COMPOSER_FIELD_IDS[0], &self.subject),
+            (COMPOSER_FIELD_IDS[1], &self.body),
+        ] {
+            let handle = field.focus_handle(cx);
+            self.model
+                .update(cx, |model, cx| model.field(name, &handle, window, cx));
+        }
+        let theme = cx.theme();
+        let Some(repo) = self.repo(cx) else {
+            return div().into_any_element();
+        };
+        let composer = self.composer(repo, cx).into_any_element();
+        let clean = repo.status.is_clean();
+        let nothing = self.model.read(cx).state().app.text.get(if clean {
+            "changes.none"
+        } else {
+            "empty.no-file-matches"
+        });
+        let nothing = nothing.to_owned();
+        let count = self.files.len();
+
+        div()
+            .debug_selector(|| "changes".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_sm()
+            .text_color(theme.text)
+            .when(!clean, |column| column.child(self.heading(cx)))
+            .child(if count == 0 {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .text_center()
+                    .text_color(theme.muted)
+                    .child(nothing)
+                    .into_any_element()
+            } else {
+                uniform_list(
+                    "changes-list",
+                    count,
+                    cx.processor(|this, range: Range<usize>, _, cx| {
+                        range.map(|at| this.row(at, cx)).collect()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
+            })
+            .child(composer)
+            .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -24,12 +24,26 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::backend::{GitBackend, HybridBackend};
+use crate::error::Version;
 use crate::model::ObjectId;
-use crate::process::GitCommand;
+use crate::process::{GitCommand, parse_version};
 
 /// Starts building a repository. It is deleted when the [`Repo`] is dropped.
 pub fn fixture() -> Fixture {
     Fixture::new()
+}
+
+/// Fails with the reason when the installed Git is older than `major.minor`.
+///
+/// For what a test compares against Git itself: hideGit works with older ones,
+/// and a failure on such a machine should not read as a bug in hideGit.
+pub fn needs_git(major: u32, minor: u32, why: &str) {
+    let said = GitCommand::new("version").run().expect("git runs");
+    let found = parse_version(&said.trimmed_stdout()).expect("git says its version");
+    assert!(
+        found >= Version::new(major, minor, 0),
+        "this test needs Git {major}.{minor} or newer, and this is {found}: {why}"
+    );
 }
 
 /// A repository under construction.
