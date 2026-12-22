@@ -474,3 +474,75 @@ fn what_a_fetch_that_failed_did_bring_is_read() {
     assert!(outcome.is_err());
     assert_eq!(count(), before + 1);
 }
+
+/// A push signs in by another way than a fetch: on HTTP a fetch may need nothing.
+#[test]
+fn a_push_signs_in_with_a_helper_and_with_a_locked_key() {
+    let place = Place::new();
+    let push = || {
+        place.sh("cd here && git commit -q --allow-empty -m next");
+        let spec = PushSpec {
+            refspec: "main".to_owned(),
+            force: ForceMode::None,
+            set_upstream: false,
+        };
+        let backend = HybridBackend::open(&place.here()).unwrap();
+        backend.push("origin", &spec, &NoProgress, &CancelToken::new())
+    };
+    let arrived = || {
+        let theirs = place.sh("git -C far.git rev-parse main");
+        assert_eq!(theirs, place.sh("git -C here rev-parse main"));
+    };
+
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    match push() {
+        Err(GitError::Auth(error)) => assert_eq!(error.problem, AuthProblem::NoCredentials),
+        other => panic!("{other:?}"),
+    }
+    let store = place.path().join("store");
+    let line = format!("http://{USER}:{PASSWORD}@127.0.0.1%3a{}\n", http.port);
+    std::fs::write(&store, line).unwrap();
+    place.sh(&format!(
+        "git -C here config credential.helper 'store --file {}'",
+        store.display()
+    ));
+    push().unwrap();
+    arrived();
+
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    let socket = place.path().join("agent");
+    let mut agent = Command::new("ssh-agent")
+        .args(["-D", "-a"])
+        .arg(&socket)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    while !socket.exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let added = Command::new("ssh-add")
+        .arg(sshd.key("locked"))
+        .env("SSH_AUTH_SOCK", &socket)
+        .env("SSH_ASKPASS", asker(&place, PASSPHRASE))
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    over_ssh(&place, &sshd, "locked");
+    place.sh(&format!(
+        "cd here && git config core.sshCommand \"$(git config core.sshCommand) -o IdentityAgent={}\"",
+        socket.display()
+    ));
+    let pushed = push();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert!(added.unwrap().success());
+    pushed.unwrap();
+    arrived();
+}
