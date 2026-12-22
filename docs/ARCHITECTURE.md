@@ -652,6 +652,11 @@ with no Secret Service), forge features are disabled rather than falling back to
 a `SecretString`, which redacts in both `Debug` and `Display`, so the promise survives somebody
 adding a `#[derive(Debug)]` later.
 
+**On macOS an entry belongs to the program that made it**, known by its signature, and another one has to ask for the
+keychain's password to read it. Up to 0.1.0 the entry was called `com.youhide.hidegit`, and could be from an unsigned
+build, which the signed hideGit was then asked about at every start and could not remove. It is now `hideGit`, and a
+debug build has its own, `hideGit (development)`. The older one is left alone, so one signs in again after 0.1.0.
+
 ### hideGit is registered as a GitHub App
 
 Rather than an OAuth App, which is what ADR-0003 assumed without saying. The device flow, the

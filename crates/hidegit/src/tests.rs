@@ -202,20 +202,19 @@ fn it_opens_where_it_was_left_unless_it_is_told_where() {
 #[test]
 fn what_is_opening_is_written_down_until_it_has_been_open_for_a_moment() {
     let mut bench = bench();
-    let left = |bench: &Bench| {
-        // As the next start sees it, when this one is killed now.
-        std::fs::read_to_string(bench.dir.path().join("being-opened.txt")).unwrap_or_default()
-    };
+    // Only whether it is there: while it is locked, Windows lets nobody read it.
+    let left = |bench: &Bench| bench.dir.path().join("being-opened.txt").exists();
     bench.keeper.mark = Some(Mark::in_folder(bench.dir.path()));
     bench.send(Message::OpenRepository("/slow".into()));
-    assert_eq!(left(&bench), "/slow\n");
+    assert!(left(&bench));
     let id = bench.app.app.opening[0].id;
     bench.send(Message::OpeningFinished(id));
-    assert_eq!(left(&bench), "/slow\n", "it may still fail to draw");
+    assert!(left(&bench), "it may still fail to draw");
     bench.send(Message::OpeningProven(id));
-    assert_eq!(left(&bench), "");
+    assert!(!left(&bench));
 
     bench.send(Message::OpenRepository("/another".into()));
+    assert!(left(&bench));
     bench.keeper.ended();
-    assert_eq!(left(&bench), "", "it was asked to end");
+    assert!(!left(&bench), "it was asked to end");
 }

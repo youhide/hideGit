@@ -99,9 +99,9 @@ TEMPLATE = """<!DOCTYPE html>
   <title>{title} · hideGit docs</title>
   <meta name="description" content="{about}">
   <meta name="theme-color" content="#16171f">
-  <link rel="icon" href="../tab-32.png" type="image/png" sizes="32x32">
-  <link rel="icon" href="../tab.svg" type="image/svg+xml" sizes="any">
-  <link rel="apple-touch-icon" href="../touch-180.png">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
