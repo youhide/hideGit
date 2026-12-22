@@ -178,7 +178,7 @@ setup that hideGit deliberately borrows from your own `git`. See
 ```sh
 git clone https://github.com/youhide/hideGit
 cd hideGit
-cargo run --release                      # opens the welcome screen
+cargo run --release                      # opens the last repository
 cargo run --release -- /path/to/a/repo   # opens a repository straight away
 ```
 

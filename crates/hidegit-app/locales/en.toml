@@ -469,6 +469,7 @@
 "repositories.open" = "Open…"
 "repositories.clone" = "Clone…"
 "repositories.close" = "Close"
+"repositories.forget" = "Remove from the list"
 "selector.search" = "Find by name"
 "selector.no-match" = "Nothing matches that."
 "selector.branches" = "Branches"

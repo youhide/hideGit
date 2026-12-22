@@ -2,6 +2,8 @@
 //! cells answer three questions: which repository, which branch, and what to do
 //! next.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, FontWeight,
     IntoElement, MouseButton, Render, Role, SharedString, Stateful, Subscription, Window, anchored,
@@ -291,9 +293,11 @@ impl Bar {
                 .iter()
                 .filter(|path| !state.repos.iter().any(|repo| repo.path == **path))
                 .map(|path| {
-                    let name = path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |name| name.to_string_lossy().into_owned(),
+                    let name = folder_name(path);
+                    let (model, forget, gone) = (
+                        self.model.clone(),
+                        text.get("repositories.forget").to_owned(),
+                        path.clone(),
                     );
                     let folder = path
                         .parent()
@@ -306,6 +310,12 @@ impl Bar {
                     )
                     .detail(folder)
                     .section(text.get("repositories.section.recent").to_owned())
+                    .menu(move |menu| {
+                        let gone = Message::RepositoryForgotten(gone.clone());
+                        menu.item(
+                            MenuItem::new(forget.clone(), sends(&model, gone)).icon(Icon::Close),
+                        )
+                    })
                 }),
         );
         vec![List::new(
@@ -366,6 +376,14 @@ pub(crate) fn sends(
         let message = message.clone();
         model.update(cx, |model, cx| model.send(message, window, cx));
     }
+}
+
+/// What a repository is called before it has been read.
+pub(crate) fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 fn active(state: &State) -> Option<(usize, &OpenRepo)> {
@@ -507,10 +525,11 @@ impl Bar {
         let theme = cx.theme();
         let state = &self.model.read(cx).state().app;
         let text = &state.text;
-        let name = active(state).map_or_else(
-            || text.get("bar.repository.none").to_owned(),
-            |(_, repo)| repo.name(),
-        );
+        let name = match (active(state), state.opening.last()) {
+            (Some((_, repo)), _) => repo.name(),
+            (None, Some(opening)) => folder_name(&opening.path),
+            (None, None) => text.get("bar.repository.none").to_owned(),
+        };
         let before = if chrome::keeps_traffic_lights(window) {
             TRAFFIC_LIGHTS
         } else if menus::HAS_BUTTON {

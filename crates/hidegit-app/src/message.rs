@@ -416,6 +416,8 @@ pub enum Message {
     CloneCancelled,
     /// `Cmd+1` … `Cmd+9`, or a click on a tab.
     RepositorySelected(usize),
+    /// Takes one that is not open off the list. Its folder stays.
+    RepositoryForgotten(PathBuf),
     CloseRepository(usize),
     Repo(usize, RepoMessage),
     /// What came of something begun for the repository with this serial number, which

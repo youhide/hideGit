@@ -886,6 +886,10 @@ pub struct OpenRepo {
     pub file_filter: String,
 }
 
+/// How many repositories are remembered. The list is the way back to each of them,
+/// and it has a search field.
+const MOST_RECENTS: usize = 100;
+
 /// How far along opening a repository is.
 ///
 /// Named steps rather than a bar: nothing here knows how long counting a
@@ -1883,7 +1887,16 @@ impl App {
     pub fn remember(&mut self, path: PathBuf) {
         self.recents.retain(|p| p != &path);
         self.recents.insert(0, path);
-        self.recents.truncate(10);
+        self.recents.truncate(MOST_RECENTS);
+    }
+
+    /// The one on screen is the first of the list, and the one hideGit opens with
+    /// next time.
+    pub(crate) fn remember_active(&mut self) {
+        if let Some(repo) = self.active_repo() {
+            let path = repo.path.clone();
+            self.remember(path);
+        }
     }
 }
 
@@ -1947,11 +1960,12 @@ mod tests {
     #[test]
     fn the_recent_list_does_not_grow_without_bound() {
         let mut app = App::default();
-        for i in 0..25 {
+        for i in 0..2 * MOST_RECENTS {
             app.remember(PathBuf::from(format!("/repo{i}")));
         }
-        assert_eq!(app.recents.len(), 10);
-        assert_eq!(app.recents[0], PathBuf::from("/repo24"));
+        assert_eq!(app.recents.len(), MOST_RECENTS);
+        let last = 2 * MOST_RECENTS - 1;
+        assert_eq!(app.recents[0], PathBuf::from(format!("/repo{last}")));
     }
 
     #[test]

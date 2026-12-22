@@ -169,6 +169,15 @@ fn application(
     config: &Config,
     session: &Session,
 ) -> (Hidegit, Task<Message>) {
+    // hideGit opens where it was left, unless it was told where. A folder can be
+    // gone, or on a disk that is not there today.
+    let initial = if initial.is_empty() {
+        let last = session.recents.iter().find(|path| path.is_dir());
+        last.cloned().into_iter().collect()
+    } else {
+        initial
+    };
+
     // Off disk once, here, rather than every time the panel is opened: a theme
     // is a file somebody wrote, not something that changes while hideGit runs.
     let custom = match paths {
@@ -278,11 +287,18 @@ impl Keeper {
                 | Message::ToolChosen(..)
                 | Message::GitChosen(_)
         );
-        // Opening a repository is what changes the recents list, and it is
-        // the only thing that does. Written at once rather than at exit,
-        // because there are ordinary ways to quit that never reach an exit
-        // handler: a kill or a panic reaches nothing at all.
-        self.state |= matches!(message, Message::RepositoryOpened(_));
+        // What changes the list of repositories, and which one is first in it.
+        // Written at once rather than at exit, because there are ordinary ways to
+        // quit that never reach an exit handler: a kill or a panic reaches nothing
+        // at all.
+        self.state |= matches!(
+            message,
+            Message::RepositoryOpened(_)
+                | Message::OpenRepository(_)
+                | Message::RepositorySelected(_)
+                | Message::CloseRepository(_)
+                | Message::RepositoryForgotten(_)
+        );
         // The one way to say that a newer hideGit is of no interest.
         self.state |= matches!(message, Message::ToastDismissed(id) if *id != u64::MAX);
         // Written when a drag ends rather than while it runs: the same

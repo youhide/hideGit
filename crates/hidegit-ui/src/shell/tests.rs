@@ -261,9 +261,19 @@ fn with_no_repository_open_it_offers_to_open_one(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     bench.click("welcome-open");
     assert!(matches!(bench.last(), Message::OpenDialogRequested));
-    bench.click("recent-0");
-    assert!(matches!(bench.last(), Message::OpenRepository(path)
-        if path.ends_with("hideterm")));
+    bench.click("welcome-clone");
+    assert!(matches!(bench.last(), Message::ClonePromptRequested));
+    assert!(bench.drawn("bar-repository"), "the others are in its list");
+}
+
+#[gpui::test]
+fn one_that_is_opening_is_not_asked_for(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos.clear();
+    state.app.active = None;
+    let _ = state.update(Message::OpenRepository("/work/hideterm".into()));
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("welcome"));
 }
 
 /// The window binds the arrows, Enter and Escape, and an open menu needs them.

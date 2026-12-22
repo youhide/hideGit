@@ -343,6 +343,20 @@ fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-repository");
+    bench.cx.simulate_input("term");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::RepositoryForgotten(path)] if path.ends_with("hideterm")
+    ));
+}
+
+#[gpui::test]
 fn a_force_push_is_only_offered_where_there_is_something_to_replace(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].refs.locals[0].upstream = None;

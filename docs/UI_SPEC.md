@@ -47,7 +47,7 @@ Layout sketches are structural, not visual design.
 
 | Screen | Purpose |
 |---|---|
-| Welcome | Open, clone, recent repositories |
+| No repository | Open or clone one. Only when none is open |
 | Changes | The changed files, the diff of the open one, and the commit composer |
 | History | The commits with their graph, and the selected one's message, files and diffs |
 | Repository list, branch selector | Panels of the bar that find a repository, branch, pull request, tag, stash, remote, worktree or submodule |
@@ -66,7 +66,7 @@ A sketch of `hidegit_app::state`; the code has the rest.
 ```rust
 struct App {
     repos:       Vec<OpenRepo>,        // one is shown at a time
-    active:      Option<usize>,        // none shows the welcome screen
+    active:      Option<usize>,        // none offers to open one
     theme:       Theme,
     toasts:      Vec<Toast>,
 }
@@ -129,8 +129,12 @@ of it is empty however narrow the window is. The window can be made 900 by 560 p
 it narrower all the same cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
 close, hideGit does, and gives the settings a title bar too.
 
-**The first cell is the repository.** It lists the open ones, then the recent ones, and opens or clones
-another. `Cmd+1` … `Cmd+9` go to an open one. Paths given on the command line open one each.
+**The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or
+clones another. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
+an open one.
+
+**hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
+gone. Paths given on the command line open one each instead.
 
 **The second is the branch**, or the operation that owns it: *Rebasing*, *Merging*. It opens the
 [branch selector](#branch-selector).
@@ -162,8 +166,7 @@ state and hiding it is how people lose work. Continue is off, with the reason, w
 has nothing to skip.
 Bisecting is named and not driven.
 
-**Opening or cloning a repository** has a banner in the same place, over the welcome screen too, because
-there is no repository yet to put it in. It names the repository and the step — *"Counting commits…
+**Opening or cloning a repository** has a banner in the same place, also when no other is open. It names the repository and the step — *"Counting commits…
 hideGit"* — because two paths given on the command line open at the same time. Opening has named steps and
 no bar: nothing knows how long counting a hundred thousand commits will take, and the walk that orders
 them measures **1.19 s**. It has no Cancel either: the read is already off the UI thread, and stopping half
@@ -953,8 +956,8 @@ fixes them. Unexpected errors become a toast with a **Copy details** action cont
 vector and Git's own stderr — or, for a forge failure, the provider's own message. Git's error
 messages are good; hideGit shows them rather than paraphrasing. Copying does not dismiss the toast.
 
-**Empty states** carry the next action, not just an absence. With no repository open: open or clone one, and the
-recent ones. With nothing to commit: [what applies to the branch](#changes). With no pull requests: the
+**Empty states** carry the next action, not just an absence. With no repository open: open or clone one. The recent
+ones are in the bar. With nothing to commit: [what applies to the branch](#changes). With no pull requests: the
 [reason](#pull-requests) and its way out. An action is offered only when it exists.
 
 A filter that matches nothing says so, and something that is still being read says that it is, because an empty

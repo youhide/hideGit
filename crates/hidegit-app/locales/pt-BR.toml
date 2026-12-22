@@ -450,6 +450,7 @@
 "repositories.open" = "Abrir…"
 "repositories.clone" = "Clonar…"
 "repositories.close" = "Fechar"
+"repositories.forget" = "Remover da lista"
 "selector.search" = "Buscar pelo nome"
 "selector.no-match" = "Nada encontrado."
 "selector.branches" = "Branches"

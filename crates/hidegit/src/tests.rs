@@ -160,3 +160,25 @@ fn every_path_on_the_command_line_is_opened_and_an_option_answers_instead() {
         assert!(said.contains(answer), "{line}: {said}");
     }
 }
+
+#[test]
+fn it_opens_where_it_was_left_unless_it_is_told_where() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let here = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::create_dir(&path).expect("it is made");
+        path
+    };
+    let (last, before, told) = (here("last"), here("before"), here("told"));
+    let session = Session {
+        recents: vec![folder.path().join("gone"), last.clone(), before],
+        ..Session::default()
+    };
+    let opening = |initial| {
+        let (app, _) = application(initial, None, &Config::default(), &session);
+        let paths = app.app.opening.iter().map(|opening| opening.path.clone());
+        paths.collect::<Vec<_>>()
+    };
+    assert_eq!(opening(Vec::new()), [last]);
+    assert_eq!(opening(vec![told.clone()]), [told]);
+}
