@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{GitError, classify_remote_failure};
 use crate::ops::{CancelToken, ProgressSink};
 use crate::process::GitCommand;
+use crate::redact::without_passwords;
 
 /// Clones `url` into `into`, reporting progress and honouring cancellation.
 ///
@@ -54,7 +55,7 @@ pub fn clone_repository(
         if matches!(error, GitError::Cancelled { .. }) && into.exists() {
             let _ = std::fs::remove_dir_all(into);
         }
-        classify_remote_failure(url, error)
+        classify_remote_failure(&without_passwords(url), error)
     })?;
 
     Ok(into.to_path_buf())

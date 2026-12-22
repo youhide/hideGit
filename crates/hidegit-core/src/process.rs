@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use crate::error::{GitError, Version};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
 use crate::program::Program;
+use crate::redact::without_passwords;
 
 /// The oldest `git` hideGit runs against.
 ///
@@ -222,11 +223,12 @@ impl GitCommand {
         self
     }
 
-    /// The argument vector, lossily stringified for logs and error reports.
+    /// The argument vector for logs and error reports: lossily stringified, and
+    /// without the passwords that a URL can have in it.
     pub fn argv(&self) -> Vec<String> {
         self.args
             .iter()
-            .map(|a| a.to_string_lossy().into_owned())
+            .map(|a| without_passwords(&a.to_string_lossy()).into_owned())
             .collect()
     }
 
@@ -549,11 +551,13 @@ fn signal_all(child: &Child, _at_once: bool) {
 /// What Git said about a failure. Some of it goes to stdout, "nothing to commit"
 /// for one, and then stderr is empty.
 fn reason(stderr: String, stdout: &[u8]) -> String {
-    if stderr.trim().is_empty() {
+    let said = if stderr.trim().is_empty() {
         String::from_utf8_lossy(stdout).into_owned()
     } else {
         stderr
-    }
+    };
+    // Git leaves them out itself. A hook, a helper or an older one may not.
+    without_passwords(&said).into_owned()
 }
 
 /// Reports every progress line that is terminated, leaving any partial tail.

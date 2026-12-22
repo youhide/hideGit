@@ -19,6 +19,7 @@ pub mod ops;
 pub mod patch;
 pub mod process;
 pub mod program;
+pub mod redact;
 pub mod reword;
 pub mod watch;
 

@@ -15,6 +15,7 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
 use hidegit_core::error::GitError;
 use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, NoProgress};
+use hidegit_core::process::GitCommand;
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
 /// Runs what may never come back, and gives up on it after a while.
@@ -281,4 +282,24 @@ fn what_the_environment_says_about_the_network_reaches_git() {
     let client = sshd.client("plain");
     let said = elsewhere(&place.here(), &[("GIT_SSH_COMMAND", &client)], false).unwrap();
     assert!(said.contains("it worked"), "{said}");
+}
+
+/// It was in the message on screen, in what "Copy details" copies, and in the log.
+#[test]
+fn a_password_in_a_url_is_in_no_message() {
+    let place = Place::new();
+    let http = Http::serving(place.path());
+    let at = format!("http://{USER}:not-it-9@127.0.0.1:{}", http.port);
+    let gone = format!("{at}/open/none.git");
+    let refused = format!("{at}/auth/far.git");
+    for url in [gone, refused] {
+        let into = place.path().join("cloned");
+        let error = clone_repository(&url, &into, &NoProgress, &CancelToken::new());
+        let error = error.unwrap_err();
+        let said = format!("{error}\n{error:?}");
+        assert!(!said.contains("not-it-9"), "{said}");
+        assert!(said.contains("127.0.0.1"), "{said}");
+    }
+    let logged = GitCommand::new("clone").operands([format!("{at}/far.git")]);
+    assert!(!format!("{:?}", logged.argv()).contains("not-it-9"));
 }

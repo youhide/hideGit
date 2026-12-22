@@ -50,6 +50,10 @@ has begun shipping one is a valid security report. The App's *client identifier*
 is not a secret: it names the application and authorises nothing on its own, which is exactly the
 property the device flow is designed around.
 
+A remote can have a password in its URL, which Git keeps as plain text in `.git/config`. hideGit shows it only
+in the field where that URL is edited, and takes it out of error messages, the list of remotes, the log and
+crash reports.
+
 Git remote credentials are not handled by hideGit at all. They are delegated to your configured
 Git credential helper, which is one of the reasons operations that touch a remote are delegated
 to the system `git` binary. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
