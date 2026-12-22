@@ -114,10 +114,14 @@ The [roadmap](./docs/ROADMAP.md) has the detail, milestone by milestone.
 
 ## Requirements
 
-hideGit reads repositories with gitoxide and runs `git` for everything that writes: `push`, `merge`,
-`rebase`. gitoxide does not implement `push` yet, and running your own `git` means hideGit inherits
-your credential helpers, hooks, submodules, Git LFS and SSH agent configuration exactly as you have
-them configured. The reasoning is in [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
+hideGit works through Git itself. Whatever changes a repository or talks to a remote (commit, fetch,
+push, merge, rebase) is done by the `git` program, so the result is the one you would get in a terminal, and
+your credential helpers, hooks, submodules, Git LFS and SSH agent work as you have them set up.
+
+History, status, diffs and blame are read inside hideGit, with
+[gitoxide](https://github.com/GitoxideLabs/gitoxide), a Git implementation in Rust. That starts no
+process for each read, which is what keeps a long history quick to scroll. The reasoning is in
+[ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
 The macOS and Windows packages carry a Git too, for a machine that has none or
 one older than 2.39 ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)). On Linux, and
