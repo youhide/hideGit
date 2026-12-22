@@ -1,7 +1,7 @@
 //! Repositories in the folders of another one, and what is said of each.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hidegit_core::fixture::{Fixture, Repo, fixture};
 use hidegit_core::model::{Divergence, Head, RepoState, Workspace};
@@ -181,7 +181,7 @@ fn a_summary_runs_nothing_that_the_repository_names() {
     fs::write(&include, format!("[filter \"own\"]\nclean = {program}\n")).unwrap();
     let include = include.display().to_string();
 
-    let set = |at: &Path, key: &str, value: &str| {
+    let set = |at: &std::path::Path, key: &str, value: &str| {
         Repo::git_in(at, ["config", key, value]);
     };
     // Its time changes, and what is in it does not.

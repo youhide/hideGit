@@ -1,7 +1,7 @@
 //! A branch, commits and pushes in one of the repositories of a task, with real Git.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hidegit_core::backend::{Bases, bases, begin_one, commit_one, published, push_one};
 use hidegit_core::fixture::Repo;
@@ -71,15 +71,14 @@ impl Place {
     }
 }
 
-fn hook(repo: &Path, name: &str, script: &str) {
+#[cfg(unix)]
+fn hook(repo: &std::path::Path, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let path = repo.join(".git/hooks").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]

@@ -5148,9 +5148,9 @@ fn picked_lines(repo: &OpenRepo) -> PatchSelection {
 /// itself does. Falls back to `repository` for a URL with nothing usable in it,
 /// rather than cloning into a folder called `""`.
 pub(crate) fn repository_name(url: &str) -> String {
-    let trimmed = url.trim_end_matches('/');
-    let last = trimmed
-        .rsplit(['/', ':'])
+    // A folder on Windows can be one too.
+    let last = url
+        .rsplit(['/', ':', '\\'])
         .find(|segment| !segment.is_empty())
         .unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
@@ -10661,6 +10661,7 @@ mod tests {
         // Better than cloning into a directory called "".
         assert_eq!(repository_name(""), "repository");
         assert_eq!(repository_name("/"), "repository");
+        assert_eq!(repository_name(r"C:\work\api"), "api");
     }
 
     #[test]
