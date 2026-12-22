@@ -11,6 +11,7 @@ use hidegit_app::changes::ChangedFile;
 use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
+use hidegit_core::model::RepoState;
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -44,23 +45,16 @@ impl Repo {
 
     /// Opened, with the working directory on screen.
     fn opened(&self) -> Driver {
-        let paths = vec![self.dir.path().to_path_buf()];
-        let (app, task) = Hidegit::new(
-            paths,
-            Vec::new(),
-            Default::default(),
-            "",
-            Default::default(),
-            Default::default(),
-            Default::default(),
-        );
+        // Not `Hidegit::new`, which also reads the keychain, and that can ask.
         let (sent, arrived) = channel();
         let mut driver = Driver {
-            app,
+            app: Hidegit::default(),
             runtime: tokio::runtime::Runtime::new().unwrap(),
             sent,
             arrived,
         };
+        let open = Message::OpenRepository(self.dir.path().to_path_buf());
+        let task = driver.app.update(open);
         driver.run(task);
         driver.until("it opens", |app| !app.app.repos.is_empty());
         driver.send(RepoMessage::Selected(Selection::WorkingDirectory));
@@ -195,4 +189,33 @@ fn amending_starts_from_the_message_of_the_commit_it_replaces() {
     });
     let draft = &app.repo().draft;
     assert_eq!((&*draft.subject, &*draft.body), ("mine", "and why"));
+}
+
+/// A hook that refuses a merge commit leaves the merge begun and everything in
+/// it staged. All there was on screen was the error.
+#[test]
+fn a_write_that_fails_half_way_shows_where_it_got_to() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git switch -q -c side && echo 1 > theirs && git add . && git commit -qm side");
+    repo.sh("git switch -q main && echo 1 > ours && git add . && git commit -qm main");
+    repo.sh("printf '#!/bin/sh\\necho no >&2; exit 1\\n' > .git/hooks/pre-merge-commit");
+    repo.sh("chmod +x .git/hooks/pre-merge-commit");
+    let mut app = repo.opened();
+    app.send(RepoMessage::MergeRequested("side".to_owned()));
+    app.until("the merge is on screen", |app| {
+        let repo = &app.app.repos[0];
+        repo.state == RepoState::Merging && repo.status.staged.len() == 1
+    });
+    assert_eq!(app.app.app.toasts.len(), 1);
+
+    // The files are staged first, and stay so when the commit is refused.
+    repo.sh("git merge --abort && echo 2 > f");
+    repo.sh("mv .git/hooks/pre-merge-commit .git/hooks/pre-commit");
+    let mut app = repo.opened();
+    app.write("all of it");
+    app.send(RepoMessage::CommitAllRequested);
+    app.until("it is staged on screen", |app| {
+        !app.app.repos[0].status.staged.is_empty()
+    });
+    assert_eq!(app.repo().draft.subject, "all of it");
 }

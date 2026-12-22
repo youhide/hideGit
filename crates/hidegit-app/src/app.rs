@@ -1824,7 +1824,11 @@ impl Hidegit {
                     )),
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -2557,7 +2561,11 @@ impl Hidegit {
                 }
                 Err(error) => {
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
@@ -3017,7 +3025,11 @@ impl Hidegit {
                     }
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -3324,7 +3336,11 @@ impl Hidegit {
                     // never made is not what was asked for.
                     repo.draft.push_after_commit = false;
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
