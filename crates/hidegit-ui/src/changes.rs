@@ -237,13 +237,17 @@ impl Changes {
             .icon(Icon::Trash)
             .danger()
             .disabled(conflicted || file.staged == Staged::Everything);
+        let discard = (!file.nested).then_some(discard);
 
         let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
         let outside = outside::file_items(&self.model, &file.path, gone, cx);
         let menu = cx.new(|cx| {
             let menu = Menu::new(cx).at(at).item(stage).item(unstage).separator();
             let menu = outside.into_iter().fold(menu, Menu::item);
-            menu.separator().item(discard)
+            match discard {
+                Some(discard) => menu.separator().item(discard),
+                None => menu,
+            }
         });
         self.show_menu(menu, window, cx);
     }

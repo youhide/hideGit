@@ -119,6 +119,7 @@ pub fn changed() -> Hidegit {
     let repo = &mut app.app.repos[0];
     let modified = |path| change(path, ChangeStatus::Modified);
     repo.status = WorktreeStatus {
+        nested: Vec::new(),
         staged: vec![modified("README.md"), modified("src/graph.rs")],
         unstaged: vec![modified("src/graph.rs")],
         untracked: vec!["notes.txt".into()],
@@ -385,6 +386,7 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
             old_lineno: number(&mut old, LineKind::Added),
             new_lineno: number(&mut new, LineKind::Removed),
             text: line.get(1..).unwrap_or_default().to_owned(),
+            bytes: None,
             no_newline: false,
         };
         if let Some(hunk) = parsed.last_mut() {
@@ -392,6 +394,7 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
         }
     }
     FileDiff {
+        modes: Default::default(),
         path: path.into(),
         status,
         content: FileDiffContent::Text { hunks: parsed },

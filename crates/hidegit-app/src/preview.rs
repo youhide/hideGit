@@ -143,6 +143,7 @@ mod tests {
 
     fn added(path: &str) -> Content {
         Content::Added(FileDiff {
+            modes: Default::default(),
             path: path.into(),
             status: ChangeStatus::Added,
             content: FileDiffContent::Binary,

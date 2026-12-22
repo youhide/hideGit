@@ -180,6 +180,7 @@ impl Render for WholeFile {
         let pictures = self.pictures.iter().any(Option::is_some);
         let broken = match &whole.disk {
             OnDisk::Broken(why) => Some(text.fill("whole.broken", &[("why", why)])),
+            OnDisk::Encoded => Some(say("whole.encoded")),
             _ => None,
         };
         let sides = [0, 1].map(|at| self.side(at, whole, text, cx));

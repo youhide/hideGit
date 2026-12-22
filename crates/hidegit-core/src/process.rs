@@ -269,7 +269,12 @@ impl GitCommand {
             // Dropping the handle closes the pipe, which is what tells Git the
             // input is complete. Without it, a command that reads to EOF hangs.
             let mut stdin = child.stdin.take().expect("stdin was piped");
-            stdin.write_all(input)?;
+            match stdin.write_all(input) {
+                // Git refused without reading it all, and what it says about that
+                // is the answer.
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                written => written?,
+            }
             drop(stdin);
         }
 
@@ -280,7 +285,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: output.status.code(),
-                stderr,
+                stderr: reason(stderr, &output.stdout),
             });
         }
 
@@ -427,7 +432,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: status.code(),
-                stderr,
+                stderr: reason(stderr, &stdout),
             });
         }
 
@@ -446,6 +451,16 @@ impl GitCommand {
             .and_then(index_lock);
 
         GitError::Cancelled { stale_lock }
+    }
+}
+
+/// What Git said about a failure. Some of it goes to stdout, "nothing to commit"
+/// for one, and then stderr is empty.
+fn reason(stderr: String, stdout: &[u8]) -> String {
+    if stderr.trim().is_empty() {
+        String::from_utf8_lossy(stdout).into_owned()
+    } else {
+        stderr
     }
 }
 

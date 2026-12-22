@@ -19,7 +19,7 @@ use hidegit_core::model::{
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
     PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
-    SequenceOutcome, StartPoint, StashOp,
+    SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{GitBackend, GitError};
@@ -495,6 +495,8 @@ pub enum RepoMessage {
     /// The button on a row: stage what is not staged, unstage what is. Which one
     /// it means is decided from the row's section.
     StageRequested(Vec<PathBuf>),
+    /// The same, with the repositories among them accepted as what they are.
+    StageConfirmed(Vec<PathBuf>),
     UnstageRequested(Vec<PathBuf>),
     /// `Cmd+Backspace`: discard whatever row is selected. Confirms, like every
     /// other route to discarding does.
@@ -520,6 +522,9 @@ pub enum RepoMessage {
     SubjectChanged(String),
     BodyChanged(String),
     AmendToggled(bool),
+    /// The commit that amending would replace, for its message. `None` when there
+    /// is none yet.
+    AmendedRead(Box<Result<Option<CommitDetail>, UiError>>),
     SignOffToggled(bool),
     /// A text field gained or lost focus. Bare-letter shortcuts are suppressed
     /// while it holds it.
@@ -537,6 +542,8 @@ pub enum RepoMessage {
     /// Its own message because `CommitRequested` must keep meaning *what is
     /// staged*. Only a button that says "all" sends this one.
     CommitAllRequested,
+    /// The same, with the repositories in it accepted as what they are.
+    CommitAllConfirmed,
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),
@@ -660,10 +667,12 @@ pub enum RepoMessage {
     // ---- the stash ----
     /// Stash, apply, pop. Dropping goes through a confirmation first.
     StashRequested(StashOp),
+    /// One of those came to an end, and this says which.
+    StashFinished(StashOp, Box<Result<StashOutcome, UiError>>),
     /// Asks to drop, which confirms rather than acting.
     StashDropRequested(usize),
     /// The confirmation was accepted. Only ever sent by the dialog.
-    StashDropConfirmed(usize),
+    StashDropConfirmed(ObjectId),
 
     /// `Cmd+F`: open the commit search.
     SearchRequested,
@@ -694,6 +703,27 @@ pub enum RepoMessage {
     /// The blame, and the commits its lines point at.
     BlameLoaded(Box<Result<BlameLoad, UiError>>),
     BlameDismissed,
+
+    // ---- what Git would write over ----
+    /// Which files in no commit the operation in the second one would replace. It
+    /// goes ahead when there are none, and asks when there are.
+    OverwritesFound(Box<Result<Vec<PathBuf>, UiError>>, Box<RepoMessage>),
+    /// Goes ahead without looking, because it was looked up or allowed.
+    Allowed(Box<RepoMessage>),
+    /// Pulls over the ignored files that were named.
+    PullAllowed,
+    /// The same as `OverwritesFound`, for the questions that are asked anyway.
+    HardResetFound {
+        to: ObjectId,
+        files: Vec<PathBuf>,
+    },
+    RebaseFound {
+        onto: String,
+        autosquash: bool,
+        files: Vec<PathBuf>,
+        /// How many merges come out flat.
+        merges: usize,
+    },
 
     // ---- history operations ----
     /// The `⋯` on a commit. `update` builds the sheet, because a sheet is an
@@ -761,6 +791,9 @@ pub enum RepoMessage {
     PlanDismissed,
     CherryPickRequested(ObjectId),
     RevertRequested(ObjectId),
+    /// The commit is a merge, and that it means all of it was accepted.
+    MergePickConfirmed(ObjectId),
+    MergeRevertConfirmed(ObjectId),
     /// Asks to reset. A hard reset confirms first; the other two do not, because
     /// they keep the work as changes.
     ResetRequested {

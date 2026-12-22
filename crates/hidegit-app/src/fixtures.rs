@@ -80,6 +80,7 @@ pub fn change(path: &str, status: ChangeStatus) -> FileChange {
 /// A working directory with one file in each of the three plain lists.
 pub fn dirty() -> WorktreeStatus {
     WorktreeStatus {
+        nested: Vec::new(),
         staged: vec![change("staged.txt", ChangeStatus::Added)],
         unstaged: vec![change("changed.txt", ChangeStatus::Modified)],
         untracked: vec![PathBuf::from("new.txt")],
@@ -130,6 +131,7 @@ pub fn app_planning() -> Hidegit {
 /// A repository stopped mid-merge with one conflicted path.
 pub fn conflicted() -> WorktreeStatus {
     WorktreeStatus {
+        nested: Vec::new(),
         staged: Vec::new(),
         unstaged: Vec::new(),
         untracked: Vec::new(),

@@ -6,7 +6,7 @@
 //! noticing. See `docs/ARCHITECTURE.md#domain-model`.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use time::OffsetDateTime;
 
@@ -554,6 +554,10 @@ pub struct WorktreeStatus {
     pub unstaged: Vec<FileChange>,
     pub untracked: Vec<PathBuf>,
     pub conflicted: Vec<Conflict>,
+    /// Which of the unstaged and untracked entries are repositories of their own: a
+    /// submodule that moved, or one that nobody told Git about. Git records the
+    /// commit that is checked out in it, and does not touch what is inside.
+    pub nested: Vec<PathBuf>,
     pub state: RepoState,
 }
 
@@ -566,6 +570,32 @@ impl WorktreeStatus {
     pub fn is_clean(&self) -> bool {
         self.change_count() == 0
     }
+
+    pub fn is_nested(&self, path: &Path) -> bool {
+        self.nested.iter().any(|nested| nested == path)
+    }
+
+    /// The new repositories among `paths`. Staging one records a commit of it, and
+    /// none of its files.
+    pub fn new_repositories(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let new = self.untracked.iter().filter(|path| self.is_nested(path));
+        new.filter(|new| paths.contains(new)).cloned().collect()
+    }
+}
+
+/// `paths`, and for each that is a renamed file in `changes`, the name it had.
+///
+/// A rename is one entry and two paths to Git. Given the new one alone, it takes
+/// a new file, and the old one stays where it was.
+pub fn both_names(paths: &[PathBuf], changes: &[FileChange]) -> Vec<PathBuf> {
+    let before = changes.iter().filter_map(|change| match &change.status {
+        ChangeStatus::Renamed { from } if paths.contains(&change.path) => Some(from),
+        _ => None,
+    });
+    let mut all: Vec<_> = paths.iter().chain(before).cloned().collect();
+    all.sort();
+    all.dedup();
+    all
 }
 
 /// What a diff is being computed between.
@@ -602,7 +632,27 @@ pub struct Diff {
 pub struct FileDiff {
     pub path: PathBuf,
     pub status: ChangeStatus,
+    pub modes: Modes,
     pub content: FileDiffContent,
+}
+
+impl FileDiff {
+    /// Whether a part of the change can be taken on its own.
+    ///
+    /// Not where a file became a link or the other way round: the lines of one are
+    /// no version of the other, and a patch would leave a file holding a path.
+    pub fn is_divisible(&self) -> bool {
+        matches!(self.content, FileDiffContent::Text { .. })
+            && self.status != ChangeStatus::TypeChange
+    }
+}
+
+/// What Git keeps about a file beside its content: whether it can be run, or is a
+/// link. As in a tree, so `0o100644` for most. `None` where there is no file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modes {
+    pub old: Option<u32>,
+    pub new: Option<u32>,
 }
 
 /// Why a file has no hunks, when it has none.
@@ -662,12 +712,22 @@ pub struct DiffLine {
     /// The line's content, without its leading `+`/`-`/space marker and
     /// without a trailing newline.
     pub text: String,
+    /// What the line really holds, when that is not UTF-8. `text` is then only
+    /// good for showing: a patch made of it would write other bytes.
+    pub bytes: Option<Vec<u8>>,
     /// This line ends the file and the file does not end with a newline.
     ///
     /// Kept because a patch has to say so — the `\ No newline at end of file`
     /// marker. Dropping it means a patch built from this diff silently appends
     /// a newline to the file it is applied to.
     pub no_newline: bool,
+}
+
+impl DiffLine {
+    /// The line as it is in the file, without its newline.
+    pub fn raw(&self) -> &[u8] {
+        self.bytes.as_deref().unwrap_or(self.text.as_bytes())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

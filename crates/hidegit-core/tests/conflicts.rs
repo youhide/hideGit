@@ -234,7 +234,7 @@ fn a_folder_somebody_put_there_is_not_deleted_for_a_side() {
     repo.sh("rm f && mkdir f && echo mine > f/notes");
     for side in [Take::Ours, Take::Theirs] {
         let refused = backend.take(Path::new("f"), side);
-        assert!(matches!(refused, Err(GitError::FolderInTheWay(_))));
+        assert!(matches!(refused, Err(GitError::InTheWay(_))));
     }
     assert_eq!(repo.read("f/notes"), b"mine\n");
     assert_eq!(kinds(&backend).len(), 1);

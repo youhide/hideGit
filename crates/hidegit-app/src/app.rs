@@ -6,6 +6,7 @@
 //! message. `update` itself only ever touches memory.
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,12 +14,13 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
+    both_names,
 };
 use hidegit_core::ops::{
-    CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
-    ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebaseAction, RebasePlan, ResetMode,
-    SearchQuery, SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec,
-    WorktreeSpec,
+    CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
+    MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushSpec,
+    RebaseAction, RebasePlan, ResetMode, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
+    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use hidegit_core::patch::{self, Selection as PatchSelection};
 use hidegit_core::reword;
@@ -1309,7 +1311,8 @@ impl Hidegit {
         };
         let changed = |line: &&str| line.starts_with(['+', '-']);
         // After the header, whose own lines start with the same signs.
-        let body = text.split_once("\n@@").map_or("", |(_, body)| body);
+        let shown = String::from_utf8_lossy(&text);
+        let body = shown.split_once("\n@@").map_or("", |(_, body)| body);
         let count = body.lines().filter(changed).count();
 
         let say = &self.app.text;
@@ -1466,7 +1469,40 @@ impl Hidegit {
             return Task::none();
         };
 
+        let message = match message {
+            RepoMessage::Allowed(message) => *message,
+            message => {
+                if let Some(by) = incoming(repo, &message) {
+                    let backend = Arc::clone(&repo.backend);
+                    return blocking(move || backend.overwrites(&by)).map(move |found| {
+                        let then = Box::new(message.clone());
+                        let found = RepoMessage::OverwritesFound(Box::new(found), then);
+                        Message::Repo(index, found)
+                    });
+                }
+                message
+            }
+        };
+
         match message {
+            RepoMessage::Allowed(_) => Task::none(),
+
+            RepoMessage::OverwritesFound(found, then) => {
+                let go = Message::Repo(index, RepoMessage::Allowed(then));
+                match *found {
+                    Ok(files) if files.is_empty() => Task::done(go),
+                    Ok(files) => {
+                        self.app.confirming = Some(ask_to_overwrite(&files, &self.app.text, go));
+                        Task::none()
+                    }
+                    // Git has the better words for a branch that is not there.
+                    Err(error) => {
+                        tracing::warn!(error = error.summary, "going ahead without looking");
+                        Task::done(go)
+                    }
+                }
+            }
+
             RepoMessage::Selected(selection) => {
                 repo.selection = Some(selection.clone());
                 // A filter written against the last commit's files would hide
@@ -1780,12 +1816,24 @@ impl Hidegit {
                 Task::done(Message::Repo(index, message))
             }
 
-            RepoMessage::StageRequested(paths) => {
+            RepoMessage::StageRequested(paths)
+                if !repo.status.new_repositories(&paths).is_empty() =>
+            {
+                let nested = repo.status.new_repositories(&paths);
+                let go = RepoMessage::StageConfirmed(paths);
+                let ask = ask_about_nested(&nested, &self.app.text, Message::Repo(index, go));
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::StageRequested(paths) | RepoMessage::StageConfirmed(paths) => {
+                let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.stage(&borrowed(&paths)))
             }
 
             RepoMessage::UnstageRequested(paths) => {
+                let paths = both_names(&paths, &repo.status.staged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.unstage(&borrowed(&paths)))
             }
@@ -1794,9 +1842,26 @@ impl Hidegit {
             // there is no undo behind this one, so a generic confirmation
             // would be the wrong shape.
             RepoMessage::DiscardRequested(paths) => {
+                // Git leaves another repository as it is, and says nothing.
+                let status = &repo.status;
+                let (left, paths): (Vec<_>, Vec<_>) =
+                    paths.into_iter().partition(|path| status.is_nested(path));
+                if paths.is_empty() {
+                    if !left.is_empty() {
+                        self.app
+                            .note("toast.discard-nested.title", "toast.discard-nested.body");
+                    }
+                    return Task::none();
+                }
+                let mut body = describe_discard(&paths, &self.app.text);
+                if !left.is_empty() {
+                    let files = some_of(&left, &self.app.text);
+                    let left = (self.app.text).fill("dialog.discard.nested", &[("files", &files)]);
+                    body = format!("{body}\n\n{left}");
+                }
                 self.app.confirming = Some(Confirmation {
                     title: self.app.text.get("dialog.discard.title").to_owned(),
-                    body: describe_discard(&paths, &self.app.text),
+                    body,
                     confirm_label: self.app.text.get("dialog.discard.confirm").to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::DiscardConfirmed(paths))),
                 });
@@ -1819,7 +1884,11 @@ impl Hidegit {
                     )),
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -2032,14 +2101,18 @@ impl Hidegit {
                 )
             }
 
-            RepoMessage::PullRequested => {
+            pull @ (RepoMessage::PullRequested | RepoMessage::PullAllowed) => {
+                let opts = PullOpts {
+                    overwrite: matches!(pull, RepoMessage::PullAllowed),
+                    ..PullOpts::default()
+                };
                 let backend = Arc::clone(&repo.backend);
                 self.start_operation(
                     index,
                     self.app.text.get("operation.pull").to_owned(),
                     move |progress, cancel| {
                         backend
-                            .pull(&PullOpts::default(), progress, cancel)
+                            .pull(&opts, progress, cancel)
                             .map(OperationOutcome::Pulled)
                     },
                 )
@@ -2168,6 +2241,17 @@ impl Hidegit {
                                 ),
                             ));
                         }
+                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
+                            self.app
+                                .note("toast.autostash.title", "toast.autostash.body");
+                        }
+                        if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
+                            &outcome
+                        {
+                            let go = Message::Repo(index, RepoMessage::PullAllowed);
+                            let ask = ask_to_overwrite(files, &self.app.text, go);
+                            self.app.confirming = Some(ask);
+                        }
                         if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts)) =
                             &outcome
                         {
@@ -2218,19 +2302,30 @@ impl Hidegit {
             // ---- the stash ----
             RepoMessage::StashRequested(op) => {
                 let backend = Arc::clone(&repo.backend);
-                // The outcome is discarded on purpose: `Created`, `Applied` and
-                // `Dropped` are all "it worked", and the refresh that follows says
-                // more than a toast could. A conflict shows up as `RepoState`,
-                // which the banner already renders.
-                write_task(index, move || backend.stash(&op).map(|_| ()))
+                let asked = op.clone();
+                blocking(move || backend.stash(&op)).map(move |result| {
+                    let done = RepoMessage::StashFinished(asked.clone(), Box::new(result));
+                    Message::Repo(index, done)
+                })
+            }
+
+            RepoMessage::StashFinished(op, result) => {
+                // The refresh says that it worked, and shows the conflicts. That a
+                // pop kept the stash because of them is seen nowhere.
+                if let (StashOp::Pop(_), Ok(StashOutcome::Conflicted(_))) = (&op, &*result) {
+                    self.app.note("toast.pop-kept.title", "toast.pop-kept.body");
+                }
+                Task::done(Message::Repo(
+                    index,
+                    RepoMessage::WriteFinished(Box::new(result.map(|_| ()))),
+                ))
             }
 
             RepoMessage::StashDropRequested(at) => {
-                let describe = repo
-                    .stashes
-                    .get(at)
-                    .map(|entry| entry.message.clone())
-                    .unwrap_or_else(|| format!("stash@{{{at}}}"));
+                let Some(entry) = repo.stashes.get(at) else {
+                    return Task::none();
+                };
+                let (id, describe) = (entry.id, entry.message.clone());
 
                 self.app.confirming = Some(Confirmation {
                     title: self.app.text.get("dialog.drop-stash.title").to_owned(),
@@ -2239,21 +2334,24 @@ impl Hidegit {
                         .text
                         .fill("dialog.drop-stash.body", &[("message", &describe)]),
                     confirm_label: self.app.text.get("dialog.drop-stash.confirm").to_owned(),
-                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(at))),
+                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(id))),
                 });
                 Task::none()
             }
 
-            RepoMessage::StashDropConfirmed(at) => {
+            RepoMessage::StashDropConfirmed(id) => {
                 // The selection is cleared first: dropping shifts every later
                 // entry down by one, so `Stash(at)` would then be showing a
                 // different stash's diff under the same heading.
-                if repo.selection == Some(Selection::Stash(at)) {
+                let dropped = repo.stashes.iter().position(|entry| entry.id == id);
+                if let (Some(Selection::Stash(open)), Some(dropped)) = (&repo.selection, dropped)
+                    && *open >= dropped
+                {
                     repo.selection = None;
                     repo.detail = DetailPane::Empty;
                 }
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.stash(&StashOp::Drop(at)).map(|_| ()))
+                write_task(index, move || backend.stash(&StashOp::Drop(id)).map(|_| ()))
             }
 
             RepoMessage::SearchRequested => {
@@ -2539,7 +2637,11 @@ impl Hidegit {
             }
 
             RepoMessage::MergeFinished(result) => match *result {
-                Ok(_) => {
+                Ok(outcome) => {
+                    if let MergeOutcome::StashKept(_) = outcome {
+                        self.app
+                            .note("toast.autostash.title", "toast.autostash.body");
+                    }
                     // A conflict is reported by the refreshed state — the banner
                     // and the conflicted list — rather than by a toast, because
                     // the next thing to do is on screen, not in a message.
@@ -2550,12 +2652,53 @@ impl Hidegit {
                 }
                 Err(error) => {
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
             RepoMessage::RebaseRequested { onto, autosquash } => {
-                let rewritten = self.app.text.fill("dialog.rebase.body", &[("onto", &onto)]);
+                let by = Incoming::Rebase {
+                    onto: onto.clone(),
+                    ordinary: !autosquash,
+                };
+                let files = looked(Arc::clone(&repo.backend), by);
+                let backend = Arc::clone(&repo.backend);
+                let to = onto.clone();
+                let found = async move {
+                    let merges = tokio::task::spawn_blocking(move || backend.flattens(&to));
+                    // Not known is not said. A branch that is not there is refused
+                    // by the rebase, in Git's words.
+                    let merges = merges.await.ok().and_then(Result::ok).unwrap_or_default();
+                    (files.await, merges)
+                };
+                Task::perform(found, move |(files, merges)| {
+                    let found = RepoMessage::RebaseFound {
+                        onto,
+                        autosquash,
+                        files,
+                        merges,
+                    };
+                    Message::Repo(index, found)
+                })
+            }
+
+            RepoMessage::RebaseFound {
+                onto,
+                autosquash,
+                files,
+                merges,
+            } => {
+                let mut rewritten = self.app.text.fill("dialog.rebase.body", &[("onto", &onto)]);
+                if merges > 0 {
+                    let say = &self.app.text;
+                    let flat = say.plural(merges, "plan.merges.one", "plan.merges.other");
+                    let flat = flat.replace("{count}", &merges.to_string());
+                    rewritten = format!("{rewritten} {flat}");
+                }
                 self.app.confirming = Some(Confirmation {
                     title: if autosquash {
                         self.app
@@ -2569,14 +2712,18 @@ impl Hidegit {
                     // The extra sentence, not a different one: squashing is a
                     // rebase plus a reordering, and the warning about rewritten
                     // ids applies just as much.
-                    body: if autosquash {
-                        self.app.text.fill(
-                            "dialog.rebase.body-autosquash",
-                            &[("rewritten", &rewritten)],
-                        )
-                    } else {
-                        rewritten
-                    },
+                    body: with_overwritten(
+                        if autosquash {
+                            self.app.text.fill(
+                                "dialog.rebase.body-autosquash",
+                                &[("rewritten", &rewritten)],
+                            )
+                        } else {
+                            rewritten
+                        },
+                        &files,
+                        &self.app.text,
+                    ),
                     confirm_label: self.app.text.get("dialog.rebase.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
@@ -2709,13 +2856,27 @@ impl Hidegit {
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
-            RepoMessage::CherryPickRequested(id) => {
+            RepoMessage::CherryPickRequested(id) if repo.graph.is_merge(id) => {
+                let go = RepoMessage::MergePickConfirmed(id);
+                let ask = ask_about_merge(repo, id, true, &self.app.text, index, go);
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::RevertRequested(id) if repo.graph.is_merge(id) => {
+                let go = RepoMessage::MergeRevertConfirmed(id);
+                let ask = ask_about_merge(repo, id, false, &self.app.text, index, go);
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.cherry_pick(&[id]))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
-            RepoMessage::RevertRequested(id) => {
+            RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.revert(&[id]))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
@@ -2731,30 +2892,46 @@ impl Hidegit {
                     ));
                 }
 
-                let changes = repo.status.change_count();
+                let backend = Arc::clone(&repo.backend);
+                Task::perform(looked(backend, Incoming::HardReset(to)), move |files| {
+                    Message::Repo(index, RepoMessage::HardResetFound { to, files })
+                })
+            }
+
+            RepoMessage::HardResetFound { to, files } => {
+                // Untracked files are left alone, but for those that are named.
+                let status = &repo.status;
+                let changes = status.staged.len() + status.unstaged.len() + status.conflicted.len();
                 self.app.confirming = Some(Confirmation {
                     title: self
                         .app
                         .text
                         .fill("dialog.hard-reset.title", &[("commit", &to.short(7))]),
-                    body: if changes == 0 {
-                        self.app.text.get("dialog.hard-reset.clean").to_owned()
-                    } else {
-                        // Naming the count is the difference between a warning
-                        // and a warning someone reads.
-                        self.app.text.fill(
-                            if changes == 1 {
-                                "dialog.hard-reset.one"
-                            } else {
-                                "dialog.hard-reset.many"
-                            },
-                            &[("count", &changes)],
-                        )
-                    },
+                    body: with_overwritten(
+                        if changes == 0 {
+                            self.app.text.get("dialog.hard-reset.clean").to_owned()
+                        } else {
+                            // Naming the count is the difference between a warning
+                            // and a warning someone reads.
+                            self.app.text.fill(
+                                if changes == 1 {
+                                    "dialog.hard-reset.one"
+                                } else {
+                                    "dialog.hard-reset.many"
+                                },
+                                &[("count", &changes)],
+                            )
+                        },
+                        &files,
+                        &self.app.text,
+                    ),
                     confirm_label: self.app.text.get("dialog.hard-reset.confirm").to_owned(),
                     action: Box::new(Message::Repo(
                         index,
-                        RepoMessage::ResetConfirmed { to, mode },
+                        RepoMessage::ResetConfirmed {
+                            to,
+                            mode: ResetMode::Hard,
+                        },
                     )),
                 });
                 Task::none()
@@ -3001,7 +3178,27 @@ impl Hidegit {
                                 repo.resolver = None;
                                 repo.whole = None;
                             }
-                            SequenceOutcome::Completed => repo.rewords.clear(),
+                            SequenceOutcome::Completed(remarks) => {
+                                repo.rewords.clear();
+                                if remarks.stash_kept {
+                                    self.app
+                                        .note("toast.autostash.title", "toast.autostash.body");
+                                }
+                                if remarks.dropped > 0 {
+                                    let count = [("count", &remarks.dropped as &dyn Display)];
+                                    let say = &self.app.text;
+                                    let title = if remarks.dropped == 1 {
+                                        "toast.dropped.title.one"
+                                    } else {
+                                        "toast.dropped.title.other"
+                                    };
+                                    let note = UiError::new(
+                                        say.fill(title, &count),
+                                        say.get("toast.dropped.body"),
+                                    );
+                                    self.app.toast(&note);
+                                }
+                            }
                         }
                         Task::done(Message::Repo(
                             index,
@@ -3010,7 +3207,11 @@ impl Hidegit {
                     }
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -3181,16 +3382,37 @@ impl Hidegit {
             RepoMessage::AmendToggled(on) => {
                 repo.draft.amend = on;
                 // Amending starts from the message being replaced, the way
-                // `git commit --amend` opens an editor already holding it.
-                if on
-                    && repo.draft.subject.trim().is_empty()
-                    && let Some(head) = repo.graph.commits.first()
-                {
-                    repo.draft.subject = head.summary.clone();
-                    repo.draft.body = head.body.clone().unwrap_or_default();
+                // `git commit --amend` opens an editor already holding it. Read
+                // from `HEAD`: the graph is of every branch, and may begin with
+                // the commit of another.
+                if !on || !repo.draft.subject.trim().is_empty() {
+                    return Task::none();
                 }
-                Task::none()
+                let backend = Arc::clone(&repo.backend);
+                let read = move || match backend.head()?.target() {
+                    Some(id) => backend.commit(id).map(Some),
+                    None => Ok(None),
+                };
+                blocking(read).map(move |result| {
+                    Message::Repo(index, RepoMessage::AmendedRead(Box::new(result)))
+                })
             }
+
+            RepoMessage::AmendedRead(result) => match *result {
+                Ok(Some(head)) => {
+                    // Something may have been typed since, or the box cleared.
+                    if repo.draft.amend && repo.draft.subject.trim().is_empty() {
+                        repo.draft.subject = head.commit.summary;
+                        repo.draft.body = head.commit.body.unwrap_or_default();
+                    }
+                    Task::none()
+                }
+                Ok(None) => Task::none(),
+                Err(error) => {
+                    self.app.toast(&error);
+                    Task::none()
+                }
+            },
 
             RepoMessage::SignOffToggled(on) => {
                 repo.draft.sign_off = on;
@@ -3223,7 +3445,7 @@ impl Hidegit {
                 })
             }
 
-            RepoMessage::CommitAllRequested => {
+            commit_all @ (RepoMessage::CommitAllRequested | RepoMessage::CommitAllConfirmed) => {
                 // With something staged, or a conflict to settle, "all" is not
                 // what the index says, and the index is what is committed.
                 if repo.state.is_in_progress()
@@ -3235,7 +3457,14 @@ impl Hidegit {
                 }
                 let unstaged = repo.status.unstaged.iter().map(|change| &change.path);
                 let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
+                let paths = both_names(&paths, &repo.status.unstaged);
                 if paths.is_empty() {
+                    return Task::none();
+                }
+                let nested = repo.status.new_repositories(&paths);
+                if matches!(commit_all, RepoMessage::CommitAllRequested) && !nested.is_empty() {
+                    let go = Message::Repo(index, RepoMessage::CommitAllConfirmed);
+                    self.app.confirming = Some(ask_about_nested(&nested, &self.app.text, go));
                     return Task::none();
                 }
 
@@ -3295,7 +3524,11 @@ impl Hidegit {
                     // never made is not what was asked for.
                     repo.draft.push_after_commit = false;
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
@@ -4447,6 +4680,143 @@ fn borrowed(paths: &[PathBuf]) -> Vec<&std::path::Path> {
     paths.iter().map(PathBuf::as_path).collect()
 }
 
+/// What `message` brings into the working directory, for those that are to be
+/// looked up before they run.
+fn incoming(repo: &OpenRepo, message: &RepoMessage) -> Option<Incoming> {
+    Some(match message {
+        RepoMessage::CheckoutRequested(target) if repo.can_switch_branches() => {
+            Incoming::Checkout(target.clone())
+        }
+        RepoMessage::MergeRequested(from) => Incoming::Merge(from.clone()),
+        // A merge is asked about first, and looked up when that is accepted.
+        RepoMessage::CherryPickRequested(id) | RepoMessage::RevertRequested(id)
+            if repo.graph.is_merge(*id) =>
+        {
+            return None;
+        }
+        RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
+            Incoming::CherryPick(vec![*id])
+        }
+        RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
+            Incoming::Revert(vec![*id])
+        }
+        RepoMessage::StashRequested(StashOp::Apply(id) | StashOp::Pop(id)) => Incoming::Stash(*id),
+        RepoMessage::PlanStarted => {
+            let plan = repo.plan.as_ref().filter(|plan| plan.blocked().is_none())?;
+            Incoming::Rebase {
+                onto: plan.onto.clone(),
+                ordinary: false,
+            }
+        }
+        RepoMessage::SequenceControlRequested(control) if *control != SequenceControl::Abort => {
+            Incoming::Control(*control)
+        }
+        RepoMessage::SequenceAbortConfirmed => Incoming::Control(SequenceControl::Abort),
+        _ => return None,
+    })
+}
+
+/// The files that would be replaced, for a question that is asked either way. None
+/// when that cannot be told, which is logged.
+async fn looked(backend: Arc<dyn GitBackend>, by: Incoming) -> Vec<PathBuf> {
+    let found = tokio::task::spawn_blocking(move || backend.overwrites(&by)).await;
+    match found {
+        Ok(Ok(files)) => files,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "could not tell what would be written over");
+            Vec::new()
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not tell what would be written over");
+            Vec::new()
+        }
+    }
+}
+
+/// The first few of `files`, and how many more there are.
+fn some_of(files: &[PathBuf], text: &Catalogue) -> String {
+    const NAMED: usize = 5;
+
+    let named: Vec<_> = files.iter().take(NAMED).collect();
+    let named: Vec<_> = named
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect();
+    let names = named.join(", ");
+    match files.len().checked_sub(NAMED) {
+        None | Some(0) => names,
+        Some(more) => text.fill("dialog.files.more", &[("names", &names), ("count", &more)]),
+    }
+}
+
+/// `body`, and which files in no commit go with it.
+fn with_overwritten(body: String, files: &[PathBuf], text: &Catalogue) -> String {
+    if files.is_empty() {
+        return body;
+    }
+    let files = some_of(files, text);
+    let also = text.fill("dialog.overwrite.also", &[("files", &files)]);
+    format!("{body}\n\n{also}")
+}
+
+/// Asks whether to pick or revert a merge, which takes everything that it brought
+/// into its first parent.
+fn ask_about_merge(
+    repo: &OpenRepo,
+    merge: ObjectId,
+    picks: bool,
+    text: &Catalogue,
+    index: usize,
+    go: RepoMessage,
+) -> Confirmation {
+    let commit = |id: ObjectId| repo.graph.commits.iter().find(|commit| commit.id == id);
+    let parent = commit(merge).and_then(|merge| merge.parents.first().copied());
+    let parent = parent.map_or_else(String::new, |id| match commit(id) {
+        Some(parent) => format!("{} “{}”", id.short(7), parent.summary),
+        None => id.short(7),
+    });
+    let (title, body, confirm) = if picks {
+        (
+            "dialog.pick-merge.title",
+            "dialog.pick-merge.body",
+            "dialog.pick-merge.confirm",
+        )
+    } else {
+        (
+            "dialog.revert-merge.title",
+            "dialog.revert-merge.body",
+            "dialog.revert-merge.confirm",
+        )
+    };
+    Confirmation {
+        title: text.fill(title, &[("commit", &merge.short(7))]),
+        body: text.fill(body, &[("parent", &parent)]),
+        confirm_label: text.get(confirm).to_owned(),
+        action: Box::new(Message::Repo(index, go)),
+    }
+}
+
+/// Asks whether to stage repositories that Git was not told are submodules.
+fn ask_about_nested(nested: &[PathBuf], text: &Catalogue, go: Message) -> Confirmation {
+    let files = some_of(nested, text);
+    Confirmation {
+        title: text.get("dialog.stage-nested.title").to_owned(),
+        body: text.fill("dialog.stage-nested.body", &[("files", &files)]),
+        confirm_label: text.get("dialog.stage-nested.confirm").to_owned(),
+        action: Box::new(go),
+    }
+}
+
+fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirmation {
+    let files = some_of(files, text);
+    Confirmation {
+        title: text.get("dialog.overwrite.title").to_owned(),
+        body: text.fill("dialog.overwrite.body", &[("files", &files)]),
+        confirm_label: text.get("dialog.overwrite.confirm").to_owned(),
+        action: Box::new(go),
+    }
+}
+
 /// Names what a discard will destroy, rather than asking "are you sure?".
 fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
     match paths {
@@ -4625,18 +4995,22 @@ mod tests {
         }
         let id = app.app.active_repo().unwrap().graph.commits[1].id;
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::ResetRequested {
-                to: id,
-                mode: ResetMode::Hard,
-            },
-        ));
+        drive::settle(
+            &mut app,
+            Message::Repo(
+                0,
+                RepoMessage::ResetRequested {
+                    to: id,
+                    mode: ResetMode::Hard,
+                },
+            ),
+        );
 
         let confirming = app.app.confirming.as_ref().expect("a hard reset confirms");
-        // A warning that counts what is at stake is one people read.
+        // A warning that counts what is at stake is one people read. The untracked
+        // file is not: a hard reset leaves it where it is.
         assert!(
-            confirming.body.contains('3'),
+            confirming.body.contains('2'),
             "it names how much is at stake, got {:?}",
             confirming.body
         );
@@ -4667,13 +5041,16 @@ mod tests {
     fn rebasing_confirms_because_it_rewrites_history() {
         let mut app = app_with(3);
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::RebaseRequested {
-                onto: "main".to_owned(),
-                autosquash: false,
-            },
-        ));
+        drive::settle(
+            &mut app,
+            Message::Repo(
+                0,
+                RepoMessage::RebaseRequested {
+                    onto: "main".to_owned(),
+                    autosquash: false,
+                },
+            ),
+        );
 
         let confirming = app.app.confirming.as_ref().expect("a rebase confirms");
         assert!(
@@ -4707,13 +5084,16 @@ mod tests {
         // to survive the dialog rather than being decided afterwards.
         let mut app = app_with(3);
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::RebaseRequested {
-                onto: "main".to_owned(),
-                autosquash: true,
-            },
-        ));
+        drive::settle(
+            &mut app,
+            Message::Repo(
+                0,
+                RepoMessage::RebaseRequested {
+                    onto: "main".to_owned(),
+                    autosquash: true,
+                },
+            ),
+        );
 
         let confirming = app.app.confirming.as_ref().expect("a rebase confirms");
         assert!(
@@ -5191,7 +5571,7 @@ mod tests {
         for message in [
             RepoMessage::PlanActionChosen(1, RebaseAction::Reword),
             RepoMessage::PlanMessageChanged(1, "better".to_owned()),
-            RepoMessage::PlanStarted,
+            RepoMessage::Allowed(Box::new(RepoMessage::PlanStarted)),
         ] {
             let _ = app.update(Message::Repo(0, message));
         }
@@ -5205,7 +5585,7 @@ mod tests {
             conflicts: Vec::new(),
         }));
         assert_eq!(app.app.repos[0].rewords.len(), 1);
-        let _ = app.update(finished(SequenceOutcome::Completed));
+        let _ = app.update(finished(SequenceOutcome::DONE));
         assert!(app.app.repos[0].rewords.is_empty());
     }
 
@@ -5482,7 +5862,10 @@ mod tests {
         ));
         app.app.repos[0].park_resolver();
         assert_eq!(app.app.repos[0].parked.len(), 1);
-        let _ = app.update(Message::Repo(0, RepoMessage::SequenceAbortConfirmed));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Allowed(Box::new(RepoMessage::SequenceAbortConfirmed)),
+        ));
         assert!(app.app.repos[0].parked.is_empty());
     }
 
@@ -8024,6 +8407,7 @@ mod tests {
     fn edited(path: &str, lines: &[(LineKind, &str)]) -> FileDiff {
         let count = |skip| lines.iter().filter(|(kind, _)| *kind != skip).count() as u32;
         FileDiff {
+            modes: Default::default(),
             path: path.into(),
             status: ChangeStatus::Modified,
             content: FileDiffContent::Text {
@@ -8040,6 +8424,7 @@ mod tests {
                             old_lineno: None,
                             new_lineno: None,
                             text: (*text).to_owned(),
+                            bytes: None,
                             no_newline: false,
                         })
                         .collect(),
@@ -8058,6 +8443,7 @@ mod tests {
         };
         let load = StatusLoad {
             status: WorktreeStatus {
+                nested: Vec::new(),
                 staged: changes(&staged),
                 unstaged: changes(&unstaged),
                 ..WorktreeStatus::default()
@@ -8173,7 +8559,8 @@ mod tests {
             panic!("the dialog does something else");
         };
         assert!(patch.reverse);
-        assert!(patch.text.contains("--- old\n+new\n+\n"), "{}", patch.text);
+        let text = String::from_utf8(patch.text).unwrap();
+        assert!(text.contains("--- old\n+new\n+\n"), "{text}");
     }
 
     #[test]
@@ -9286,7 +9673,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::Stash(0));
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(0)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(0, "").id),
+        ));
 
         assert_eq!(app.app.repos[0].selection, None);
         assert!(matches!(app.app.repos[0].detail, DetailPane::Empty));
@@ -9298,7 +9688,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::WorkingDirectory);
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(1)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(1, "").id),
+        ));
 
         assert_eq!(
             app.app.repos[0].selection,

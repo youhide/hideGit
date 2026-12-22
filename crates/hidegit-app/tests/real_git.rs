@@ -1,0 +1,449 @@
+//! The application without a window, over real repositories: a message goes in as
+//! a click would send it, and Git says what came of it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+use hidegit_app::changes::ChangedFile;
+use hidegit_app::state::{DetailPane, OpenRepo, Selection};
+use hidegit_app::task::Item;
+use hidegit_app::{Hidegit, Message, RepoMessage, Task};
+use hidegit_core::model::{Head, ObjectId, RepoState};
+use hidegit_core::ops::{CheckoutTarget, ResetMode, StashOp};
+
+struct Repo {
+    dir: tempfile::TempDir,
+}
+
+impl Repo {
+    /// A repository with one commit, of what `script` leaves behind.
+    fn holding(script: &str) -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        repo.sh("git init -q -b main . && git config core.autocrlf false");
+        repo.sh("git config user.name T && git config user.email t@example.invalid");
+        repo.sh(script);
+        repo.sh("git add --all && git commit -q --allow-empty -m first");
+        repo
+    }
+
+    fn sh(&self, script: &str) -> String {
+        let out = Command::new("sh")
+            .args(["-ec", script])
+            .current_dir(self.dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{script}\n{said}");
+        String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
+    }
+
+    /// Opened, with the working directory on screen.
+    fn opened(&self) -> Driver {
+        // Not `Hidegit::new`, which also reads the keychain, and that can ask.
+        let (sent, arrived) = channel();
+        let mut driver = Driver {
+            app: Hidegit::default(),
+            runtime: tokio::runtime::Runtime::new().unwrap(),
+            sent,
+            arrived,
+        };
+        let open = Message::OpenRepository(self.dir.path().to_path_buf());
+        let task = driver.app.update(open);
+        driver.run(task);
+        driver.until("it opens", |app| !app.app.repos.is_empty());
+        driver.send(RepoMessage::Selected(Selection::WorkingDirectory));
+        driver.until("the working directory is read", |app| {
+            matches!(app.app.repos[0].detail, DetailPane::WorkingDirectory { .. })
+        });
+        driver
+    }
+}
+
+/// What a window does with the tasks `update` hands back.
+struct Driver {
+    app: Hidegit,
+    runtime: tokio::runtime::Runtime,
+    sent: Sender<Message>,
+    arrived: Receiver<Message>,
+}
+
+impl Driver {
+    fn run(&self, task: Task<Message>) {
+        let Some(mut stream) = task.into_stream() else {
+            return;
+        };
+        let sent = self.sent.clone();
+        self.runtime.spawn(async move {
+            while let Some(item) = stream.next().await {
+                // Nothing here is a question for a window.
+                if let Item::Message(message) = item {
+                    let _ = sent.send(message);
+                }
+            }
+        });
+    }
+
+    fn send(&mut self, message: RepoMessage) {
+        let task = self.app.update(Message::Repo(0, message));
+        self.run(task);
+    }
+
+    /// Goes on until `done`, which has to come.
+    fn until(&mut self, what: &str, done: impl Fn(&Hidegit) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done(&self.app) {
+            let left = end.saturating_duration_since(Instant::now());
+            let Ok(message) = self.arrived.recv_timeout(left) else {
+                let toasts: Vec<_> = self.app.app.toasts.iter().collect();
+                panic!("never: {what}\n{toasts:?}");
+            };
+            let task = self.app.update(message);
+            self.run(task);
+        }
+    }
+
+    fn repo(&self) -> &OpenRepo {
+        &self.app.app.repos[0]
+    }
+
+    /// Presses the checkbox of a file.
+    fn toggle(&mut self, path: &str) {
+        let files = ChangedFile::all(&self.repo().status);
+        let file = files.iter().find(|file| file.path == Path::new(path));
+        let message = file.and_then(ChangedFile::toggled);
+        self.send(message.unwrap_or_else(|| panic!("no checkbox for {path}")));
+    }
+
+    /// Answers the question on screen with its button.
+    fn confirm(&mut self) {
+        let asked = self.app.app.confirming.take().expect("a question");
+        let task = self.app.update(*asked.action);
+        self.run(task);
+    }
+
+    fn write(&mut self, subject: &str) {
+        self.send(RepoMessage::SubjectChanged(subject.to_owned()));
+    }
+}
+
+/// A renamed file is one row, and only the new name went to Git: the old one
+/// stayed in the index, and a commit had the file twice.
+#[test]
+fn a_renamed_file_is_staged_unstaged_and_discarded_as_the_one_file_it_is() {
+    let repo = Repo::holding("seq 9 > old && echo 1 > other");
+    repo.sh("mv old new && echo 10 >> new");
+    let mut app = repo.opened();
+    let status = || repo.sh("git status --porcelain");
+    assert_eq!(app.repo().status.unstaged.len(), 1);
+
+    app.toggle("new");
+    app.until("it is staged", |app| {
+        !app.app.repos[0].status.staged.is_empty()
+    });
+    assert_eq!(status(), "R  old -> new");
+    app.toggle("new");
+    app.until("it is not", |app| app.app.repos[0].status.staged.is_empty());
+    assert_eq!(status(), " D old\n?? new");
+
+    app.send(RepoMessage::DiscardRequested(vec![PathBuf::from("new")]));
+    app.confirm();
+    app.until("it is as it was", |app| app.app.repos[0].status.is_clean());
+    assert_eq!(repo.sh("git status --porcelain; ls"), "old\nother");
+}
+
+#[test]
+fn commit_all_records_a_rename_and_not_a_second_copy() {
+    let repo = Repo::holding("seq 9 > old");
+    repo.sh("mv old new");
+    let mut app = repo.opened();
+    app.write("rename it");
+    app.send(RepoMessage::CommitAllRequested);
+    app.until("it is committed", |app| {
+        app.app.repos[0].last_commit.is_some()
+    });
+    assert_eq!(repo.sh("git ls-tree --name-only HEAD"), "new");
+    assert_eq!(repo.sh("git status --porcelain"), "");
+}
+
+/// The newest commit in the graph is not always the one checked out. Amending
+/// began from the message of whichever branch was committed to last.
+#[test]
+fn amending_starts_from_the_message_of_the_commit_it_replaces() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git commit -q --amend -m 'mine' -m 'and why'");
+    repo.sh(
+        "git switch -q -c other && git commit -q --allow-empty --date=2099-01-01T00:00:00 -m theirs",
+    );
+    repo.sh("GIT_COMMITTER_DATE=2099-01-01T00:00:00 git commit -q --amend --no-edit --allow-empty");
+    repo.sh("git switch -q main");
+    let mut app = repo.opened();
+    app.send(RepoMessage::AmendToggled(true));
+    app.until("there is a message", |app| {
+        !app.app.repos[0].draft.subject.is_empty()
+    });
+    let draft = &app.repo().draft;
+    assert_eq!((&*draft.subject, &*draft.body), ("mine", "and why"));
+}
+
+/// A hook that refuses a merge commit leaves the merge begun and everything in
+/// it staged. All there was on screen was the error.
+#[test]
+fn a_write_that_fails_half_way_shows_where_it_got_to() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git switch -q -c side && echo 1 > theirs && git add . && git commit -qm side");
+    repo.sh("git switch -q main && echo 1 > ours && git add . && git commit -qm main");
+    repo.sh("printf '#!/bin/sh\\necho no >&2; exit 1\\n' > .git/hooks/pre-merge-commit");
+    repo.sh("chmod +x .git/hooks/pre-merge-commit");
+    let mut app = repo.opened();
+    app.send(RepoMessage::MergeRequested("side".to_owned()));
+    app.until("the merge is on screen", |app| {
+        let repo = &app.app.repos[0];
+        repo.state == RepoState::Merging && repo.status.staged.len() == 1
+    });
+    assert_eq!(app.app.app.toasts.len(), 1);
+
+    // The files are staged first, and stay so when the commit is refused.
+    repo.sh("git merge --abort && echo 2 > f");
+    repo.sh("mv .git/hooks/pre-merge-commit .git/hooks/pre-commit");
+    let mut app = repo.opened();
+    app.write("all of it");
+    app.send(RepoMessage::CommitAllRequested);
+    app.until("it is staged on screen", |app| {
+        !app.app.repos[0].status.staged.is_empty()
+    });
+    assert_eq!(app.repo().draft.subject, "all of it");
+}
+
+/// `i.log` is ignored here and tracked on `side`, and `u` is tracked on `side`.
+/// Every way to bring them asks first, and a no leaves them as they are.
+#[test]
+fn nothing_in_no_commit_is_replaced_without_a_question() {
+    let repo = Repo::holding("echo '*.log' > .gitignore");
+    repo.sh(
+        "git switch -q -c side && echo 1 > i.log && echo 1 > u && git add -f . && git commit -qm side
+         git switch -q main && echo mine > i.log",
+    );
+    let side = repo.sh("git rev-parse side");
+    let id = ObjectId::from_hex(&side).unwrap();
+    let branch = || CheckoutTarget::Branch("side".to_owned());
+    let ways: [fn(ObjectId, CheckoutTarget) -> RepoMessage; 5] = [
+        |_, to| RepoMessage::CheckoutRequested(to),
+        |_, _| RepoMessage::MergeRequested("side".to_owned()),
+        |id, _| RepoMessage::CherryPickRequested(id),
+        |to, _| RepoMessage::ResetRequested {
+            to,
+            mode: ResetMode::Hard,
+        },
+        |_, _| RepoMessage::RebaseRequested {
+            onto: "side".to_owned(),
+            autosquash: false,
+        },
+    ];
+    for way in ways {
+        let mut app = repo.opened();
+        app.send(way(id, branch()));
+        app.until("it asks", |app| app.app.confirming.is_some());
+        let asked = app.app.app.confirming.as_ref().unwrap();
+        assert!(asked.body.contains("i.log"), "{}", asked.body);
+        assert!(!asked.body.contains("u,"), "{}", asked.body);
+        assert_eq!(
+            repo.sh("cat i.log; git branch --show-current"),
+            "mine\nmain"
+        );
+    }
+
+    // A hard reset names the others too, which only it replaces.
+    repo.sh("echo mine > u");
+    let mut app = repo.opened();
+    app.send(ways[3](id, branch()));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    let asked = app.app.app.confirming.as_ref().unwrap();
+    assert!(asked.body.contains("i.log, u"), "{}", asked.body);
+    repo.sh("rm u");
+
+    // And a yes goes ahead.
+    let mut app = repo.opened();
+    app.send(ways[0](id, branch()));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    app.confirm();
+    app.until(
+        "it switched",
+        |app| matches!(&app.app.repos[0].head, Head::Branch { name, .. } if name.short == "side"),
+    );
+    assert_eq!(repo.sh("cat i.log"), "1");
+}
+
+#[test]
+fn a_pull_asks_before_it_replaces_an_ignored_file() {
+    let repo = Repo::holding("echo '*.log' > .gitignore");
+    repo.sh(
+        "git init -q --bare .git/far.git && git remote add origin .git/far.git
+         git push -q -u origin main && echo 1 > i.log && git add -f . && git commit -qm log
+         git push -q && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main HEAD
+         echo mine > i.log",
+    );
+    let mut app = repo.opened();
+    app.send(RepoMessage::PullRequested);
+    app.until("it asks", |app| app.app.confirming.is_some());
+    assert_eq!(repo.sh("cat i.log; git log --format=%s"), "mine\nfirst");
+    app.confirm();
+    app.until("it pulled", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(repo.sh("cat i.log; git log --format=%s -1"), "1\nlog");
+}
+
+#[test]
+fn reverting_a_merge_says_what_that_takes_back_and_from_where() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git switch -q -c side && echo 1 > theirs && git add . && git commit -qm theirs
+         git switch -q main && echo 1 > ours && git add . && git commit -qm 'my own'
+         git merge -q --no-ff -m joined side",
+    );
+    let merge = ObjectId::from_hex(&repo.sh("git rev-parse HEAD")).unwrap();
+    let mut app = repo.opened();
+    app.until("the history is there", |app| {
+        !app.app.repos[0].graph.commits.is_empty()
+    });
+    app.send(RepoMessage::RevertRequested(merge));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    let asked = app.app.app.confirming.as_ref().unwrap();
+    let parent = repo.sh("git rev-parse --short=7 HEAD^1");
+    let named = format!("{parent} “my own”");
+    assert!(asked.body.contains(&named), "{}", asked.body);
+    app.confirm();
+    app.until("it is reverted", |_| repo.sh("git ls-files") == "f\nours");
+}
+
+/// Both leave conflicts and a stash, and the list of stashes is not where anybody
+/// looks after a rebase.
+#[test]
+fn a_stash_that_was_kept_is_said() {
+    let repo = Repo::holding("echo 0 > f");
+    repo.sh("echo stashed > f && git stash push -q && echo 1 > f && git commit -qam 1");
+    let said = |app: &Driver| {
+        let toasts = app.app.app.toasts.iter();
+        toasts
+            .map(|toast| toast.summary.clone())
+            .collect::<Vec<_>>()
+    };
+    let stash = ObjectId::from_hex(&repo.sh("git rev-parse stash")).unwrap();
+    let mut app = repo.opened();
+    app.send(RepoMessage::StashRequested(StashOp::Pop(stash)));
+    app.until("the conflict is there", |app| {
+        !app.app.repos[0].status.conflicted.is_empty()
+    });
+    assert_eq!(said(&app), ["The stash was kept"]);
+
+    repo.sh("git reset -q --hard && git stash drop -q && git config rebase.autoStash true");
+    repo.sh("git switch -q -c side HEAD~1 && echo n > n && git add n && git commit -qm n");
+    repo.sh("echo mine > f");
+    let mut app = repo.opened();
+    app.send(RepoMessage::RebaseConfirmed {
+        onto: "main".to_owned(),
+        autosquash: false,
+    });
+    app.until("the conflict is there", |app| {
+        !app.app.repos[0].status.conflicted.is_empty()
+    });
+    assert_eq!(said(&app).len(), 1);
+    assert!(said(&app)[0].contains("left conflicts"), "{:?}", said(&app));
+}
+
+/// The plan of an interactive rebase says it, and this question did not.
+#[test]
+fn a_rebase_that_flattens_merges_says_how_many() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git switch -q -c other && echo 1 > a && git add a && git commit -qm a
+         git switch -q -c side main && echo 1 > b && git add b && git commit -qm b
+         git merge -q --no-ff -m joined other && git switch -q main
+         echo 2 > f && git commit -qam f",
+    );
+    let asked = |onto: &str| {
+        let mut app = repo.opened();
+        app.send(RepoMessage::RebaseRequested {
+            onto: onto.to_owned(),
+            autosquash: false,
+        });
+        app.until("it asks", |app| app.app.confirming.is_some());
+        app.app.app.confirming.unwrap().body
+    };
+    assert!(!asked("other").contains("left out"), "there are none");
+    repo.sh("git switch -q side");
+    assert!(
+        asked("main").contains("1 merge is left out"),
+        "{}",
+        asked("main")
+    );
+    // With this set, Git makes them again.
+    repo.sh("git config rebase.rebaseMerges true");
+    assert!(!asked("main").contains("left out"), "{}", asked("main"));
+}
+
+/// Git takes a repository inside this one for a commit and not for files. It was
+/// staged like any folder, and a discard of it did nothing and said it went well.
+#[test]
+fn a_repository_inside_is_not_staged_or_discarded_without_a_word() {
+    let repo = Repo::holding("echo 1 > f && mkdir lib && cp f lib");
+    let inner = "git init -q . && echo 1 > x && git add . && \
+                 git -c user.name=T -c user.email=t@example.invalid commit -qm x";
+    repo.sh(&format!(
+        "mkdir -p folder/inner && cd folder/inner && {inner}"
+    ));
+    repo.sh("echo 2 > f && echo 1 > folder/note");
+    let mut app = repo.opened();
+    let inner = PathBuf::from("folder/inner");
+    assert_eq!(app.repo().status.nested, std::slice::from_ref(&inner));
+
+    app.toggle("folder/inner");
+    let asked = app.app.app.confirming.take().expect("it asks");
+    assert!(asked.body.contains("folder/inner"), "{}", asked.body);
+    app.write("all of it");
+    app.send(RepoMessage::CommitAllRequested);
+    assert!(app.app.app.confirming.is_some(), "and here too");
+    app.confirm();
+    app.until("it is committed", |app| {
+        app.app.repos[0].last_commit.is_some()
+    });
+    assert!(
+        repo.sh("git ls-tree HEAD folder/inner")
+            .starts_with("160000")
+    );
+
+    // Moved on, it is like a submodule.
+    repo.sh("cd folder/inner && git -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m y");
+    repo.sh("echo 3 > f");
+    let mut app = repo.opened();
+    app.send(RepoMessage::DiscardRequested(vec![inner.clone()]));
+    assert!(app.app.app.confirming.is_none(), "{:?}", app.repo().status);
+    assert_eq!(app.app.app.toasts.len(), 1, "it says why");
+    app.send(RepoMessage::DiscardRequested(vec![
+        inner,
+        PathBuf::from("f"),
+    ]));
+    let asked = app.app.app.confirming.as_ref().expect("for the file");
+    assert!(
+        asked.body.contains("Changes to f will be lost"),
+        "{}",
+        asked.body
+    );
+    assert!(asked.body.contains("Left alone"), "{}", asked.body);
+}
+
+/// Alone in a folder that is new as well, Git lists the folder.
+#[test]
+fn a_repository_is_found_inside_a_folder_that_is_new() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("mkdir -p new/deep/inner && cd new/deep/inner && git init -q .");
+    let app = repo.opened();
+    let status = &app.repo().status;
+    assert!(!status.nested.is_empty(), "{status:?}");
+    assert_eq!(status.new_repositories(&status.untracked), status.nested);
+}

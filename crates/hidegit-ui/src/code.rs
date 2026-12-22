@@ -242,6 +242,7 @@ mod tests {
                     old_lineno: None,
                     new_lineno: None,
                     text: (*text).to_owned(),
+                    bytes: None,
                     no_newline: false,
                 })
                 .collect(),

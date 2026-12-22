@@ -41,7 +41,9 @@ pub struct Patch {
     /// [`crate::patch::serialize_reverse`] when `reverse` is set, from the diff
     /// the staging view is already showing, so what is applied is what was on
     /// screen.
-    pub text: String,
+    ///
+    /// Bytes, because a file is not always UTF-8 and has to come back as it was.
+    pub text: Vec<u8>,
     /// Apply in reverse — how unstaging and discarding are expressed.
     pub reverse: bool,
 }
@@ -181,6 +183,27 @@ pub struct FetchOutcome {
 pub struct PullOpts {
     /// `None` uses the current branch's configured upstream remote.
     pub remote: Option<String>,
+    /// Goes ahead over ignored files, which [`PullOutcome::WouldOverwrite`] named.
+    pub overwrite: bool,
+}
+
+/// Something that writes files into the working directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incoming {
+    Checkout(CheckoutTarget),
+    HardReset(ObjectId),
+    Merge(String),
+    Rebase {
+        onto: String,
+        /// Replays the commits as they are, and so does nothing when they are on
+        /// `onto` already.
+        ordinary: bool,
+    },
+    CherryPick(Vec<ObjectId>),
+    Revert(Vec<ObjectId>),
+    /// Applying a stash, or popping it.
+    Stash(ObjectId),
+    Control(SequenceControl),
 }
 
 /// How a pull ended. Conflicts are an outcome, not an error.
@@ -191,6 +214,11 @@ pub enum PullOutcome {
     /// A merge or a rebase, depending on the user's configuration, that landed.
     Integrated(ObjectId),
     Conflicted(Vec<Conflict>),
+    /// Fetched, and stopped there: Git would write over these, which it ignores,
+    /// and not say so.
+    WouldOverwrite(Vec<PathBuf>),
+    /// As [`MergeOutcome::StashKept`], for a merge or a rebase.
+    StashKept(ObjectId),
 }
 
 /// What a push did, per ref.
@@ -232,6 +260,9 @@ pub enum MergeOutcome {
     FastForwarded(ObjectId),
     Merged(ObjectId),
     Conflicted(Vec<Conflict>),
+    /// Done, but the changes that `merge.autoStash` put away before left conflicts
+    /// when they were put back. This is the stash, which Git keeps then.
+    StashKept(ObjectId),
 }
 
 /// What to do with one commit during a rebase.
@@ -319,13 +350,32 @@ pub struct RebasePaused {
 /// How a rebase, cherry-pick or revert ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SequenceOutcome {
-    Completed,
+    Completed(Remarks),
     /// Stopped part-way, either on a conflict or on an `edit` step. The
     /// repository stays in this state until it is continued or aborted.
     Stopped {
         at: ObjectId,
         conflicts: Vec<Conflict>,
     },
+}
+
+impl SequenceOutcome {
+    /// Completed, with nothing to add.
+    pub const DONE: Self = Self::Completed(Remarks {
+        dropped: 0,
+        stash_kept: false,
+    });
+}
+
+/// What there is to say about an operation that went well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Remarks {
+    /// How many commits a rebase left out, because what they change is there
+    /// already and they would have been empty.
+    pub dropped: usize,
+    /// `rebase.autoStash` put the changes away before, and putting them back left
+    /// conflicts. Git keeps the stash then.
+    pub stash_kept: bool,
 }
 
 /// How far a reset moves, and what it does to the index and working tree.
@@ -389,14 +439,19 @@ pub enum StashOp {
         message: Option<String>,
         include_untracked: bool,
     },
-    Apply(usize),
-    Pop(usize),
-    Drop(usize),
+    /// By the commit it is stored as. A position is only good until the next
+    /// `git stash` in a terminal, and dropping what moved into it loses the wrong
+    /// one.
+    Apply(ObjectId),
+    Pop(ObjectId),
+    Drop(ObjectId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StashOutcome {
     Created(ObjectId),
+    /// There was nothing to put away.
+    Nothing,
     Applied,
     Dropped,
     Conflicted(Vec<Conflict>),

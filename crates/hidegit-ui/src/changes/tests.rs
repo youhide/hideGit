@@ -3,7 +3,7 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
 use hidegit_app::state::{Section, StagingRow};
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{CommitDetail, RepoState};
 
 use super::*;
 use crate::sample;
@@ -174,10 +174,42 @@ fn nothing_can_be_committed_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
 fn amending_brings_the_last_message_back(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.click("commit-amend");
+    // Read from the repository, which has no task to run here.
+    let commit = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].graph.commits[0].clone()
+    });
+    let read = RepoMessage::AmendedRead(Box::new(Ok(Some(CommitDetail {
+        commit,
+        changes: Vec::new(),
+        stats: Default::default(),
+    }))));
+    bench.cx.update(|window, cx| {
+        bench.model.update(cx, |model, cx| {
+            model.send(Message::Repo(0, read), window, cx);
+        });
+    });
+    bench.cx.run_until_parked();
     let subject = bench
         .view
         .read_with(bench.cx, |view, cx| view.subject.read(cx).text().to_owned());
     assert_eq!(subject, "commit 0");
+}
+
+/// Git leaves what is inside as it is, so there is nothing to offer.
+#[gpui::test]
+fn a_repository_of_its_own_is_not_offered_to_be_discarded(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].status.nested = vec!["notes.txt".into()];
+    let mut bench = bench(cx, state);
+    bench.press("change-1", MouseButton::Right);
+    // The last one in the menu, which is another one here.
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    let sent = bench.sent();
+    assert!(
+        !(sent.iter()).any(|message| matches!(message, RepoMessage::DiscardRequested(_))),
+        "{sent:?}"
+    );
 }
 
 #[gpui::test]
