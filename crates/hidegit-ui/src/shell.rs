@@ -713,7 +713,7 @@ impl Shell {
                             .on_click(move |_, window, cx| dismiss(window, cx)),
                         ),
                 )
-                // Under the title. The words of others get the whole width.
+                // Under the title, both of them.
                 .when(!toast.advice.is_empty(), |card| {
                     let advice = div().id(("toast-advice", id)).pl(px(22.));
                     card.child(
@@ -731,6 +731,7 @@ impl Shell {
                     card.child(
                         div()
                             .id(("toast-details", id))
+                            .pl(px(22.))
                             .max_h(px(TOAST_DETAILS))
                             .overflow_y_scroll()
                             .font_family(MONOSPACE)

@@ -44,6 +44,14 @@ impl Repo {
         String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
     }
 
+    /// Whether the configuration of this machine, which hideGit reads too, sets `key`.
+    fn machine_says(&self, key: &str) -> bool {
+        let mut git = Command::new("git");
+        git.args(["config", "--get", key])
+            .current_dir(self.dir.path());
+        git.output().unwrap().status.success()
+    }
+
     /// Opened, with the working directory on screen.
     fn opened(&self) -> Driver {
         // Not `Hidegit::new`, which also reads the keychain, and that can ask.
@@ -553,6 +561,11 @@ fn a_commit_that_cannot_be_signed_keeps_its_message_and_says_what_is_wrong() {
 fn a_pull_with_commits_on_both_sides_asks_which_way() {
     for (choice, parents) in [(0, 2), (1, 1)] {
         let repo = Repo::holding("echo 1 > f");
+        // Git for Windows is installed with an answer, and then there is no question.
+        if repo.machine_says("pull.rebase") || repo.machine_says("pull.ff") {
+            eprintln!("skipped: this machine's Git configuration says how to pull");
+            return;
+        }
         repo.sh(
             "git init -q --bare -b main .git/up && git remote add origin .git/up
                  git push -q -u origin main && git clone -q .git/up .git/other
