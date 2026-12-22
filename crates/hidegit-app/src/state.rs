@@ -538,6 +538,11 @@ pub struct Toast {
     pub id: u64,
     pub summary: String,
     pub details: String,
+    /// Whether nothing failed, and the details are a sentence of hideGit's rather
+    /// than what Git said.
+    pub is_note: bool,
+    /// Where a note leads, for the button on it.
+    pub link: Option<String>,
 }
 
 /// Loaded history, plus where the viewport sits in it.
@@ -1653,6 +1658,8 @@ impl App {
             id,
             summary,
             details,
+            is_note: false,
+            link: None,
         });
     }
 
@@ -1689,10 +1696,19 @@ impl App {
         (self.text.fill(title, &what), details.trim_end().to_owned())
     }
 
-    /// Something worth saying about an operation that went well.
-    pub fn note(&mut self, title: &str, body: &str) {
-        let note = UiError::new(self.text.get(title), self.text.get(body));
-        self.toast(&note);
+    /// Something worth saying when nothing failed. `title` and `body` are keys of
+    /// the catalogue, and `values` go into both.
+    pub fn note(
+        &mut self,
+        title: &str,
+        body: &str,
+        values: &[(&str, &dyn std::fmt::Display)],
+    ) -> &mut Toast {
+        let (title, body) = (self.text.fill(title, values), self.text.fill(body, values));
+        self.toast(&UiError::new(title, body));
+        let note = self.toasts.last_mut().expect("one was just added");
+        note.is_note = true;
+        note
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {

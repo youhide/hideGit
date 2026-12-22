@@ -4,6 +4,7 @@
 //! Adding `-- --shot <folder>` writes a picture of each state in each theme
 //! instead.
 
+use std::fmt::Display;
 use std::sync::Arc;
 
 use gpui::{
@@ -194,6 +195,34 @@ fn confirming() -> Message {
     Message::Repo(0, RepoMessage::DiscardRequested(paths))
 }
 
+/// The longest question there is: it names files, and some have long names.
+fn confirming_files() -> Message {
+    let to = sample::history(10).app.repos[0].graph.commits[0].id;
+    let files = [
+        ".env",
+        "config/local/database.production.yml",
+        "crates/hidegit-ui/src/a_folder_with_a_long_name/generated_bindings_for_the_platform.rs",
+        "notes/2026/december/what to say on Monday.md",
+        "target",
+        "one more",
+        "and another",
+    ];
+    let files = files.map(Into::into).to_vec();
+    Message::Repo(0, RepoMessage::HardResetFound { to, files })
+}
+
+/// What there is to say when nothing failed.
+fn noting() -> Hidegit {
+    let mut state = sample::history(2_000);
+    let (title, body) = ("toast.autostash.title", "toast.autostash.body");
+    state.app.note(title, body, &[]);
+    let (title, body) = ("toast.update.title", "toast.update.body");
+    let values: [(&str, &dyn Display); 2] = [("version", &"1.1.0"), ("current", &"1.0.0")];
+    let note = state.app.note(title, body, &values);
+    note.link = Some("https://example.invalid".to_owned());
+    state
+}
+
 fn signing_in() -> Message {
     Message::DeviceCodeIssued(Box::new(DeviceCode {
         user_code: "WDJB-MJHT".to_owned(),
@@ -253,6 +282,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         summary: "Push was refused by origin".to_owned(),
         details: "! [rejected] main -> main (fetch first)\nerror: failed to push some refs"
             .to_owned(),
+        is_note: false,
+        link: None,
     }];
     let mut welcome = sample::repository();
     welcome.app.repos.clear();
@@ -301,6 +332,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("whole-deleted", whole_deleted(), |_, _, _| {}),
         ("whole-renamed", whole_renamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
+        ("confirming-files", over(confirming_files()), |_, _, _| {}),
+        ("noting", noting(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),
         ("palette", over(palette()), |_, _, _| {}),
