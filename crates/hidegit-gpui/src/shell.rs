@@ -26,6 +26,7 @@ use crate::components::{Button, IconButton, Segmented, caption};
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
+use crate::layers::Layers;
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -38,6 +39,7 @@ pub struct Shell {
     bar: Entity<Bar>,
     changes: Entity<Changes>,
     history: Entity<History>,
+    layers: Entity<Layers>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -71,11 +73,12 @@ impl Shell {
             // until the next click: a panel that closes takes its focus along.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             // Said once when the window opens too, with nothing changed.
-            cx.observe_window_appearance(window, move |_, window, cx| {
+            cx.observe_window_appearance(window, move |this, window, cx| {
                 let now = window.appearance();
                 if now != appearance {
                     appearance = now;
-                    cx.set_global(Theme::for_appearance(now));
+                    let chosen = Theme::chosen(&this.model.read(cx).state().app, now);
+                    cx.set_global(chosen);
                     window.refresh();
                 }
             }),
@@ -86,6 +89,7 @@ impl Shell {
             bar: cx.new(|cx| Bar::new(model.clone(), cx)),
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
+            layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -795,6 +799,7 @@ impl Render for Shell {
                 None => self.welcome(state, cx).into_any_element(),
             })
             .children(self.toasts(state, cx))
+            .child(self.layers.clone())
             .when(chrome::draws_frame(window), |frame| {
                 frame.child(chrome::resize_edges())
             })

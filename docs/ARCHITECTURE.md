@@ -100,8 +100,13 @@ The same three have a second implementation in `hidegit-gpui`, which the `gpui` 
 and `HIDEGIT_UI=gpui` choose at start. There, `Model` holds the application. tokio polls every stream,
 and one channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every
 chord of the shortcut table and of `[shortcuts]` to one action that carries the chord, and asks
-`Hidegit::keys` what it means when it is pressed. That window has no views in it yet, and does not
-write settings, recent repositories or its geometry back.
+`Hidegit::keys` what it means when it is pressed. The binary hands `Model` a `Keeper`, which is told
+about every message before and after it is acted on and writes settings, recent repositories and the
+dividers. The window's size and position are not written back from there yet.
+
+What goes over that window is `layers`. Which layer is up stays in `hidegit-app`; the view draws the
+topmost one, keeps `Tab` inside it, and gives the keyboard back to whatever had it. An `ActionSheet`
+becomes a menu where the pointer asked for it, and asking for settings opens a second window.
 
 State that only drawing needs stays with the drawing. The graphs already drawn are kept in
 `screen::window`, which compares each one's `Revision` with the repository's to know when to draw it

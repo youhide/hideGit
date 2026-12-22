@@ -29,6 +29,7 @@ pub mod graph;
 pub mod history;
 pub mod icons;
 pub mod keys;
+pub mod layers;
 pub mod menu;
 pub mod model;
 pub mod picker;
@@ -48,4 +49,5 @@ pub use window::run;
 pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
     menu::bind_keys(cx);
+    layers::bind_keys(cx);
 }

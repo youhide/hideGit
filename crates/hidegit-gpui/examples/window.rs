@@ -12,12 +12,16 @@ use gpui::{
 };
 use hidegit_app::Hidegit;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::state::{Operation, Selection, Toast};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{Operation, Prompt, PromptField, PromptKind, Selection, Toast};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
+use hidegit_core::ops::{SearchField, SearchHit};
+use hidegit_forge::DeviceCode;
 use hidegit_gpui::bar::Bar;
 use hidegit_gpui::icons::Assets;
+use hidegit_gpui::layers::settings::Settings;
 use hidegit_gpui::model::Model;
 use hidegit_gpui::sample;
 use hidegit_gpui::shell::Shell;
@@ -26,6 +30,66 @@ use hidegit_gpui::theme::{Palette, Theme};
 fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let model = cx.new(|cx| Model::fixed(state, cx));
     cx.new(|cx| Shell::new(model, window, cx))
+}
+
+/// The window with one of its layers up.
+fn over(message: Message) -> Hidegit {
+    let mut state = sample::history(2_000);
+    let _ = state.update(message);
+    if let Some(palette) = &mut state.app.palette {
+        palette.selected = 3;
+    }
+    let repo = &mut state.app.repos[0];
+    if let Some(search) = &mut repo.search {
+        "graph".clone_into(&mut search.query);
+        let commits = repo.graph.commits.iter().take(9);
+        let hits = commits.cloned().map(|commit| SearchHit {
+            commit,
+            field: SearchField::Summary,
+        });
+        search.results.hits = hits.collect();
+    }
+    state
+}
+
+fn palette() -> Message {
+    Message::PaletteRequested
+}
+
+fn searching() -> Message {
+    Message::Repo(0, RepoMessage::SearchRequested)
+}
+
+fn actions() -> Message {
+    let commit = sample::history(10).app.repos[0].graph.commits[0].id;
+    Message::Repo(0, RepoMessage::CommitActionsRequested(commit))
+}
+
+fn confirming() -> Message {
+    let paths = vec!["src/graph.rs".into(), "README.md".into()];
+    Message::Repo(0, RepoMessage::DiscardRequested(paths))
+}
+
+fn signing_in() -> Message {
+    Message::DeviceCodeIssued(Box::new(DeviceCode {
+        user_code: "WDJB-MJHT".to_owned(),
+        verification_uri: "https://github.com/login/device".to_owned(),
+        expires_in: std::time::Duration::from_secs(900),
+    }))
+}
+
+fn asking() -> Message {
+    let head = "feature/graph".to_owned();
+    let base = "main".to_owned();
+    Message::PromptRequested(Box::new(Prompt {
+        kind: PromptKind::NewPullRequest { head, base },
+        title: "Open a pull request from feature/graph into main".to_owned(),
+        confirm_label: "Create".to_owned(),
+        fields: vec![
+            PromptField::prefilled("Title", "Draw merges without crossing lanes"),
+            PromptField::new("Description", "What it changes, and why"),
+        ],
+    }))
 }
 
 type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
@@ -72,6 +136,13 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     let mut portuguese = sample::changed();
     portuguese.app.text = Catalogue::for_locale("pt-BR");
     vec![
+        ("confirming", over(confirming()), |_, _, _| {}),
+        ("asking", over(asking()), |_, _, _| {}),
+        ("signing-in", over(signing_in()), |_, _, _| {}),
+        ("palette", over(palette()), |_, _, _| {}),
+        ("searching", over(searching()), |_, _, _| {}),
+        ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),
+        ("commit-menu", over(actions()), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
         }),
@@ -93,6 +164,19 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     ]
 }
 
+fn headless(palette: &Palette) -> HeadlessAppContext {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        hidegit_gpui::init(cx);
+        cx.set_global(Theme::new(palette));
+    });
+    cx
+}
+
 fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(folder)?;
     for (theme, palette) in [
@@ -100,15 +184,7 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         ("alucard", &Palette::ALUCARD),
     ] {
         for (name, state, pose) in states() {
-            let mut cx = HeadlessAppContext::with_platform(
-                gpui_platform::current_platform(true).text_system(),
-                Arc::new(Assets),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(|cx| {
-                hidegit_gpui::init(cx);
-                cx.set_global(Theme::new(palette));
-            });
+            let mut cx = headless(palette);
             let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
                 let shell = shell(state, window, cx);
                 let bar = shell.read(cx).bar().clone();
@@ -118,6 +194,25 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             cx.run_until_parked();
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("window-{name}-{theme}.png")))?;
+        }
+        for (section, name) in ["appearance", "window", "alerts", "diagnostics"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cx = headless(palette);
+            let window = cx.open_window(size(px(760.), px(560.)), |window, cx| {
+                let mut state = sample::changed();
+                state.app.alerts.quiet_hours.enabled = true;
+                let model = cx.new(|cx| Model::fixed(state, cx));
+                cx.new(|cx| {
+                    let mut settings = Settings::new(model, window, cx);
+                    settings.show(section, cx);
+                    settings
+                })
+            })?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into())?
+                .save(folder.join(format!("settings-{name}-{theme}.png")))?;
         }
     }
     Ok(())

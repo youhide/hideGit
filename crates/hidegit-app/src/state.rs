@@ -1369,6 +1369,9 @@ pub struct App {
     /// Held here so a widget reaches it the way it reaches the palette: through
     /// `App`, with no global and no macro that hides where the text came from.
     pub text: Catalogue,
+    /// Whether dark or light is the system's to say, and `theme` only what a view
+    /// that cannot ask it falls back to.
+    pub follows_system: bool,
     /// The shortcuts the user remapped, in front of the built-in bindings.
     ///
     /// Shared because the key subscription carries it in its identity, and a
@@ -1453,6 +1456,7 @@ impl Default for App {
             themes: Theme::built_in(),
             settings_open: false,
             text: Catalogue::default(),
+            follows_system: true,
             opening: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
@@ -1549,6 +1553,15 @@ impl App {
 
     pub fn is_modal(&self) -> bool {
         self.confirming.is_some() || self.sheet.is_some() || self.prompt.is_some()
+    }
+
+    /// The theme as `config.toml` names it.
+    pub fn theme_name(&self) -> &str {
+        if self.follows_system {
+            Theme::SYSTEM_NAME
+        } else {
+            &self.theme.name
+        }
     }
 
     /// Raises a toast carrying the error's details for copying.

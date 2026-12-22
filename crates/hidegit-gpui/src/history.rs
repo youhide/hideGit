@@ -231,6 +231,13 @@ impl History {
                     }
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.select(id, window, cx);
+                    this.send_repo(RepoMessage::CommitActionsRequested(id), window, cx);
+                }),
+            )
             // And for what presses without a pointer.
             .on_click(cx.listener(move |this, _, window, cx| this.select(id, window, cx)))
             .child(if form.wide {
