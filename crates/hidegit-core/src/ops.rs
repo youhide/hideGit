@@ -345,13 +345,26 @@ pub struct RebasePaused {
 /// How a rebase, cherry-pick or revert ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SequenceOutcome {
-    Completed,
+    Completed(Remarks),
     /// Stopped part-way, either on a conflict or on an `edit` step. The
     /// repository stays in this state until it is continued or aborted.
     Stopped {
         at: ObjectId,
         conflicts: Vec<Conflict>,
     },
+}
+
+impl SequenceOutcome {
+    /// Completed, with nothing to add.
+    pub const DONE: Self = Self::Completed(Remarks { dropped: 0 });
+}
+
+/// What there is to say about an operation that went well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Remarks {
+    /// How many commits a rebase left out, because what they change is there
+    /// already and they would have been empty.
+    pub dropped: usize,
 }
 
 /// How far a reset moves, and what it does to the index and working tree.

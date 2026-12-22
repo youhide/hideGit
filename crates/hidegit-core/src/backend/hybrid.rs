@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::overwrites::Plan;
@@ -23,10 +24,10 @@ use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, Incoming, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome,
     PushOutcome, PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep,
-    ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
-    StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint,
+    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
-use crate::process::GitCommand;
+use crate::process::{GitCommand, GitOutput};
 
 /// A repository, opened once and shared.
 ///
@@ -45,6 +46,8 @@ pub struct HybridBackend {
     repo: RwLock<gix::ThreadSafeRepository>,
     workdir: PathBuf,
     git_dir: PathBuf,
+    /// How many commits the rebase in progress has left out so far.
+    dropped: AtomicUsize,
     /// Memoised traversals, keyed by what was walked.
     ///
     /// Computing topological order is the expensive part of drawing a graph and
@@ -350,6 +353,22 @@ impl HybridBackend {
         Ok(true)
     }
 
+    /// Counts the commits that Git says it left out. It has no other way to tell
+    /// them from those that were in the plan to be dropped, and one that says it in
+    /// other words only means that nothing is said about it here.
+    fn count_dropped(&self, result: &Result<GitOutput, GitError>) {
+        let said = match result {
+            Ok(output) => &output.stderr,
+            Err(GitError::Command { stderr, .. }) => stderr,
+            Err(_) => return,
+        };
+        let is_dropped = |line: &&str| {
+            line.starts_with("dropping ") && line.ends_with(" -- patch contents already upstream")
+        };
+        let count = said.split(['\r', '\n']).filter(is_dropped).count();
+        self.dropped.fetch_add(count, Ordering::Relaxed);
+    }
+
     /// Whether a sequence that just ran is finished or stopped part-way.
     ///
     /// Both look like a successful `git` invocation — a cherry-pick that stops
@@ -357,7 +376,8 @@ impl HybridBackend {
     /// the exit status believed.
     fn sequence_state(&self) -> Result<SequenceOutcome, GitError> {
         if !self.repo_state()?.is_in_progress() {
-            return Ok(SequenceOutcome::Completed);
+            let dropped = self.dropped.swap(0, Ordering::Relaxed);
+            return Ok(SequenceOutcome::Completed(Remarks { dropped }));
         }
         Ok(SequenceOutcome::Stopped {
             at: self.stopped_at()?.unwrap_or(self.head_id()?),
@@ -381,7 +401,7 @@ impl HybridBackend {
             // Git would take an empty argument list as "no commits given" and
             // fail with a usage message about the command rather than about
             // what was asked. Nothing to do is not an error.
-            return Ok(SequenceOutcome::Completed);
+            return Ok(SequenceOutcome::DONE);
         }
 
         let mut command = GitCommand::new(subcommand);
@@ -450,6 +470,7 @@ impl GitBackend for HybridBackend {
             repo: RwLock::new(repo),
             workdir,
             git_dir,
+            dropped: AtomicUsize::new(0),
             walks: Mutex::new(HashMap::new()),
         })
     }
@@ -1354,7 +1375,7 @@ impl GitBackend for HybridBackend {
             // Still a constant string literal, so ADR-0007 holds: nothing from
             // the repository reaches `sh`.
             RebasePlan::Autosquash => command
-                .args(["--interactive", "--autosquash"])
+                .args(["--interactive", "--autosquash", "--empty=drop"])
                 .env("GIT_SEQUENCE_EDITOR", "true")
                 .operands([onto]),
 
@@ -1364,8 +1385,11 @@ impl GitBackend for HybridBackend {
             // would put commit ids and actions through `sh`. Keeping the code
             // constant and the data in a variable means nothing from the plan is
             // ever parsed as shell syntax. See ADR-0007.
+            //
+            // Without `--empty` an interactive rebase stops at a commit that comes
+            // to nothing, where an ordinary one leaves it out.
             RebasePlan::Steps(steps) => command
-                .arg("--interactive")
+                .args(["--interactive", "--empty=drop"])
                 .env("HIDEGIT_REBASE_TODO", plan_to_todo(steps))
                 .env(
                     "GIT_SEQUENCE_EDITOR",
@@ -1374,8 +1398,10 @@ impl GitBackend for HybridBackend {
                 .operands([onto]),
         };
 
+        self.dropped.store(0, Ordering::Relaxed);
         let result = command.cwd(&self.workdir).takes_locks().run();
         self.invalidate();
+        self.count_dropped(&result);
 
         if let Err(error) = result {
             let conflicts = gix_read::status(&self.repo())?.conflicted;
@@ -1470,7 +1496,7 @@ impl GitBackend for HybridBackend {
         if control == SequenceControl::Continue && self.commit_as_written(state)? {
             // That was all, unless there are more to come.
             if !self.repo_state()?.is_in_progress() {
-                return Ok(SequenceOutcome::Completed);
+                return Ok(SequenceOutcome::DONE);
             }
         }
 
@@ -1487,6 +1513,9 @@ impl GitBackend for HybridBackend {
             .takes_locks()
             .run();
         self.invalidate();
+        if state == RepoState::Rebasing {
+            self.count_dropped(&result);
+        }
 
         if let Err(error) = result {
             // Continuing with conflicts still unresolved leaves the repository
@@ -1505,7 +1534,7 @@ impl GitBackend for HybridBackend {
         // An abort finishes by definition; anything else may have stopped again
         // on the next commit in the sequence.
         if control == SequenceControl::Abort {
-            return Ok(SequenceOutcome::Completed);
+            return Ok(SequenceOutcome::DONE);
         }
         self.sequence_state()
     }

@@ -8,7 +8,7 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
-    MergeOpts, MergeOutcome, Patch, RebaseAction, RebasePlan, RebaseStep, SequenceControl,
+    MergeOpts, MergeOutcome, Patch, RebaseAction, RebasePlan, RebaseStep, Remarks, SequenceControl,
     SequenceOutcome, StartPoint, StashOp, StashOutcome, TagSpec,
 };
 use hidegit_core::patch::{self, Selection};
@@ -532,7 +532,7 @@ fn continuing_keeps_the_lines_of_a_message_that_begin_with_a_hash() {
         );
         repo.sh("echo both > f && git add f");
         let done = repo.backend().control_sequence(SequenceControl::Continue);
-        assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+        assert_eq!(done.unwrap(), SequenceOutcome::DONE);
         assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
         assert_eq!(repo.sh("git log --format=%s -2"), "B\nA");
         assert_eq!(repo.sh("git log -1 --format=%an HEAD~2"), "A");
@@ -561,7 +561,7 @@ fn the_rest_of_a_cherry_pick_waits_after_a_commit_in_a_terminal() {
         assert_eq!(backend.repo_state().unwrap(), state);
         if state == RepoState::CherryPicking {
             let done = backend.control_sequence(SequenceControl::Continue);
-            assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+            assert_eq!(done.unwrap(), SequenceOutcome::DONE);
             assert_eq!(repo.sh("git log --format=%s -3"), "B\nA\nsettled");
         }
     }
@@ -588,7 +588,7 @@ fn changing_a_commit_in_a_rebase_keeps_its_message() {
     );
     repo.sh("echo more > more && git add more");
     let done = backend.control_sequence(SequenceControl::Continue);
-    assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+    assert_eq!(done.unwrap(), SequenceOutcome::DONE);
     assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
     assert_eq!(repo.sh("git show --format= --name-only HEAD~2"), "f\nmore");
 }
@@ -673,14 +673,11 @@ fn a_merge_is_reverted_and_picked_against_its_first_parent() {
     let repo = with_a_merge();
     let merge = ObjectId::from_hex(&repo.sh("git rev-parse HEAD")).unwrap();
     let backend = repo.backend();
-    assert_eq!(
-        backend.revert(&[merge]).unwrap(),
-        SequenceOutcome::Completed
-    );
+    assert_eq!(backend.revert(&[merge]).unwrap(), SequenceOutcome::DONE);
     assert_eq!(repo.sh("git ls-files"), "f\nours");
     repo.sh("git switch -q other");
     let picked = backend.cherry_pick(&[merge]).unwrap();
-    assert_eq!(picked, SequenceOutcome::Completed);
+    assert_eq!(picked, SequenceOutcome::DONE);
     assert_eq!(repo.sh("git ls-files"), "f\ntheirs");
 }
 
@@ -735,7 +732,7 @@ fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
 
     let repo = side(false);
     let done = repo.backend().rebase("main", &plan(&repo)).unwrap();
-    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(done, SequenceOutcome::DONE);
     assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
 
     // And where the second one stops on a conflict.
@@ -747,7 +744,7 @@ fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
     );
     repo.sh("echo both > f && git add f");
     let done = repo.backend().control_sequence(SequenceControl::Continue);
-    assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+    assert_eq!(done.unwrap(), SequenceOutcome::DONE);
     assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
     assert_eq!(repo.sh("git log --format=%s -1"), "three");
 
@@ -758,7 +755,7 @@ fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
         .backend()
         .rebase("main", &RebasePlan::Autosquash)
         .unwrap();
-    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(done, SequenceOutcome::DONE);
     let message = repo.sh("git log -1 --format=%B");
     assert!(
         message.starts_with("three") && message.contains("# more"),
@@ -769,4 +766,42 @@ fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
         repo.sh("git log -1 --format=%B HEAD~2"),
         "#1 one\n\n# Why\nit"
     );
+}
+
+/// An interactive rebase stopped at it with an error, and an ordinary one left it
+/// out and said nothing.
+#[test]
+fn a_commit_that_comes_to_nothing_is_left_out_of_a_rebase_and_counted() {
+    for (ordinary, conflict) in [(true, false), (false, false), (false, true)] {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git switch -q -c side && echo 1 > f && git commit -qam same
+             echo side > g && git commit -qam g && echo 1 > n && git add n && git commit -qm n
+             git switch -q main && echo 1 > f && echo 1 > more && git add . && git commit -qm more",
+        );
+        if conflict {
+            repo.sh("echo main > g && git commit -qam 'g too'");
+        }
+        repo.sh("git switch -q side");
+        let steps = commits(&repo, "main..side").into_iter();
+        let action = RebaseAction::Pick;
+        let steps = steps.map(|commit| RebaseStep { action, commit });
+        let plan = if ordinary {
+            RebasePlan::Ordinary
+        } else {
+            RebasePlan::Steps(steps.collect())
+        };
+        let backend = repo.backend();
+        let mut outcome = backend.rebase("main", &plan).unwrap();
+        if conflict {
+            repo.sh("echo both > g && git add g");
+            outcome = backend.control_sequence(SequenceControl::Continue).unwrap();
+        }
+        let left_out = SequenceOutcome::Completed(Remarks { dropped: 1 });
+        assert_eq!(
+            outcome, left_out,
+            "ordinary: {ordinary}, conflict: {conflict}"
+        );
+        assert_eq!(repo.sh("git log --format=%s main..side"), "n\ng");
+    }
 }

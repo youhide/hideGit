@@ -6,6 +6,7 @@
 //! message. `update` itself only ever touches memory.
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -3114,7 +3115,23 @@ impl Hidegit {
                                 repo.resolver = None;
                                 repo.whole = None;
                             }
-                            SequenceOutcome::Completed => repo.rewords.clear(),
+                            SequenceOutcome::Completed(remarks) => {
+                                repo.rewords.clear();
+                                if remarks.dropped > 0 {
+                                    let count = [("count", &remarks.dropped as &dyn Display)];
+                                    let title = if remarks.dropped == 1 {
+                                        "toast.dropped.title.one"
+                                    } else {
+                                        "toast.dropped.title.other"
+                                    };
+                                    let say = &self.app.text;
+                                    let note = UiError::new(
+                                        say.fill(title, &count),
+                                        say.get("toast.dropped.body"),
+                                    );
+                                    self.app.toast(&note);
+                                }
+                            }
                         }
                         Task::done(Message::Repo(
                             index,
@@ -5484,7 +5501,7 @@ mod tests {
             conflicts: Vec::new(),
         }));
         assert_eq!(app.app.repos[0].rewords.len(), 1);
-        let _ = app.update(finished(SequenceOutcome::Completed));
+        let _ = app.update(finished(SequenceOutcome::DONE));
         assert!(app.app.repos[0].rewords.is_empty());
     }
 

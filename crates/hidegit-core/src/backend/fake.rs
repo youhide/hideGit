@@ -212,7 +212,7 @@ impl Default for FakeBackend {
             // set up per test, because a fixture that conflicts by default
             // would make every unrelated test assert its way past a conflict.
             merge_outcome: MergeOutcome::UpToDate,
-            sequence_outcome: SequenceOutcome::Completed,
+            sequence_outcome: SequenceOutcome::DONE,
             overwrites: Vec::new(),
             writes: Mutex::new(Vec::new()),
             invalidations: AtomicUsize::new(0),
@@ -801,7 +801,7 @@ impl GitBackend for FakeBackend {
         }
         self.record(WriteCall::ControlSequence(control))?;
         match control {
-            SequenceControl::Abort => Ok(SequenceOutcome::Completed),
+            SequenceControl::Abort => Ok(SequenceOutcome::DONE),
             _ => Ok(self.sequence_outcome.clone()),
         }
     }
