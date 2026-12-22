@@ -75,7 +75,7 @@ jobs:
         # a dependency set resolved fresh that afternoon while the release
         # builds `Cargo.lock`, and the first place they can disagree is a tag.
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-features --locked
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   # The profile people actually download, which nothing built until a tag.
   # `lto = "thin"` and the optimiser are a different compilation entirely, and
