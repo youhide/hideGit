@@ -454,10 +454,9 @@ Everything between "works" and "someone who does not write Rust can install it".
   about is a file found by accident, years later
 - **Packaging:** signed and notarised `.dmg` (macOS), `.msi` (Windows), AppImage and Flatpak
   (Linux). **The AppImage has landed** — one file with the desktop entry and icons inside it, built
-  by `packaging/linux/appimage.sh`, run on the runner before it is published. It bundles nothing
-  else: every windowing and graphics library hideGit uses is reached through `dlopen`, so `ldd`
-  reports only glibc and forcing the rest in would produce a package that starts on the build
-  machine and nowhere else. **No certificate was ever involved**, contrary to what `install.sh`
+  by `packaging/linux/appimage.sh`, run on the runner before it is published. It carries
+  the keyboard libraries and none that draws: those have to match the host's drivers, and forcing them
+  in would produce a package that starts on the build machine and nowhere else. **No certificate was ever involved**, contrary to what `install.sh`
   claimed.
 
   **Flatpak is blocked on a decision, not on effort.** Every write hideGit performs is

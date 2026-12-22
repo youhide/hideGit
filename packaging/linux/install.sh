@@ -47,11 +47,24 @@ bindir="$DESTDIR$PREFIX/bin"
 appdir="$DESTDIR$PREFIX/share/applications"
 icondir="$DESTDIR$PREFIX/share/icons/hicolor"
 
+# Skipped when staging into a DESTDIR: the caches to refresh are the target
+# system's, and the packaging tooling triggers them at install time instead.
+refresh_caches() {
+	[ -z "$DESTDIR" ] || return 0
+	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+		gtk-update-icon-cache -qtf "$PREFIX/share/icons/hicolor" || true
+	fi
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database -q "$PREFIX/share/applications" || true
+	fi
+}
+
 if [ "${1:-install}" = "uninstall" ]; then
 	rm -f "$bindir/hidegit" "$appdir/$desktop"
 	for size in $icon_sizes; do
 		rm -f "$icondir/${size}x${size}/apps/com.youhide.hidegit.png"
 	done
+	refresh_caches
 	echo "removed hideGit from $PREFIX"
 	exit 0
 fi
@@ -81,14 +94,4 @@ for size in $icon_sizes; do
 done
 
 echo "installed hideGit to $PREFIX"
-
-# Skipped when staging into a DESTDIR: the caches to refresh are the target
-# system's, and the packaging tooling triggers them at install time instead.
-if [ -z "$DESTDIR" ]; then
-	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-		gtk-update-icon-cache -qtf "$PREFIX/share/icons/hicolor" || true
-	fi
-	if command -v update-desktop-database >/dev/null 2>&1; then
-		update-desktop-database -q "$PREFIX/share/applications" || true
-	fi
-fi
+refresh_caches
