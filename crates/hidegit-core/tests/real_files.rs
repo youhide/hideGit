@@ -17,13 +17,19 @@ struct Repo {
 impl Repo {
     /// A repository with one commit, of what `script` leaves behind.
     fn holding(script: &str) -> Self {
+        let repo = Self::empty();
+        repo.sh(script);
+        repo.sh("git add --all && git commit -q --allow-empty -m first");
+        repo
+    }
+
+    fn empty() -> Self {
         let repo = Self {
             dir: tempfile::tempdir().unwrap(),
         };
         std::fs::create_dir(repo.path()).unwrap();
         repo.sh("git init -q -b main . && git config core.autocrlf false");
-        repo.sh(script);
-        repo.sh("git add --all && git commit -q --allow-empty -m first");
+        repo.sh("git config user.name T && git config user.email t@example.invalid");
         repo
     }
 
@@ -374,4 +380,15 @@ fn a_file_in_conflict_is_not_a_new_file_as_well() {
     let status = backend.status().unwrap();
     assert_eq!(status.conflicted.len(), 1);
     assert_eq!(status.untracked, Vec::<PathBuf>::new());
+}
+
+/// `git rm --cached` refuses a file whose index entry matches neither the disk
+/// nor a commit, and there is no commit yet.
+#[test]
+fn a_file_edited_after_it_was_staged_leaves_a_first_commit() {
+    let repo = Repo::empty();
+    repo.sh("echo 1 > f && git add f && echo 2 > f");
+    let backend = repo.backend();
+    backend.unstage(&[Path::new("f")]).unwrap();
+    assert_eq!(repo.sh("git status --porcelain && cat f"), "?? f\n2");
 }

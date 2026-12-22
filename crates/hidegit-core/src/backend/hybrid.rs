@@ -469,7 +469,9 @@ impl GitBackend for HybridBackend {
         if matches!(gix_read::head(&self.repo())?, Head::Unborn { .. }) {
             return self.write(
                 GitCommand::new("rm")
-                    .args(["--cached", "--quiet", "-r"])
+                    // Git refuses a file that was edited again after it was
+                    // staged, and only the index is touched either way.
+                    .args(["--cached", "--quiet", "--force", "-r"])
                     .paths(paths),
             );
         }
