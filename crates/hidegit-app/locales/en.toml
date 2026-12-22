@@ -188,6 +188,9 @@
 
 # ---- What can be done with a commit, or with a branch dropped on another ----
 
+"sheet.push.title" = "{branch} follows {other}. Where should it go?"
+"sheet.push.own" = "Publish it as {own}"
+"sheet.push.other" = "Push into {other}"
 "sheet.branches.title" = "{source} → {target}"
 "sheet.branches.merge" = "Merge {other} into {head}"
 "sheet.branches.rebase-interactively" = "Rebase {head} onto {other}, interactively…"

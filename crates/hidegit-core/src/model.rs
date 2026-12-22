@@ -150,9 +150,18 @@ pub struct Branch {
     pub target: ObjectId,
     /// Full name of the upstream ref, when one is configured.
     pub upstream: Option<String>,
-    /// The remote it is pushed to, when `branch.<name>.pushRemote` or
+    pub push: PushSetting,
+}
+
+/// What the configuration says about pushing a branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushSetting {
+    /// The remote it goes to, when `branch.<name>.pushRemote` or
     /// `remote.pushDefault` says so. With a fork that is not the one it follows.
-    pub push_remote: Option<String>,
+    pub remote: Option<String>,
+    /// Whether `push.default` is `upstream`: into the branch it follows, whatever
+    /// that is called.
+    pub into_upstream: bool,
 }
 
 /// How far a branch has drifted from the upstream it tracks.

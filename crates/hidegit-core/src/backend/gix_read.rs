@@ -18,8 +18,9 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
-    LfsPointer, LineKind, Modes, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
-    RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
+    LfsPointer, LineKind, Modes, ObjectId, PushSetting, RefKind, RefName, ReflogEntry, Refs,
+    Remote, RepoState, RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag,
+    Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
@@ -185,22 +186,28 @@ pub(crate) fn refs(repo: &gix::Repository) -> Result<Refs, GitError> {
                     .map(|name| name.as_bstr().to_str_lossy().into_owned());
                 let config = repo.config_snapshot();
                 let own = format!("branch.{}.pushRemote", name.short);
-                let push_remote = config
-                    .string(own.as_str())
-                    .or_else(|| config.string("remote.pushDefault"))
-                    .map(|remote| remote.to_str_lossy().into_owned());
+                let push = PushSetting {
+                    remote: config
+                        .string(own.as_str())
+                        .or_else(|| config.string("remote.pushDefault"))
+                        .map(|remote| remote.to_str_lossy().into_owned()),
+                    // The second is what it was called before.
+                    into_upstream: config
+                        .string("push.default")
+                        .is_some_and(|set| matches!(&**set, b"upstream" | b"tracking")),
+                };
                 out.locals.push(Branch {
                     name,
                     target: peeled,
                     upstream,
-                    push_remote,
+                    push,
                 });
             }
             RefKind::RemoteBranch => out.remotes.push(Branch {
                 name,
                 target: peeled,
                 upstream: None,
-                push_remote: None,
+                push: PushSetting::default(),
             }),
             RefKind::Tag => {
                 // An annotated tag has its own object, so the ref points at a

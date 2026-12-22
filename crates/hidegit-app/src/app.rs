@@ -42,8 +42,8 @@ use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
-    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
-    Section, Selection,
+    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, PushTarget,
+    RebaseEditor, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
@@ -1181,6 +1181,34 @@ impl Hidegit {
         ])
     }
 
+    /// Asks before a push that replaces what is there, and starts any other.
+    fn push_chosen(&mut self, index: usize, force: ForceMode, target: PushTarget) -> Task<Message> {
+        let into = target.on_remote.clone();
+        let what: [(&str, &dyn std::fmt::Display); 2] =
+            [("branch", &into), ("remote", &target.remote.clone())];
+        let push = Message::Repo(index, RepoMessage::PushConfirmed { force, target });
+        if force == ForceMode::None {
+            return Task::done(push);
+        }
+
+        let lease = force == ForceMode::WithLease;
+        let (body, confirm) = if lease {
+            (
+                "dialog.force-push.with-lease",
+                "dialog.force-push.confirm-with-lease",
+            )
+        } else {
+            ("dialog.force-push.body", "dialog.force-push.confirm")
+        };
+        self.app.confirming = Some(Confirmation {
+            title: self.app.text.fill("dialog.force-push.title", &what),
+            body: self.app.text.fill(body, &what),
+            confirm_label: self.app.text.get(confirm).to_owned(),
+            action: Box::new(push),
+        });
+        Task::none()
+    }
+
     /// Starts a network operation, if one is not already running.
     ///
     /// The one place that decides an operation is allowed and records it, so the
@@ -2127,48 +2155,41 @@ impl Hidegit {
                 let Some(target) = repo.push_target() else {
                     return Task::none();
                 };
-                if force == ForceMode::None {
-                    return Task::done(Message::Repo(index, RepoMessage::PushConfirmed { force }));
+                if !target.is_doubtful {
+                    return self.push_chosen(index, force, target);
                 }
-
-                let lease = force == ForceMode::WithLease;
-                self.app.confirming = Some(Confirmation {
-                    title: self.app.text.fill(
-                        "dialog.force-push.title",
-                        &[("branch", &target.branch), ("remote", &target.remote)],
+                let chosen =
+                    |force, target| Message::Repo(index, RepoMessage::PushChosen { force, target });
+                // Started from another branch, or renamed since. Only one of the two
+                // is meant for the branch of everybody else.
+                let own = format!("{}/{}", target.remote, target.branch);
+                let other = format!("{}/{}", target.remote, target.on_remote);
+                let text = &self.app.text;
+                self.app.sheet = Some(
+                    ActionSheet::new(text.fill(
+                        "sheet.push.title",
+                        &[("branch", &target.branch), ("other", &other)],
+                    ))
+                    // Never by force: what is there under that name is not what this
+                    // branch came from.
+                    .item(
+                        text.fill("sheet.push.own", &[("own", &own)]),
+                        chosen(ForceMode::None, target.under_its_own_name()),
+                    )
+                    .item(
+                        text.fill("sheet.push.other", &[("other", &other)]),
+                        chosen(force, target),
                     ),
-                    body: if lease {
-                        self.app.text.fill(
-                            "dialog.force-push.with-lease",
-                            &[("remote", &target.remote), ("branch", &target.branch)],
-                        )
-                    } else {
-                        self.app.text.fill(
-                            "dialog.force-push.body",
-                            &[("remote", &target.remote), ("branch", &target.branch)],
-                        )
-                    },
-                    confirm_label: self
-                        .app
-                        .text
-                        .get(if lease {
-                            "dialog.force-push.confirm-with-lease"
-                        } else {
-                            "dialog.force-push.confirm"
-                        })
-                        .to_owned(),
-                    action: Box::new(Message::Repo(index, RepoMessage::PushConfirmed { force })),
-                });
+                );
                 Task::none()
             }
 
-            RepoMessage::PushConfirmed { force } => {
-                let Some(target) = repo.push_target() else {
-                    return Task::none();
-                };
+            RepoMessage::PushChosen { force, target } => self.push_chosen(index, force, target),
+
+            RepoMessage::PushConfirmed { force, target } => {
                 let backend = Arc::clone(&repo.backend);
                 let spec = PushSpec {
-                    refspec: target.refspec,
+                    refspec: target.refspec(),
                     force,
                     set_upstream: target.set_upstream,
                 };
@@ -8182,7 +8203,7 @@ mod tests {
             },
             target: id,
             upstream: None,
-            push_remote: None,
+            push: Default::default(),
         });
         assert!(app.app.repos[0].undoable().is_none(), "pushed");
 
@@ -9490,7 +9511,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: Some("refs/remotes/origin/main".into()),
-                push_remote: None,
+                push: Default::default(),
             }],
             remotes: vec![hidegit_core::model::Branch {
                 name: RefName {
@@ -9500,7 +9521,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
-                push_remote: None,
+                push: Default::default(),
             }],
             tags: Vec::new(),
         }
@@ -9528,7 +9549,7 @@ mod tests {
             .expect("a tracking branch has somewhere to go");
 
         assert_eq!(target.remote, "origin");
-        assert_eq!(target.refspec, "refs/heads/main:refs/heads/main");
+        assert_eq!(target.refspec(), "refs/heads/main:refs/heads/main");
         assert!(
             !target.set_upstream,
             "it already has one; recording it again would be noise"
@@ -9557,10 +9578,40 @@ mod tests {
 
         assert_eq!(target.remote, "origin");
         assert_eq!(
-            target.refspec, "refs/heads/main-renamed:refs/heads/main",
+            target.refspec(),
+            "refs/heads/main-renamed:refs/heads/main",
             "the destination is the tracked branch, not the local name"
         );
         assert!(!target.set_upstream);
+
+        // Git refuses this one. Which of the two is meant is asked.
+        let push = RepoMessage::PushRequested {
+            force: ForceMode::WithLease,
+        };
+        let _ = app.update(Message::Repo(0, push.clone()));
+        let sheet = app.app.sheet.take().expect("it asks");
+        assert!(sheet.items[0].label.contains("origin/main-renamed"));
+        assert!(sheet.items[1].label.ends_with("origin/main"));
+        match &sheet.items[0].message {
+            Message::Repo(0, RepoMessage::PushChosen { force, target }) => {
+                assert_eq!(*force, ForceMode::None);
+                assert!(target.set_upstream);
+                assert_eq!(
+                    target.refspec(),
+                    "refs/heads/main-renamed:refs/heads/main-renamed"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // The question before the force names what is replaced.
+        let _ = app.update(sheet.items[1].message.clone());
+        let title = &app.app.confirming.take().unwrap().title;
+        assert!(title.contains("Force push main to origin"), "{title}");
+
+        // Set to go there, so it is what was asked for.
+        app.app.repos[0].refs.locals[0].push.into_upstream = true;
+        let _ = app.update(Message::Repo(0, push));
+        assert!(app.app.sheet.is_none());
     }
 
     #[test]
@@ -9574,7 +9625,7 @@ mod tests {
         app.app.repos[0].head = head_on("main");
 
         let target = app.app.repos[0].push_target().expect("it tracks something");
-        assert_eq!(target.refspec, "refs/heads/main:refs/heads/release/1.x");
+        assert_eq!(target.refspec(), "refs/heads/main:refs/heads/release/1.x");
     }
 
     #[test]
@@ -9587,7 +9638,7 @@ mod tests {
 
         assert_eq!(target.remote, "origin");
         assert_eq!(
-            target.refspec,
+            target.refspec(),
             "refs/heads/feat/graph:refs/heads/feat/graph"
         );
         assert!(
@@ -9626,7 +9677,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
-            push_remote: None,
+            push: Default::default(),
         });
         app.app.repos[0].refs = refs;
 
@@ -9645,7 +9696,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
-                push_remote: None,
+                push: Default::default(),
             }],
             ..Refs::default()
         };
@@ -9996,7 +10047,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
-            push_remote: None,
+            push: Default::default(),
         }
     }
 

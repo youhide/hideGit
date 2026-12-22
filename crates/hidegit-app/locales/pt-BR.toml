@@ -169,6 +169,9 @@
 
 # ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
 
+"sheet.push.title" = "{branch} segue {other}. Para onde ele vai?"
+"sheet.push.own" = "Publicar como {own}"
+"sheet.push.other" = "Fazer push para {other}"
 "sheet.branches.title" = "{source} → {target}"
 "sheet.branches.merge" = "Fazer merge de {other} em {head}"
 "sheet.branches.rebase-interactively" = "Fazer rebase interativo de {head} sobre {other}…"

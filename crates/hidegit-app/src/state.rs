@@ -527,9 +527,31 @@ impl Operation {
 pub struct PushTarget {
     pub remote: String,
     pub branch: String,
-    pub refspec: String,
+    /// What it is called there.
+    pub on_remote: String,
     /// True when the branch has no upstream yet, so the push should record one.
     pub set_upstream: bool,
+    /// Whether the two names differ and nothing in the configuration says that this
+    /// is meant. Git refuses such a push.
+    pub is_doubtful: bool,
+}
+
+impl PushTarget {
+    /// Fully qualified on both sides, so a branch whose name also matches a tag
+    /// cannot be resolved to the wrong thing on either end.
+    pub fn refspec(&self) -> String {
+        format!("refs/heads/{}:refs/heads/{}", self.branch, self.on_remote)
+    }
+
+    /// The same branch under its own name, which it follows from then on.
+    pub fn under_its_own_name(&self) -> Self {
+        Self {
+            on_remote: self.branch.clone(),
+            set_upstream: true,
+            is_doubtful: false,
+            ..self.clone()
+        }
+    }
 }
 
 /// A transient message.
@@ -1374,7 +1396,7 @@ impl OpenRepo {
             .and_then(|rest| self.remote_and_branch(rest));
 
         let set_upstream = upstream.is_none();
-        let (remote, on_remote) = match (local.and_then(|b| b.push_remote.clone()), upstream) {
+        let (remote, on_remote) = match (local.and_then(|b| b.push.remote.clone()), upstream) {
             // Set up to go somewhere else than it comes from, which is what a fork
             // is for. There it has its own name, as Git would have it.
             (Some(fork), Some((from, _))) if fork != from => (fork, branch.clone()),
@@ -1384,13 +1406,13 @@ impl OpenRepo {
             (None, None) => (self.default_remote()?, branch.clone()),
         };
 
+        let into_upstream = local.is_some_and(|b| b.push.into_upstream);
         Some(PushTarget {
             remote,
-            // Fully qualified on both sides, so a branch whose name also matches a
-            // tag cannot be resolved to the wrong thing on either end.
-            refspec: format!("refs/heads/{branch}:refs/heads/{on_remote}"),
-            branch,
             set_upstream,
+            is_doubtful: on_remote != branch && !into_upstream,
+            branch,
+            on_remote,
         })
     }
 

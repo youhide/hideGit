@@ -199,10 +199,14 @@ because it is the same line of work. A remote that has been added and never fetc
 follow in any case and then refuses to push it there; hideGit pushes to what a branch follows, and a `topic`
 started from `origin/main` would have gone into `main`. It is published under its own name instead.
 
-**A push goes where the branch comes from, and to the branch it follows there.** `branch.<name>.pushRemote` and
-`remote.pushDefault` send it to another remote, a fork, under its own name. `push.default` is not read: it
-chooses among branches that hideGit has not been asked to push. The arrows count against the branch it
-follows, so after a push to a fork they still say what the project does not have.
+**A push goes where the branch comes from, and to the branch it follows there.** When that one has another
+name, because the branch was started from it in a terminal or was renamed since, a sheet asks: publish it under
+its own name, which it then follows, or push into the other, named in full. Git refuses to push there at all.
+With `push.default` set to `upstream` nothing is asked, because then that is what was asked for.
+
+`branch.<name>.pushRemote` and `remote.pushDefault` send it to another remote, a fork, under its own name. The
+arrows still count against the branch it follows, so after a push to a fork they say what the project does not
+have, and not what the fork does not.
 
 **Ahead/behind has three states that must stay distinct.** A branch that tracks nothing shows nothing
 at all, because `↑0 ↓0` would claim an upstream that does not exist. A branch level with its upstream

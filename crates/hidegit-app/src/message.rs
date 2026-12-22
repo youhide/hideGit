@@ -27,7 +27,7 @@ use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
 
-use crate::state::{Prompt, Selection, StagingRow};
+use crate::state::{Prompt, PushTarget, Selection, StagingRow};
 
 /// A failure, in the shape the UI shows it.
 ///
@@ -671,9 +671,16 @@ pub enum RepoMessage {
     PushRequested {
         force: ForceMode,
     },
-    /// A force push was confirmed. Only ever sent by the dialog.
+    /// Where to is settled. What was asked about goes along, because another branch
+    /// can be checked out before the answer.
+    PushChosen {
+        force: ForceMode,
+        target: PushTarget,
+    },
+    /// Nothing is left to ask.
     PushConfirmed {
         force: ForceMode,
+        target: PushTarget,
     },
     /// A report from the operation in flight, tagged with which one.
     ///

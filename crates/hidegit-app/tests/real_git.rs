@@ -75,6 +75,18 @@ struct Driver {
 }
 
 impl Driver {
+    /// Pushes without a question.
+    fn push(&mut self) {
+        let target = self.app.app.repos[0]
+            .push_target()
+            .expect("somewhere to go");
+        assert!(!target.is_doubtful, "{target:?}");
+        self.send(RepoMessage::PushConfirmed {
+            force: ForceMode::None,
+            target,
+        });
+    }
+
     fn run(&self, task: Task<Message>) {
         let Some(mut stream) = task.into_stream() else {
             return;
@@ -463,9 +475,7 @@ fn a_branch_started_from_one_of_a_remote_is_published_under_its_own_name() {
     }));
     app.until("it is checked out", |app| on(app, "topic"));
     repo.sh("echo 2 > f && git commit -qam second");
-    app.send(RepoMessage::PushConfirmed {
-        force: ForceMode::None,
-    });
+    app.push();
     app.until("it is pushed", |app| {
         let repo = &app.app.repos[0];
         repo.pending.is_none() && repo.refs.locals.iter().any(|b| b.upstream.is_some())
@@ -487,9 +497,7 @@ fn a_push_goes_to_the_remote_that_is_set_for_pushing() {
              echo 2 > f && git commit -qam second");
     let before = repo.sh("git -C .git/up rev-parse main");
     let mut app = repo.opened();
-    app.send(RepoMessage::PushConfirmed {
-        force: ForceMode::None,
-    });
+    app.push();
     app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
     assert_eq!(repo.sh("git -C .git/up rev-parse main"), before);
     assert_eq!(
@@ -511,9 +519,7 @@ fn a_remote_with_a_slash_in_its_name_is_pushed_to() {
              git push -q -u me/fork main && echo 2 > f && git commit -qam second",
     );
     let mut app = repo.opened();
-    app.send(RepoMessage::PushConfirmed {
-        force: ForceMode::None,
-    });
+    app.push();
     app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
     assert_eq!(
         repo.sh("git -C .git/fork rev-parse main"),
