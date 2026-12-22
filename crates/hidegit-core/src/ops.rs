@@ -102,7 +102,9 @@ pub struct TagSpec {
 pub enum ForceMode {
     #[default]
     None,
-    /// `--force-with-lease`: refuses if the remote moved since the last fetch.
+    /// `--force-with-lease --force-if-includes`: refuses if the remote moved since
+    /// the last fetch, and if that fetch brought commits this branch never had. The
+    /// lease alone holds again as soon as anything has fetched.
     /// The default whenever a force is requested at all.
     WithLease,
     /// `--force`. Has to be selected deliberately; never a fallback for a

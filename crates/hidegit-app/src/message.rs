@@ -63,6 +63,8 @@ pub enum ErrorKind {
     FileChanged,
     /// The forge does not accept the token.
     SignedOut,
+    /// A forced push would have thrown away commits of somebody else.
+    LeaseRefused,
     /// A remote did not let anybody in. What to do about it is said in the language
     /// of the interface, over what Git said.
     Auth(AuthProblem),
@@ -88,6 +90,7 @@ impl From<GitError> for UiError {
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
+            GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -101,6 +104,7 @@ impl From<GitError> for UiError {
                 status.map_or_else(|| "killed by a signal".to_owned(), |s| s.to_string()),
             ),
             GitError::Auth(auth) => auth.said.clone(),
+            GitError::LeaseRefused { said } => said.clone(),
             other => format!("{other:?}"),
         };
         let remote = match &error {

@@ -1208,7 +1208,7 @@ impl GitBackend for HybridBackend {
             ForceMode::None => command,
             // The default whenever a force is requested at all: it refuses if the
             // remote moved since the last fetch.
-            ForceMode::WithLease => command.arg("--force-with-lease"),
+            ForceMode::WithLease => command.args(["--force-with-lease", "--force-if-includes"]),
             // Never a fallback for a failed lease. Reaching this means the user
             // selected it deliberately.
             ForceMode::Force => command.arg("--force"),
@@ -1238,6 +1238,12 @@ impl GitBackend for HybridBackend {
                     let outcome = parse_push(stderr);
                     if !outcome.updated.is_empty() {
                         return Ok(outcome);
+                    }
+                    let theirs = ["(stale info)", "(remote ref updated since checkout)"];
+                    if theirs.iter().any(|why| stderr.contains(why)) {
+                        return Err(GitError::LeaseRefused {
+                            said: stderr.clone(),
+                        });
                     }
                 }
                 Err(classify_remote_failure(remote, error))

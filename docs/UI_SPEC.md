@@ -825,7 +825,8 @@ which is enough for a small diff, and past that draws the text plain and the col
 
 **Destructive actions.** Discard, hard reset, force push, branch delete, tag delete, remote removal and
 stash drop each name what will be lost — "Discard changes to 3 files? This cannot be undone." — and
-never rely on a generic confirmation. Force push is `--force-with-lease`, and its confirmation says what the
+never rely on a generic confirmation. Force push is `--force-with-lease
+--force-if-includes`: a lease alone holds again after any fetch, also one made only to look. Its confirmation says what the
 lease protects. No control offers a plain `--force`.
 
 **What Git would replace without a word is asked about first.** It refuses to touch an untracked file, except

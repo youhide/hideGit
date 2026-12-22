@@ -9437,7 +9437,7 @@ mod tests {
             confirmation.title
         );
         assert!(
-            confirmation.body.contains("refuses if the remote moved"),
+            confirmation.body.contains("refuses if there are commits"),
             "a lease says what protects you: {}",
             confirmation.body
         );

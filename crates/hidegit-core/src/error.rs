@@ -103,6 +103,11 @@ pub enum GitError {
     #[error("the operation was cancelled")]
     Cancelled { stale_lock: Option<PathBuf> },
 
+    /// A push that replaces what is there was refused, because that has commits this
+    /// branch never had. `said` is what Git said.
+    #[error("the remote has commits that this push would throw away")]
+    LeaseRefused { said: String },
+
     /// A `git` invocation exited non-zero. Carries the argument vector and
     /// Git's own stderr, so a bug report contains what is needed to reproduce
     /// it and the UI can show Git's message verbatim instead of paraphrasing.
