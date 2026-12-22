@@ -215,8 +215,8 @@ fn application(
     ui.app.announced_update = session.announced_update.clone();
 
     // Said once, on the start after it happened, and named so it can be found.
-    // hideGit survives most panics, so this is deliberately not "hideGit
-    // crashed" — the window may well have stayed open and shown a toast.
+    // Deliberately not "hideGit crashed": a panic in Git or network work leaves
+    // the window open.
     if let Some(path) = &session.unannounced_panic {
         ui.app.toast(&hidegit_app::message::UiError::new(
             ui.app.text.get("toast.panic.title"),

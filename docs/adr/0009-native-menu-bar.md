@@ -1,6 +1,6 @@
 # 0009 — A native menu bar on macOS, built from the command palette's table
 
-- **Status:** Accepted
+- **Status:** Superseded by [0012](./0012-menus-drawn-by-gpui.md)
 - **Date:** 2026-09-17
 
 ## Context

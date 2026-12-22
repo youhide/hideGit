@@ -517,6 +517,7 @@
 "changes.all" = "Stage every file shown"
 "changes.count.one" = "{count} changed file"
 "changes.count.other" = "{count} changed files"
+"changes.count.some" = "{shown} of {count} changed files"
 "changes.stash" = "Stash…"
 "changes.none" = "No changes."
 "changes.stage" = "Stage"

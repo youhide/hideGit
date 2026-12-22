@@ -10,6 +10,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
+use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
@@ -33,6 +34,8 @@ pub struct Changes {
     body: Entity<TextField>,
     /// The files the filter leaves.
     files: Vec<ChangedFile>,
+    /// How many there are without it.
+    count: usize,
     scroll: UniformListScrollHandle,
     menu: Option<(Entity<Menu>, Subscription)>,
     _subscriptions: [Subscription; 4],
@@ -76,6 +79,7 @@ impl Changes {
             subject,
             body,
             files: Vec::new(),
+            count: 0,
             scroll: UniformListScrollHandle::new(),
             menu: None,
             _subscriptions: subscriptions,
@@ -94,10 +98,12 @@ impl Changes {
         let words = self.filter.read(cx).text().to_lowercase();
         let Some(repo) = self.repo(cx) else {
             self.files.clear();
+            self.count = 0;
             return;
         };
         let (subject, body) = (repo.draft.subject.clone(), repo.draft.body.clone());
         self.files = ChangedFile::all(&repo.status);
+        self.count = self.files.len();
         self.files.retain(|file| {
             let path = file.path.to_string_lossy().to_lowercase();
             words.split_whitespace().all(|word| path.contains(word))
@@ -347,6 +353,19 @@ impl Changes {
             .into_any_element()
     }
 
+    /// How many files there are, and how many of them the filter shows.
+    fn counted(&self, text: &Catalogue) -> String {
+        let (shown, count) = (self.files.len(), self.count);
+        if shown < count {
+            return text.fill(
+                "changes.count.some",
+                &[("shown", &shown), ("count", &count)],
+            );
+        }
+        text.plural(count, "changes.count.one", "changes.count.other")
+            .replace("{count}", &count.to_string())
+    }
+
     fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let state = &self.model.read(cx).state().app;
@@ -362,10 +381,7 @@ impl Changes {
                 },
             ))
         });
-        let count = self.files.len();
-        let label = text
-            .plural(count, "changes.count.one", "changes.count.other")
-            .replace("{count}", &count.to_string());
+        let label = self.counted(text);
         div()
             .flex()
             .flex_col()

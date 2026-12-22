@@ -194,7 +194,7 @@ where focus *is* remains the missing half.
 ## M4 — Pull request alerts
 
 Design in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration) and
-[UI_SPEC.md](./UI_SPEC.md#pr-panel).
+[UI_SPEC.md](./UI_SPEC.md#pull-requests).
 
 **Scope**
 
@@ -318,7 +318,7 @@ test that counts conflicts.
 rather than quietly dropped:
 
 - **Drag-and-drop on the graph** for merge and rebase. Deferred from here and **landed in M6**; see
-  [UI_SPEC](./UI_SPEC.md#the-commit-graph) for the three rules that came out of building it.
+  [UI_SPEC](./UI_SPEC.md#interaction-rules) for the three rules that came out of building it.
 - **The interactive rebase plan editor.** Deferred from here and **landed early in M6** — the entry
   stays because the reasoning still holds: it is a screen of its own rather than something bolted
   onto the resolver.
@@ -351,10 +351,7 @@ Everything between "works" and "someone who does not write Rust can install it".
   blob of every commit anyone clicks on
 - Complete keyboard navigation; a discoverable shortcut reference. **Partly landed**: `Tab`, `Space`,
   `Cmd+Shift+Enter`, `Cmd+]` / `Cmd+[` and `Cmd+Shift+.` are bound, which closes the `Space` debt M2
-  wrote down — focus turned out to be observable through a `find_focused` widget operation, which is
-  not the signal M2 was reaching for. What is still missing is named in
-  [UI_SPEC](./UI_SPEC.md#keyboard-shortcuts) rather than left looking implemented: the branch
-  switcher `G` `B` would open. **Chords have landed** — `G` arms the next key, `G` `W` goes to the
+  wrote down — the window now knows whether a text field has the keyboard. **Chords have landed** — `G` arms the next key, `G` `W` goes to the
   working directory, and anything that completes nothing cancels rather than falling through to its
   ordinary binding. **Remapping has landed** for the commands the palette names, written as
   `[shortcuts]` in `config.toml`; navigation and the keys a panel owns stay fixed, because a config
@@ -368,7 +365,7 @@ Everything between "works" and "someone who does not write Rust can install it".
   `Cmd+Tab` cycled panes, and `Cmd+Esc` closed the search from inside it
 - **Drag-and-drop on the graph** for merge and rebase, with a confirmation step — deferred from
   [M5](#m5--history-operations). **Landed.** A press becomes a drag only past a threshold, so
-  clicking a badge still selects; the drop opens the action sheet rather than running anything;
+  clicking a badge still selects; the drop opens a menu rather than running anything;
   and a drop between two branches neither of which is checked out says so instead of checking one
   out silently
 - **The interactive rebase plan editor** — reorder, squash, fixup, edit, drop. **Landed.** The
@@ -378,27 +375,20 @@ Everything between "works" and "someone who does not write Rust can install it".
   menu would make discovering `fixup` an act of exploration. Nothing runs until Start, so Cancel
   needs no confirmation. A plan Git would refuse — squashing the first step, dropping everything —
   disables Start and says which, because a greyed button explaining neither is a dead end
-- Multi-repository tabs, with per-repository state preserved. **Landed.** The tab bar is absent with
-  one repository open, because a bar showing a single tab costs a row of screen to say something you
-  can already see. Opening a repository that is already open switches to its tab rather than opening
-  a second copy — two tabs on one repository would each hold their own idea of its state. Closing
-  lands on the neighbour rather than the last tab
-- **Resizable panes.** **Landed.** Every divider in the main window is draggable: the sidebar, the
-  graph against the detail pane, and the file list against the diff. Two of the three are pixels and
-  one is a fraction, because a list of names does not need more room on a wider window while the
-  graph and the commit under it are two halves of one view and should keep their ratio. Where they
-  are left is written to `state.toml` with the window's own geometry, and clamped on the way back in.
-  Double-clicking a divider restores it, which is why this needs no settings entry — before it, three
-  numbers chosen against a window nobody had seen decided how much of a commit message you could read
-- **A native menu bar.** **Landed, on macOS.** What was up there before was winit's fallback — one
+- Several repositories open at once, with per-repository state preserved. **Landed.** The first cell of the bar
+  lists them, and `Cmd+1` … `Cmd+9` go to one. Opening a repository that is already open goes to it rather than
+  opening a second copy: the two would each hold their own idea of its state. Closing lands on the neighbour
+- **Resizable panes.** **Landed.** The column against the rest and a commit's files against its diff. Where they
+  are left is written to `state.toml` and clamped on the way back in. Double-clicking a divider restores it,
+  which is why this needs no settings entry
+- **A native menu bar.** **Landed.** What was up there before was winit's fallback — one
   menu with About, Services, Hide and Quit, every item naming the executable rather than the
   application, and no File or Edit at all, so no Copy or Paste in a menu and no way to discover
   `Cmd+O` except by already knowing it. It is built from the command palette's own table, so an
   item's title, action and shortcut cannot disagree with the palette's, and the shortcut it shows is
-  the one the user remapped it to rather than the one it ships with. The GPUI window has the same
-  menus in a button on Windows and Linux. **The iced one keeps none there**: attaching one needs a native window handle iced 0.14 does not expose, and on Linux a
-  GTK window hideGit does not have. Nothing lives only in the menu, which is what makes its absence
-  survivable — see [ADR-0009](./adr/0009-native-menu-bar.md)
+  the one the user remapped it to rather than the one it ships with. Windows and Linux have the same
+  menus in a button at the start of the bar. Nothing lives only in the menu — see
+  [ADR-0012](./adr/0012-menus-drawn-by-gpui.md)
 - Settings UI covering everything currently in TOML. **Partly landed**: theme and every alert switch
   are on a `Cmd+,` panel, applied as they are changed and written back to `config.toml` **in place** —
   the file keeps its comments, its key order and any key hideGit does not own, because it is
@@ -442,32 +432,14 @@ Everything between "works" and "someone who does not write Rust can install it".
   the window used to sit on whatever it was showing with nothing to say a repository was on its way.
   It is a `Task::stream` reporting five named steps, like every other operation that reports, and
   the banner names the repository because two paths on the command line open at once
-- Accessibility: focus order, contrast, screen-reader labels where iced supports them. **Partly
-  landed, and the rest is blocked on the toolkit.** iced 0.14 has no accessibility surface at all —
-  no AccessKit integration, no accessible trait, nothing a screen reader can read. That was checked
-  against the crate sources rather than assumed, and it means "screen-reader labels where iced
-  supports them" currently means nowhere. Do not plan that part until iced ships it.
-
-  What is real and has landed: contrast is asserted for both palettes by the theme tests, and
-  **keyboard reachability**. An action sheet can now be walked with `↑`/`↓` and chosen with `Enter` —
-  every per-item action in the sidebar goes through a sheet, so a sheet that only answered the mouse
-  put branch, tag, remote and stash actions behind one. `Tab` moves between a prompt's fields, which
-  a two-field prompt like "Add a remote" needed and did not have.
-
-  **The focus ring has landed, and the audit that came with it found a real gap.** `Tab` cycled
-  three panes and only the graph showed it, through the tint on its selected row — so two of the
-  three positions looked identical and the key appeared to do nothing. Every pane now carries a
-  one-pixel outline whose *colour* changes with focus, never its width, since a border that appears
-  reflows the text beside it.
-
-  Worse, the arrows always moved the graph regardless of which pane had focus: `Tab` to the staging
-  list and the graph scrolled behind it, while the row `Space` acts on could only be moved with the
-  mouse. They now follow the focus. What remains, named rather than left looking finished: the
-  **sidebar has no row model**, so focusing it shows the ring and nothing more — branches, stashes
-  and pull requests are still reached by clicking or through the command palette.
-
-  Still to do: a focus ring that is visible on every focusable widget, and an audit that every
-  action has a keyboard route
+- **The interface in GPUI**, and the look hideGit's siblings share
+  ([ADR-0010](./adr/0010-gpui-for-the-ui.md)). **Landed**, and the only one there is. The window it replaced had a
+  tree of branches beside the graph; this one has a bar, a column with the changes or the history, and the one
+  thing that is selected. [UI_SPEC](./UI_SPEC.md) describes it
+- Accessibility: focus order, contrast, screen-reader labels. **Partly landed.** Contrast is asserted for both
+  themes. `Tab` goes through every control, and the one with the keyboard has a visible edge. Every control and
+  row carries a role and a name for assistive technology, and **none of it has been heard through a screen
+  reader yet**. Still to do: that, and an audit that every action has a keyboard route
 - Crash reporting that is local and opt-in. **Landed**, and named **panic reports** rather than
   crash reports on purpose: every `gix` read and every `git` subprocess runs on a blocking task, and
   a panic there is caught by its join handle — the window survives it and shows a toast. A report on
@@ -545,11 +517,11 @@ Breadth, once the core is solid. Not ordered.
 
 | Area | Notes |
 |---|---|
-| **Submodules** | Status, update, init. Common enough to matter, awkward enough to deserve its own milestone. **Read and shown**: `GitBackend::submodules` reports each entry's path, URL, the commit the superproject records and the commit the nested checkout is actually on — the three states `git submodule status` prints as `-`, ` ` and `+` — and the sidebar has a `SUBMODULES` section that names both commits when they disagree. `GitBackend::update_submodules` is the write half — `git submodule update`, with `--init` for the ones that were never set up — and it answers with the submodules **as they are afterwards** rather than with `()`, because `git submodule update` without `--init` exits 0 having done nothing. The sidebar row calls it: a submodule with no checkout offers to set one up, one that moved offers to go back, and one already at the recorded commit offers nothing because there is nothing an update would change. |
-| **Worktrees** | Growing in use; fits naturally alongside multi-repo tabs. **The read half has landed**: `GitBackend::worktrees` lists every checkout, the main one first — gitoxide counts only the linked ones — with each one's `HEAD`, whether it is the one hideGit was opened from, any lock reason, and whether its directory is gone. `HEAD` is the point: a branch checked out in one worktree cannot be checked out in another, and nothing else makes that rule visible. **Read and shown**: the sidebar has a `WORKTREES` section, present only when there is more than one checkout, with the branch each holds. `add`, `remove` and `prune` are on the CLI side with the rest of the writes. `add` fails rather than choosing for the user when the branch is already checked out elsewhere — that refusal is the one rule worktrees have, working. `remove` refuses a checkout with uncommitted work until asked again with force. `prune` leaves locked worktrees alone, which git guarantees and no flag overrides. The interface calls all three: the worktree row offers `remove` and `prune`, and the branch row offers "Check out in a new worktree…", each gated so it never offers an action git would refuse — including the checkout of a branch another worktree already holds. |
+| **Submodules** | Status, update, init. Common enough to matter, awkward enough to deserve its own milestone. **Read and shown**: `GitBackend::submodules` reports each entry's path, URL, the commit the superproject records and the commit the nested checkout is actually on — the three states `git submodule status` prints as `-`, ` ` and `+` — and the branch selector lists them. `GitBackend::update_submodules` is the write half — `git submodule update`, with `--init` for the ones that were never set up — and it answers with the submodules **as they are afterwards** rather than with `()`, because `git submodule update` without `--init` exits 0 having done nothing. The row calls it: a submodule with no checkout offers to set one up, one that moved offers to go back, and one already at the recorded commit offers nothing because there is nothing an update would change. |
+| **Worktrees** | Growing in use; fits naturally alongside multi-repo tabs. **The read half has landed**: `GitBackend::worktrees` lists every checkout, the main one first — gitoxide counts only the linked ones — with each one's `HEAD`, whether it is the one hideGit was opened from, any lock reason, and whether its directory is gone. `HEAD` is the point: a branch checked out in one worktree cannot be checked out in another, and nothing else makes that rule visible. **Read and shown**: the branch selector lists them when there is more than one, with the branch each holds. `add`, `remove` and `prune` are on the CLI side with the rest of the writes. `add` fails rather than choosing for the user when the branch is already checked out elsewhere — that refusal is the one rule worktrees have, working. `remove` refuses a checkout with uncommitted work until asked again with force. `prune` leaves locked worktrees alone, which git guarantees and no flag overrides. The interface calls all three: the worktree row offers `remove` and `prune`, and the branch row offers "Check out in a new worktree…", each gated so it never offers an action git would refuse — including the checkout of a branch another worktree already holds. |
 | **Git LFS** | Largely inherited from shelling out to `git`. **Pointer files have landed**: hideGit reads the object database through gitoxide, so what it sees for an LFS-tracked file is always the pointer — whether or not `git-lfs` is installed and whether or not the object was fetched. A diff of one now reports the size it stands for rather than three lines of `oid sha256:…`, including when a file moves into or out of LFS. Recognising a pointer needs no `git-lfs`, so nothing here depends on it being installed. hideGit also **says when a repository needs `git-lfs` and it is not installed** — the failure users actually hit, because an LFS repository checked out without the tool has pointer text where its content should be and that reads as corruption. Detected by reading the attribute files rather than by asking the tool, so the answer is the same either way. **Fetch state has landed**: a diff of an LFS file says when the object is *not* in the local store — the state a clone leaves every object in, where the file on disk is pointer text that reads as corruption rather than as an absence. The store is `<storage>/objects/<oid[0..2]>/<oid[2..4]>/<oid>`, with `<storage>` honouring `lfs.storage` (relative to `.git`, or absolute) and defaulting to `.git/lfs`. That layout was **verified against `git-lfs` 3.7.1** rather than assumed, and one `#[ignore]`d test re-checks it against the real tool so the claim cannot rot quietly; the rest of the suite builds the store by hand, so CI still needs no `git-lfs` on any platform. A present file is taken as a present object — verifying it would mean hashing every large file to draw a diff header, which is the cost the pointer exists to avoid. |
-| **Interactive rebase editor** | A richer one than M6's: a plan the graph itself can be dragged into, and `--autosquash`. **`--autosquash` has landed**: `RebasePlan` is now an enum — ordinary, autosquash, or hideGit's own steps — because the last two are mutually exclusive by construction and a struct with a list and a flag could hold both. Git computes the reordering and hideGit accepts its todo unedited, which is what [ADR-0007](./adr/0007-rebase-plan-through-the-environment.md) asks for. **Plan rows are now dragged to reorder**, remove-and-insert rather than swapping, with the one-step buttons kept for the keyboard. Dragging a commit *from the graph* into the plan is a different thing and is **not** planned as stated: the plan editor is a modal scrim over the whole screen — which is what makes it abandonable — so the graph is covered while it is open. Putting the two on screen at once is a layout decision, not an implementation detail. |
-| **Internationalisation** | **The scaffolding has landed** ([ADR-0008](./adr/0008-translations-as-toml-catalogues.md)): keys in the code, strings in a TOML catalogue, no i18n runtime. English is `locales/en.toml`, compiled in; a translation is the same file in a `locales` directory beside `config.toml`. Everything `hidegit-app` says is in it — questions, toasts, commands, shortcuts — and so is the settings panel. The iced screens still have their strings inline and are not worth converting: the [GPUI views](./GPUI_MIGRATION.md) replacing them take every string from the catalogue. **PT-BR has landed**, compiled in rather than left as a file to copy, covering every key the catalogue currently has. The language comes from the environment — `LC_ALL`, `LC_MESSAGES`, `LANG` — the way every other application on the machine decides it; there is no setting, because an application that disagrees with the system about its own language is a bug report nobody can reproduce. |
+| **Interactive rebase editor** | A richer one than M6's: a plan the graph itself can be dragged into, and `--autosquash`. **`--autosquash` has landed**: `RebasePlan` is now an enum — ordinary, autosquash, or hideGit's own steps — because the last two are mutually exclusive by construction and a struct with a list and a flag could hold both. Git computes the reordering and hideGit accepts its todo unedited, which is what [ADR-0007](./adr/0007-rebase-plan-through-the-environment.md) asks for. **Plan rows are now dragged to reorder**, remove-and-insert rather than swapping, and `Cmd+↑` / `Cmd+↓` do the same. Dragging a commit *from the graph* into the plan is a different thing and is **not** planned as stated: the plan editor is a modal scrim over the whole screen — which is what makes it abandonable — so the graph is covered while it is open. Putting the two on screen at once is a layout decision, not an implementation detail. |
+| **Internationalisation** | **The scaffolding has landed** ([ADR-0008](./adr/0008-translations-as-toml-catalogues.md)): keys in the code, strings in a TOML catalogue, no i18n runtime. English is `locales/en.toml`, compiled in; a translation is the same file in a `locales` directory beside `config.toml`. Everything hideGit says is in it, except the options of the command line and what it says before there is a window. **PT-BR has landed**, compiled in rather than left as a file to copy, covering every key the catalogue currently has. The language comes from the environment — `LC_ALL`, `LC_MESSAGES`, `LANG` — the way every other application on the machine decides it; there is no setting, because an application that disagrees with the system about its own language is a bug report nobody can reproduce. |
 | **Migrate operations back to `gix`** | As gitoxide lands `push` and a complete rebase workflow, methods move off the CLI one at a time, guarded by the `GitBackend` test suite. Conditions in [ADR-0002](./adr/0002-git-backend-hybrid.md). |
 | **Plugin or scripting surface** | Only if a real need appears. A plugin API is a permanent compatibility commitment. |
 

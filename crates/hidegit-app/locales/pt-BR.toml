@@ -498,6 +498,7 @@
 "changes.all" = "Pôr no stage todos os arquivos exibidos"
 "changes.count.one" = "{count} arquivo alterado"
 "changes.count.other" = "{count} arquivos alterados"
+"changes.count.some" = "{shown} de {count} arquivos alterados"
 "changes.stash" = "Stash…"
 "changes.none" = "Nenhuma alteração."
 "changes.stage" = "Pôr no stage"
