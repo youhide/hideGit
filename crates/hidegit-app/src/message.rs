@@ -27,7 +27,7 @@ use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
 
-use crate::state::{ActionSheet, Pane, Prompt, Selection, StagingRow};
+use crate::state::{Prompt, Selection, StagingRow};
 
 /// A failure, in the shape the UI shows it.
 ///
@@ -277,9 +277,9 @@ pub enum LayoutMessage {
     /// A divider was pressed, carrying the size of the space it divides — which
     /// only the view that laid it out can know.
     Grabbed(crate::layout::Split, f32),
-    /// The pointer moved, in window coordinates. Delivered by a subscription
-    /// that is only alive while a drag is in progress.
-    Dragged(f32, f32),
+    /// The pointer moved, to this `x` of the window. Only sent while a divider is
+    /// held.
+    Dragged(f32),
     /// The pointer was released, wherever it happened to be.
     Released,
     /// A divider was double-clicked: put it back where it shipped.
@@ -296,8 +296,6 @@ pub enum Message {
     /// The confirmation dialog was accepted, dismissed, or never raised.
     ConfirmationAccepted,
     ConfirmationDismissed,
-    /// Raises the list of things that can be done to one item.
-    SheetRequested(Box<ActionSheet>),
     /// An item was chosen: the sheet closes and its message is dispatched.
     ///
     /// Wrapped rather than dispatched directly so closing the sheet happens in
@@ -403,13 +401,9 @@ pub enum Message {
     GitFound(Option<hidegit_core::program::Git>),
     RepositoryMuteToggled(String),
 
-    /// A divider between two panes was grabbed, dragged or released.
-    ///
-    /// Reached from two places, because the dividers are in two places: the
-    /// main window emits this, and the one inside the working directory arrives
-    /// as [`RepoMessage::Layout`] and is forwarded here. The layout belongs to
-    /// the application rather than to a repository — the sidebar is the same
-    /// width whichever tab is in front — so both end up in the same handler.
+    /// A divider was grabbed, dragged or released, or the history widened. The
+    /// application's and not a repository's: the column is as wide whichever one
+    /// is in front.
     Layout(LayoutMessage),
 
     // ---- the forge ----
@@ -451,6 +445,8 @@ pub enum Message {
     /// hideGit polls. A minimised window asking every minute is exactly what
     /// the interval table exists to prevent.
     WindowFocused(bool),
+    /// The update check answered: a newer release, or nothing.
+    UpdateChecked(Option<Box<hidegit_forge::update::Update>>),
 }
 
 impl Message {
@@ -467,12 +463,6 @@ impl Message {
 #[derive(Debug, Clone)]
 pub enum RepoMessage {
     // ---- user intent ----
-    /// A divider inside the working directory was dragged.
-    ///
-    /// Forwarded to [`Message::Layout`] unchanged. The staging view speaks
-    /// `RepoMessage` all the way down, so a divider placed in it cannot emit a
-    /// top-level message without every view above it changing its type.
-    Layout(LayoutMessage),
     Selected(Selection),
     /// A wheel or trackpad scroll, in rows. Positive scrolls toward older
     /// history. Rows, because how tall one is depends on the view.
@@ -486,8 +476,6 @@ pub enum RepoMessage {
     GraphScrolledTo(f32),
     /// Arrow keys: move the selection by rows, scrolling to keep it visible.
     SelectionMoved(i32),
-    /// `Tab` / `Shift+Tab`: sidebar → graph → detail.
-    FocusCycled(Pane),
     /// `Cmd+D`: unified ⇄ side-by-side.
     DiffModeToggled,
     /// `J` / `K`: next or previous hunk.
@@ -513,15 +501,11 @@ pub enum RepoMessage {
     DiscardSelectedRequested,
     /// The file filter above a commit's file list changed.
     FileFilterChanged(String),
-    /// A click on a changed line in the staging view's diff, by hunk and line
-    /// index. Toggles whether it is part of the next patch.
-    LineToggled(usize, usize),
-    /// Lines the pointer was dragged over, all picked or all let go.
+    /// Changed lines by hunk and index, all picked for the next patch or all let
+    /// go.
     LinesPicked(Vec<(usize, usize)>, bool),
     /// `[Stage hunk]`, by hunk index.
     HunkStageRequested(usize),
-    /// `[Stage file]` — every hunk, the same code path with everything picked.
-    FileStageRequested,
     /// Acts on exactly the lines picked out so far.
     SelectedLinesStageRequested,
     /// Asks to throw one hunk away. Like every discard, it raises a

@@ -456,11 +456,7 @@ mod tests {
         let catalogue = Catalogue::load(dir.path(), "en");
 
         assert_eq!(catalogue.get("settings.title"), "Settings");
-        assert_eq!(
-            catalogue.get("settings.done"),
-            "Done",
-            "and nothing is lost"
-        );
+        assert_eq!(catalogue.get("theme.dark"), "Dark", "and nothing is lost");
     }
 
     #[test]

@@ -8,7 +8,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
@@ -49,42 +48,6 @@ pub const OVERSCAN: usize = 16;
 /// 100,000-commit history cheap. Variable heights would allow richer rows and
 /// cost exactly that.
 pub const ROW_HEIGHT: f32 = 24.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Screen {
-    Welcome,
-    Repository,
-}
-
-/// Which pane has keyboard focus.
-///
-/// `Hash` because it rides in a subscription's identity: the `Tab` binding has
-/// to know which pane is focused to know which is next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Pane {
-    Sidebar,
-    Graph,
-    Detail,
-}
-
-impl Pane {
-    /// `Tab` order: sidebar → graph → detail, wrapping.
-    pub fn next(self) -> Self {
-        match self {
-            Pane::Sidebar => Pane::Graph,
-            Pane::Graph => Pane::Detail,
-            Pane::Detail => Pane::Sidebar,
-        }
-    }
-
-    pub fn previous(self) -> Self {
-        match self {
-            Pane::Sidebar => Pane::Detail,
-            Pane::Graph => Pane::Sidebar,
-            Pane::Detail => Pane::Graph,
-        }
-    }
-}
 
 /// What the detail pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,23 +216,6 @@ pub enum PrState {
 pub struct StagingRow {
     pub section: Section,
     pub index: usize,
-}
-
-impl StagingRow {
-    /// Every row of the staging list, in the order the pane draws them.
-    ///
-    /// Conflicts first — nothing else in the working directory matters until
-    /// they are resolved — then staged, changed, untracked. The keyboard walks
-    /// this list, so it has to be the same order the eye does.
-    pub fn all(status: &WorktreeStatus) -> Vec<Self> {
-        let section = |section, count| (0..count).map(move |index| Self { section, index });
-
-        section(Section::Conflicted, status.conflicted.len())
-            .chain(section(Section::Staged, status.staged.len()))
-            .chain(section(Section::Unstaged, status.unstaged.len()))
-            .chain(section(Section::Untracked, status.untracked.len()))
-            .collect()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,35 +537,9 @@ pub struct GraphView {
     pub selected: usize,
     /// Whether another page is still coming.
     pub loading_more: bool,
-    /// What a view compares to tell whether its drawing is still right.
-    pub revision: Revision,
-}
-
-/// Which drawing of the graph this is.
-///
-/// A view that keeps what it drew compares this with the one it drew from, and
-/// draws again only when they differ. Unique across every repository and not
-/// merely within one, so a tab that takes over a closed neighbour's position can
-/// never be mistaken for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Revision(u64);
-
-impl Default for Revision {
-    fn default() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
-    }
 }
 
 impl GraphView {
-    /// Says the graph has to be drawn again.
-    ///
-    /// Called for the viewport, the selection, the focus and the history. Not for
-    /// the theme, which a view can compare for itself.
-    pub fn touch(&mut self) {
-        self.revision = Revision::default();
-    }
-
     pub fn append(&mut self, commits: Vec<Commit>) {
         self.known.extend(commits.iter().map(|c| c.id));
         self.commits.extend(commits);
@@ -813,7 +733,6 @@ pub struct OpenRepo {
     pub detail: DetailPane,
     /// What the open file's diff has no lines for.
     pub preview: Option<crate::preview::Preview>,
-    pub focus: Pane,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
@@ -1437,16 +1356,6 @@ impl OpenRepo {
         })
     }
 
-    /// How far ahead the current branch is of its upstream, for the Push button.
-    pub fn head_ahead(&self) -> usize {
-        match &self.head {
-            Head::Branch { name, .. } => self
-                .divergence_of(&name.full)
-                .map_or(0, |drift| drift.ahead),
-            _ => 0,
-        }
-    }
-
     /// Ahead/behind for a branch, or `None` when it tracks nothing.
     ///
     /// `None` and `Some(0, 0)` mean different things and must render differently:
@@ -1468,7 +1377,6 @@ impl OpenRepo {
 /// The whole application.
 #[derive(Debug)]
 pub struct App {
-    pub screen: Screen,
     pub repos: Vec<OpenRepo>,
     pub active: Option<usize>,
     /// Most recently opened first, deduplicated.
@@ -1560,6 +1468,8 @@ pub struct App {
     pub panic_reports: bool,
     /// Ask GitHub, at most once a day, whether there is a newer hideGit.
     pub check_for_updates: bool,
+    /// The release the user was last told about, so they are told once.
+    pub announced_update: Option<String>,
     /// Reopen at the size and position the window was last closed at.
     ///
     /// Held here only so the settings panel can show and change it. The window
@@ -1577,7 +1487,6 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
-            screen: Screen::Welcome,
             repos: Vec::new(),
             active: None,
             recents: Vec::new(),
@@ -1611,6 +1520,7 @@ impl Default for App {
             git: crate::git::Choice::default(),
             panic_reports: false,
             check_for_updates: true,
+            announced_update: None,
             next_toast_id: 0,
         }
     }
@@ -1632,18 +1542,6 @@ impl App {
         self.active.and_then(|i| self.repos.get(i))
     }
 
-    pub fn active_repo_mut(&mut self) -> Option<&mut OpenRepo> {
-        match self.active {
-            Some(i) => self.repos.get_mut(i),
-            None => None,
-        }
-    }
-
-    /// Is a modal layer up?
-    ///
-    /// While one is, it owns the keyboard: letting a bare key reach the screen
-    /// behind a question the user has to answer is the worst possible moment to
-    /// act on a stray press.
     /// How often to poll, given what is on screen.
     ///
     /// `Foreground` needs somebody actually reading the answer, which is what a
@@ -1686,10 +1584,6 @@ impl App {
         for (summary, body) in hidegit_forge::notify::compose(&allowed, repository) {
             self.notifier.notify(&summary, &body);
         }
-    }
-
-    pub fn is_modal(&self) -> bool {
-        self.confirming.is_some() || self.sheet.is_some() || self.prompt.is_some()
     }
 
     /// The theme as `config.toml` names it.
@@ -1770,14 +1664,6 @@ mod tests {
         let anchor = view.anchor().unwrap();
         view.restore_anchor(anchor);
         assert_eq!(view.scroll, 20.5);
-    }
-
-    #[test]
-    fn tab_cycles_the_three_panes_and_wraps() {
-        assert_eq!(Pane::Sidebar.next(), Pane::Graph);
-        assert_eq!(Pane::Graph.next(), Pane::Detail);
-        assert_eq!(Pane::Detail.next(), Pane::Sidebar);
-        assert_eq!(Pane::Sidebar.previous(), Pane::Detail);
     }
 
     #[test]

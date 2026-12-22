@@ -4,14 +4,12 @@
 //! telemetry is the only shape this can take: nothing is sent, nothing is
 //! collected, and the report is a file you read, attach to an issue, or delete.
 //!
-//! **They are panic reports rather than crash reports**, and the difference is
-//! not pedantry. Every `gix` read and every `git` subprocess runs on a blocking
-//! task, and a panic there is caught by the task's join handle — the window
-//! survives it and shows a toast, as
-//! [ARCHITECTURE](../../../docs/ARCHITECTURE.md) describes. The hook fires
-//! either way, so a report on disk means *something went wrong*, not
-//! *hideGit died*. Saying "crash" would have people looking for a window that
-//! closed when nothing did.
+//! **They are panic reports rather than crash reports.** Every `gix` read and
+//! every `git` subprocess runs on a blocking task, and a panic there is caught by
+//! the task's join handle: the window stays and shows a toast, as
+//! [ARCHITECTURE](../../../docs/ARCHITECTURE.md) describes. One on the window's
+//! own thread, or in work the window waits for, closes it. The hook fires either
+//! way, so a report means *something went wrong*, and not which of the two.
 //!
 //! What goes in: the version, the platform, the panic's message and location,
 //! and a backtrace. What does not: which repositories are open, which branch is
@@ -73,9 +71,8 @@ pub fn report(message: &str, location: Option<&str>, backtrace: &str) -> String 
         "hideGit {version} panicked.\n\
          \n\
          This file is local. Nothing was sent anywhere, and nothing will be.\n\
-         hideGit survives most panics — the window may well have stayed open and\n\
-         shown a toast — so this is a report of something going wrong, not proof\n\
-         that the application died.\n\
+         A panic in Git or network work leaves the window open. One in the window\n\
+         itself closes it. Either way, the next start says that this file is here.\n\
          \n\
          Nothing here names a repository, a branch or a remote. The message below\n\
          is whatever the code that panicked wrote, so read it before attaching\n\
@@ -198,7 +195,7 @@ mod tests {
         // The two things somebody reading this file needs to be told, because
         // both are otherwise reasonable to assume the other way.
         assert!(text.contains("Nothing was sent anywhere"), "{text}");
-        assert!(text.contains("survives most panics"), "{text}");
+        assert!(text.contains("leaves the window open"), "{text}");
     }
 
     #[test]

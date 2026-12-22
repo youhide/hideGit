@@ -1,0 +1,568 @@
+//! The bar, driven by the pointer and the keyboard, and what it sent.
+
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use hidegit_app::Hidegit;
+use hidegit_app::state::{PrState, PromptKind, Selection};
+use hidegit_core::model::{Head, ObjectId, Submodule, Worktree};
+use hidegit_core::ops::CancelToken;
+use hidegit_core::ops::{CheckoutTarget, ProgressUpdate};
+
+use super::*;
+use crate::sample;
+
+struct Bench<'a> {
+    bar: Entity<Bar>,
+    model: Entity<Model>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(crate::init);
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (bar, cx) = cx.add_window_view({
+        let model = model.clone();
+        |_, cx| Bar::new(model, cx)
+    });
+    Bench { bar, model, cx }
+}
+
+impl Bench<'_> {
+    fn press(&mut self, selector: &'static str, button: MouseButton) {
+        self.cx.run_until_parked();
+        let at = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center();
+        self.cx
+            .simulate_mouse_down(at, button, Modifiers::default());
+        self.cx.simulate_mouse_up(at, button, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        self.press(selector, MouseButton::Left);
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn sent(&mut self) -> Vec<Message> {
+        self.model
+            .read_with(self.cx, |model, _| model.sent().to_vec())
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.bar.read_with(self.cx, |bar, _| bar.open.is_some())
+    }
+}
+
+#[gpui::test]
+fn the_sync_cell_does_the_next_thing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::PushRequested {
+                force: ForceMode::None
+            }
+        )]
+    ));
+}
+
+#[gpui::test]
+fn the_sync_cell_of_a_repository_with_no_remote_offers_to_add_one(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].remotes.clear();
+    state.app.repos[0].refs.remotes.clear();
+    let mut bench = bench(cx, state);
+    bench.click("bar-sync");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::PromptRequested(prompt)] if prompt.kind == PromptKind::AddRemote
+    ));
+}
+
+#[gpui::test]
+fn an_operation_under_way_can_be_cancelled(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].pending = Some(Operation {
+        id: 1,
+        label: "Pushing to origin".to_owned(),
+        cancel: CancelToken::new(),
+        progress: Some(ProgressUpdate {
+            phase: "Writing objects".to_owned(),
+            done: 3,
+            total: Some(10),
+        }),
+    });
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("bar-sync"), "one at a time");
+    bench.click("bar-cancel");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(0, RepoMessage::OperationCancelled)]
+    ));
+}
+
+#[gpui::test]
+fn typing_and_enter_switch_to_a_branch(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.cx.simulate_input("windows");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::CheckoutRequested(CheckoutTarget::TrackRemote { remote_ref, local })
+        )] if remote_ref == "origin/fix/windows-paths" && local == "fix/windows-paths"
+    ));
+    assert!(!bench.is_open());
+}
+
+/// Heading, the branch you are on, `main`, heading, the one on the remote.
+#[gpui::test]
+fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    assert!(bench.drawn("picker-row-4"));
+    assert!(
+        !bench.drawn("picker-row-5"),
+        "tracked branches are not repeated"
+    );
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::CheckoutRequested(CheckoutTarget::Branch(name))
+        )] if name == "main"
+    ));
+}
+
+#[gpui::test]
+fn no_branch_can_be_switched_to_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Rebasing;
+    let mut bench = bench(cx, state);
+    bench.click("bar-branch");
+    bench.click("picker-row-2");
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn pressing_the_cell_again_or_escape_closes_the_panel(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    for close in ["cell", "escape"] {
+        bench.click("bar-branch");
+        assert!(bench.is_open());
+        if close == "cell" {
+            bench.click("bar-branch");
+        } else {
+            bench.cx.simulate_keystrokes("escape");
+        }
+        assert!(!bench.is_open(), "{close}");
+    }
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.press("picker-row-2", MouseButton::Right);
+    // The last entry is the one that deletes it.
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::BranchDeleteRequested { name })] if name == "main"
+    ));
+    assert!(!bench.is_open(), "the selector closes with its menu");
+}
+
+#[gpui::test]
+fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.press("picker-row-2", MouseButton::Right);
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.run_until_parked();
+    assert!(bench.is_open());
+    bench.cx.simulate_keystrokes("down enter");
+    assert_eq!(bench.sent().len(), 1, "and the keyboard went back with it");
+}
+
+#[gpui::test]
+fn the_pull_request_button_opens_the_selector_on_them(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-pull-requests");
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::PullRequest(41))
+        )]
+    ));
+}
+
+#[gpui::test]
+fn a_pull_request_says_how_it_stands_in_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    bench.click("bar-pull-requests");
+    // Headings are lines too: 41 and 43 are yours, 38 awaits you, 29 is given to
+    // you.
+    for mark in [
+        "mark-1-Conflicts with main",
+        "mark-1-Changes requested",
+        "mark-1-Checks failed",
+        "mark-2-Checks running",
+        "mark-4-Waiting for a review",
+        "mark-4-Checks passed",
+        "mark-6-Approved",
+    ] {
+        assert!(bench.drawn(mark), "{mark}");
+    }
+    // Not required, not configured, not known yet: nothing is claimed.
+    for mark in [
+        "mark-2-No review required",
+        "mark-6-No checks",
+        "mark-6-GitHub is still checking for conflicts",
+        "mark-4-No conflicts",
+    ] {
+        assert!(!bench.drawn(mark), "{mark}");
+    }
+    // In the same place down the list, whether or not the others are there.
+    let mut at = |mark| bench.cx.debug_bounds(mark).unwrap().left();
+    assert!(at("mark-1-Changes requested") < at("mark-1-Checks failed"));
+    // The second is a draft, which says so in front of its number.
+    assert_eq!(at("mark-1-Checks failed"), at("mark-2-Checks running"));
+}
+
+#[gpui::test]
+fn a_pull_request_is_opened_on_the_web_from_its_menu(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    bench.click("bar-pull-requests");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-1");
+    let link = bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(link.as_deref(), Some("https://example.invalid/pull/41"));
+
+    bench.click("bar-pull-requests");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::PrOpenRequested(41)))
+    ));
+}
+
+#[gpui::test]
+fn every_reason_for_an_empty_list_has_its_own_way_out(cx: &mut TestAppContext) {
+    let empty = || {
+        let mut state = sample::pull_requests();
+        state.app.repos[0].prs.items.clear();
+        state
+    };
+    let act = |cx: &mut TestAppContext, state| {
+        let mut bench = bench(cx, state);
+        bench.click("bar-pull-requests");
+        bench.click("picker-action-0");
+        (bench.sent().pop(), bench.is_open())
+    };
+
+    let mut signed_out = empty();
+    signed_out.app.forge.identity = None;
+    let (sent, open) = act(cx, signed_out);
+    assert!(matches!(sent, Some(Message::ConnectRequested)) && !open);
+
+    let mut missing = empty();
+    missing.app.repos[0].prs.state = PrState::NotInstalled {
+        install_url: "https://example.invalid/install".to_owned(),
+    };
+    let (sent, _) = act(cx, missing);
+    assert!(matches!(sent, Some(Message::OpenUrl(url)) if url.ends_with("/install")));
+
+    let (sent, _) = act(cx, empty());
+    assert!(matches!(
+        sent,
+        Some(Message::PromptRequested(prompt))
+            if matches!(&prompt.kind, PromptKind::NewPullRequest { head, .. } if head == "feature/graph")
+    ));
+
+    // Asking again keeps the list up, to see what comes.
+    let mut offline = empty();
+    offline.app.repos[0].refs.locals[0].upstream = None;
+    offline.app.repos[0].prs.state = PrState::Stale("no network".to_owned());
+    let (sent, open) = act(cx, offline);
+    assert!(matches!(
+        sent,
+        Some(Message::Repo(0, RepoMessage::PrsRefreshRequested))
+    ));
+    assert!(open);
+
+    // Nowhere to keep a token, or no forge at all: nothing to press.
+    for change in [
+        (|state: &mut Hidegit| state.app.forge.no_keychain = true) as fn(&mut Hidegit),
+        |state| state.app.repos[0].prs.repo = None,
+    ] {
+        let mut state = empty();
+        change(&mut state);
+        let mut bench = bench(cx, state);
+        bench.click("bar-pull-requests");
+        assert!(!bench.drawn("picker-action-0"));
+    }
+}
+
+#[gpui::test]
+fn what_was_known_stays_when_github_does_not_answer(cx: &mut TestAppContext) {
+    let mut state = sample::pull_requests();
+    state.app.repos[0].prs.state = PrState::Stale("no network".to_owned());
+    let mut bench = bench(cx, state);
+    bench.click("bar-pull-requests");
+    assert!(bench.drawn("picker-note") && bench.drawn("picker-row-1"));
+}
+
+#[gpui::test]
+fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-repository");
+    bench.cx.simulate_input("term");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::OpenRepository(path)] if path.ends_with("hideterm")
+    ));
+}
+
+#[gpui::test]
+fn a_force_push_is_only_offered_where_there_is_something_to_replace(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].refs.locals[0].upstream = None;
+    let mut bench = bench(cx, state);
+    bench.click("bar-sync-more");
+    bench.click("menu-item-3");
+    assert!(bench.sent().is_empty());
+
+    bench.cx.simulate_keystrokes("escape");
+    bench.model.update(bench.cx, |_, cx| cx.notify());
+    assert!(!bench.is_open());
+}
+
+#[gpui::test]
+fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let target = state.app.repos[0].graph.commits[0].id;
+    state.app.repos[0].head = Head::Detached { target };
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("bar-branch"));
+
+    bench.click("bar-repository");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(bench.sent()[..], [Message::CloseRepository(0)]));
+    assert!(bench.drawn("bar-repository"));
+    assert!(!bench.drawn("bar-branch"), "nothing is open any more");
+}
+
+/// The narrowest window there is, less the caption buttons Windows has in it.
+#[gpui::test]
+fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let bench = bench(cx, sample::repository());
+    for width in [900., 900. - 3. * 46.] {
+        bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        bench.cx.run_until_parked();
+        let last = bench.cx.debug_bounds("bar-settings").unwrap();
+        let sync = bench.cx.debug_bounds("bar-sync-more").unwrap();
+        assert!(last.right() <= px(width), "{width}");
+        assert!(sync.right() <= bench.cx.debug_bounds("bar-search").unwrap().left());
+    }
+}
+
+/// Opens the selector on the list at `at` and returns the bench.
+fn selector(cx: &mut TestAppContext, state: Hidegit, at: usize) -> Bench<'_> {
+    let bench = bench(cx, state);
+    bench.cx.update(|window, cx| {
+        bench
+            .bar
+            .update(cx, |bar, cx| bar.open_branches(at, window, cx));
+    });
+    bench
+}
+
+const TAGS: usize = 2;
+const STASHES: usize = 3;
+const REMOTES: usize = 4;
+
+#[gpui::test]
+fn a_tag_is_made_from_the_list_of_tags(cx: &mut TestAppContext) {
+    for (button, annotated) in [("picker-action-0", false), ("picker-action-1", true)] {
+        let mut bench = selector(cx, sample::repository(), TAGS);
+        bench.click(button);
+        let sent = bench.sent();
+        let [Message::PromptRequested(prompt)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        let kind = PromptKind::NewTag {
+            at: StartPoint::Head,
+            annotated,
+        };
+        assert_eq!(prompt.kind, kind);
+        assert_eq!(prompt.fields.len(), 1 + usize::from(annotated));
+    }
+}
+
+#[gpui::test]
+fn a_stash_is_offered_for_what_it_would_take(cx: &mut TestAppContext) {
+    let mut bench = selector(cx, sample::repository(), STASHES);
+    assert!(!bench.drawn("picker-action-0"), "nothing has changed");
+
+    // Some tracked and one untracked, then only the untracked one.
+    let mut untracked = sample::changed();
+    untracked.app.repos[0].status.staged.clear();
+    untracked.app.repos[0].status.unstaged.clear();
+    for (state, expected) in [
+        (sample::changed(), &[false, true][..]),
+        (untracked, &[true][..]),
+    ] {
+        let mut bench = selector(cx, state, STASHES);
+        for (at, untracked) in expected.iter().enumerate() {
+            bench.cx.update(|window, cx| {
+                bench
+                    .bar
+                    .update(cx, |bar, cx| bar.open_branches(STASHES, window, cx));
+            });
+            bench.click(["picker-action-0", "picker-action-1"][at]);
+            assert!(matches!(
+                bench.sent().last(),
+                Some(Message::PromptRequested(prompt))
+                    if prompt.kind == PromptKind::StashPush { include_untracked: *untracked }
+            ));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_remote_is_given_another_url_or_removed_from_the_list_of_remotes(cx: &mut TestAppContext) {
+    let mut bench = selector(cx, sample::repository(), REMOTES);
+    bench.click("picker-row-0");
+    let sent = bench.sent();
+    let [Message::PromptRequested(prompt)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let remote = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].remotes[0].clone()
+    });
+    assert_eq!(prompt.kind, PromptKind::EditRemote { name: remote.name });
+    assert_eq!(prompt.fields[0].value, remote.fetch_url);
+
+    let mut bench = selector(cx, sample::repository(), REMOTES);
+    bench.press("picker-row-0", MouseButton::Right);
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::RemoteRemoveRequested(name))] if name == "origin"
+    ));
+}
+
+fn worktree(path: &str) -> Worktree {
+    Worktree {
+        path: path.into(),
+        head: None,
+        is_current: false,
+        is_main: false,
+        locked: None,
+        prunable: false,
+    }
+}
+
+#[gpui::test]
+fn a_worktree_offers_what_git_would_do_to_it(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let main = Worktree {
+        is_main: true,
+        ..worktree("/main")
+    };
+    let here = Worktree {
+        is_current: true,
+        ..worktree("/here")
+    };
+    let locked = Worktree {
+        locked: Some(String::new()),
+        ..worktree("/locked")
+    };
+    let gone = Worktree {
+        prunable: true,
+        ..worktree("/gone")
+    };
+    state.app.repos[0].worktrees = vec![main, here, locked, worktree("/other"), gone];
+
+    let mut bench = selector(cx, state, REMOTES + 1);
+    // The main one, the one on screen and a locked one cannot be removed.
+    let offers = [0, 1, 2, 3, 4].map(|row| {
+        let more: &'static str = format!("picker-more-{row}").leak();
+        bench.drawn(more)
+    });
+    assert_eq!(offers, [false, false, false, true, true]);
+
+    bench.press("picker-row-3", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::WorktreeRemoveRequested { path })) if path.ends_with("other")
+    ));
+}
+
+#[gpui::test]
+fn a_registration_whose_folder_is_gone_is_cleared_rather_than_removed(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let gone = Worktree {
+        prunable: true,
+        ..worktree("/gone")
+    };
+    state.app.repos[0].worktrees = vec![worktree("/other"), gone];
+    let mut bench = selector(cx, state, REMOTES + 1);
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::WorktreePruneRequested))
+    ));
+}
+
+#[gpui::test]
+fn a_submodule_offers_the_one_thing_it_needs(cx: &mut TestAppContext) {
+    let id = |byte| ObjectId::from_bytes(&[byte; 20]).expect("twenty bytes");
+    let (one, other) = (id(1), id(2));
+    for (recorded, checked_out, expected) in [
+        (Some(one), Some(one), None),
+        (Some(one), None, Some(true)),
+        (Some(one), Some(other), Some(false)),
+    ] {
+        let mut state = sample::repository();
+        state.app.repos[0].submodules = vec![Submodule {
+            name: "thing".to_owned(),
+            path: "vendor/thing".into(),
+            url: String::new(),
+            branch: None,
+            recorded,
+            checked_out,
+        }];
+        let mut bench = selector(cx, state, REMOTES + 1);
+        bench.click("picker-row-0");
+        let asked = bench.sent().iter().find_map(|message| match message {
+            Message::Repo(0, RepoMessage::SubmoduleUpdateRequested { init, .. }) => Some(*init),
+            _ => None,
+        });
+        assert_eq!(asked, expected);
+    }
+}

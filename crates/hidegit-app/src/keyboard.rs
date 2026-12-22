@@ -43,7 +43,6 @@ pub struct Modifiers(u8);
 impl Modifiers {
     pub const SHIFT: Self = Self(1);
     pub const CTRL: Self = Self(1 << 1);
-    pub const ALT: Self = Self(1 << 2);
     /// `Cmd` on a Mac, the Windows key elsewhere.
     pub const LOGO: Self = Self(1 << 3);
 

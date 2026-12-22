@@ -501,16 +501,6 @@ impl GitOutput {
     pub fn trimmed_stdout(&self) -> String {
         String::from_utf8_lossy(&self.stdout).trim_end().to_owned()
     }
-
-    /// `stdout` split on NUL, the way `-z` output is framed.
-    ///
-    /// Paths are NUL-separated rather than newline-separated because a newline
-    /// is a legal character in a filename and a NUL is not.
-    pub fn nul_separated(&self) -> impl Iterator<Item = &[u8]> {
-        self.stdout
-            .split(|b| *b == 0)
-            .filter(|chunk| !chunk.is_empty())
-    }
 }
 
 /// Pulls a version out of `git --version` output.

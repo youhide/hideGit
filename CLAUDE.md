@@ -4,8 +4,8 @@ Guidance for Claude Code and other AI assistants working in this repository.
 
 ## What this project is
 
-hideGit is a cross-platform desktop Git client written in Rust with the [iced](https://iced.rs)
-GUI toolkit, licensed GPL-3.0. Alongside the usual repository operations it provides pull request
+hideGit is a cross-platform desktop Git client written in Rust with [GPUI](https://gpui.rs), licensed
+GPL-3.0. Alongside the usual repository operations it provides pull request
 alerts: native desktop notifications for review requests, CI status changes and newly conflicting
 PRs.
 
@@ -14,7 +14,8 @@ commit graph, a read-only viewer, the working directory — status, staging by f
 discard, commit, a filesystem watcher — everything that touches a remote, pull request alerts over
 GitHub, and history rewriting: merge, rebase, cherry-pick, revert, reset, the reflog and a three-pane
 conflict resolver. M6 is in progress: the interactive rebase plan editor, the keyboard shortcut bindings,
-drag-and-drop on the graph, the light theme, a settings screen and blame have landed — so **every
+drag-and-drop on the graph, the light theme, a settings screen, blame and the interface in GPUI have
+landed — so **every
 `GitBackend` method is now implemented**, and both M5 deferrals are closed. Check
 [ROADMAP.md](./docs/ROADMAP.md) before assuming a feature exists, and check the code before referring
 to a module.
@@ -37,14 +38,15 @@ passing.
 **1. `gix` reads, the `git` CLI writes.**
 Everything that reads a repository — log, status, diff, blame, refs, fetch — goes through `gix`.
 Everything that writes to a remote or rewrites history — push, merge, rebase, pull, cherry-pick —
-shells out to the system `git` binary. This is not a stopgap someone forgot to clean up: gitoxide
+shells out to a `git` binary: the installed one, or the one the macOS and Windows packages carry when
+that is missing or old ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)). This is not a stopgap someone forgot to clean up: gitoxide
 does not implement `push`, and delegating gives us credential helpers, hooks, submodules and LFS
 for free. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
 Do not add `git2`/libgit2 to the dependency tree. It was evaluated and rejected.
 
 **2. `hidegit-core` has no UI and no network.**
-It must not depend on `iced`, on `hidegit-forge`, or on an HTTP client. That constraint is what
+It must not depend on `gpui`, on `hidegit-forge`, or on an HTTP client. That constraint is what
 lets the domain logic be tested without a window and without a token. Code that needs a widget or
 a request belongs in `hidegit-ui` or `hidegit-forge`.
 
@@ -69,10 +71,11 @@ building that string with `format!`, you are undoing the decision.
 
 `--` is not the separator to reach for everywhere. It means *paths follow*, so on a command that
 takes revisions and no paths it changes the request: `git reset --hard -- HEAD~1` asks to reset a
-path named `HEAD~1`. Use `GitCommand::revisions`, which emits `--end-of-options`, for `reset`,
-`rev-parse` and `rev-list`; `GitCommand::operands`, which emits `--`, for everything that takes
-paths or refs — `merge`, `cherry-pick`, `revert`, `switch`. When adding a command, run it before
-assuming which one it takes.
+path named `HEAD~1`. Use `GitCommand::revisions`, which emits `--end-of-options`, for `rev-parse` and
+`rev-list`; `GitCommand::operands`, which emits `--`, for commands that take refs — `merge`,
+`cherry-pick`, `revert`, `switch`; and `GitCommand::paths` for files, because after `--` a path is
+still a pattern and a file can be named `*`. `reset` refuses `--end-of-options` on the Gits people
+have, so it gets a full object id. When adding a command, run it before assuming which one it takes.
 
 Three places read *human* output deliberately: `--progress` on stderr, which has no machine form, and
 the fetch and push summaries. The push case is a documented exception to preferring machine formats —
@@ -87,8 +90,8 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md#authentication-and-tokens).
 **5. Blocking work never runs on the UI thread.**
 `gix` calls and `git` subprocesses are blocking. They go through `Task::perform` onto a blocking
 pool and return via a `Message`. A long operation that reports progress is a `Task::stream` — a
-one-shot that ends when the work does — not a `Subscription`; PR polling is a long-lived
-`Subscription` because it outlives any single request.
+one-shot that ends when the work does. What outlives a single request, such as the timer that polls pull
+requests, is listed by `Hidegit::running` instead.
 
 **6. `invalidate` reopens the gitoxide handle, it does not just clear a cache.**
 gitoxide reads `.git/config` when a repository is opened and caches it, so any `git` command that

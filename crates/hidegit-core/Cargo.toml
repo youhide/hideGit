@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# This crate must never depend on `iced`, on `hidegit-forge`, or on an HTTP
+# This crate must never depend on a GUI toolkit, on `hidegit-forge`, or on an HTTP
 # client — that constraint is what lets the domain logic be tested without a
 # window and without a token. See docs/ARCHITECTURE.md#crate-layout.
 [dependencies]

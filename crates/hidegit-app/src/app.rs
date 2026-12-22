@@ -40,8 +40,8 @@ use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
-    PAGE_SIZE, PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind,
-    RebaseEditor, Screen, Section, Selection,
+    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
+    Section, Selection,
 };
 use crate::task::{Task, UiRequest};
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
@@ -597,7 +597,6 @@ impl Hidegit {
                 // be wrong the moment you committed in the other.
                 if let Some(at) = self.app.repos.iter().position(|repo| repo.path == path) {
                     self.app.active = Some(at);
-                    self.app.screen = Screen::Repository;
                     return Task::none();
                 }
 
@@ -637,7 +636,6 @@ impl Hidegit {
             Message::RepositorySelected(index) => {
                 if index < self.app.repos.len() {
                     self.app.active = Some(index);
-                    self.app.screen = Screen::Repository;
                 }
                 Task::none()
             }
@@ -655,9 +653,6 @@ impl Hidegit {
                     0 => None,
                     len => Some(index.min(len - 1)),
                 };
-                if self.app.repos.is_empty() {
-                    self.app.screen = Screen::Welcome;
-                }
                 Task::none()
             }
 
@@ -837,6 +832,24 @@ impl Hidegit {
                 Task::none()
             }
 
+            Message::UpdateChecked(None) => Task::none(),
+            Message::UpdateChecked(Some(update)) => {
+                if self.app.announced_update.as_deref() != Some(update.tag.as_str()) {
+                    let text = &self.app.text;
+                    let current = env!("CARGO_PKG_VERSION");
+                    let said = UiError::new(
+                        text.fill("toast.update.title", &[("version", &update.tag)]),
+                        text.fill(
+                            "toast.update.body",
+                            &[("current", &current), ("url", &update.url)],
+                        ),
+                    );
+                    self.app.toast(&said);
+                    self.app.announced_update = Some(update.tag);
+                }
+                Task::none()
+            }
+
             Message::ConfirmationAccepted => match self.app.confirming.take() {
                 Some(confirmation) => Task::done(*confirmation.action),
                 None => Task::none(),
@@ -844,11 +857,6 @@ impl Hidegit {
 
             Message::ConfirmationDismissed => {
                 self.app.confirming = None;
-                Task::none()
-            }
-
-            Message::SheetRequested(sheet) => {
-                self.app.sheet = Some(*sheet);
                 Task::none()
             }
 
@@ -1149,7 +1157,6 @@ impl Hidegit {
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
             preview: None,
-            focus: Pane::Graph,
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             draft: Draft::default(),
@@ -1168,7 +1175,6 @@ impl Hidegit {
             file_filter: String::new(),
         });
         self.app.active = Some(index);
-        self.app.screen = Screen::Repository;
 
         Task::batch([
             self.checkpoint_task(index),
@@ -1423,7 +1429,7 @@ impl Hidegit {
     fn update_layout(&mut self, message: LayoutMessage) -> Task<Message> {
         match message {
             LayoutMessage::Grabbed(split, extent) => self.app.layout.grab(split, extent),
-            LayoutMessage::Dragged(x, y) => self.app.layout.drag_to(x, y),
+            LayoutMessage::Dragged(x) => self.app.layout.drag_to(x),
             LayoutMessage::Released => self.app.layout.release(),
             LayoutMessage::Reset(split) => self.app.layout.reset(split),
             LayoutMessage::HistoryWidened(wide) => self.app.layout.widen_history(wide),
@@ -1456,29 +1462,16 @@ impl Hidegit {
     }
 
     fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
-        // Answered before the repository is even looked up: a divider inside
-        // the working directory addresses the window's layout, not this
-        // repository, and it only arrives here because the view it was dragged
-        // in speaks `RepoMessage`.
-        if let RepoMessage::Layout(message) = message {
-            return self.update_layout(message);
-        }
-
         let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
 
         match message {
-            // Answered above, before `repo` was borrowed. The arm is here
-            // because the match has to be exhaustive, not because it can run.
-            RepoMessage::Layout(_) => Task::none(),
-
             RepoMessage::Selected(selection) => {
                 repo.selection = Some(selection.clone());
                 // A filter written against the last commit's files would hide
                 // most of this one's, with nothing on screen saying why.
                 repo.file_filter.clear();
-                repo.graph.touch();
 
                 match selection {
                     Selection::Commit(id) => {
@@ -1544,7 +1537,6 @@ impl Hidegit {
             RepoMessage::GraphScrolled(rows) => {
                 repo.graph.scroll += rows;
                 repo.graph.clamp_scroll();
-                repo.graph.touch();
                 Task::none()
             }
 
@@ -1557,7 +1549,6 @@ impl Hidegit {
 
                 repo.graph.scroll = fraction.clamp(0.0, 1.0) * last as f32;
                 repo.graph.clamp_scroll();
-                repo.graph.touch();
 
                 // Dragging to somewhere history has not been loaded yet is the
                 // whole point of a scrollbar on a hundred thousand commits.
@@ -1565,34 +1556,6 @@ impl Hidegit {
             }
 
             RepoMessage::SelectionMoved(delta) => {
-                // The arrows belong to whichever pane has the keyboard. Before
-                // this they always moved the graph, so `Tab` to the staging list
-                // and the graph scrolled behind it — and the row `Space` acts on
-                // could only be moved with the mouse.
-                if repo.focus == Pane::Detail
-                    && let DetailPane::WorkingDirectory { selected, .. } = &repo.detail
-                {
-                    let rows = crate::state::StagingRow::all(&repo.status);
-                    if rows.is_empty() {
-                        return Task::none();
-                    }
-
-                    // With nothing selected, the first press enters the list
-                    // rather than stepping into its second row.
-                    let next = match selected.and_then(|row| rows.iter().position(|r| *r == row)) {
-                        None => 0,
-                        // Clamped rather than wrapped, like every other list here.
-                        Some(at) => {
-                            (at as i64 + delta as i64).clamp(0, rows.len() as i64 - 1) as usize
-                        }
-                    };
-
-                    return Task::done(Message::Repo(
-                        index,
-                        RepoMessage::StagingRowSelected(rows[next]),
-                    ));
-                }
-
                 if repo.graph.is_empty() {
                     return Task::none();
                 }
@@ -1602,19 +1565,12 @@ impl Hidegit {
 
                 repo.graph.selected = next;
                 repo.graph.scroll_to_selection();
-                repo.graph.touch();
 
                 let id = repo.graph.commits[next].id;
                 Task::done(Message::Repo(
                     index,
                     RepoMessage::Selected(Selection::Commit(id)),
                 ))
-            }
-
-            RepoMessage::FocusCycled(pane) => {
-                repo.focus = pane;
-                repo.graph.touch();
-                Task::none()
             }
 
             RepoMessage::DiffModeToggled => {
@@ -1658,7 +1614,6 @@ impl Hidegit {
             RepoMessage::ViewportChanged(rows) => {
                 repo.graph.viewport_rows = rows;
                 repo.graph.clamp_scroll();
-                repo.graph.touch();
                 Task::none()
             }
 
@@ -1673,7 +1628,6 @@ impl Hidegit {
                     if let Some(anchor) = anchor {
                         repo.graph.restore_anchor(anchor);
                     }
-                    repo.graph.touch();
 
                     // Checkpoints are rebuilt when paging *stops*, not after
                     // every page. Each page invalidates what the page before it
@@ -1708,7 +1662,6 @@ impl Hidegit {
 
             RepoMessage::CheckpointsBuilt(checkpoints) => {
                 repo.graph.checkpoints = Some(checkpoints);
-                repo.graph.touch();
                 Task::none()
             }
 
@@ -3406,15 +3359,6 @@ impl Hidegit {
                 }
             },
 
-            RepoMessage::LineToggled(hunk, line) => {
-                if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail
-                    && !lines.insert((hunk, line))
-                {
-                    lines.remove(&(hunk, line));
-                }
-                Task::none()
-            }
-
             RepoMessage::LinesPicked(places, picked) => {
                 if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
                     for place in places {
@@ -3446,10 +3390,6 @@ impl Hidegit {
 
             RepoMessage::HunkStageRequested(hunk) => {
                 self.apply_patch(index, PatchSelection::hunk(hunk))
-            }
-
-            RepoMessage::FileStageRequested => {
-                self.apply_patch(index, PatchSelection::everything())
             }
 
             RepoMessage::SelectedLinesStageRequested => {
@@ -3545,7 +3485,6 @@ impl Hidegit {
                     repo.selection = repo.graph.commits.first().map(|c| Selection::Commit(c.id));
                     repo.detail = DetailPane::Empty;
                 }
-                repo.graph.touch();
 
                 let mut tasks = vec![
                     self.checkpoint_task(index),
@@ -3775,7 +3714,6 @@ impl Hidegit {
                     .app
                     .active_repo()
                     .is_some_and(|repo| repo.draft.editing),
-                pane: self.app.active_repo().map(|repo| repo.focus),
                 settings_open: self.app.settings_open,
                 shortcuts_open: self.app.shortcuts_open,
                 palette_open: self.app.palette.is_some(),
@@ -3902,8 +3840,6 @@ pub struct KeyContext {
     pub active: Option<usize>,
     /// A text field has focus, so unmodified keys belong to it.
     pub editing: bool,
-    /// Which pane has focus, for `Tab`.
-    pub pane: Option<Pane>,
     pub settings_open: bool,
     /// The shortcut reference is open, and owns the keyboard the way every
     /// other layer over the screen does.
@@ -4019,7 +3955,6 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
     let KeyContext {
         active,
         editing,
-        pane,
         settings_open: settings,
         shortcuts_open,
         palette_open,
@@ -4224,15 +4159,6 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         Key::Character(c) if command && shift && matches!(c.as_str(), "." | ">") => repo(
             RepoMessage::SequenceControlRequested(SequenceControl::Continue),
         ),
-
-        Key::Named(Named::Tab) if !command => match pane {
-            Some(current) => repo(RepoMessage::FocusCycled(if shift {
-                current.previous()
-            } else {
-                current.next()
-            })),
-            None => nothing,
-        },
         _ => nothing,
     }
 }
@@ -4884,6 +4810,27 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_hidegit_is_announced_once() {
+        let mut app = Hidegit::default();
+        let found = |tag: &str| {
+            Message::UpdateChecked(Some(Box::new(hidegit_forge::update::Update {
+                tag: tag.to_owned(),
+                url: "https://example.invalid/release".to_owned(),
+            })))
+        };
+        let _ = app.update(Message::UpdateChecked(None));
+        assert!(app.app.toasts.is_empty(), "nothing newer is no news");
+
+        let _ = app.update(found("v9.0.0"));
+        let _ = app.update(found("v9.0.0"));
+        assert_eq!(app.app.toasts.len(), 1);
+        assert!(app.app.toasts[0].summary.contains("v9.0.0"));
+
+        let _ = app.update(found("v9.1.0"));
+        assert_eq!(app.app.toasts.len(), 2);
+    }
+
+    #[test]
     fn the_commit_sheet_spells_the_three_resets_out() {
         let mut app = app_with(3);
         let id = app.app.active_repo().unwrap().graph.commits[0].id;
@@ -5000,13 +4947,10 @@ mod tests {
 
     /// Presses a divider, moves the pointer twice — the first movement is the
     /// anchor — and lets go, the way the window delivers a drag.
-    fn drag_divider(app: &mut Hidegit, split: crate::layout::Split, extent: f32, by: (f32, f32)) {
+    fn drag_divider(app: &mut Hidegit, split: crate::layout::Split, extent: f32, by: f32) {
         let _ = app.update(Message::Layout(LayoutMessage::Grabbed(split, extent)));
-        let _ = app.update(Message::Layout(LayoutMessage::Dragged(500.0, 500.0)));
-        let _ = app.update(Message::Layout(LayoutMessage::Dragged(
-            500.0 + by.0,
-            500.0 + by.1,
-        )));
+        let _ = app.update(Message::Layout(LayoutMessage::Dragged(500.0)));
+        let _ = app.update(Message::Layout(LayoutMessage::Dragged(500.0 + by)));
         let _ = app.update(Message::Layout(LayoutMessage::Released));
     }
 
@@ -5014,7 +4958,7 @@ mod tests {
     fn dragging_the_sidebar_divider_resizes_the_sidebar() {
         let mut app = app_with(3);
 
-        drag_divider(&mut app, crate::layout::Split::Sidebar, 1440.0, (60.0, 0.0));
+        drag_divider(&mut app, crate::layout::Split::Sidebar, 1440.0, 60.0);
 
         assert_eq!(
             app.app.layout.sidebar(),
@@ -5023,35 +4967,12 @@ mod tests {
     }
 
     #[test]
-    fn a_divider_dragged_inside_the_working_directory_resizes_the_same_layout() {
-        // It arrives as a `RepoMessage` only because the staging view speaks
-        // one. If this ever stopped reaching the application's layout, the
-        // file list would resize and forget by the next render.
-        let mut app = app_with(3);
-
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::Layout(LayoutMessage::Grabbed(crate::layout::Split::Files, 1000.0)),
-        ));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::Layout(LayoutMessage::Dragged(400.0, 300.0)),
-        ));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::Layout(LayoutMessage::Dragged(440.0, 300.0)),
-        ));
-
-        assert_eq!(app.app.layout.files(), crate::layout::Layout::FILES + 40.0);
-    }
-
-    #[test]
     fn a_divider_addresses_the_window_rather_than_the_repository_it_was_dragged_in() {
         // Two tabs, a drag in the second: the sidebar is the window's, so
         // switching back must not switch the width back with it.
         let mut app = app_with_tabs(2);
 
-        drag_divider(&mut app, crate::layout::Split::Sidebar, 1440.0, (40.0, 0.0));
+        drag_divider(&mut app, crate::layout::Split::Sidebar, 1440.0, 40.0);
         let dragged = app.app.layout.sidebar();
         let _ = app.update(Message::OpenRepository(PathBuf::from("/fake/repo-0")));
 
@@ -5066,7 +4987,7 @@ mod tests {
         assert!(!app.app.layout.is_dragging());
 
         let _ = app.update(Message::Layout(LayoutMessage::Grabbed(
-            crate::layout::Split::Detail,
+            crate::layout::Split::Files,
             900.0,
         )));
         assert!(app.app.layout.is_dragging());
@@ -5078,12 +4999,7 @@ mod tests {
     #[test]
     fn double_clicking_a_divider_puts_it_back() {
         let mut app = app_with(3);
-        drag_divider(
-            &mut app,
-            crate::layout::Split::Sidebar,
-            1440.0,
-            (120.0, 0.0),
-        );
+        drag_divider(&mut app, crate::layout::Split::Sidebar, 1440.0, 120.0);
         assert_ne!(app.app.layout.sidebar(), crate::layout::Layout::SIDEBAR);
 
         let _ = app.update(Message::Layout(LayoutMessage::Reset(
@@ -6402,59 +6318,11 @@ mod tests {
         }
     }
 
-    // ---- focus, and what the arrows reach --------------------------------
+    // ---- what the arrows reach -------------------------------------------
 
     #[test]
-    fn the_staging_rows_are_walked_in_the_order_the_pane_draws_them() {
-        // Conflicts first, then staged, changed, untracked. The keyboard has to
-        // move through the list the eye reads, not through the order the fields
-        // happen to be declared in.
-        let app = app_staging();
-        let rows = crate::state::StagingRow::all(&app.app.repos[0].status);
-
-        assert_eq!(
-            rows.iter().map(|row| row.section).collect::<Vec<_>>(),
-            [
-                Section::Conflicted,
-                Section::Staged,
-                Section::Unstaged,
-                Section::Untracked
-            ]
-        );
-    }
-
-    #[test]
-    fn the_arrows_move_the_staging_list_when_it_has_the_keyboard() {
-        // They always moved the graph before, so `Tab` to the staging list and
-        // the graph scrolled behind it — and the row `Space` acts on could only
-        // be moved with the mouse.
+    fn the_arrows_move_the_graph() {
         let mut app = app_staging();
-        app.app.repos[0].focus = crate::state::Pane::Detail;
-
-        let sent = tests::drive::update_and_drive(
-            &mut app,
-            Message::Repo(0, RepoMessage::SelectionMoved(1)),
-        );
-
-        assert!(
-            matches!(
-                sent.first(),
-                Some(Message::Repo(
-                    0,
-                    RepoMessage::StagingRowSelected(crate::state::StagingRow {
-                        section: Section::Conflicted,
-                        index: 0
-                    })
-                ))
-            ),
-            "got {sent:?}"
-        );
-    }
-
-    #[test]
-    fn the_arrows_still_move_the_graph_when_the_graph_has_the_keyboard() {
-        let mut app = app_staging();
-        app.app.repos[0].focus = crate::state::Pane::Graph;
 
         let sent = tests::drive::update_and_drive(
             &mut app,
@@ -6470,32 +6338,6 @@ mod tests {
                 ))
             ),
             "got {sent:?}"
-        );
-    }
-
-    #[test]
-    fn stepping_the_staging_list_is_clamped_at_both_ends() {
-        let mut app = app_staging();
-        app.app.repos[0].focus = crate::state::Pane::Detail;
-
-        for _ in 0..10 {
-            let sent = tests::drive::update_and_drive(
-                &mut app,
-                Message::Repo(0, RepoMessage::SelectionMoved(1)),
-            );
-            for message in sent {
-                let _ = app.update(message);
-            }
-        }
-
-        let crate::state::DetailPane::WorkingDirectory { selected, .. } = &app.app.repos[0].detail
-        else {
-            panic!("the staging view went away");
-        };
-        assert_eq!(
-            selected.map(|row| row.section),
-            Some(Section::Untracked),
-            "stopped at the last row rather than wrapping"
         );
     }
 
@@ -7092,7 +6934,6 @@ mod tests {
     fn listed_in(context: crate::shortcuts::Context) -> std::collections::BTreeSet<String> {
         let cx = KeyContext {
             active: Some(0),
-            pane: Some(crate::state::Pane::Graph),
             open_repos: 9,
             ..KeyContext::default()
         };
@@ -7119,7 +6960,6 @@ mod tests {
 
         let screen = KeyContext {
             active: Some(0),
-            pane: Some(crate::state::Pane::Graph),
             open_repos: 9,
             ..KeyContext::default()
         };
@@ -7341,7 +7181,7 @@ mod tests {
             .item("Checkout", Message::ToastDismissed(1))
             .item("Rename…", Message::ToastDismissed(2))
             .destructive("Delete", Message::ToastDismissed(3));
-        let _ = app.update(Message::SheetRequested(Box::new(sheet)));
+        app.app.sheet = Some(sheet);
     }
 
     #[test]
@@ -7488,7 +7328,6 @@ mod tests {
 
         let _ = app.update(Message::CloseRepository(0));
 
-        assert_eq!(app.app.screen, Screen::Welcome);
         assert_eq!(app.app.active, None);
     }
 
@@ -7517,7 +7356,6 @@ mod tests {
     fn opening_a_repository_switches_screens_and_shows_the_working_directory() {
         let app = app_with(10);
 
-        assert_eq!(app.app.screen, Screen::Repository);
         assert_eq!(app.app.active, Some(0));
 
         let repo = app.app.active_repo().unwrap();
@@ -7533,7 +7371,7 @@ mod tests {
             "",
         )))));
 
-        assert_eq!(app.app.screen, Screen::Welcome);
+        assert_eq!(app.app.active, None);
         assert_eq!(app.app.toasts.len(), 1);
         assert!(app.app.toasts[0].summary.contains("not a Git repository"));
     }
@@ -7728,40 +7566,6 @@ mod tests {
     }
 
     #[test]
-    fn tab_cycles_panes_and_shift_tab_goes_back() {
-        // It was bound to a stub that did nothing, which is worse than being
-        // unbound: the shortcut table promised it.
-        let tab = keyboard::Key::Named(keyboard::key::Named::Tab);
-        let none = keyboard::Modifiers::default();
-        let shift = keyboard::Modifiers::SHIFT;
-
-        assert!(matches!(
-            shortcut(
-                &tab,
-                none,
-                KeyContext {
-                    active: Some(0),
-                    pane: Some(Pane::Sidebar),
-                    ..KeyContext::default()
-                }
-            ),
-            Message::Repo(0, RepoMessage::FocusCycled(Pane::Graph))
-        ));
-        assert!(matches!(
-            shortcut(
-                &tab,
-                shift,
-                KeyContext {
-                    active: Some(0),
-                    pane: Some(Pane::Sidebar),
-                    ..KeyContext::default()
-                }
-            ),
-            Message::Repo(0, RepoMessage::FocusCycled(Pane::Detail))
-        ));
-    }
-
-    #[test]
     fn space_asks_about_focus_rather_than_staging_outright() {
         // Focus is known only to the field that has it, and `editing` only turns
         // true once a key has arrived, so a click into the message field
@@ -7773,7 +7577,6 @@ mod tests {
                 keyboard::Modifiers::default(),
                 KeyContext {
                     active: Some(0),
-                    pane: Some(Pane::Detail),
                     ..KeyContext::default()
                 }
             ),
@@ -8193,17 +7996,23 @@ mod tests {
     }
 
     #[test]
-    fn toggling_a_line_adds_it_and_toggling_again_takes_it_back_out() {
+    fn picked_lines_are_kept_until_they_are_let_go() {
         let mut app = staging(crate::state::Section::Unstaged, 0);
 
-        let _ = app.update(Message::Repo(0, RepoMessage::LineToggled(0, 2)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 2)], true),
+        ));
         let DetailPane::WorkingDirectory { lines, .. } = &app.app.active_repo().unwrap().detail
         else {
             panic!("the staging view is open");
         };
         assert!(lines.contains(&(0, 2)));
 
-        let _ = app.update(Message::Repo(0, RepoMessage::LineToggled(0, 2)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 2)], false),
+        ));
         let DetailPane::WorkingDirectory { lines, .. } = &app.app.active_repo().unwrap().detail
         else {
             panic!("the staging view is open");
@@ -8385,7 +8194,10 @@ mod tests {
         // The indices meant something about the previous file's diff. Carrying
         // them over would stage whatever happened to sit at those positions.
         let mut app = staging(crate::state::Section::Unstaged, 0);
-        let _ = app.update(Message::Repo(0, RepoMessage::LineToggled(0, 1)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 1)], true),
+        ));
 
         let _ = app.update(Message::Repo(
             0,
@@ -8408,7 +8220,10 @@ mod tests {
         // it, not back at the list — but the line indices describe a diff that
         // no longer exists.
         let mut app = staging(crate::state::Section::Unstaged, 0);
-        let _ = app.update(Message::Repo(0, RepoMessage::LineToggled(0, 1)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 1)], true),
+        ));
 
         let _ = app.update(Message::Repo(
             0,
@@ -8630,19 +8445,14 @@ mod tests {
     // job and is tested against a real repository in `hidegit-core`.
 
     #[test]
-    fn a_sheet_and_a_prompt_are_raised_and_dismissed_by_state_alone() {
+    fn a_sheet_is_dismissed_by_state_alone() {
         let mut app = app_with(1);
 
-        let _ = app.update(Message::SheetRequested(Box::new(
-            crate::state::ActionSheet::new("feat/graph")
-                .item("Checkout", Message::ToastDismissed(0)),
-        )));
-        assert!(app.app.sheet.is_some());
-        assert!(app.app.is_modal());
+        let sheet = crate::state::ActionSheet::new("feat/graph");
+        app.app.sheet = Some(sheet.item("Checkout", Message::ToastDismissed(0)));
 
         let _ = app.update(Message::SheetDismissed);
         assert!(app.app.sheet.is_none());
-        assert!(!app.app.is_modal());
     }
 
     #[test]
@@ -10124,7 +9934,6 @@ mod tests {
         let mut app = app_with(3);
         let _ = app.update(Message::CloseRepository(0));
 
-        assert_eq!(app.app.screen, Screen::Welcome);
         assert!(app.app.repos.is_empty());
         assert_eq!(app.app.active, None);
     }

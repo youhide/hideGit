@@ -4,7 +4,6 @@ members = [
     "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
-    "crates/hidegit-gpui",
     "crates/hidegit-ui",
     "xtask",
 ]
@@ -16,7 +15,6 @@ default-members = [
     "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
-    "crates/hidegit-gpui",
     "crates/hidegit-ui",
 ]
 resolver = "3"
@@ -36,16 +34,14 @@ authors = ["The hideGit contributors"]
 [workspace.dependencies]
 hidegit-app = { path = "crates/hidegit-app", version = "0.0.3" }
 hidegit-core = { path = "crates/hidegit-core", version = "0.0.3" }
-hidegit-gpui = { path = "crates/hidegit-gpui", version = "0.0.3" }
-hidegit-forge = { path = "crates/hidegit-forge", version = "0.0.3" }
 hidegit-ui = { path = "crates/hidegit-ui", version = "0.0.3" }
+hidegit-forge = { path = "crates/hidegit-forge", version = "0.0.3" }
 
 # No network-transport feature is enabled: gitoxide is the read half only, and
 # every network operation shells out to `git`. See ADR-0002.
 # `blame` is not a default feature and pulls in the blob-diff machinery. It is
 # on because M6's blame view is a read, and reads go through gitoxide.
 gix = { version = "0.86", features = ["blame"] }
-iced = "0.14"
 # GPUI breaks its API between releases, so it is pinned exactly and upgraded on
 # purpose, to the version hideTerm uses. See ADR-0010.
 gpui = "=0.3.0"

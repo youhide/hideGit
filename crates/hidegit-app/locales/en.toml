@@ -17,10 +17,8 @@
 #
 # See docs/adr/0008-translations-as-toml-catalogues.md.
 #
-# **Not everything the interface shows is here, yet.** What `hidegit-app` says
-# is: its questions, its toasts, the commands and the shortcuts. The iced screens
-# still carry most of their own strings inline, and go away with iced. New
-# user-facing text goes here.
+# Everything hideGit says is here, except the options of the command line and
+# what it says before there is a window.
 #
 # A name in braces is filled in when the string is shown. A translation has to
 # keep the same names, in any order. A test enforces that too.
@@ -32,7 +30,6 @@
 # ---- The settings panel --------------------------------------------------
 
 "settings.title" = "Settings"
-"settings.done" = "Done"
 
 # The footer says whether the last change reached config.toml. Both halves
 # matter: a toggle that flips while the file refused the write is the bug the
@@ -93,15 +90,9 @@
 
 # ---- Empty states --------------------------------------------------------
 #
-# `UI_SPEC.md` asks an empty state to carry the next action rather than only
-# describing the absence, so these come in pairs: what is true, and the button
-# that does something about it.
-
-"empty.nothing-to-commit" = "Nothing to commit — the working directory matches the last commit."
-"empty.show-last-commit" = "Show the last commit"
+# An empty state says what is true, and where there is a next action offers it.
 
 "empty.no-file-matches" = "No file matches that."
-"empty.clear-filter" = "Clear the filter"
 
 # ---- The platform's folder picker ----
 
@@ -272,7 +263,7 @@
 "shortcut.palette" = "Command palette"
 "shortcut.move" = "Move the selection"
 "shortcut.page" = "Move by 20"
-"shortcut.panes" = "Go to the next / previous control"
+"shortcut.controls" = "Go to the next / previous control"
 "shortcut.search" = "Search commits"
 "shortcut.chord" = "Start a chord — the next key completes it"
 "shortcut.working-directory" = "Go to the working directory"
@@ -401,7 +392,7 @@
 "repositories.open" = "Open…"
 "repositories.clone" = "Clone…"
 "repositories.close" = "Close"
-"selector.search" = "Find a branch, pull request or tag"
+"selector.search" = "Find by name"
 "selector.no-match" = "Nothing matches that."
 "selector.branches" = "Branches"
 "selector.branches.empty" = "No branch yet: the first commit makes one."
@@ -411,6 +402,8 @@
 "selector.tags.empty" = "No tags."
 "selector.stashes" = "Stashes"
 "selector.stashes.empty" = "No stashes."
+"selector.remotes" = "Remotes"
+"selector.remotes.empty" = "No remotes."
 "selector.worktrees" = "Worktrees"
 "selector.worktrees.empty" = "No worktrees."
 "selector.submodules" = "Submodules"
@@ -438,9 +431,17 @@
 "tag.checkout" = "Check out (detaches HEAD)"
 "tag.push" = "Push to {remote}"
 "tag.delete" = "Delete…"
+"tag.new" = "New tag…"
+"tag.new.annotated" = "New annotated tag…"
+"tag.new.name" = "Name, at {place}"
+"tag.new.message" = "Message"
 "stash.apply" = "Apply, keeping the stash"
 "stash.pop" = "Pop, removing the stash"
 "stash.drop" = "Drop…"
+"stash.new" = "Stash changes…"
+"stash.new.untracked" = "Stash with untracked…"
+"stash.new.confirm" = "Stash"
+"stash.new.message" = "Message (optional)"
 "worktree.gone" = "its folder is gone"
 "worktree.prune" = "Clear the stale registration"
 "worktree.remove" = "Remove…"
@@ -495,6 +496,12 @@
 "remote.add.title" = "Add a remote"
 "remote.add.confirm" = "Add"
 "remote.name" = "Name"
+"remote.fetch" = "Fetch every remote"
+"remote.edit" = "Change its URL…"
+"remote.edit.title" = "URL of {name}"
+"remote.edit.confirm" = "Save"
+"remote.remove" = "Remove…"
+"remote.not-fetched" = "never fetched"
 
 # ---- Committing ----------------------------------------------------------
 
@@ -510,6 +517,8 @@
 "changes.all" = "Stage every file shown"
 "changes.count.one" = "{count} changed file"
 "changes.count.other" = "{count} changed files"
+"changes.count.some" = "{shown} of {count} changed files"
+"changes.stash" = "Stash…"
 "changes.none" = "No changes."
 "changes.stage" = "Stage"
 "changes.unstage" = "Unstage"

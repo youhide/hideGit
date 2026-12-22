@@ -62,7 +62,7 @@ pub struct Config {
     /// `command = "chord"`, overriding the built-in bindings.
     ///
     /// Held as plain strings: which command names exist and what a chord may
-    /// say belongs to `hidegit-ui`, which owns the bindings, and validating it
+    /// say belongs to `hidegit-app`, which owns the bindings, and validating it
     /// twice would mean two answers to the same question.
     pub shortcuts: std::collections::BTreeMap<String, String>,
 }
@@ -79,7 +79,7 @@ pub struct ThemeConfig {
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            name: hidegit_ui::theme::Theme::SYSTEM_NAME.to_owned(),
+            name: hidegit_app::theme::Theme::SYSTEM_NAME.to_owned(),
         }
     }
 }
@@ -192,39 +192,41 @@ pub struct State {
 pub struct Panes {
     /// The sidebar's width, in pixels.
     pub sidebar: f32,
-    /// The detail pane's share of the height it splits with the graph.
-    pub detail: f32,
-    /// The file list's width inside the working directory, in pixels.
+    /// The width of a commit's files, in pixels.
     pub files: f32,
     /// Whether the history takes the whole window.
     pub wide_history: bool,
+    /// How high the commit was under the graph, in the window before this one.
+    /// Read so that a file which has it still loads, and not written again.
+    #[serde(rename = "detail", skip_serializing)]
+    _detail: Option<f32>,
 }
 
 impl Default for Panes {
     fn default() -> Self {
         Self {
-            sidebar: hidegit_ui::layout::Layout::SIDEBAR,
-            detail: hidegit_ui::layout::Layout::DETAIL,
-            files: hidegit_ui::layout::Layout::FILES,
+            sidebar: hidegit_app::layout::Layout::SIDEBAR,
+            files: hidegit_app::layout::Layout::FILES,
             wide_history: false,
+            _detail: None,
         }
     }
 }
 
-impl From<hidegit_ui::layout::Layout> for Panes {
-    fn from(layout: hidegit_ui::layout::Layout) -> Self {
+impl From<hidegit_app::layout::Layout> for Panes {
+    fn from(layout: hidegit_app::layout::Layout) -> Self {
         Self {
             sidebar: layout.sidebar(),
-            detail: layout.detail(),
             files: layout.files(),
             wide_history: layout.wide_history(),
+            _detail: None,
         }
     }
 }
 
-impl From<Panes> for hidegit_ui::layout::Layout {
+impl From<Panes> for hidegit_app::layout::Layout {
     fn from(panes: Panes) -> Self {
-        let mut layout = Self::restore(panes.sidebar, panes.detail, panes.files);
+        let mut layout = Self::restore(panes.sidebar, panes.files);
         layout.widen_history(panes.wide_history);
         layout
     }
@@ -487,9 +489,9 @@ mod tests {
             last_update_check: None,
             panes: Panes {
                 sidebar: 310.0,
-                detail: 0.55,
                 files: 240.0,
                 wide_history: true,
+                ..Panes::default()
             },
         };
         save(&path, &state);
@@ -498,12 +500,11 @@ mod tests {
         assert_eq!(read.window.width, 1200.0);
         assert_eq!(read.recents.len(), 1);
         assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
-        assert!(hidegit_ui::layout::Layout::from(read.panes).wide_history());
+        assert!(hidegit_app::layout::Layout::from(read.panes).wide_history());
         assert_eq!(
             read.panes.sidebar, 310.0,
             "a dragged divider survives a restart"
         );
-        assert_eq!(read.panes.detail, 0.55);
     }
 
     #[test]
@@ -518,7 +519,22 @@ mod tests {
         let read: State = load(&path);
 
         assert_eq!(read.window.width, 1200.0);
-        assert_eq!(read.panes.sidebar, hidegit_ui::layout::Layout::SIDEBAR);
+        assert_eq!(read.panes.sidebar, hidegit_app::layout::Layout::SIDEBAR);
+    }
+
+    #[test]
+    fn a_state_file_with_the_divider_that_is_gone_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let written = "[panes]\nsidebar = 310.0\ndetail = 0.55\nfiles = 240.0\n";
+        std::fs::write(&path, written).unwrap();
+
+        let read: State = load(&path);
+        assert_eq!(read.panes.sidebar, 310.0);
+
+        save(&path, &read);
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("detail"), "{written}");
     }
 
     #[test]

@@ -45,7 +45,7 @@ Three ideas carry the design:
                       └────────────────┬────────────────┘
                                        │
                       ┌────────────────▼────────────────┐
-                      │           hidegit-ui            │  iced: screens, widgets
+                      │           hidegit-ui            │  GPUI: the window, its views
                       └────────────────┬────────────────┘
                                        │
                       ┌────────────────▼────────────────┐
@@ -62,18 +62,18 @@ Three ideas carry the design:
                   └─────┘  └──────────┘         └──────────┘
 ```
 
-Dependencies point downward only. `hidegit-core` depends on neither `iced` nor `hidegit-forge`, and
+Dependencies point downward only. `hidegit-core` depends on neither GPUI nor `hidegit-forge`, and
 `hidegit-app` depends on no toolkit.
 
 ## Crate layout
 
 | Crate | Responsibility | Must not depend on |
 |---|---|---|
-| `hidegit-core` | Git domain types, `GitBackend` and its hybrid implementation, commit graph layout, diff model | `iced`, `hidegit-forge`, any HTTP client |
-| `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling | `iced` |
+| `hidegit-core` | Git domain types, `GitBackend` and its hybrid implementation, commit graph layout, diff model | Any GUI toolkit, `hidegit-forge`, any HTTP client |
+| `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling, the update check | Any GUI toolkit |
 | `hidegit-app` | State, messages, `update`, key bindings, the command and shortcut tables, theme colours, syntax highlighting, translations | Any GUI toolkit, even optionally |
-| `hidegit-ui` | The screens, widgets and commit-graph canvas that draw them in iced | — |
-| `hidegit` | Binary: CLI arguments, config loading, logging/tracing setup, window bootstrap, the native menu bar | — |
+| `hidegit-ui` | The window: the views, controls, menus and commit graph that draw all that with GPUI | — |
+| `hidegit` | Binary: CLI arguments, configuration and state files, logging, panic reports, choosing a `git` | — |
 
 The rule about `hidegit-core` is the one that will be under pressure. When a graph layout function
 "just needs a colour" or a diff "just needs to know the viewport width", the answer is to return
@@ -81,9 +81,9 @@ data and let `hidegit-ui` decide, not to reach upward.
 
 ### The toolkit boundary
 
-`hidegit-app` says what the application is and does; `hidegit-ui` draws it, and its `adapter` module
-carries out what `update` asks for. The split is what lets a second view exist, which is the point of
-[ADR-0010](./adr/0010-gpui-for-the-ui.md).
+`hidegit-app` says what the application is and does, and `hidegit-ui` draws it. The split is what let the
+window move from one toolkit to another with `update` and its tests unchanged
+([ADR-0010](./adr/0010-gpui-for-the-ui.md)).
 
 `update` cannot do everything itself, and what it cannot do it describes:
 
@@ -93,26 +93,23 @@ carries out what `update` asks for. The split is what lets a second view exist, 
   the channel to send it down, so the answer arrives like any other message.
 - **`Hidegit::running`** lists what should be going on while the application looks the way it does: a
   watch per repository, a timer per repository that polls, the pointer's position while a divider is
-  held. A view compares it with the last list and starts or stops the difference.
+  held. The window compares it with the last list and starts or stops the difference.
 - **`Hidegit::keys`** is a value that says what a key press means now.
 
-The same three have a second implementation in `hidegit-gpui`, which the `gpui` feature of `hidegit`
-and `HIDEGIT_UI=gpui` choose at start. There, `Model` holds the application. tokio polls every stream,
-and one channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every
-chord of the shortcut table and of `[shortcuts]` to one action that carries the chord, and asks
-`Hidegit::keys` what it means when it is pressed. The binary hands `Model` a `Keeper`, which is told
-about every message before and after it is acted on and writes settings, recent repositories and the
-dividers. The window's size and position are not written back from there yet.
+In `hidegit-ui`, `Model` holds the application and carries all three out. tokio polls every stream, and one
+channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every chord of the
+shortcut table and of `[shortcuts]` to one action that carries the chord, and asks `Hidegit::keys` what it
+means when it is pressed. The binary hands `Model` a `Keeper`, which is told about every message before and
+after it is acted on, and about where the window is. It writes settings, recent repositories, the dividers and
+the window's place.
 
-What goes over that window is `layers`. Which layer is up stays in `hidegit-app`; the view draws the
-topmost one, keeps `Tab` inside it, and gives the keyboard back to whatever had it. An `ActionSheet`
-becomes a menu where the pointer asked for it, and asking for settings opens a second window.
+What goes over the window is `layers`. Which layer is up stays in `hidegit-app`; the view draws the topmost
+one, keeps `Tab` inside it, and gives the keyboard back to whatever had it. An `ActionSheet` becomes a menu
+where the pointer asked for it, and asking for settings opens a second window.
 
-State that only drawing needs stays with the drawing. The graphs already drawn are kept in
-`screen::window`, which compares each one's `Revision` with the repository's to know when to draw it
-again. The resolver's cursor and selection are inside `widget::text_area`; `update` hears only what
-the text became. The theme's colours are decided and tested in `hidegit-app`, and `hidegit-ui`'s
-`theme` converts each palette once into the type its widgets take.
+State that only drawing needs stays with the drawing: a caret, a scroll position in pixels, which of the
+column's views is up. `hidegit-ui`'s `theme` works every colour out of the few a theme is made of. The themes
+somebody wrote are read and checked in `hidegit-app`.
 
 The `fixtures` feature of `hidegit-app` holds ready-made applications — a conflicted repository, a
 rebase being planned — so that the tests of `update` and the tests of a view start from the same
@@ -122,10 +119,12 @@ states.
 
 | Crate | Version | Used for | Since |
 |---|---|---|---|
-| `iced` | 0.14 | GUI toolkit | M1 |
+| `gpui` + `gpui_platform` | =0.3.0 | GUI toolkit, pinned exactly because it breaks its API between releases | M6 |
+| `image` | 0.25 | Decoding the window's icon, in the type GPUI takes it in | M6 |
+| `objc2`, `objc2-app-kit`, `objc2-foundation` | see `Cargo.toml` | Naming Return in the macOS menus, which GPUI cannot — **macOS only** | M6 |
 | `gix` | 0.86 | All Git read operations | M1 |
 | `tokio` | 1 | Blocking pool for Git work | M1 |
-| `rfd` | 0.15 | Native file/folder pickers and startup dialogs | M1 |
+| `rfd` | 0.15 | The dialog that says there is no usable `git`, before there is a window | M1 |
 | `directories` | 6 | Platform config, cache and data paths | M1 |
 | `serde` + `toml` | 1 / 0.9 | Configuration, and custom theme files | M1 |
 | `time` | 0.3 | Commit timestamps with their recorded offset | M1 |
@@ -140,7 +139,6 @@ states.
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
 | `two-face` | 0.4 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
-| `muda` | 0.20 | The native menu bar — **macOS only**, and with `default-features = false`, whose defaults are gtk3 and libxdo | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
 in one place. Crates whose milestone has not arrived carry no version here — recording a number
@@ -290,8 +288,9 @@ remote — a panic *message* can still carry a path if something formatted one i
 says rather than leaves to be assumed. The hook chains to the previous one, so `RUST_BACKTRACE` keeps
 working.
 
-They are called panic reports, not crash reports, because of the paragraph above: the UI catches
-panics on blocking tasks and carries on. A report is evidence of a bug, not of a dead process.
+They are called panic reports, not crash reports. A panic on a blocking task is caught and shown as a toast,
+and the window stays. One on the window's own thread, or in work the window waits for, such as colouring a long
+diff, closes it. A report is evidence of a bug, and does not say which of the two it was.
 
 **Topological order is computed by hideGit, not by gitoxide.** `gix` offers breadth-first and
 date-ordered traversal but not `--topo-order`, so the date-ordered walk is corrected afterwards by
@@ -496,7 +495,7 @@ nothing.
 against the index — what a commit would contain — and `unstaged` is the index against the working
 tree. A file modified, staged, and then edited again appears in **both**, which is correct rather
 than double-counted, because the staging view offers a different action for each. `change_count()`
-adds all four lists for the sidebar badge and will therefore count such a file twice, the same way
+adds all four lists and will therefore count such a file twice, the same way
 a file listed under two headings in `git status` is read twice.
 
 Both lists are sorted by path. gitoxide computes the two halves in parallel and emits them
@@ -510,8 +509,7 @@ The visual centrepiece and the highest-risk component. It is split deliberately:
 - **`hidegit-core`** computes the layout: given a topologically ordered commit list, assign each
   commit a lane, and each parent edge a route. A pure function — same input, same output, no I/O,
   fully unit-testable.
-- **`hidegit-ui`** renders the resulting layout into an iced `canvas`, virtualised so only visible
-  rows are drawn.
+- **`hidegit-ui`** paints the resulting layout behind the rows, and only for the rows on screen.
 
 Target: 60fps scrolling on a 100,000-commit repository. Full algorithm, edge-routing rules and
 test fixture strategy in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md).
@@ -615,7 +613,7 @@ GitHub App adds are not.
 **Access is installation-scoped.** A valid token sees nothing in a repository the App has not been
 installed on, and GitHub reports that as a `null` repository rather than as a permission error. So
 "connected, but not installed here" is its own state — `ForgeError::NotInstalled`, carrying the
-install URL — and the sidebar names it. An empty pull request list would say the opposite of the
+install URL — and the list names it. An empty pull request list would say the opposite of the
 truth.
 
 **User tokens expire**, eight hours by default, and arrive with a refresh token. The keychain holds
@@ -632,7 +630,7 @@ a host hideGit merely guessed was GitHub is not a guess worth making.
 ### Polling
 
 Only repositories currently open in hideGit are polled. **One GraphQL query per repository per
-poll** returns every field the sidebar and every notification need — review decision, check rollup,
+poll** returns every field the list and every notification need — review decision, check rollup,
 mergeable state — whatever the number of open pull requests.
 
 This replaces an earlier design that used conditional REST requests and free `304`s. It had to go
@@ -665,7 +663,7 @@ Notifications fire on *transitions*, not on state, and the first poll after star
 baseline silently so launching the app never produces a burst of alerts for things already known.
 Signing in as a different account resets that baseline for the same reason: every role changes, and
 the change is not news about the pull requests. Events and their defaults are listed in
-[UI_SPEC.md](./UI_SPEC.md#pr-panel).
+[UI_SPEC.md](./UI_SPEC.md#pull-requests).
 
 **An ending arrives as an absence.** The poll asks only for open pull requests, so a merge and a
 close both look like a row disappearing — and `PrMerged` and `PrClosed` are different events. Each
@@ -753,26 +751,16 @@ question about what hideGit does with your data — it does not have it.
 Every config value has a working default. A missing or partially corrupt config file produces
 defaults plus a warning, never a failure to start.
 
-**Nothing waits for the exit to be written.** `state.toml` used to be written from one place — the
-window-close handler — which quietly assumed quitting runs it. It does not: on macOS, `Cmd+Q` goes
-through `terminate:` and closes the window directly, so `WindowEvent::CloseRequested` is never emitted
-and the handler never runs. That is the ordinary way to quit a Mac application, not an edge case, and
-it silently discarded the session's recent repositories. A kill or a panic reaches even less.
+**Nothing but the window's place waits for a quiet moment, and nothing waits only for the exit.** A kill or a
+panic never gets to one. The recents list is written when it changes, a divider when its drag ends, a setting as
+it is made, and the day of the update check when it answers. Where the window is arrives per frame while it is
+dragged, so it is written half a second after it stops, and on the way out if that has not passed. Every write
+stages to a sibling file and `rename`s over the target, because a write that happens while the application runs
+is a write that can be interrupted part-way.
 
-So the recents list is written when it changes — opening a repository is the only thing that changes
-it — and window geometry, which arrives per frame while a window is dragged, is collected and flushed
-on the application's one timer. Both go through a write that stages to a sibling file and `rename`s
-over the target, because a write that happens while the application runs is a write that can be
-interrupted part-way.
-
-Geometry means size **and position**. It did not: `x` and `y` were read at startup to place the
-window and written back unchanged, because only resizes were listened for. iced has a
-`resize_events()` helper and no `move_events()` to match it, so the moves are filtered out of the
-full window event stream — which is the whole reason the position was missed.
-
-The GPUI window also keeps **which display** it was on, because macOS measures a window's position from
-its own display. It saves half a second after the window stops moving. A position that no display would
-show any more is dropped, and the window opens in the middle.
+The window's place is its size, its position and **which display** it was on, because macOS measures a position
+from its own display. A position that no display would show any more is dropped, and the window opens in the
+middle.
 
 ## Testing strategy
 
@@ -781,7 +769,7 @@ show any more is dropped, and the window opens in the middle.
 | `hidegit-core` | Unit tests against fixture repositories created by a test helper. Every `GitBackend` method covered including error paths. Graph layout tested against handwritten expected layouts. |
 | `hidegit-forge` | HTTP mocked. No test touches the network or needs a real token. |
 | `hidegit-app` | State transitions and message handling, with no toolkit at all. |
-| `hidegit-ui` | iced 0.14's headless testing for the views, starting from `hidegit-app`'s fixtures. No pixel assertions. |
+| `hidegit-ui` | GPUI's test context: a window without a display, driven with real clicks and keys, starting from `hidegit-app`'s fixtures. What is asserted is what was sent and what was drawn where, not pixels. |
 | Cross-platform | CI runs the suite on Linux, macOS and Windows, because the subprocess boundary genuinely differs. |
 
 Fixture repositories are built programmatically rather than committed as binary blobs, so a test
@@ -842,9 +830,8 @@ Stated plainly, because a reader should meet these here rather than discover the
    issue comments plus review threads, and a reply changes neither. Catching those would mean
    reading every thread on every pull request on every poll, which is the N+1
    [ADR-0006](./adr/0006-poll-pull-requests-over-graphql.md) exists to avoid.
-8. **iced 0.14 is pre-1.0.** The final experimental release before 1.0, so a breaking upgrade is
-   expected. Isolating iced types to `hidegit-ui` keeps that blast radius to one crate, and one that
-   is being replaced anyway.
+8. **GPUI is pre-1.0**, and breaks its API between releases. The version is exact and is upgraded on purpose.
+   Its types stay in `hidegit-ui`, which keeps the blast radius to one crate.
 9. **Opening a very large repository takes over a second.** Ordering 100,000 commits topologically
    measures at 1.19s, and it happens before the first screen can be drawn. Scrolling is fast once
    open — laying out a visible window costs 52µs — but the initial pass is real. It is no longer

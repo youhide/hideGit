@@ -1,46 +1,78 @@
-//! iced screens and widgets, and the commit-graph canvas.
+//! The window of hideGit, drawn with [GPUI](https://gpui.rs): its views, the
+//! controls they are built from, the icons and the colours.
 //!
-//! What hideGit is and does lives in `hidegit-app`, which knows no toolkit. This
-//! draws it, and [`adapter`] carries out what it asks for. The screen inventory
-//! follows `docs/UI_SPEC.md`. iced types are confined to this crate on purpose.
+//! What it shows is described in `docs/UI_SPEC.md`, and what hideGit is and does
+//! is in `hidegit-app`. `cargo run -p hidegit-ui --example gallery` shows every
+//! control, and `--features fixtures --example window` the window over a made-up
+//! repository.
 
-pub mod adapter;
-pub mod format;
-pub mod metrics;
+/// A keystroke with the platform's own command key: Command on macOS, Control
+/// elsewhere. GPUI's `secondary-` says the same, but only for keys parsed at run
+/// time.
+#[macro_export]
+macro_rules! secondary {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $keys)
+        } else {
+            concat!("ctrl-", $keys)
+        }
+    };
+}
+
+pub mod bar;
+pub mod blame;
+pub mod branches;
 #[cfg(test)]
-mod render;
+mod bridge_tests;
+pub mod changes;
+pub mod chrome;
+pub mod code;
+pub mod components;
+pub mod detail;
+pub mod diff;
+pub mod graph;
+pub mod history;
+pub mod icons;
+pub mod keys;
+pub mod layers;
+mod letters;
+pub mod menu;
+mod menus;
+pub mod model;
+mod outside;
+pub mod picker;
+pub mod pull_request;
+pub mod resolver;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod sample;
+mod scroll;
+pub mod shell;
+pub mod text_field;
 pub mod theme;
+pub mod window;
 
-pub mod screen {
-    pub mod repository;
-    pub mod welcome;
-    pub mod window;
+pub use icons::{Assets, Icon, icon};
+pub use model::Model;
+pub use theme::{ActiveTheme, Theme};
+pub use window::run;
+
+/// Registers what the controls need. Call it once, when the application starts.
+pub fn init(cx: &mut gpui::App) {
+    text_field::bind_keys(cx);
+    menu::bind_keys(cx);
+    layers::bind_keys(cx);
 }
 
-pub mod widget {
-    pub mod blame;
-    pub mod common;
-    pub mod detail;
-    pub mod diff;
-    pub mod graph;
-    pub mod overlay;
-    pub mod palette;
-    pub mod plan;
-    pub mod pr;
-    pub mod resolver;
-    pub mod search;
-    pub mod settings;
-    pub mod shortcuts;
-    pub mod sidebar;
-    pub mod split;
-    pub mod staging;
-    pub mod tabs;
-    pub mod text_area;
+/// Presses keys as a person does: a button acts when its key is let go, which
+/// `simulate_keystrokes` never does.
+#[cfg(test)]
+pub(crate) fn press_keys(cx: &mut gpui::VisualTestContext, keys: &str) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        let os = cx.read(|cx| cx.platform_info().os);
+        let keystroke = gpui::Keystroke::parse_with_os(key, os).expect("a key");
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
 }
-
-pub use adapter::Element;
-pub use hidegit_app::{
-    Hidegit, Message, RepoMessage, Task, app, commands, git, highlight, i18n, keyboard, keymap,
-    layout, menus, message, running, shortcuts, state, task, tools, watcher,
-};
-pub use theme::{Palette, Theme};

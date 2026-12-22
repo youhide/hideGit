@@ -23,10 +23,10 @@ a pull request.
 |---|---|
 | Current stable Rust | `rustup toolchain install stable` |
 | `git` 2.30+ on `PATH` | Not optional — hideGit shells out to it. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md) |
-| A GPU with Vulkan, Metal or OpenGL 3.3 | iced renders via `wgpu` |
+| Vulkan on Linux, Metal on macOS, Direct3D 11 on Windows | What [GPUI](https://gpui.rs) draws with. A software Vulkan driver will do |
 
 On Linux you will also need the usual windowing and font development packages
-(`libxkbcommon-dev`, `libwayland-dev`, `libfontconfig1-dev` or your distribution's equivalents).
+that [`ci.yml`](./.github/workflows/ci.yml) installs, or your distribution's equivalents.
 
 No C toolchain is required. That is a deliberate consequence of choosing gitoxide over libgit2.
 
@@ -50,14 +50,14 @@ crates/
   hidegit-forge/   Forge trait + GitHub implementation. Auth, PR polling.
   hidegit-app/     State, messages, update, key bindings, theme colours and
                    translations. No toolkit.
-  hidegit-ui/      iced views and widgets, the commit-graph canvas.
+  hidegit-ui/      The window, drawn with GPUI: views, controls, the commit graph.
   hidegit/         Binary. Wiring, configuration, logging.
 docs/              Architecture, roadmap, feature specs, ADRs.
 ```
 
 Dependencies point in one direction only: `hidegit` → `hidegit-ui` → `hidegit-app` →
-`hidegit-forge` → `hidegit-core`. **`hidegit-core` depends on neither iced nor
-`hidegit-forge`.** A pull request that adds a UI or network dependency to `hidegit-core` will be
+`hidegit-forge` → `hidegit-core`. **`hidegit-core` depends on neither a GUI toolkit
+nor `hidegit-forge`.** A pull request that adds a UI or network dependency to `hidegit-core` will be
 asked to move that code somewhere else — keeping the core free of both is what makes it testable
 without a window or a token. For the same reason **`hidegit-app` depends on no GUI toolkit**, not
 even an optional one.
@@ -124,12 +124,15 @@ See [assets/README.md](./assets/README.md) for what that produces and why each f
 | `hidegit-core` | Unit tests against fixture repositories built by a test helper. Every `GitBackend` method has coverage, including the error paths. |
 | `hidegit-forge` | HTTP interactions mocked. No test may reach the network or require a real token. |
 | `hidegit-app` | State transitions and message handling, in the test module of the file they belong to — `app.rs` for `update`. States other tests start from go in `fixtures.rs`. |
-| `hidegit-ui` | Laying the interface out goes in `render.rs`, which builds each screen state through `iced_test` against a real headless renderer. Rendering is not asserted pixel by pixel. |
+| `hidegit-ui` | A view's tests are beside it, in `<view>/tests.rs`, and press real keys and buttons through GPUI's test context. `bridge_tests.rs` runs the application with its streams. Rendering is not asserted pixel by pixel. |
 
-A `view` that panics ends the process, so a state that can be reached needs a test that lays it out.
-`render.rs` asserts on text a user would look for rather than only on the absence of a panic: a
-`view` that silently rendered nothing would lay out perfectly happily, and a test that checked
-nothing else would pass against it.
+A test there starts from a state in `sample.rs`, finds what it presses by its `debug_selector`, and asserts on
+the messages that were sent. Use `press_keys` when a key's release matters. To see a view in every state and both
+themes, take pictures:
+
+```sh
+cargo run -p hidegit-ui --features fixtures --example window -- --shot <folder>
+```
 
 **A message whose whole job is to reach the backend is tested by running its `Task`.** `app/tests/drive.rs`
 executes one to completion and returns the messages it produced, so a test can assert the operation
@@ -168,9 +171,8 @@ New strings go in `crates/hidegit-app/locales/en.toml` with a key, not inline at
 code reads them through `app.text.get("some.key")`; see
 [ADR-0008](./docs/adr/0008-translations-as-toml-catalogues.md).
 
-The application is **not yet fully converted** — the catalogue landed with the settings panel moved
-across to prove it, and roughly 690 literals elsewhere are still inline. That is work in progress
-rather than a pattern to copy: if you are adding text, add a key.
+A test fails when the code names a key the catalogue does not have, when the catalogue has one nothing names, and
+when a language that ships lacks one. So write the key whole in the code, never put together.
 
 Two things never go in the catalogue: Git's own output, which reaches the user verbatim on purpose,
 and anything that came out of a repository — branch names, paths, remote URLs, commit messages.
