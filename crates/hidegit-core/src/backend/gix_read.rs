@@ -18,7 +18,7 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
-    LfsPointer, LineKind, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
+    LfsPointer, LineKind, Modes, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
     RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
 };
 use crate::ops::{
@@ -1461,13 +1461,19 @@ fn to_file_diff(
         }
     };
 
-    assemble(
+    let modes = Modes {
+        old: old.map(|(_, mode)| mode.value().into()),
+        new: new.map(|(_, mode)| mode.value().into()),
+    };
+    let mut diff = assemble(
         repo,
         path,
         status,
         load_side(repo, old)?,
         load_side(repo, new)?,
-    )
+    )?;
+    diff.modes = modes;
+    Ok(diff)
 }
 
 /// Turns two loaded sides into a file's diff, or into the placeholder that
@@ -1506,6 +1512,7 @@ fn assemble(
     Ok(FileDiff {
         path,
         status,
+        modes: Modes::default(),
         content,
     })
 }
@@ -1564,13 +1571,22 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
             ),
         };
 
-        files.push(assemble(
-            repo,
-            change.path.clone(),
-            change.status.clone(),
-            old,
-            new,
-        )?);
+        let in_index = |path: &Path| index_entry(&index, path).map(|entry| entry.mode.bits());
+        let modes = match half {
+            Half::Staged => Modes {
+                old: tree_mode(head_tree.as_ref(), old_path)?,
+                new: in_index(&change.path),
+            },
+            Half::Unstaged => {
+                let old = in_index(old_path);
+                let new = disk_mode(repo, &change.path, old);
+                Modes { old, new }
+            }
+        };
+        let (path, status) = (change.path.clone(), change.status.clone());
+        let mut diff = assemble(repo, path, status, old, new)?;
+        diff.modes = modes;
+        files.push(diff);
     }
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1598,14 +1614,50 @@ fn tree_side(
     }
 }
 
+fn tree_mode(tree: Option<&gix::Tree<'_>>, path: &Path) -> Result<Option<u32>, GitError> {
+    let Some(tree) = tree else { return Ok(None) };
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(|e| GitError::gix("looking a path up in a tree", e))?;
+    Ok(entry.map(|entry| entry.mode().value().into()))
+}
+
+/// The mode Git would give what is on disk. Where the file system does not keep
+/// whether a file can be run, or Git was told not to look, that is as it was.
+fn disk_mode(repo: &gix::Repository, path: &Path, was: Option<u32>) -> Option<u32> {
+    const FILE: u32 = 0o100_644;
+
+    let about = std::fs::symlink_metadata(repo.workdir()?.join(path)).ok()?;
+    if about.is_symlink() {
+        return Some(0o120_000);
+    }
+    if !about.is_file() {
+        return None;
+    }
+    let looks = repo.config_snapshot().boolean("core.fileMode");
+    #[cfg(unix)]
+    if looks.unwrap_or(true) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let runs = about.permissions().mode() & 0o100 != 0;
+        return Some(if runs { 0o100_755 } else { FILE });
+    }
+    let _ = looks;
+    Some(was.unwrap_or(FILE))
+}
+
+fn index_entry<'a>(index: &'a gix::index::File, path: &Path) -> Option<&'a gix::index::Entry> {
+    let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+    index.entry_by_path(name.as_ref())
+}
+
 /// The content a path has in the index, or nothing if it is absent from it.
 fn index_side(
     repo: &gix::Repository,
     index: &gix::index::File,
     path: &Path,
 ) -> Result<Side, GitError> {
-    let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
-    match index.entry_by_path(rela.as_ref()) {
+    match index_entry(index, path) {
         Some(entry) => {
             let mode = entry.mode.to_tree_entry_mode();
             load_side(repo, mode.map(|mode| (entry.id, mode)))

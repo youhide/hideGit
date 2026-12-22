@@ -602,7 +602,27 @@ pub struct Diff {
 pub struct FileDiff {
     pub path: PathBuf,
     pub status: ChangeStatus,
+    pub modes: Modes,
     pub content: FileDiffContent,
+}
+
+impl FileDiff {
+    /// Whether a part of the change can be taken on its own.
+    ///
+    /// Not where a file became a link or the other way round: the lines of one are
+    /// no version of the other, and a patch would leave a file holding a path.
+    pub fn is_divisible(&self) -> bool {
+        matches!(self.content, FileDiffContent::Text { .. })
+            && self.status != ChangeStatus::TypeChange
+    }
+}
+
+/// What Git keeps about a file beside its content: whether it can be run, or is a
+/// link. As in a tree, so `0o100644` for most. `None` where there is no file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modes {
+    pub old: Option<u32>,
+    pub new: Option<u32>,
 }
 
 /// Why a file has no hunks, when it has none.

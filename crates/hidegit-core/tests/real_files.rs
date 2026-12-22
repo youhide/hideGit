@@ -265,3 +265,55 @@ fn a_file_with_a_filter_is_compared_as_the_filter_leaves_it() {
     backend.invalidate();
     assert_eq!(lines(), ["ONE", "one", "two"]);
 }
+
+/// The whole of a deletion is one hunk, and it could be neither unstaged nor
+/// discarded: Git was not told that the patch deletes a file.
+#[cfg(unix)]
+#[test]
+fn a_deletion_is_taken_back_by_the_hunk_and_the_file_can_still_be_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = Repo::holding(r"printf '1\n2\n' > run && chmod +x run && printf '1\n2' > plain");
+    let backend = repo.backend();
+    for (name, mode) in [("run", 0o755), ("plain", 0o644)] {
+        let before = std::fs::read(repo.path().join(name)).unwrap();
+        std::fs::remove_file(repo.path().join(name)).unwrap();
+        let diff = file(&backend, &DiffTarget::Unstaged, name);
+        backend.stage_patch(&part(&diff, 0, false)).unwrap();
+        let diff = file(&backend, &DiffTarget::Staged, name);
+        backend.stage_patch(&part(&diff, 0, true)).unwrap();
+        assert_eq!(repo.sh("git status --porcelain"), format!(" D {name}"));
+        let diff = file(&backend, &DiffTarget::Unstaged, name);
+        backend.discard_patch(&part(&diff, 0, true)).unwrap();
+        assert_eq!(repo.sh("git status --porcelain"), "");
+        let now = std::fs::metadata(repo.path().join(name)).unwrap();
+        assert_eq!(now.permissions().mode() & 0o777, mode, "{name}");
+        assert_eq!(std::fs::read(repo.path().join(name)).unwrap(), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_put_back_by_the_hunk() {
+    let repo = Repo::holding("echo a > a && echo b > b && ln -s a link");
+    repo.sh("ln -sfn b link");
+    let backend = repo.backend();
+    let diff = file(&backend, &DiffTarget::Unstaged, "link");
+    backend.discard_patch(&part(&diff, 0, true)).unwrap();
+    assert_eq!(repo.sh("readlink link && git status --porcelain"), "a");
+}
+
+/// Staging the one hunk there was put a regular file in the index that held the
+/// path the link leads to.
+#[cfg(unix)]
+#[test]
+fn a_file_that_became_a_link_is_staged_whole_or_not_at_all() {
+    let repo = Repo::holding("echo a > a && echo b > b");
+    repo.sh("ln -sf b a");
+    let backend = repo.backend();
+    let diff = file(&backend, &DiffTarget::Unstaged, "a");
+    assert!(!diff.is_divisible());
+    assert!(patch::serialize(&diff, &Selection::hunk(0)).is_none());
+    backend.stage(&[Path::new("a")]).unwrap();
+    assert!(repo.sh("git ls-files -s a").starts_with("120000"));
+}

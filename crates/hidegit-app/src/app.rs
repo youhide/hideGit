@@ -8025,6 +8025,7 @@ mod tests {
     fn edited(path: &str, lines: &[(LineKind, &str)]) -> FileDiff {
         let count = |skip| lines.iter().filter(|(kind, _)| *kind != skip).count() as u32;
         FileDiff {
+            modes: Default::default(),
             path: path.into(),
             status: ChangeStatus::Modified,
             content: FileDiffContent::Text {

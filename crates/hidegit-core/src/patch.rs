@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::model::{ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind};
+use crate::model::{ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, Modes};
 
 /// Which parts of a file's diff a patch should contain.
 ///
@@ -124,7 +124,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
     let FileDiffContent::Text { hunks } = &file.content else {
         return None;
     };
-    if selection.is_empty() {
+    if selection.is_empty() || !file.is_divisible() {
         return None;
     }
 
@@ -161,6 +161,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
         let (old, new) = (Name::new("a/", &file.path), Name::new("b/", &file.path));
         [
             line("diff --git ", &[&old.quoted, b" ", &new.quoted]),
+            kept_mode(file.modes.new.or(file.modes.old)),
             line("--- ", &[&old.ended()]),
             line("+++ ", &[&new.ended()]),
         ]
@@ -232,6 +233,17 @@ fn header(file: &FileDiff) -> Vec<u8> {
         out.extend(line(to, &[&Name::new("", &file.path).quoted]));
     }
 
+    // The mode is what a file that comes back is made with, and Git takes no patch
+    // for a file that is gone without one.
+    let Modes { old: was, new: is } = file.modes;
+    out.extend(match file.status {
+        ChangeStatus::Added => mode_line("new file mode ", is),
+        ChangeStatus::Deleted => mode_line("deleted file mode ", was),
+        _ if was == is => kept_mode(is),
+        // Whether it can be run is no part of any hunk.
+        _ => Vec::new(),
+    });
+
     let nothing = || b"/dev/null".to_vec();
     let (old, new) = match file.status {
         ChangeStatus::Added => (nothing(), new.ended()),
@@ -241,6 +253,23 @@ fn header(file: &FileDiff) -> Vec<u8> {
     out.extend(line("--- ", &[&old]));
     out.extend(line("+++ ", &[&new]));
     out
+}
+
+/// An ordinary file, which is what Git takes one for without being told.
+const FILE: u32 = 0o100_644;
+
+fn mode_line(start: &str, mode: Option<u32>) -> Vec<u8> {
+    let mode = format!("{:06o}", mode.unwrap_or(FILE));
+    line(start, &[mode.as_bytes()])
+}
+
+/// Says that the file is a link, or can be run, and stays so. `git apply` does not
+/// touch a link on disk otherwise. The ids are not looked at.
+fn kept_mode(mode: Option<u32>) -> Vec<u8> {
+    match mode {
+        None | Some(FILE) => Vec::new(),
+        mode => mode_line("index 0000000..0000000 ", mode),
+    }
 }
 
 /// One line of a header.
@@ -432,6 +461,7 @@ mod tests {
 
     fn file(status: ChangeStatus, hunks: Vec<Hunk>) -> FileDiff {
         FileDiff {
+            modes: Default::default(),
             path: PathBuf::from("src/main.rs"),
             status,
             content: FileDiffContent::Text { hunks },
@@ -633,6 +663,7 @@ mod tests {
     #[test]
     fn a_binary_file_has_no_patch_to_build() {
         let file = FileDiff {
+            modes: Default::default(),
             path: PathBuf::from("logo.png"),
             status: ChangeStatus::Modified,
             content: FileDiffContent::Binary,

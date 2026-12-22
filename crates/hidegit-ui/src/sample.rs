@@ -393,6 +393,7 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
         }
     }
     FileDiff {
+        modes: Default::default(),
         path: path.into(),
         status,
         content: FileDiffContent::Text { hunks: parsed },
