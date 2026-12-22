@@ -754,6 +754,9 @@ code 20px at 12px of type. Space between things comes from GPUI's own steps of 4
 Icons are one-colour drawings on a 16px grid, embedded and tinted where they are used, and the same on every
 system. No emoji and no icon font: each system draws those its own way, or not at all.
 
+**What a dialog or a toast says is there for a screen reader too**, and not only its buttons: `spoken` draws
+text that is. Drawn text alone does not exist for one, and nobody should have to trust a server unheard.
+
 **An `IconButton` has a label, always.** It is what a screen reader says and what the tooltip shows. Every
 control and list row carries its role and its name for assistive technology.
 

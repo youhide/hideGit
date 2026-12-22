@@ -21,7 +21,7 @@ use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
-use crate::components::{Button, IconButton, Segmented, caption, prose};
+use crate::components::{Button, IconButton, Segmented, caption, prose, spoken};
 use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
@@ -710,6 +710,8 @@ impl Shell {
                             .max_h(px(TOAST_DETAILS))
                             .overflow_y_scroll()
                             .text_color(theme.muted)
+                            .role(Role::Label)
+                            .aria_value(toast.advice.clone())
                             .child(prose(&toast.advice, cx)),
                     )
                 })
@@ -722,7 +724,7 @@ impl Shell {
                             .font_family(MONOSPACE)
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(toast.details.clone()),
+                            .child(spoken(("toast-words", id), toast.details.clone())),
                     )
                 })
                 .children(button.map(|button| div().flex().justify_end().child(button.quiet())))

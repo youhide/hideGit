@@ -7,7 +7,7 @@
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyBinding, MouseButton, Render, ScrollHandle, SharedString, Subscription,
+    IntoElement, KeyBinding, MouseButton, Render, Role, ScrollHandle, SharedString, Subscription,
     UniformListScrollHandle, WeakFocusHandle, Window, WindowHandle, actions, deferred, div, point,
     prelude::*, px,
 };
@@ -20,7 +20,7 @@ use hidegit_app::state::{
 use hidegit_app::{Hidegit, shortcuts};
 use hidegit_core::ask::{Secret, Wanted};
 
-use crate::components::{Button, IconButton};
+use crate::components::{Button, IconButton, spoken};
 use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
@@ -604,6 +604,9 @@ impl Layers {
         Self::card(440., theme)
             .p_4()
             .gap_3()
+            .id("dialog")
+            .role(Role::Dialog)
+            .aria_label(title.to_owned())
             .child(heading(title))
             .child(body)
             .child(div().flex().justify_end().gap_2().child(buttons))
@@ -614,7 +617,7 @@ impl Layers {
         let theme = cx.theme();
         let app = &self.model.read(cx).state().app;
         let asked = app.confirming.as_ref()?;
-        let body = div().text_color(theme.muted).child(asked.body.clone());
+        let body = spoken("dialog-body", asked.body.clone()).text_color(theme.muted);
         let buttons = div()
             .flex()
             .gap_2()
@@ -659,16 +662,14 @@ impl Layers {
             .gap_3()
             .when(question.again, |body| {
                 body.child(
-                    div()
+                    spoken("question-again", say("ask.again"))
                         .debug_selector(|| "question-again".into())
-                        .text_color(theme.danger)
-                        .child(say("ask.again")),
+                        .text_color(theme.danger),
                 )
             })
             .child(
-                div()
-                    .text_color(theme.muted)
-                    .child(asking.explained(&app.text).to_owned()),
+                spoken("question-why", asking.explained(&app.text).to_owned())
+                    .text_color(theme.muted),
             );
         if let Some((field, _)) = field {
             body = body.child(
@@ -692,7 +693,7 @@ impl Layers {
                         boxed()
                             .text_xs()
                             .debug_selector(|| "question-fingerprint".into())
-                            .child(fingerprint.clone()),
+                            .child(spoken("question-fingerprint", fingerprint.clone())),
                     ),
             );
         }
@@ -708,7 +709,7 @@ impl Layers {
                         .text_xs()
                         .max_h(px(180.))
                         .overflow_y_scroll()
-                        .child(question.said.clone()),
+                        .child(spoken("question-words", question.said.clone())),
                 ),
         );
 
@@ -806,7 +807,7 @@ impl Layers {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_color(theme.muted).child(say("device.body")))
+            .child(spoken("device-body", say("device.body")).text_color(theme.muted))
             .child(
                 div()
                     .flex()
@@ -820,11 +821,10 @@ impl Layers {
                     .bg(theme.window)
                     // Read off the screen and typed somewhere else.
                     .child(
-                        div()
+                        spoken("device-code", code.user_code.clone())
                             .debug_selector(|| "device-code".into())
                             .font_family(MONOSPACE)
-                            .text_2xl()
-                            .child(code.user_code.clone()),
+                            .text_2xl(),
                     )
                     .child(
                         IconButton::new("device-copy", Icon::Copy, say("device.copy")).on_click(
@@ -836,10 +836,9 @@ impl Layers {
                     ),
             )
             .child(
-                div()
+                spoken("device-waiting", say("device.waiting"))
                     .text_xs()
-                    .text_color(theme.muted)
-                    .child(say("device.waiting")),
+                    .text_color(theme.muted),
             );
         let buttons = div()
             .flex()
@@ -882,10 +881,9 @@ fn takes_several_lines(kind: &PromptKind, field: usize) -> bool {
 }
 
 fn heading(title: &str) -> impl IntoElement + use<> {
-    div()
+    spoken("heading", title.to_owned())
         .text_base()
         .font_weight(FontWeight::SEMIBOLD)
-        .child(title.to_owned())
 }
 
 impl Render for Layers {

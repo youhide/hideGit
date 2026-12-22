@@ -722,6 +722,14 @@ pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// Text that a screen reader reads too. What is only drawn does not exist for it, so
+/// this is for all that somebody has to know before they press a button.
+pub fn spoken(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let said = div().id(id).role(Role::Label).aria_value(text.clone());
+    said.child(text)
+}
+
 /// A sentence of the catalogue, with what it has between backticks drawn as code.
 ///
 /// Not for one that lists files: a backtick can be part of a name.
