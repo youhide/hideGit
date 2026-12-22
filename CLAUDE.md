@@ -36,12 +36,14 @@ passing.
 ## The rules that are easy to get wrong
 
 **1. `gix` reads, the `git` CLI writes.**
-Everything that reads a repository — log, status, diff, blame, refs, fetch — goes through `gix`.
-Everything that writes to a remote or rewrites history — push, merge, rebase, pull, cherry-pick —
-shells out to a `git` binary: the installed one, or the one the macOS and Windows packages carry when
-that is missing or old ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)). This is not a stopgap someone forgot to clean up: gitoxide
-does not implement `push`, and delegating gives us credential helpers, hooks, submodules and LFS
-for free. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
+Everything that reads a local repository — log, status, diff, blame, refs — goes through `gix`.
+Everything that talks to a remote or rewrites history — clone, fetch, push, pull, merge, rebase,
+cherry-pick — shells out to a `git` binary: the installed one, or the one the macOS and Windows
+packages carry when that is missing or old ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)).
+This is not a stopgap someone forgot to clean up: gitoxide does not implement `push`, and delegating
+gives us credential helpers, hooks, submodules and LFS for free. gitoxide does implement fetch, which
+is on the CLI side on purpose, so that it signs in the same way as push. See
+[ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
 Do not add `git2`/libgit2 to the dependency tree. It was evaluated and rejected.
 
