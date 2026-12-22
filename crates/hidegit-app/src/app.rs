@@ -1816,7 +1816,17 @@ impl Hidegit {
                 Task::done(Message::Repo(index, message))
             }
 
-            RepoMessage::StageRequested(paths) => {
+            RepoMessage::StageRequested(paths)
+                if !repo.status.new_repositories(&paths).is_empty() =>
+            {
+                let nested = repo.status.new_repositories(&paths);
+                let go = RepoMessage::StageConfirmed(paths);
+                let ask = ask_about_nested(&nested, &self.app.text, Message::Repo(index, go));
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::StageRequested(paths) | RepoMessage::StageConfirmed(paths) => {
                 let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.stage(&borrowed(&paths)))
@@ -1832,9 +1842,26 @@ impl Hidegit {
             // there is no undo behind this one, so a generic confirmation
             // would be the wrong shape.
             RepoMessage::DiscardRequested(paths) => {
+                // Git leaves another repository as it is, and says nothing.
+                let status = &repo.status;
+                let (left, paths): (Vec<_>, Vec<_>) =
+                    paths.into_iter().partition(|path| status.is_nested(path));
+                if paths.is_empty() {
+                    if !left.is_empty() {
+                        self.app
+                            .note("toast.discard-nested.title", "toast.discard-nested.body");
+                    }
+                    return Task::none();
+                }
+                let mut body = describe_discard(&paths, &self.app.text);
+                if !left.is_empty() {
+                    let files = some_of(&left, &self.app.text);
+                    let left = (self.app.text).fill("dialog.discard.nested", &[("files", &files)]);
+                    body = format!("{body}\n\n{left}");
+                }
                 self.app.confirming = Some(Confirmation {
                     title: self.app.text.get("dialog.discard.title").to_owned(),
-                    body: describe_discard(&paths, &self.app.text),
+                    body,
                     confirm_label: self.app.text.get("dialog.discard.confirm").to_owned(),
                     action: Box::new(Message::Repo(index, RepoMessage::DiscardConfirmed(paths))),
                 });
@@ -3418,7 +3445,7 @@ impl Hidegit {
                 })
             }
 
-            RepoMessage::CommitAllRequested => {
+            commit_all @ (RepoMessage::CommitAllRequested | RepoMessage::CommitAllConfirmed) => {
                 // With something staged, or a conflict to settle, "all" is not
                 // what the index says, and the index is what is committed.
                 if repo.state.is_in_progress()
@@ -3432,6 +3459,12 @@ impl Hidegit {
                 let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
                 let paths = both_names(&paths, &repo.status.unstaged);
                 if paths.is_empty() {
+                    return Task::none();
+                }
+                let nested = repo.status.new_repositories(&paths);
+                if matches!(commit_all, RepoMessage::CommitAllRequested) && !nested.is_empty() {
+                    let go = Message::Repo(index, RepoMessage::CommitAllConfirmed);
+                    self.app.confirming = Some(ask_about_nested(&nested, &self.app.text, go));
                     return Task::none();
                 }
 
@@ -4761,6 +4794,17 @@ fn ask_about_merge(
         body: text.fill(body, &[("parent", &parent)]),
         confirm_label: text.get(confirm).to_owned(),
         action: Box::new(Message::Repo(index, go)),
+    }
+}
+
+/// Asks whether to stage repositories that Git was not told are submodules.
+fn ask_about_nested(nested: &[PathBuf], text: &Catalogue, go: Message) -> Confirmation {
+    let files = some_of(nested, text);
+    Confirmation {
+        title: text.get("dialog.stage-nested.title").to_owned(),
+        body: text.fill("dialog.stage-nested.body", &[("files", &files)]),
+        confirm_label: text.get("dialog.stage-nested.confirm").to_owned(),
+        action: Box::new(go),
     }
 }
 

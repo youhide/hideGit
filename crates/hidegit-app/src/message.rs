@@ -495,6 +495,8 @@ pub enum RepoMessage {
     /// The button on a row: stage what is not staged, unstage what is. Which one
     /// it means is decided from the row's section.
     StageRequested(Vec<PathBuf>),
+    /// The same, with the repositories among them accepted as what they are.
+    StageConfirmed(Vec<PathBuf>),
     UnstageRequested(Vec<PathBuf>),
     /// `Cmd+Backspace`: discard whatever row is selected. Confirms, like every
     /// other route to discarding does.
@@ -540,6 +542,8 @@ pub enum RepoMessage {
     /// Its own message because `CommitRequested` must keep meaning *what is
     /// staged*. Only a button that says "all" sends this one.
     CommitAllRequested,
+    /// The same, with the repositories in it accepted as what they are.
+    CommitAllConfirmed,
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),

@@ -272,6 +272,10 @@ checkbox above them all does the same for every file shown, which with a filter 
 - The right button opens the file's menu: stage, unstage, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
   What is staged survives a discard, so a file that is staged whole has nothing to discard.
+- A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
+  several files it is left out, and the question says so.
+- Staging a repository that is not a submodule asks first, by itself and in "commit all". Git records the commit
+  that is checked out in it and none of its files, and whoever clones this one gets nothing there.
 
 **With nothing to commit, the window says so and suggests what applies**, at most four things: publish,
 pull or push the branch, open a pull request from it, or review one that awaits you. Under them are the ways

@@ -39,6 +39,8 @@ pub struct ChangedFile {
     /// Which entry to show when it is opened. What is not staged yet, when there
     /// is some: that is the part still to be decided.
     pub row: StagingRow,
+    /// A repository of its own, which Git does not reach into.
+    pub nested: bool,
 }
 
 impl ChangedFile {
@@ -56,6 +58,7 @@ impl ChangedFile {
                     section: Section::Conflicted,
                     index,
                 },
+                nested: false,
             })
             .collect();
 
@@ -71,6 +74,7 @@ impl ChangedFile {
                         section: Section::Staged,
                         index,
                     },
+                    nested: false,
                 },
             );
         }
@@ -101,9 +105,13 @@ impl ChangedFile {
                     what,
                     staged: Staged::Nothing,
                     row,
+                    nested: false,
                 });
         }
         files.extend(rest.into_values());
+        for file in &mut files {
+            file.nested = status.is_nested(&file.path);
+        }
         files
     }
 

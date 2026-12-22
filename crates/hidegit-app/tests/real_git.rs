@@ -386,3 +386,64 @@ fn a_rebase_that_flattens_merges_says_how_many() {
     repo.sh("git config rebase.rebaseMerges true");
     assert!(!asked("main").contains("left out"), "{}", asked("main"));
 }
+
+/// Git takes a repository inside this one for a commit and not for files. It was
+/// staged like any folder, and a discard of it did nothing and said it went well.
+#[test]
+fn a_repository_inside_is_not_staged_or_discarded_without_a_word() {
+    let repo = Repo::holding("echo 1 > f && mkdir lib && cp f lib");
+    let inner = "git init -q . && echo 1 > x && git add . && \
+                 git -c user.name=T -c user.email=t@example.invalid commit -qm x";
+    repo.sh(&format!(
+        "mkdir -p folder/inner && cd folder/inner && {inner}"
+    ));
+    repo.sh("echo 2 > f && echo 1 > folder/note");
+    let mut app = repo.opened();
+    let inner = PathBuf::from("folder/inner");
+    assert_eq!(app.repo().status.nested, std::slice::from_ref(&inner));
+
+    app.toggle("folder/inner");
+    let asked = app.app.app.confirming.take().expect("it asks");
+    assert!(asked.body.contains("folder/inner"), "{}", asked.body);
+    app.write("all of it");
+    app.send(RepoMessage::CommitAllRequested);
+    assert!(app.app.app.confirming.is_some(), "and here too");
+    app.confirm();
+    app.until("it is committed", |app| {
+        app.app.repos[0].last_commit.is_some()
+    });
+    assert!(
+        repo.sh("git ls-tree HEAD folder/inner")
+            .starts_with("160000")
+    );
+
+    // Moved on, it is like a submodule.
+    repo.sh("cd folder/inner && git -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m y");
+    repo.sh("echo 3 > f");
+    let mut app = repo.opened();
+    app.send(RepoMessage::DiscardRequested(vec![inner.clone()]));
+    assert!(app.app.app.confirming.is_none(), "{:?}", app.repo().status);
+    assert_eq!(app.app.app.toasts.len(), 1, "it says why");
+    app.send(RepoMessage::DiscardRequested(vec![
+        inner,
+        PathBuf::from("f"),
+    ]));
+    let asked = app.app.app.confirming.as_ref().expect("for the file");
+    assert!(
+        asked.body.contains("Changes to f will be lost"),
+        "{}",
+        asked.body
+    );
+    assert!(asked.body.contains("Left alone"), "{}", asked.body);
+}
+
+/// Alone in a folder that is new as well, Git lists the folder.
+#[test]
+fn a_repository_is_found_inside_a_folder_that_is_new() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("mkdir -p new/deep/inner && cd new/deep/inner && git init -q .");
+    let app = repo.opened();
+    let status = &app.repo().status;
+    assert!(!status.nested.is_empty(), "{status:?}");
+    assert_eq!(status.new_repositories(&status.untracked), status.nested);
+}
