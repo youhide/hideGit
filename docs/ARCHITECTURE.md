@@ -121,6 +121,7 @@ states.
 |---|---|---|---|
 | `gpui` + `gpui_platform` | =0.3.0 | GUI toolkit, pinned exactly because it breaks its API between releases | M6 |
 | `image` | 0.25 | Decoding the window's icon, in the type GPUI takes it in | M6 |
+| `objc2`, `objc2-app-kit`, `objc2-foundation` | see `Cargo.toml` | Naming Return in the macOS menus, which GPUI cannot — **macOS only** | M6 |
 | `gix` | 0.86 | All Git read operations | M1 |
 | `tokio` | 1 | Blocking pool for Git work | M1 |
 | `rfd` | 0.15 | The dialog that says there is no usable `git`, before there is a window | M1 |
