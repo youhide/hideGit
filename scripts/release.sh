@@ -42,7 +42,7 @@ probe=$(mktemp)
 cp /usr/bin/true "$probe"
 if ! codesign --force --sign "Developer ID Application" "$probe" 2>/dev/null; then
     rm -f "$probe"
-    fail "cannot sign: is there a Developer ID Application certificate, and is the login keychain unlocked? (security unlock-keychain)"
+    fail "cannot sign: is there a Developer ID Application certificate, and is its keychain unlocked? (docs/RELEASING.md)"
 fi
 rm -f "$probe"
 
@@ -53,6 +53,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     cargo clean --quiet --release --target "$target" \
         -p hidegit -p hidegit-app -p hidegit-ui -p hidegit-core -p hidegit-forge
 done
+cargo clean --quiet -p xtask
 cargo build --release --locked -p hidegit --target aarch64-apple-darwin
 cargo build --release --locked -p hidegit --target x86_64-apple-darwin
 rm -rf dist

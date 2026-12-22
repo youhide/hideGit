@@ -131,9 +131,9 @@ hideGit then behaves exactly as it does on a machine with no keychain: forge fea
 and say so. Leave it unset to test anything touching sign-in.
 
 Releases are cut on a Mac with `scripts/release.sh`, which signs and notarizes
-([RELEASING.md](./docs/RELEASING.md)). It has to run in the owner's Terminal after they unlock the
-login keychain. An assistant's own shell is in another security session, where `codesign` fails with
-`errSecInternalComponent` whatever has been unlocked.
+([RELEASING.md](./docs/RELEASING.md)). On the owner's
+Mac the certificate is in a keychain of its own, which every shell opens, so an assistant's shell can run it too. If
+`codesign` fails with `errSecInternalComponent`, that keychain is locked: say so rather than ask for a password.
 
 Clippy warnings are errors. `cargo bench -p hidegit-core` times the graph layout against a
 100,000-commit repository; the numbers to beat are in
@@ -146,7 +146,8 @@ gates the ratio rather than the times, because a shared runner's absolute number
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), scoped by
   crate: `feat(core):`, `fix(ui):`, `docs(adr):`.
 - Errors use `thiserror` in libraries. `hidegit-core` returns typed errors, never stringly-typed ones.
-- Update the document in `docs/` that a change affects, in the same commit as the change.
+- Update the document in `docs/` that a change affects, in the same commit as the change. What a user sees or does
+  is also in `docs/guide/`, the only part the website shows: it is about using hideGit, never about its code.
 - Public docs describe hideGit on its own terms and do not name competing products.
 
 ## When writing documentation here
