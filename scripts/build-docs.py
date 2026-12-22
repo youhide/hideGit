@@ -26,6 +26,8 @@ PAGES = [
     ("index", "Getting started", "Install hideGit, open a repository and make your first commit.", "docs/guide/getting-started.md"),
     ("committing", "Committing changes", "Choose what goes in, by file or by line, and undo it.", "docs/guide/committing.md"),
     ("branches", "Branches and syncing", "Branches, pull, push, merge, tags and worktrees.", "docs/guide/branches.md"),
+    ("workspaces", "Several repositories together", "See, fetch and pull the repositories of a product, and clone them all.", "docs/guide/workspaces.md"),
+    ("monorepos", "Several packages in one repository", "Stage and read the history of one package at a time.", "docs/guide/monorepos.md"),
     ("history", "History", "Find a commit, read it, and undo or copy it.", "docs/guide/history.md"),
     ("rebase-and-conflicts", "Rebase and conflicts", "Tidy up your commits and settle conflicts without a terminal.", "docs/guide/rebase-and-conflicts.md"),
     ("pull-requests", "Pull requests", "Your pull requests on GitHub, and notifications about them.", "docs/guide/pull-requests.md"),

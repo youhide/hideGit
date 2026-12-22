@@ -204,7 +204,7 @@ impl Keymap {
 
 /// The tab a `Cmd+<n>` press means, if there is one.
 ///
-/// `Cmd+1` is the first tab. There is no `Cmd+0`, and a number past the last
+/// `Cmd+1` is the first tab. `Cmd+0` goes to the overview, and a number past the last
 /// tab does nothing rather than clamping to it: jumping somewhere unintended is
 /// worse than nothing happening, especially when the keys are next to each
 /// other.
