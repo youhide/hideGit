@@ -25,7 +25,8 @@ That is decided before anything else in `main`, so there is no log and no crash 
 
 **The way between them is a Unix socket**, in a folder made for that one command with mode 0700, inside
 `$XDG_RUNTIME_DIR` or the temporary folder. Whoever connects must first give 32 random bytes that are only in
-the environment of that one `git`. The folder and the socket go when the command ends. A connection without
+the environment of that one `git`. The folder and the socket go when the command ends. What a hideGit that
+was killed left is taken away when the next one starts. A connection without
 the secret gets nothing, and neither does a question that comes when no command runs, because then nobody
 listens.
 

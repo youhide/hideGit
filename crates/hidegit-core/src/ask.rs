@@ -270,8 +270,17 @@ static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// Names the program that Git and `ssh` start to ask, which calls [`answer_git`]. Until
 /// then nobody is asked anything.
+///
+/// Also takes away what a hideGit that was killed in the middle of a question left.
 pub fn through(program: PathBuf) {
-    let _ = PROGRAM.set(program);
+    let is_first = PROGRAM.set(program).is_ok();
+    #[cfg(unix)]
+    if is_first {
+        // Not waited for: a folder for temporary files can have a great many.
+        std::thread::spawn(|| socket::sweep(&socket::parent()));
+    }
+    #[cfg(not(unix))]
+    let _ = is_first;
 }
 
 #[cfg(unix)]
@@ -294,6 +303,41 @@ mod socket {
     const SOON: Duration = Duration::from_secs(5);
     const LOOK: Duration = Duration::from_millis(20);
 
+    const PREFIX: &str = "hidegit-";
+
+    /// Where the folders for questions are made.
+    pub(super) fn parent() -> PathBuf {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        runtime
+            .filter(|dir| dir.is_absolute() && dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
+    /// Takes away the folders in `parent` that nobody answers in any more.
+    ///
+    /// They are this user's, because nobody else gets into them. One without a socket
+    /// is left: another hideGit may be about to put it there.
+    pub(super) fn sweep(parent: &Path) {
+        for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let digits = name.to_str().and_then(|name| name.strip_prefix(PREFIX));
+            let is_ours = digits.is_some_and(|digits| {
+                digits.len() == 16 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            });
+            if !is_ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let socket = entry.path().join("ask");
+            let gone = UnixStream::connect(&socket)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+            if gone {
+                // Nothing else is ever in it, and if something is, it stays.
+                let _ = std::fs::remove_file(&socket);
+                let _ = std::fs::remove_dir(entry.path());
+            }
+        }
+    }
+
     /// Where the questions of one command arrive. The folder goes with it.
     pub(crate) struct Door {
         folder: PathBuf,
@@ -304,12 +348,8 @@ mod socket {
 
     impl Door {
         pub(crate) fn open() -> std::io::Result<Self> {
-            let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-            let parent = runtime
-                .filter(|dir| dir.is_absolute() && dir.is_dir())
-                .unwrap_or_else(std::env::temp_dir);
             let name = random(8)?;
-            let folder = parent.join(format!("hidegit-{}", name.as_str()));
+            let folder = parent().join(format!("{PREFIX}{}", name.as_str()));
             let secret = random(32)?;
             // Fails if anything is there, so it is this user's and nobody else's.
             std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
@@ -505,6 +545,29 @@ mod tests {
         let fingerprint = "SHA256:abc/def+123".to_owned();
         let trust = Wanted::Trust { fingerprint };
         assert_eq!(wanted(&format!("{HOST}{YES}")), Some(trust));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_killed_hidegit_left_is_taken_away_and_nothing_else() {
+        use std::os::unix::net::UnixListener;
+        let parent = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = parent.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        };
+        let killed = folder("hidegit-0123456789abcdef");
+        drop(UnixListener::bind(killed.join("ask")).unwrap());
+        let alive = folder("hidegit-0123456789abcde0");
+        let _answers = UnixListener::bind(alive.join("ask")).unwrap();
+        let begun = folder("hidegit-0123456789abcde1");
+        let theirs = folder("hidegit-notes");
+        drop(UnixListener::bind(theirs.join("ask")).unwrap());
+
+        socket::sweep(parent.path());
+        assert!(!killed.exists());
+        assert!(alive.join("ask").exists() && begun.exists() && theirs.join("ask").exists());
     }
 
     #[test]
