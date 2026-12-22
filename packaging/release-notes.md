@@ -1,4 +1,4 @@
-hideGit is **pre-alpha**. Git 2.30 or newer must be installed and on your `PATH`.
+On macOS, with [Homebrew](https://brew.sh): `brew install --cask youhide/tap/hidegit`.
 
 | Platform | Download |
 |---|---|
@@ -7,6 +7,9 @@ hideGit is **pre-alpha**. Git 2.30 or newer must be installed and on your `PATH`
 | Debian, Ubuntu 22.04+ | `hidegit_*_amd64.deb` |
 | Fedora | `hidegit-*.x86_64.rpm` |
 | Other Linux (glibc 2.35+) | `hideGit-*-x86_64.AppImage`, or `hidegit-*-linux-x86_64.tar.gz` |
+
+hideGit runs your own Git, 2.30 or newer. The macOS and Windows downloads bring one for a machine
+without; on Linux it has to be installed.
 
 **macOS**: open the disk image and drag hideGit to Applications. It is signed and notarized.
 

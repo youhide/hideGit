@@ -21,7 +21,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 </div>
 
 > [!NOTE]
-> hideGit is pre-alpha, and already does ordinary work every day. VERSION has a new interface, on
+> hideGit is young, and already does ordinary work every day. 0.1.0 has a new interface, on
 > [GPUI](https://gpui.rs) and with the look it shares with its sibling
 > [hideTerm](https://github.com/youhide/hideTerm).
 >
@@ -64,6 +64,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - Desktop notifications for a review request, a CI failure or a new conflict
 
 **The rest**
+- Tells you when there is a newer hideGit, and installs it when you say so
 - Dark and light themes that follow your system, and your own; a command palette; shortcuts you can remap
 - Opens a repository or a file in your editor, your terminal or the file manager
 - Pictures in a diff, before and after; Git LFS files shown as sizes instead of pointers
@@ -130,8 +131,14 @@ in a build from source, Git has to be installed.
 
 ## Installing
 
-Download the archive for your platform from
-[the releases page](https://github.com/youhide/hideGit/releases):
+On macOS, with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask youhide/tap/hidegit
+```
+
+Or download the file for your platform from
+[the releases page](https://github.com/youhide/hideGit/releases/latest):
 
 | Platform | File |
 |---|---|
@@ -140,6 +147,10 @@ Download the archive for your platform from
 | Debian 12, Ubuntu 22.04 and newer | `hidegit_<version>_amd64.deb` |
 | Fedora | `hidegit-<version>-1.x86_64.rpm` |
 | Other Linux, glibc 2.35 or newer | `hideGit-<version>-x86_64.AppImage`, or `hidegit-<version>-linux-x86_64.tar.gz` |
+
+After that hideGit [updates itself](./docs/adr/0015-hidegit-replaces-itself.md), when you press Install. The
+`.deb`, the `.rpm` and the Windows `.zip` are the exception: it says that there is a newer version, and you get
+it the way you got the first.
 
 - **macOS** — open the disk image and drag hideGit to Applications. It is signed and notarized.
 - **Windows** — run the installer, which installs for you alone and asks for no administrator rights, or unzip

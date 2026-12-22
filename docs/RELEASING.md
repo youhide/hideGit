@@ -6,7 +6,7 @@ packages and publishes the release. It is the process
 
 ## Cutting a release
 
-1. Bump `version` under `[workspace.package]` in `Cargo.toml`, commit, and get it onto `main`.
+1. Bump `version` under `[workspace.package]` in `Cargo.toml`, and that of the crates below it, commit, and get it onto `main`.
 2. On a Mac, from an up-to-date `main`:
 
 ```sh

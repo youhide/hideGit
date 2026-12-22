@@ -2,6 +2,8 @@
 
 pub mod install;
 
+use std::fmt::Display;
+
 use futures::channel::mpsc;
 use futures::stream::{self, StreamExt as _};
 use hidegit_core::ops::CancelToken;
@@ -116,20 +118,22 @@ fn get(update: &Update, installed: Installed, attempt: u64, cancel: CancelToken)
 }
 
 impl App {
-    /// Says something of an update, in the place of what was said before.
-    fn tell(&mut self, what: &str, values: &[(&str, &dyn std::fmt::Display)], offers: Vec<Offer>) {
+    /// Says something of an update, by the keys of its title and its body, in the
+    /// place of what was said before.
+    fn tell(
+        &mut self,
+        (title, body): (&str, &str),
+        values: &[(&str, &dyn Display)],
+        offers: Vec<Offer>,
+    ) {
         self.hush();
-        let (title, body) = (
-            format!("toast.update.{what}.title"),
-            format!("toast.update.{what}.body"),
-        );
-        let note = self.note(&title, &body, values);
+        let note = self.note(title, body, values);
         note.offers = offers;
         self.updates.toast = Some(note.id);
     }
 
     /// The same for what failed, with what the system or the network said.
-    fn tell_failure(&mut self, what: &str, details: String) {
+    fn tell_failure(&mut self, what: (&str, &str), details: String) {
         let mut offers = Vec::new();
         if let Some((found, _)) = &self.updates.found {
             offers.push(Offer::Page(found.url.clone()));
@@ -157,8 +161,17 @@ impl App {
             Stage::Idle => {
                 let page = Offer::Page(found.url.clone());
                 let (what, offers) = match installed.is_some() && found.package.is_some() {
-                    true => ("found", vec![page, Offer::Install]),
-                    false => ("elsewhere", vec![page]),
+                    true => (
+                        ("toast.update.found.title", "toast.update.found.body"),
+                        vec![page, Offer::Install],
+                    ),
+                    false => (
+                        (
+                            "toast.update.elsewhere.title",
+                            "toast.update.elsewhere.body",
+                        ),
+                        vec![page],
+                    ),
                 };
                 self.tell(
                     what,
@@ -167,10 +180,21 @@ impl App {
                 );
             }
             Stage::Downloading(_) => {
-                self.tell("downloading", &[("version", &version)], vec![Offer::Cancel]);
+                self.tell(
+                    (
+                        "toast.update.downloading.title",
+                        "toast.update.downloading.body",
+                    ),
+                    &[("version", &version)],
+                    vec![Offer::Cancel],
+                );
                 self.tell_progress(0);
             }
-            Stage::Ready(_) => self.tell("ready", &[("version", &version)], vec![Offer::Restart]),
+            Stage::Ready(_) => self.tell(
+                ("toast.update.ready.title", "toast.update.ready.body"),
+                &[("version", &version)],
+                vec![Offer::Restart],
+            ),
             Stage::Leaving => {}
         }
     }
@@ -182,7 +206,7 @@ impl App {
             format::bytes(bytes),
             format::bytes(size.unwrap_or_default()),
         );
-        let values: [(&str, &dyn std::fmt::Display); 2] = [("done", &done), ("size", &size)];
+        let values: [(&str, &dyn Display); 2] = [("done", &done), ("size", &size)];
         let advice = self.text.fill("toast.update.downloading.body", &values);
         let id = self.updates.toast;
         if let Some(toast) = self.toasts.iter_mut().find(|toast| Some(toast.id) == id) {
@@ -241,7 +265,11 @@ impl Hidegit {
                 app.updates.found = None;
                 app.hush();
                 if asked {
-                    app.tell("none", &[("current", &CURRENT)], Vec::new());
+                    app.tell(
+                        ("toast.update.none.title", "toast.update.none.body"),
+                        &[("current", &CURRENT)],
+                        Vec::new(),
+                    );
                 }
             }
             UpdateMessage::Looked {
@@ -251,7 +279,10 @@ impl Hidegit {
             } => {
                 tracing::debug!(%error, "the update check found nothing out");
                 if asked {
-                    app.tell_failure("unknown", error);
+                    app.tell_failure(
+                        ("toast.update.unknown.title", "toast.update.unknown.body"),
+                        error,
+                    );
                 }
             }
 
@@ -345,7 +376,10 @@ impl App {
     fn update_failed(&mut self, error: String) {
         tracing::error!(%error, "the newer hideGit could not be installed");
         self.updates.stage = Stage::Idle;
-        self.tell_failure("failed", error);
+        self.tell_failure(
+            ("toast.update.failed.title", "toast.update.failed.body"),
+            error,
+        );
     }
 }
 
