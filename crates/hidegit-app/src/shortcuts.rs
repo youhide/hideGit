@@ -20,6 +20,8 @@ pub enum Context {
     Search,
     /// Bound only while the command palette has the keyboard.
     Command,
+    /// Bound only while the rebase plan is up.
+    Plan,
     /// Bound only as the second key of a `G` chord.
     Chord,
     /// Bound only while a panel — settings, or this one — is up.
@@ -144,6 +146,28 @@ pub const REFERENCE: &[Group] = &[
                 &["Cmd+Shift+.", "Cmd+Shift+>"],
                 "shortcut.continue",
             ),
+        ],
+    },
+    Group {
+        title: "section.plan",
+        bindings: &[
+            Binding::one("↑ / ↓", &["Up", "Down"], "shortcut.plan.select")
+                .in_context(Context::Plan),
+            Binding::one(
+                "Cmd+↑ / Cmd+↓",
+                &["Cmd+Up", "Cmd+Down"],
+                "shortcut.plan.move",
+            )
+            .in_context(Context::Plan),
+            Binding::one(
+                "P / R / E / S / F / D",
+                &["P", "R", "E", "S", "F", "D"],
+                "shortcut.plan.action",
+            )
+            .in_context(Context::Plan),
+            Binding::one("Cmd+Enter", &["Cmd+Enter"], "shortcut.plan.start")
+                .in_context(Context::Plan),
+            Binding::one("Esc", &["Esc"], "shortcut.plan.close").in_context(Context::Plan),
         ],
     },
     Group {

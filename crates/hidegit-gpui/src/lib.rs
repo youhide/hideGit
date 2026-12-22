@@ -38,6 +38,8 @@ pub mod menu;
 pub mod model;
 mod outside;
 pub mod picker;
+pub mod pull_request;
+pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
 pub mod shell;

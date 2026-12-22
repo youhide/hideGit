@@ -13,13 +13,12 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
-use hidegit_app::state::{
-    App as State, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
-};
+use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
+use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{Button, IconButton, Segmented, caption};
@@ -30,6 +29,7 @@ use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
 use crate::outside;
+use crate::resolver::Resolver;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
@@ -43,6 +43,7 @@ pub struct Shell {
     history: Entity<History>,
     detail: Entity<Detail>,
     layers: Entity<Layers>,
+    resolver: Entity<Resolver>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -94,6 +95,7 @@ impl Shell {
             history: cx.new(|cx| History::new(model.clone(), cx)),
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
             layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
+            resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -242,6 +244,9 @@ impl Shell {
 
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        if repo.resolving().is_some() {
+            return self.resolver.clone().into_any_element();
+        }
         let clean = repo.status.is_clean() && !repo.state.is_in_progress();
         if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
             return self.what_next(state, index, repo, cx).into_any_element();
@@ -734,18 +739,7 @@ impl Card {
                     title: say("suggest.pr"),
                     why: text.fill("suggest.pr.why", names),
                     action: say("suggest.pr.action"),
-                    message: Message::PromptRequested(Box::new(Prompt {
-                        kind: PromptKind::NewPullRequest {
-                            head: head.clone(),
-                            base: base.clone(),
-                        },
-                        title: text.fill("suggest.pr.prompt", names),
-                        confirm_label: say("suggest.pr.confirm"),
-                        fields: vec![
-                            PromptField::new(say("suggest.pr.title"), ""),
-                            PromptField::new(say("suggest.pr.description"), ""),
-                        ],
-                    })),
+                    message: Message::PromptRequested(Box::new(new_pull_request(head, base, text))),
                 }
             }
             Suggestion::Review { number, title } => Self {

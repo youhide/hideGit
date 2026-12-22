@@ -13,6 +13,7 @@ Layout sketches are structural, not visual design.
 - [Main window](#main-window)
 - [Diff view](#diff-view)
 - [Conflict resolver](#conflict-resolver)
+- [Rebase plan](#rebase-plan)
 - [PR panel](#pr-panel)
 - [Menu bar](#menu-bar)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -550,6 +551,29 @@ Rules:
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
+  Decisions are kept per file until the operation ends. A file that changed on disk since starts again.
+- Text typed into the result takes the file's own line endings, and never joins the line after it.
+
+In the GPUI window the changes column stays, because it lists the files in conflict. The result is
+always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,
+skipping and continuing are in the banner over the window. When fewer than 840px are left of the
+column, the result goes under the two sides.
+
+## Rebase plan
+
+The commits a rebase would replay, **oldest first**, which is the order of Git's todo list and the
+reverse of the graph's. Nothing has run while it is open, so closing it asks nothing.
+
+- A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
+- `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
+  struck through, to be found and kept after all.
+- A `reword` is typed in the plan, and starts from the message there is. The rebase does not stop for
+  it: hideGit gives the commit its message when Git gets there and goes on. If that commit conflicts,
+  it gets its message when the operation is continued **from hideGit**. Continued in a terminal, or
+  after hideGit was closed, it keeps the old one, or the rebase stops there as for an `edit`.
+- **Start** is disabled while Git would refuse the plan, and says why.
+
+The iced window has no field for the message, so a `reword` there still stops like an `edit`.
 
 ## PR panel
 
@@ -560,6 +584,12 @@ A sidebar section, alongside branches, tags and stashes. The transport is descri
 - Per PR: number, title, review state, CI state, conflict state
 - Selecting a PR shows its detail in the detail pane; opening it goes to the browser
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
+
+In the GPUI window this is a list of the branch selector, and the button beside the search opens it
+there. A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign
+in, install, or a new pull request, which is offered once the branch is on the remote and has none
+open. Refresh and signing out are beside it. The description is shown as it was written, Markdown and
+all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee
 — because listing one you wrote *and* were assigned to under two headings would make the section's
@@ -706,6 +736,12 @@ binding depend on the keyboard.
 | **Conflicts** | |
 | `Cmd+]` / `Cmd+[` | Next / previous conflict |
 | `Cmd+Shift+.` | Continue operation |
+| **Rebase plan** | While it is open |
+| `↑` / `↓` | Move the selection |
+| `Cmd+↑` / `Cmd+↓` | Move the commit up / down |
+| `P` / `R` / `E` / `S` / `F` / `D` | Pick, reword, edit, squash, fixup, drop: the letters of Git's own todo list |
+| `Cmd+Enter` | Start the rebase |
+| `Esc` | Close without rebasing |
 
 **Focus.** `Tab` cycles sidebar → graph → detail, and the pane that has the keyboard carries a
 one-pixel outline in the accent colour. Only the colour changes with focus, never the width: a

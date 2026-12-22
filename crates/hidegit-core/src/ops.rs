@@ -22,6 +22,8 @@ pub struct CommitOpts {
     pub sign_off: bool,
     /// Allow a commit that changes nothing.
     pub allow_empty: bool,
+    /// Keep the author and the date of this commit, for one that replaces it.
+    pub author_of: Option<ObjectId>,
 }
 
 /// A patch to apply to part of a file: to the index, for hunk- and line-level
@@ -282,6 +284,16 @@ impl RebasePlan {
             Self::Ordinary | Self::Autosquash => &[],
         }
     }
+}
+
+/// The commit a rebase stopped at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RebasePaused {
+    /// Its id from before the rebase.
+    pub at: ObjectId,
+    /// Whether it has been committed, and `HEAD` is what it became. Not so after
+    /// a conflict, where the resolution is still to be committed.
+    pub applied: bool,
 }
 
 /// How a rebase, cherry-pick or revert ended.

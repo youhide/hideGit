@@ -4,18 +4,24 @@ use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change, commits};
+use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::{self, Content, Preview};
 use hidegit_app::state::{
-    BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Section, Selection, StagingRow,
+    BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Resolver, Section, Selection,
+    StagingRow,
 };
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
-    Branch, ChangeStatus, CommitDetail, Diff, DiffLine, DiffStats, Divergence, FileDiff,
-    FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote, StashEntry, Tag,
-    WorktreeStatus,
+    Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
+    Divergence, FileDiff, FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote,
+    RepoState, StashEntry, Tag, WorktreeStatus,
 };
 use hidegit_core::ops::BlameLine;
-use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
+use hidegit_core::ops::RebaseAction;
+use hidegit_forge::{
+    CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
+    Review, ReviewState, ReviewVerdict,
+};
 use time::OffsetDateTime;
 
 fn local(name: &str) -> RefName {
@@ -382,6 +388,85 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
     }
 }
 
+/// A merge stopped by two files, with the first open in the resolver. It has
+/// three conflicts: an ordinary one, one a side deleted, and one with a long
+/// line.
+pub fn conflicted() -> Hidegit {
+    const FILE: &str = "\
+//! Lanes.
+<<<<<<< HEAD
+pub fn lanes(commits: &[Commit]) -> Vec<Lane> {
+    let mut free = Vec::new();
+    for commit in commits {
+        place(commit, &mut free);
+    }
+=======
+pub fn lanes(commits: &[Commit], from: Checkpoint) -> Vec<Lane> {
+    let mut free = from.free;
+    for commit in &commits[from.row..] {
+        place(commit, &mut free);
+    }
+>>>>>>> main
+    free
+}
+<<<<<<< HEAD
+=======
+
+/// The lanes a merge opens.
+fn opened(commit: &Commit) -> usize {
+    commit.parents.len().saturating_sub(1)
+}
+>>>>>>> main
+<<<<<<< HEAD
+const COLORS: usize = 6;
+=======
+const COLORS: usize = 8; // As many as the theme has, so that no two lanes side by side are the same
+>>>>>>> main
+";
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    repo.state = RepoState::Merging;
+    repo.status.state = RepoState::Merging;
+    repo.status.conflicted = ["src/lanes.rs", "Cargo.lock"]
+        .map(|path| Conflict {
+            path: path.into(),
+            kind: ConflictKind::BothModified,
+        })
+        .into();
+    let file = hidegit_core::conflict::parse(FILE).expect("it is well formed");
+    if let DetailPane::WorkingDirectory { selected, .. } = &mut repo.detail {
+        *selected = Some(StagingRow {
+            section: Section::Conflicted,
+            index: 0,
+        });
+    }
+    repo.resolver = Some(Resolver::new("src/lanes.rs".into(), file));
+    app
+}
+
+/// A rebase of eight commits being planned: one to reword, one folded into it,
+/// and one left out.
+pub fn planning() -> Hidegit {
+    let mut app = history(200);
+    let commits = &app.app.repos[0].graph.commits;
+    let mut commits: Vec<_> = commits.iter().filter(|c| !c.is_merge()).take(8).collect();
+    commits.reverse();
+    let loaded = Ok((
+        "origin/main".to_owned(),
+        commits.into_iter().cloned().collect(),
+    ));
+    let loaded = RepoMessage::RebasePlanLoaded(Box::new(loaded));
+    let _ = app.update(Message::Repo(0, loaded));
+    for (at, action) in [
+        (5, RebaseAction::Drop),
+        (3, RebaseAction::Fixup),
+        (2, RebaseAction::Reword),
+    ] {
+        let _ = app.update(Message::Repo(0, RepoMessage::PlanActionChosen(at, action)));
+    }
+    app
+}
+
 /// The same repository with `count` commits of history that branches and merges:
 /// one lane that goes on, short branches merged into it, a merge of three, and
 /// branches that stay open long enough to run out of room in the column.
@@ -443,6 +528,58 @@ pub fn history(count: usize) -> Hidegit {
         ..GraphView::default()
     };
     repo.graph.append(commits);
+    app
+}
+
+/// Signed in, with one pull request of every kind in the list and the first of
+/// them open.
+pub fn pull_requests() -> Hidegit {
+    let mut app = repository();
+    app.app.forge.identity = Some(Identity {
+        login: "ana-reis".to_owned(),
+        name: None,
+        avatar_url: None,
+    });
+    let repo = &mut app.app.repos[0];
+    let mut draft = pull_request(43, "Try a wider history", PrRole::Author);
+    draft.draft = true;
+    draft.checks = CheckState::Pending;
+    draft.review = ReviewState::NotRequired;
+    let mut assigned = pull_request(29, "Update the dependencies", PrRole::Assignee);
+    assigned.checks = CheckState::None;
+    assigned.review = ReviewState::Approved;
+    assigned.merge = MergeState::Unknown;
+    let items = &mut repo.prs.items;
+    items[0].checks = CheckState::Failing;
+    items[0].review = ReviewState::ChangesRequested;
+    items[0].merge = MergeState::Conflicting;
+    items[0].comments = 4;
+    items[0].updated = OffsetDateTime::now_utc() - time::Duration::hours(3);
+    items.extend([draft, assigned]);
+    let review = |author: &str, verdict, days| Review {
+        author: author.to_owned(),
+        verdict,
+        submitted: OffsetDateTime::now_utc() - time::Duration::days(days),
+    };
+    let detail = PullRequestDetail {
+        pr: items[0].clone(),
+        lifecycle: Lifecycle::Open,
+        body: "A merge used to take the first free lane, which sent its edge across every \
+               branch that was open.\r\n\r\nIt now takes the lane of the parent that ends \
+               there.\r\n\r\n- [x] both themes\r\n- [ ] measured on a Mac"
+            .to_owned(),
+        reviews: vec![
+            review("bruno-costa", ReviewVerdict::ChangesRequested, 1),
+            review("chen-wei", ReviewVerdict::Approved, 2),
+            review("dara-osei", ReviewVerdict::Commented, 5),
+        ],
+        commits: 3,
+        changed_files: 5,
+        additions: 214,
+        deletions: 37,
+    };
+    repo.selection = Some(Selection::PullRequest(41));
+    repo.detail = DetailPane::PullRequest(Box::new(detail));
     app
 }
 

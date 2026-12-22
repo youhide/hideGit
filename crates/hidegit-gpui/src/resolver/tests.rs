@@ -1,0 +1,262 @@
+//! The resolver in the window, by keyboard and pointer.
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
+use hidegit_app::Hidegit;
+use hidegit_app::keymap::Keymap;
+use hidegit_app::state::Selection;
+
+use super::*;
+use crate::shell::Shell;
+use crate::{keys, sample};
+
+struct Bench<'a> {
+    model: Entity<Model>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (_, cx) = cx.add_window_view({
+        let model = model.clone();
+        |window, cx| Shell::new(model, window, cx)
+    });
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    Bench { model, cx }
+}
+
+impl Bench<'_> {
+    fn click(&mut self, selector: &'static str) {
+        let at = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center();
+        self.cx.simulate_click(at, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(keys);
+        self.cx.run_until_parked();
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn open<T>(&mut self, read: impl FnOnce(&Open) -> T) -> T {
+        self.model.read_with(self.cx, |model, _| {
+            read(model.state().app.repos[0].resolver.as_ref().expect("open"))
+        })
+    }
+
+    fn chosen(&mut self, at: usize) -> Resolution {
+        self.open(|open| open.resolutions[at].clone())
+    }
+
+    /// Whether the last thing sent was that the file is done with.
+    fn marked(&mut self) -> bool {
+        self.model.read_with(self.cx, |model, _| {
+            let last = model.sent().last();
+            matches!(
+                last,
+                Some(Message::Repo(0, RepoMessage::ConflictMarkedResolved))
+            )
+        })
+    }
+}
+
+#[gpui::test]
+fn a_side_is_taken_and_can_be_given_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    assert!(bench.drawn("resolver.undecided"));
+    assert!(!bench.drawn("start-over"));
+    for (button, expected) in [
+        ("take-ours", Resolution::Ours),
+        ("take-theirs", Resolution::Theirs),
+        ("take-both", Resolution::Both),
+        ("start-over", Resolution::Unresolved),
+    ] {
+        bench.click(button);
+        assert_eq!(bench.chosen(0), expected);
+    }
+    assert!(bench.drawn("resolver.undecided"));
+}
+
+#[gpui::test]
+fn typing_in_the_result_decides_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("take-ours");
+    bench.click("text-field-area");
+    // Letters that are shortcuts elsewhere, `j` and `k` among them.
+    bench.keys("secondary-a");
+    bench.cx.simulate_input("jk s\n");
+    assert_eq!(
+        bench.chosen(0),
+        Resolution::Custom(vec!["jk s\n".to_owned()])
+    );
+    assert!(bench.drawn("resolver.edited"));
+    let sent = bench
+        .model
+        .read_with(bench.cx, |model, _| model.sent().len());
+
+    // The caret stays where it was typed to: the field is not written over by
+    // the answer to its own edit.
+    bench.keys("left left");
+    bench.cx.simulate_input("!");
+    assert_eq!(
+        bench.chosen(0),
+        Resolution::Custom(vec!["jk !s\n".to_owned()])
+    );
+    let now = bench
+        .model
+        .read_with(bench.cx, |model, _| model.sent().len());
+    assert_eq!(now, sent + 1, "the arrows moved the caret and nothing else");
+
+    // Taking a side writes over what was typed.
+    bench.click("take-theirs");
+    assert_eq!(bench.chosen(0), Resolution::Theirs);
+    assert!(!bench.drawn("resolver.edited"));
+}
+
+#[gpui::test]
+fn emptying_the_result_removes_the_part(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("take-ours");
+    bench.click("text-field-area");
+    bench.keys("secondary-a backspace");
+    assert_eq!(bench.chosen(0), Resolution::Custom(Vec::new()));
+    assert!(bench.drawn("resolver.removed"));
+
+    // Ours has nothing here, and taking it says the same.
+    bench.keys("secondary-]");
+    bench.click("take-ours");
+    assert!(bench.drawn("resolver.removed"));
+}
+
+#[gpui::test]
+fn the_shortcut_goes_on_while_the_result_is_typed_in(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("text-field-area");
+    bench.cx.simulate_input("first\n");
+    bench.keys("secondary-]");
+    assert_eq!(bench.open(|open| open.focused), 1);
+    bench.cx.simulate_input("second\n");
+    bench.keys("secondary-[");
+    bench.cx.simulate_input("more\n");
+    let typed = |lines: &[&str]| Resolution::Custom(lines.iter().map(|l| (*l).into()).collect());
+    assert_eq!(bench.chosen(0), typed(&["first\n", "more\n"]));
+    assert_eq!(bench.chosen(1), typed(&["second\n"]));
+}
+
+#[gpui::test]
+fn the_buttons_step_and_stop_at_the_ends(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("conflict-previous");
+    assert_eq!(bench.open(|open| open.focused), 0);
+    for expected in [1, 2, 2] {
+        bench.click("conflict-next");
+        assert_eq!(bench.open(|open| open.focused), expected);
+    }
+}
+
+#[gpui::test]
+fn a_file_is_marked_resolved_once_everything_in_it_is_decided(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    for _ in 0..3 {
+        bench.click("mark-resolved");
+        assert!(!bench.marked());
+        bench.click("take-theirs");
+        bench.click("conflict-next");
+    }
+    bench.click("mark-resolved");
+    assert!(bench.marked());
+}
+
+#[gpui::test]
+fn in_a_small_window_the_result_goes_under_the_sides(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    let panes = |bench: &mut Bench<'_>| {
+        ["pane-ours", "pane-result", "pane-theirs"].map(|pane| bench.cx.debug_bounds(pane).unwrap())
+    };
+    let [ours, result, theirs] = panes(&mut bench);
+    assert!(ours.right() <= result.left() && result.right() <= theirs.left());
+
+    bench.cx.simulate_resize(size(px(900.), px(560.)));
+    bench.cx.run_until_parked();
+    let [ours, result, theirs] = panes(&mut bench);
+    assert!(ours.right() <= theirs.left() && ours.bottom() <= result.top());
+    assert!(result.size.width > ours.size.width);
+    for button in ["take-both", "mark-resolved"] {
+        let button = bench.cx.debug_bounds(button).unwrap();
+        assert!(button.right() <= px(900.) && button.bottom() <= px(560.));
+    }
+}
+
+#[gpui::test]
+fn only_what_replays_a_commit_explains_the_sides(cx: &mut TestAppContext) {
+    let mut merging = bench(cx, sample::conflicted());
+    assert!(!merging.drawn("resolver-note"));
+    let mut state = sample::conflicted();
+    state.app.repos[0].state = RepoState::Rebasing;
+    let mut rebasing = bench(cx, state);
+    assert!(rebasing.drawn("resolver-note"));
+}
+
+#[gpui::test]
+fn a_file_without_marks_can_be_marked_resolved(cx: &mut TestAppContext) {
+    let mut state = sample::conflicted();
+    let file = hidegit_core::conflict::parse("by hand\n").unwrap();
+    state.app.repos[0].resolver = Some(Open::new("src/lanes.rs".into(), file));
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("resolver") && !bench.drawn("pane-ours"));
+    bench.click("mark-resolved");
+    assert!(bench.marked());
+}
+
+#[gpui::test]
+fn a_commit_that_is_selected_is_shown_instead(cx: &mut TestAppContext) {
+    let mut state = sample::conflicted();
+    let id = state.app.repos[0].graph.commits[0].id;
+    state.app.repos[0].selection = Some(Selection::Commit(id));
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("resolver"));
+}
+
+#[gpui::test]
+fn a_long_side_is_only_drawn_where_it_is_seen(cx: &mut TestAppContext) {
+    let many: String = (0..20_000).map(|at| format!("line {at}\n")).collect();
+    let marked = format!("<<<<<<< HEAD\n{many}=======\nshort\n>>>>>>> main\n");
+    let mut state = sample::conflicted();
+    let file = hidegit_core::conflict::parse(&marked).unwrap();
+    state.app.repos[0].resolver = Some(Open::new("src/lanes.rs".into(), file));
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("ours-0") && !bench.drawn("ours-60"));
+    let pane = bench.cx.debug_bounds("pane-ours").unwrap();
+    let at = point(pane.center().x, pane.center().y);
+    bench.cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+        ..Default::default()
+    });
+    bench.cx.run_until_parked();
+    assert!(!bench.drawn("ours-0") && bench.drawn("ours-60"));
+
+    // Another conflict starts from its top.
+    let file = hidegit_core::conflict::parse(&marked.replace("line", "row")).unwrap();
+    let loaded = Ok(("Cargo.lock".into(), file));
+    let message = RepoMessage::ConflictFileLoaded(Box::new(loaded));
+    let model = bench.model.clone();
+    bench.cx.update(|window, cx| {
+        model.update(cx, |model, cx| {
+            model.send(Message::Repo(0, message), window, cx)
+        });
+    });
+    bench.cx.run_until_parked();
+    assert!(bench.drawn("ours-0"));
+}

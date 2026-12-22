@@ -102,6 +102,10 @@ migrating operations back as gitoxide lands them.
   "stopped to reword" from "stopped to edit". The UI knows which it asked for,
   since it built the plan. If that stops being true — a rebase resumed after a
   restart, say — the plan will need to be persisted alongside it.
+- A new message typed in the plan does not travel in the environment. Git stops at
+  the commit as for any `edit`, `hidegit_core::reword` amends it with the message
+  on stdin, and continues. The messages are kept by the running application only,
+  so the case the previous point describes is still open.
 - Nothing here is verified against Windows beyond CI running the test suite. The
   shell is Git's own, so the risk is low, but it is a claim from a green CI run
   rather than from someone rebasing on Windows.

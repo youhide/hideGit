@@ -758,6 +758,8 @@ pub enum RepoMessage {
     PlanRowSelected(usize),
     /// What to do with one commit, by row.
     PlanActionChosen(usize, RebaseAction),
+    /// What to call one commit, by row. The step has to be a reword to use it.
+    PlanMessageChanged(usize, String),
     /// Move the selected row up (-1) or down (1).
     PlanRowMoved(i32),
     /// Run the plan as it stands.

@@ -128,15 +128,9 @@ impl Suggestion {
         // open ones are known, or it would offer a second for the same branch.
         if sync == Sync::Fetch
             && repo.prs.state == PrState::Loaded
-            && let Head::Branch { name, .. } = &repo.head
-            && !DEFAULT_BRANCHES.contains(&name.short.as_str())
-            && !repo.prs.items.iter().any(|pr| pr.head == name.short)
-            && let Some(base) = default_branch(repo)
+            && let Some((head, base)) = pull_request_to_open(repo)
         {
-            found.push(Self::PullRequest {
-                head: name.short.clone(),
-                base,
-            });
+            found.push(Self::PullRequest { head, base });
         }
 
         found.extend(
@@ -153,6 +147,22 @@ impl Suggestion {
         found.truncate(MOST_SUGGESTIONS);
         found
     }
+}
+
+/// The branch checked out, and the one a pull request from it would go into.
+/// Nothing when there is one open already, when the branch is what others are
+/// merged into, or when the remote does not have it.
+pub fn pull_request_to_open(repo: &OpenRepo) -> Option<(String, String)> {
+    let Head::Branch { name, .. } = &repo.head else {
+        return None;
+    };
+    let head = name.short.clone();
+    let published = !matches!(Sync::of(repo), Sync::Publish | Sync::NoRemote);
+    let open = repo.prs.items.iter().any(|pr| pr.head == head);
+    if !published || open || DEFAULT_BRANCHES.contains(&head.as_str()) {
+        return None;
+    }
+    Some((head, default_branch(repo)?))
 }
 
 /// The names a branch that others are merged into goes by, the likeliest first.
