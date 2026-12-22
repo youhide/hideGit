@@ -414,6 +414,9 @@ pub enum Message {
     RepositorySelected(usize),
     CloseRepository(usize),
     Repo(usize, RepoMessage),
+    /// What came of something begun for the repository with this serial number, which
+    /// may have another place in the list by now, or none.
+    Begun(u64, Box<Message>),
     ToastDismissed(u64),
     /// Puts a failure's details on the clipboard.
     ///

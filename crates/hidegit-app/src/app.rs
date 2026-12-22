@@ -1095,10 +1095,24 @@ impl Hidegit {
                 // Read again after the files were: the one that is open may
                 // have been saved.
                 let again = matches!(message, RepoMessage::StatusLoaded(_));
+                let serial = self.app.repos.get(index).map(|repo| repo.serial);
                 let task = self.update_repo(index, message);
-                match self.preview_task(index, again) {
+                let task = match self.preview_task(index, again) {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
+                };
+                Self::begun(serial, task)
+            }
+
+            Message::Begun(serial, message) => {
+                let place = |repo: &OpenRepo| repo.serial == serial;
+                match (self.app.repos.iter().position(place), *message) {
+                    (Some(index), Message::Repo(_, message)) => {
+                        self.update(Message::Repo(index, message))
+                    }
+                    // It was closed meanwhile, and nobody waits for it.
+                    (None, Message::Repo(..)) => Task::none(),
+                    (_, message) => self.update(message),
                 }
             }
         }
@@ -1205,8 +1219,19 @@ impl Hidegit {
         Some(Message::Repo(index, message))
     }
 
+    /// Ties what comes of `task` to a repository and not to its place in the list. One
+    /// that is closed gives its place to the next, which would get what was read of it.
+    fn begun(serial: Option<u64>, task: Task<Message>) -> Task<Message> {
+        match serial {
+            Some(serial) => task.map(move |message| Message::Begun(serial, Box::new(message))),
+            None => task,
+        }
+    }
+
     fn insert_repository(&mut self, opened: OpenedRepository) -> Task<Message> {
         let index = self.app.repos.len();
+        self.next_operation_id += 1;
+        let serial = self.next_operation_id;
 
         let mut graph = GraphView {
             total: opened.total,
@@ -1241,6 +1266,9 @@ impl Hidegit {
             submodules: opened.submodules,
             worktrees: opened.worktrees,
             divergence: HashMap::new(),
+            serial,
+            rereading: Default::default(),
+            reading_status: Default::default(),
             pending: None,
             working: None,
             graph,
@@ -1266,13 +1294,14 @@ impl Hidegit {
         });
         self.app.active = Some(index);
 
-        Task::batch([
+        let tasks = Task::batch([
             self.checkpoint_task(index),
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
             Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
-        ])
+        ]);
+        Self::begun(Some(serial), tasks)
     }
 
     /// Answers the question on screen, which makes room for the next one.
@@ -1582,7 +1611,11 @@ impl Hidegit {
             }
         }
 
-        let polls: Vec<_> = indices.into_iter().map(|i| self.poll_task(i)).collect();
+        let mut polls = Vec::new();
+        for index in indices {
+            let poll = self.poll_task(index);
+            polls.push(Self::begun(Some(self.app.repos[index].serial), poll));
+        }
         Task::batch(polls)
     }
 
@@ -1693,6 +1726,9 @@ impl Hidegit {
                         if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
                             repo.detail = DetailPane::Loading;
                             repo.hunk = 0;
+                        }
+                        if !repo.reading_status.begin() {
+                            return Task::none();
                         }
 
                         let backend = Arc::clone(&repo.backend);
@@ -1937,6 +1973,10 @@ impl Hidegit {
                         }
                     }
                     Err(error) => repo.detail = DetailPane::Failed(error),
+                }
+                if repo.reading_status.end() {
+                    let changed = RepoMessage::RepositoryChanged(Change::Worktree);
+                    return Task::done(Message::Repo(index, changed));
                 }
                 Task::none()
             }
@@ -3874,6 +3914,9 @@ impl Hidegit {
             // 100,000 commits — which is what every editor save used to pay,
             // continuously, on a large repository.
             RepoMessage::RepositoryChanged(Change::Worktree) => {
+                if !repo.reading_status.begin() {
+                    return Task::none();
+                }
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || load_status(backend.as_ref())).map(move |result| {
                     Message::Repo(index, RepoMessage::StatusLoaded(Box::new(result)))
@@ -3882,6 +3925,9 @@ impl Hidegit {
 
             RepoMessage::RepositoryChanged(Change::Repository) => {
                 repo.backend.invalidate();
+                if !repo.rereading.begin() {
+                    return Task::none();
+                }
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || reread(backend.as_ref())).map(move |result| {
                     Message::Repo(index, RepoMessage::Refreshed(Box::new(result)))
@@ -3889,11 +3935,19 @@ impl Hidegit {
             }
 
             RepoMessage::Refreshed(result) => {
+                // Shown even if it is out of date already, or a repository that never
+                // rests would not be shown at all.
+                let once_more = repo.rereading.end().then(|| {
+                    let changed = RepoMessage::RepositoryChanged(Change::Repository);
+                    Task::done(Message::Repo(index, changed))
+                });
                 let refreshed = match *result {
                     Ok(refreshed) => refreshed,
                     Err(error) => {
-                        self.app.toast(&error);
-                        return Task::none();
+                        return once_more.unwrap_or_else(|| {
+                            self.app.toast(&error);
+                            Task::none()
+                        });
                     }
                 };
 
@@ -3979,6 +4033,7 @@ impl Hidegit {
                         RepoMessage::Selected(Selection::WorkingDirectory),
                     )));
                 }
+                tasks.extend(once_more);
                 Task::batch(tasks)
             }
 
@@ -8283,6 +8338,50 @@ mod tests {
             before,
             "a worktree change threw away the memoised walk"
         );
+    }
+
+    /// Every result came back by the place in the list, which the next one has as soon
+    /// as a repository is closed.
+    #[test]
+    fn what_was_read_of_a_closed_repository_is_not_shown_in_its_neighbour() {
+        let of = |count| Arc::new(FakeBackend::new().with_commits(commits(count)));
+        let (closed, stays) = (of(3), of(5));
+        let mut app = app_on_fake(&closed);
+        let mut other = app_on_fake(&stays);
+        let mut neighbour = other.app.repos.remove(0);
+        neighbour.graph.total = 5;
+        app.app.repos.push(OpenRepo {
+            serial: 99,
+            ..neighbour
+        });
+        let first = app.app.repos[0].serial;
+
+        let refreshed = |fake: &FakeBackend| Box::new(reread(fake).map_err(UiError::from));
+        let _ = app.update(Message::CloseRepository(0));
+        let late = Message::Repo(0, RepoMessage::Refreshed(refreshed(&closed)));
+        let _ = app.update(Message::Begun(first, Box::new(late)));
+        assert_eq!(app.app.repos[0].graph.total, 5);
+
+        // And its own finds it, though it moved.
+        let own = Message::Repo(1, RepoMessage::Refreshed(refreshed(&closed)));
+        let _ = app.update(Message::Begun(99, Box::new(own)));
+        assert_eq!(app.app.repos[0].graph.total, 3);
+    }
+
+    #[test]
+    fn changes_during_a_refresh_ask_for_one_more_and_not_for_one_each() {
+        let fake = Arc::new(FakeBackend::new().with_commits(commits(3)));
+        let mut app = app_on_fake(&fake);
+        let changed = || Message::Repo(0, RepoMessage::RepositoryChanged(Change::Repository));
+        assert!(app.update(changed()).into_stream().is_some());
+        for _ in 0..3 {
+            assert!(app.update(changed()).into_stream().is_none());
+        }
+        let result = Box::new(reread(fake.as_ref()).map_err(UiError::from));
+        let _ = app.update(Message::Repo(0, RepoMessage::Refreshed(result)));
+        // The one more, and then it rests.
+        assert!(app.update(changed()).into_stream().is_some());
+        assert!(!app.app.repos[0].rereading.end());
     }
 
     #[test]

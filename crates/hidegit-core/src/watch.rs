@@ -21,7 +21,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
-use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::notify::event::{AccessKind, AccessMode};
+use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
 use crate::error::GitError;
@@ -110,6 +111,7 @@ impl Watch {
             // came with it.
             let strongest = events
                 .iter()
+                .filter(|event| is_a_change(event.kind))
                 .flat_map(|event| event.paths.iter())
                 .filter_map(|path| classify(path, &git_dir))
                 .max();
@@ -146,6 +148,16 @@ impl Watch {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => return strongest,
             }
         }
+    }
+}
+
+/// Whether anything is other than it was. On Linux a file that is only opened to be
+/// read is told as well, and every refresh does that.
+fn is_a_change(kind: EventKind) -> bool {
+    match kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
     }
 }
 
@@ -245,6 +257,34 @@ mod tests {
             classify(Path::new("/repo/.git/packed-refs"), &git_dir()),
             Some(Change::Repository)
         );
+    }
+
+    /// On Linux the watcher also hears of a file that was opened. Every refresh reads
+    /// the repository, so one was followed by the next without end.
+    #[test]
+    fn reading_is_not_a_change_and_writing_is() {
+        let dir = tempfile::tempdir().unwrap();
+        // As the watcher names it, which is not with the links of a Mac's `/var`.
+        let dir = dir.path().canonicalize().unwrap();
+        let git_dir = dir.join(".git");
+        std::fs::create_dir(&git_dir).unwrap();
+        std::fs::write(git_dir.join("HEAD"), "ref").unwrap();
+        std::fs::write(dir.join("file"), "a").unwrap();
+        let watch = Watch::start(&dir, &git_dir).unwrap();
+        // On a Mac what was done just before is told too.
+        std::thread::sleep(DEBOUNCE * 4);
+        watch.drain();
+
+        for _ in 0..3 {
+            std::fs::read(git_dir.join("HEAD")).unwrap();
+            std::fs::read(dir.join("file")).unwrap();
+        }
+        std::thread::sleep(DEBOUNCE * 4);
+        assert_eq!(watch.drain(), None);
+
+        std::fs::write(git_dir.join("HEAD"), "other").unwrap();
+        std::thread::sleep(DEBOUNCE * 4);
+        assert_eq!(watch.drain(), Some(Change::Repository));
     }
 
     #[test]

@@ -523,6 +523,28 @@ impl Operation {
     }
 }
 
+/// Something that is read again whenever it may have changed. One at a time: what
+/// changes meanwhile asks for one more after it, and not for one each.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reading {
+    under_way: bool,
+    again: bool,
+}
+
+impl Reading {
+    /// Whether to begin now.
+    pub fn begin(&mut self) -> bool {
+        self.again = self.under_way;
+        !std::mem::replace(&mut self.under_way, true)
+    }
+
+    /// Whether what has just been read is out of date already.
+    pub fn end(&mut self) -> bool {
+        self.under_way = false;
+        std::mem::take(&mut self.again)
+    }
+}
+
 /// Where a push would go, and under what name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushTarget {
@@ -785,6 +807,11 @@ pub struct OpenRepo {
     /// the watcher. A branch that tracks nothing is absent, which is different
     /// from being level with a remote and has to render differently.
     pub divergence: HashMap<String, Divergence>,
+    /// Its own for as long as it is open, unlike its place in the list.
+    pub serial: u64,
+    /// Reading all of it again, and only what is not committed.
+    pub rereading: Reading,
+    pub reading_status: Reading,
     /// The network operation in flight, if any.
     pub pending: Option<Operation>,
     /// What is being done on this machine, once it has taken long enough to say so.
