@@ -66,7 +66,7 @@ fn a_newer_hidegit_is_offered_until_it_is_dismissed() {
 fn who_asks_is_always_answered_and_nobody_else_hears_of_nothing() {
     for (found, says) in [
         (Ok(None), CURRENT),
-        (Err("no network".to_owned()), "GitHub did not answer"),
+        (Err("no network".to_owned()), "GitHub did not say"),
     ] {
         let mut app = Hidegit::default();
         hears(&mut app, looked(false, found.clone()));
@@ -140,6 +140,7 @@ fn a_download_says_how_far_it_is_and_can_be_cancelled() {
         },
     );
     assert_eq!(toast(&app).details, "no space left");
+    assert_eq!(toast(&app).offers.last(), Some(&Offer::Retry));
     assert!(!toast(&app).is_note);
     assert!(hears(&mut app, UpdateMessage::InstallRequested), "again");
 }

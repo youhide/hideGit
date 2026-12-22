@@ -30,6 +30,7 @@ use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
 use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
 use hidegit_forge::DeviceCode;
+use hidegit_ui::about::{self, About};
 use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
 use hidegit_ui::layers::settings::Settings;
@@ -229,6 +230,19 @@ fn noting() -> Hidegit {
     state
 }
 
+/// An update that did not arrive, with as many buttons as a toast can have.
+fn not_updated() -> Hidegit {
+    let mut state = in_portuguese(sample::history(2_000));
+    let (title, body) = ("toast.update.failed.title", "toast.update.failed.body");
+    state.app.complain(title, body, &[]);
+    if let Some(toast) = state.app.toasts.last_mut() {
+        "the network is unreachable".clone_into(&mut toast.details);
+        let page = Offer::Page("https://example.invalid".to_owned());
+        toast.offers = vec![page, Offer::Retry];
+    }
+    state
+}
+
 /// What Git or `ssh` wants to know. Nobody waits for the answer.
 fn wants_to_know(wanted: Wanted, said: &str, again: bool) -> Message {
     let question = Question {
@@ -408,6 +422,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("confirming", over(confirming()), |_, _, _| {}),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
+        ("not-updated", not_updated(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("password", over(password), |_, _, _| {}),
         ("new-server", over(new_server()), |_, _, _| {}),
@@ -535,6 +550,24 @@ fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std:
             cx.run_until_parked();
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("settings-{name}-{theme}.png")))?;
+        }
+        for (name, state) in [
+            ("about", sample::changed()),
+            ("about-pt", in_portuguese(sample::changed())),
+        ] {
+            if !wanted(name) {
+                continue;
+            }
+            let mut cx = headless(palette);
+            let (width, height) = about::SIZE;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let model = cx.new(|cx| Model::fixed(state, cx));
+                let licences = Some("LICENSES.txt".to_owned());
+                cx.new(|cx| About::new(model, licences, window, cx))
+            })?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into())?
+                .save(folder.join(format!("window-{name}-{theme}.png")))?;
         }
     }
     Ok(())

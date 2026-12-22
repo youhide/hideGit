@@ -5,6 +5,7 @@
 
 mod config;
 mod crash;
+mod opening;
 
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -13,10 +14,11 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task};
-use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, program};
+use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, is_repository, program};
 use hidegit_ui::model::Placement;
 
 use crate::config::{Config, Geometry, Paths, RecentRepository, State};
+use crate::opening::Mark;
 
 const HELP: &str = "\
 hideGit — a desktop Git client with pull request alerts
@@ -101,6 +103,10 @@ fn main() {
         .map(|p| config::load(&p.state))
         .unwrap_or_default();
 
+    let mark = paths
+        .as_ref()
+        .and_then(|paths| Some(Mark::in_folder(paths.state.parent()?)));
+
     // Installed before anything else that could fail. `None` when reports are
     // off or when there is nowhere to write, and then a panic only reaches the
     // log — which it did not do at all before this.
@@ -135,10 +141,12 @@ fn main() {
         unannounced_panic: unannounced,
         announced_update: state.announced_update,
         panes: state.panes,
+        crashed_opening: mark.as_ref().map(Mark::left).unwrap_or_default(),
     };
 
     let (app, task) = application(initial, paths.as_ref(), &config, &session);
-    let keeper = Keeper::new(paths, config, session);
+    let mut keeper = Keeper::new(paths, config, session);
+    keeper.mark = mark;
     hidegit_ui::run(app, task, place, Box::new(keeper));
 }
 
@@ -160,6 +168,8 @@ struct Session {
     announced_update: Option<String>,
     /// Where the dividers between the panes were left.
     panes: config::Panes,
+    /// What it was opening when it ended without being asked to.
+    crashed_opening: Vec<PathBuf>,
 }
 
 /// The application as it starts, and the first things it does.
@@ -170,10 +180,13 @@ fn application(
     session: &Session,
 ) -> (Hidegit, Task<Message>) {
     // hideGit opens where it was left, unless it was told where. A folder can be
-    // gone, or on a disk that is not there today.
+    // gone, on a disk that is not there today, or no repository any more.
+    let mut not_again = None;
     let initial = if initial.is_empty() {
-        let last = session.recents.iter().find(|path| path.is_dir());
-        last.cloned().into_iter().collect()
+        let mut recents = session.recents.iter();
+        let last = recents.find(|path| is_repository(path)).cloned();
+        not_again = last.clone().filter(|p| session.crashed_opening.contains(p));
+        last.filter(|_| not_again.is_none()).into_iter().collect()
     } else {
         initial
     };
@@ -226,6 +239,12 @@ fn application(
     ui.app.check_for_updates = config.diagnostics.check_for_updates;
     ui.app.announced_update = session.announced_update.clone();
 
+    if let Some(path) = not_again {
+        let path = path.display();
+        let (title, body) = ("toast.not-again.title", "toast.not-again.body");
+        ui.app.complain(title, body, &[("path", &path)]);
+    }
+
     // Said once, on the start after it happened, and named so it can be found.
     // Deliberately not "hideGit crashed": a panic in Git or network work leaves
     // the window open.
@@ -253,6 +272,7 @@ struct Keeper {
     /// What the message being acted on touches.
     settings: bool,
     state: bool,
+    mark: Option<Mark>,
 }
 
 impl Keeper {
@@ -266,6 +286,7 @@ impl Keeper {
             announced_panic: session.unannounced_panic.or(session.announced_panic),
             settings: false,
             state: false,
+            mark: None,
         }
     }
 
@@ -357,6 +378,11 @@ impl Keeper {
         if std::mem::take(&mut self.state) {
             self.persist(app);
         }
+
+        if let Some(mark) = &mut self.mark {
+            let unproven = app.unproven.iter().map(|(_, path)| path.clone());
+            mark.say(&unproven.collect::<Vec<_>>());
+        }
     }
 
     /// Writes what should survive a restart. Never fatal: losing a window position
@@ -408,6 +434,12 @@ impl hidegit_ui::model::Keeper for Keeper {
             display: to.display,
         };
         self.persist(app);
+    }
+
+    fn ended(&mut self) {
+        if let Some(mark) = &mut self.mark {
+            mark.say(&[]);
+        }
     }
 }
 

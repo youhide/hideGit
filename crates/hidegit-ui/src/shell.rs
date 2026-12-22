@@ -620,14 +620,16 @@ impl Shell {
                 buttons.push(match offer {
                     Offer::Page(_) => button.icon(Icon::External).quiet(),
                     Offer::Cancel => button.quiet(),
-                    Offer::Install | Offer::Restart => button.primary(),
+                    Offer::Install | Offer::Retry | Offer::Restart => button.primary(),
                 });
             }
             if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
                 let button = button.on_click(move |_, window, cx| copy(window, cx));
-                buttons.push(button.quiet());
+                // The one to press is the last.
+                let retry = toast.offers.contains(&Offer::Retry);
+                buttons.insert(buttons.len() - usize::from(retry), button.quiet());
             }
             div()
                 .id(("toast", id))
@@ -690,7 +692,14 @@ impl Shell {
                     )
                 })
                 .when(!buttons.is_empty(), |card| {
-                    card.child(div().flex().justify_end().gap_2().children(buttons))
+                    card.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .children(buttons),
+                    )
                 })
         };
         Some(

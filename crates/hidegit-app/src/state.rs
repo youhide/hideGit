@@ -599,6 +599,8 @@ pub enum Offer {
     /// Its page, by its address.
     Page(String),
     Install,
+    /// The same, after it failed.
+    Retry,
     Cancel,
     Restart,
 }
@@ -609,6 +611,7 @@ impl Offer {
         match self {
             Self::Page(_) => "toast.update.open",
             Self::Install => "toast.update.install",
+            Self::Retry => "toast.update.retry",
             Self::Cancel => "toast.update.cancel",
             Self::Restart => "toast.update.restart",
         }
@@ -617,7 +620,7 @@ impl Offer {
     pub fn message(&self) -> Message {
         match self {
             Self::Page(url) => Message::OpenUrl(url.clone()),
-            Self::Install => UpdateMessage::InstallRequested.into(),
+            Self::Install | Self::Retry => UpdateMessage::InstallRequested.into(),
             Self::Cancel => UpdateMessage::CancelRequested.into(),
             Self::Restart => UpdateMessage::RestartRequested.into(),
         }
@@ -1589,6 +1592,9 @@ pub struct App {
     /// A list rather than one, because two paths on the command line are read
     /// at the same time and a single slot would show whichever reported last.
     pub opening: Vec<Opening>,
+    /// Those, and the ones that opened a moment ago. hideGit has not shown yet that it
+    /// survives them.
+    pub unproven: Vec<(u64, PathBuf)>,
     next_opening: u64,
     /// A chord prefix waiting for the key that completes it.
     ///
@@ -1672,6 +1678,7 @@ impl Default for App {
             text: Catalogue::default(),
             follows_system: true,
             opening: Vec::new(),
+            unproven: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
             chord: None,
@@ -1804,6 +1811,11 @@ impl App {
                     false => String::new(),
                 };
                 (say("picker.none.title"), what)
+            }
+            ErrorKind::NotARepository => {
+                let what = [("path", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.not-a-repository.title", &what);
+                (title, String::new())
             }
             ErrorKind::Command => {
                 let what = [("command", &error.about as &dyn Display)];

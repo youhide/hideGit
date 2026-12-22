@@ -57,6 +57,7 @@ Layout sketches are structural, not visual design.
 | Rebase plan | The commits an interactive rebase would replay |
 | Pull request | One pull request, as the forge has it |
 | Settings | A window of its own: what `config.toml` keeps, except the shortcuts |
+| About | A small window of its own: the version, who makes hideGit, and where to find and support it |
 | Device-flow dialog | The code, the way to the browser, and progress |
 
 ## Application state
@@ -134,7 +135,9 @@ clones another. The right button closes an open one and takes a recent one off t
 an open one.
 
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
-gone. Paths given on the command line open one each instead.
+gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last
+is on screen. When the last run ended while it was opening that repository, or within three seconds of it, hideGit
+opens none and says which.
 
 **The second is the branch**, or the operation that owns it: *Rebasing*, *Merging*. It opens the
 [branch selector](#branch-selector).
@@ -408,7 +411,7 @@ buttons, and goes through these:
 | Found, and this copy is a package manager's | That it is updated the way it was installed | **What is new** |
 | Downloading | How much of how much | **Cancel** |
 | Ready | That it takes the place of this one on a restart or on quitting | **Restart** |
-| Failed | What the system or the network said, and that nothing changed | **What is new**, **Copy details** |
+| Failed | What the system or the network said, and that nothing changed | **What is new**, **Copy details**, **Try again** |
 
 **Restart** opens the repositories that were open, and waits for Git to finish first. Closing the first one means
 no more of that version until a newer one is out. **Check for updates…**, in the application's menu and in the
@@ -665,7 +668,14 @@ because nothing runs behind one.
 wearing their names. Editing belongs to the operating system's machinery, and reimplementing it
 would get its behaviour subtly wrong in every text field at once.
 
-**Nothing lives only in the menu.** Every command in the bar is still reachable by chord, from the
+**About hideGit is a small window of its own**, of one size except on Linux, where it can be made larger: the icon,
+the version, one line on what hideGit is, who makes it, the documentation, the repository, a way to support it, and
+the licence. A click on the version copies it. The licences of what hideGit is built with open from there too, where
+the package has that file. Asked for again, the same window comes to the front. `Esc` and `Cmd+W` close it and leave
+hideGit running, and closing the main window ends hideGit with it open. A link the system cannot open is said in the
+main window.
+
+**Nothing lives only in the menu.** But for About, every command in the bar is still reachable by chord, from the
 command palette, or from a control on screen.
 
 ## Keyboard shortcuts

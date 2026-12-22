@@ -547,6 +547,23 @@ fn open_folder(folder: &Path) -> Result<(), String> {
     ::open::that_detached(folder).map_err(|why| why.to_string())
 }
 
+/// The file with the licences of what hideGit is built with, where a package puts it.
+/// `None` for a program that was copied out of its package.
+pub fn licences() -> Option<String> {
+    let program = std::env::current_exe().ok()?;
+    licences_with(&program)?.into_os_string().into_string().ok()
+}
+
+fn licences_with(program: &Path) -> Option<PathBuf> {
+    let folder = program.parent()?;
+    let mut places = vec![folder.join("LICENSES.txt")];
+    if let Some(above) = folder.parent() {
+        places.push(above.join("Resources/LICENSES.txt"));
+        places.push(above.join("share/doc/hidegit/copyright"));
+    }
+    places.into_iter().find(|file| file.is_file())
+}
+
 /// Opens an address in the browser. Blocks until the browser has it.
 pub(crate) fn open_address(url: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
@@ -593,6 +610,22 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_licences_are_where_each_package_puts_them() {
+        for (program, licences) in [
+            ("hidegit.exe", "LICENSES.txt"),
+            ("MacOS/hidegit", "Resources/LICENSES.txt"),
+            ("bin/hidegit", "share/doc/hidegit/copyright"),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let (program, file) = (folder.path().join(program), folder.path().join(licences));
+            assert_eq!(licences_with(&program), None);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(licences_with(&program), Some(file));
+        }
     }
 
     #[test]

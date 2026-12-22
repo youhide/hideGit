@@ -176,7 +176,7 @@ pub async fn download(
     let answer = client(API)?
         ._get(package.url.as_str())
         .await
-        .map_err(|error| broken(&error))?;
+        .map_err(|error| UpdateError(reason(&error)))?;
     if !answer.status().is_success() {
         let status = answer.status();
         return Err(broken(&format!("{}: {status}", package.name)));
@@ -258,7 +258,25 @@ async fn releases(api: &str, repository: &str) -> Result<Vec<Release>, UpdateErr
     client(api)?
         .get(&route, None::<&()>)
         .await
-        .map_err(|error| UpdateError(error.to_string()))
+        .map_err(|error| UpdateError(reason(&error)))
+}
+
+/// What octocrab was told, which its own words leave out: a refusal is only
+/// "GitHub" to it.
+fn reason(error: &octocrab::Error) -> String {
+    if let octocrab::Error::GitHub { source, .. } = error {
+        return source.message.clone();
+    }
+    let causes = std::iter::successors(Some(error as &dyn std::error::Error), |e| e.source());
+    let mut said = String::new();
+    for cause in causes.map(ToString::to_string) {
+        // Some end with their own cause.
+        if !said.ends_with(&cause) {
+            let between = if said.is_empty() { "" } else { ": " };
+            said = said + between + &cause;
+        }
+    }
+    said
 }
 
 #[cfg(test)]
@@ -374,6 +392,27 @@ mod tests {
         assert_eq!(found(Some("-x86_64.AppImage")), None, "it has no checksum");
         assert_eq!(found(Some("-setup.exe")), None);
         assert_eq!(found(None), None);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_github_refuses_says_why() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let body = serde_json::json!({ "message": "API rate limit exceeded for 203.0.113.7." });
+        let refused = ResponseTemplate::new(403).set_body_json(body);
+        let mock = Mock::given(method("GET")).respond_with(refused);
+        mock.mount(&server).await;
+        let error = check(&server.uri(), REPOSITORY, "0.1.0", None).await;
+        let error = error.unwrap_err().to_string();
+        assert_eq!(error, "API rate limit exceeded for 203.0.113.7.");
+
+        // Port 9 of this machine, where nobody listens.
+        let error = check("http://127.0.0.1:9", REPOSITORY, "0.1.0", None).await;
+        let error = error.unwrap_err().to_string();
+        assert_eq!(error.matches("client error").count(), 1, "{error}");
+        assert!(error.contains("tcp connect"), "{error}");
     }
 
     /// What `download` makes of a file that says it is `size` long and `sha256`.

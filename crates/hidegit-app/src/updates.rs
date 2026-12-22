@@ -386,6 +386,9 @@ impl App {
             ("toast.update.failed.title", "toast.update.failed.body"),
             error,
         );
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.offers.push(Offer::Retry);
+        }
     }
 }
 

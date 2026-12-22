@@ -783,6 +783,7 @@ Paths come from `directories`, so each platform gets its conventional location.
 | Settings, repository list, alert preferences, `[tools]` | Config dir | TOML — `AlertPrefs` is defined in `hidegit-forge`, so config and UI share one definition |
 | Graph layout cache, avatars, forge response cache | Cache dir | Binary; safe to delete |
 | Window geometry, recent repositories | Data dir | TOML |
+| The repositories being opened | Data dir | One path a line, and gone once they are open |
 | **Tokens** | **OS keychain** | Never a file |
 
 Configuration is human-editable TOML on purpose. No hosted sync service: no server to run, and no
@@ -797,6 +798,10 @@ it is made. Where the window is arrives per frame while it is
 dragged, so it is written half a second after it stops, and on the way out if that has not passed. Every write
 stages to a sibling file and `rename`s over the target, because a write that happens while the application runs
 is a write that can be interrupted part-way.
+
+**What is being opened is in a file of its own**, `being-opened.txt` beside the state, until it has been open for
+three seconds. hideGit opens the last repository by itself, so one that ends hideGit would end every start. The file
+is locked while it says something: that is how a start tells a hideGit that is no more from one that is still open.
 
 The window's place is its size, its position and **which display** it was on, because macOS measures a position
 from its own display. A position that no display would show any more is dropped, and the window opens in the
