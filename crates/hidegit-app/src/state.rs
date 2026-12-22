@@ -1340,21 +1340,21 @@ impl OpenRepo {
         // upstream pointing at the old one, which is the ordinary state — pushing
         // to the local name instead would quietly create a second branch on the
         // remote rather than updating the one being tracked.
-        let upstream = self
-            .refs
-            .locals
-            .iter()
-            .find(|b| b.name.full == name.full)
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        let upstream = local
             .and_then(|b| b.upstream.as_deref())
             .and_then(|full| full.strip_prefix("refs/remotes/"))
-            .and_then(|rest| rest.split_once('/'))
-            .map(|(remote, on_remote)| (remote.to_owned(), on_remote.to_owned()));
+            .and_then(|rest| self.remote_and_branch(rest));
 
         let set_upstream = upstream.is_none();
-        let (remote, on_remote) = match upstream {
-            Some(pair) => pair,
+        let (remote, on_remote) = match (local.and_then(|b| b.push_remote.clone()), upstream) {
+            // Set up to go somewhere else than it comes from, which is what a fork
+            // is for. There it has its own name, as Git would have it.
+            (Some(fork), Some((from, _))) if fork != from => (fork, branch.clone()),
+            (_, Some(pair)) => pair,
             // Nothing tracked yet, so it goes out under its own name.
-            None => (self.default_remote()?, branch.clone()),
+            (Some(remote), None) => (remote, branch.clone()),
+            (None, None) => (self.default_remote()?, branch.clone()),
         };
 
         Some(PushTarget {
@@ -1365,6 +1365,19 @@ impl OpenRepo {
             branch,
             set_upstream,
         })
+    }
+
+    /// `origin/release/1.x` as the remote and the branch on it. The name of a remote
+    /// can have a slash too, so it is looked for among those there are.
+    fn remote_and_branch(&self, short: &str) -> Option<(String, String)> {
+        let known = self.remotes.iter().filter_map(|remote| {
+            let branch = short.strip_prefix(&remote.name)?.strip_prefix('/')?;
+            Some((remote.name.as_str(), branch))
+        });
+        known
+            .max_by_key(|(remote, _)| remote.len())
+            .or_else(|| short.split_once('/'))
+            .map(|(remote, branch)| (remote.to_owned(), branch.to_owned()))
     }
 
     /// Ahead/behind for a branch, or `None` when it tracks nothing.

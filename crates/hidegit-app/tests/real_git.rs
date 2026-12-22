@@ -477,6 +477,46 @@ fn a_branch_started_from_one_of_a_remote_is_published_under_its_own_name() {
     );
 }
 
+/// The way of working with a fork: fetched from one, pushed to the other.
+#[test]
+fn a_push_goes_to_the_remote_that_is_set_for_pushing() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git init -q --bare .git/up && git init -q --bare .git/fork
+             git remote add origin .git/up && git remote add me/fork .git/fork
+             git push -q -u origin main && git config remote.pushDefault me/fork
+             echo 2 > f && git commit -qam second");
+    let before = repo.sh("git -C .git/up rev-parse main");
+    let mut app = repo.opened();
+    app.send(RepoMessage::PushConfirmed {
+        force: ForceMode::None,
+    });
+    app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(repo.sh("git -C .git/up rev-parse main"), before);
+    assert_eq!(
+        repo.sh("git -C .git/fork rev-parse main"),
+        repo.sh("git rev-parse HEAD")
+    );
+    assert_eq!(repo.sh("git config branch.main.remote"), "origin");
+}
+
 fn on(app: &Hidegit, branch: &str) -> bool {
     matches!(&app.app.repos[0].head, Head::Branch { name, .. } if name.short == branch)
+}
+
+#[test]
+fn a_remote_with_a_slash_in_its_name_is_pushed_to() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git init -q --bare .git/fork && git remote add me/fork .git/fork
+             git push -q -u me/fork main && echo 2 > f && git commit -qam second",
+    );
+    let mut app = repo.opened();
+    app.send(RepoMessage::PushConfirmed {
+        force: ForceMode::None,
+    });
+    app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(
+        repo.sh("git -C .git/fork rev-parse main"),
+        repo.sh("git rev-parse HEAD")
+    );
 }

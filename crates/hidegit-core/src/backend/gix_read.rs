@@ -183,16 +183,24 @@ pub(crate) fn refs(repo: &gix::Repository) -> Result<Refs, GitError> {
                     )
                     .and_then(|r| r.ok())
                     .map(|name| name.as_bstr().to_str_lossy().into_owned());
+                let config = repo.config_snapshot();
+                let own = format!("branch.{}.pushRemote", name.short);
+                let push_remote = config
+                    .string(own.as_str())
+                    .or_else(|| config.string("remote.pushDefault"))
+                    .map(|remote| remote.to_str_lossy().into_owned());
                 out.locals.push(Branch {
                     name,
                     target: peeled,
                     upstream,
+                    push_remote,
                 });
             }
             RefKind::RemoteBranch => out.remotes.push(Branch {
                 name,
                 target: peeled,
                 upstream: None,
+                push_remote: None,
             }),
             RefKind::Tag => {
                 // An annotated tag has its own object, so the ref points at a

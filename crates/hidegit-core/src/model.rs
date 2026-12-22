@@ -150,6 +150,9 @@ pub struct Branch {
     pub target: ObjectId,
     /// Full name of the upstream ref, when one is configured.
     pub upstream: Option<String>,
+    /// The remote it is pushed to, when `branch.<name>.pushRemote` or
+    /// `remote.pushDefault` says so. With a fork that is not the one it follows.
+    pub push_remote: Option<String>,
 }
 
 /// How far a branch has drifted from the upstream it tracks.

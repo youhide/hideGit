@@ -8167,6 +8167,7 @@ mod tests {
             },
             target: id,
             upstream: None,
+            push_remote: None,
         });
         assert!(app.app.repos[0].undoable().is_none(), "pushed");
 
@@ -9464,6 +9465,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: Some("refs/remotes/origin/main".into()),
+                push_remote: None,
             }],
             remotes: vec![hidegit_core::model::Branch {
                 name: RefName {
@@ -9473,6 +9475,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
+                push_remote: None,
             }],
             tags: Vec::new(),
         }
@@ -9598,6 +9601,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
+            push_remote: None,
         });
         app.app.repos[0].refs = refs;
 
@@ -9616,6 +9620,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
+                push_remote: None,
             }],
             ..Refs::default()
         };
@@ -9966,6 +9971,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
+            push_remote: None,
         }
     }
 
