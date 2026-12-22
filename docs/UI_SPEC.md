@@ -13,6 +13,7 @@ Layout sketches are structural, not visual design.
 - [Main window](#main-window)
 - [Diff view](#diff-view)
 - [Conflict resolver](#conflict-resolver)
+- [Rebase plan](#rebase-plan)
 - [PR panel](#pr-panel)
 - [Menu bar](#menu-bar)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -558,6 +559,22 @@ always a text field, so there is no Edit button, and **Start over** takes a deci
 skipping and continuing are in the banner over the window. When fewer than 840px are left of the
 column, the result goes under the two sides.
 
+## Rebase plan
+
+The commits a rebase would replay, **oldest first**, which is the order of Git's todo list and the
+reverse of the graph's. Nothing has run while it is open, so closing it asks nothing.
+
+- A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
+- `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
+  struck through, to be found and kept after all.
+- A `reword` is typed in the plan, and starts from the message there is. The rebase does not stop for
+  it: hideGit gives the commit its message when Git gets there and goes on. If that commit conflicts,
+  it gets its message when the operation is continued **from hideGit**. Continued in a terminal, or
+  after hideGit was closed, it keeps the old one, or the rebase stops there as for an `edit`.
+- **Start** is disabled while Git would refuse the plan, and says why.
+
+The iced window has no field for the message, so a `reword` there still stops like an `edit`.
+
 ## PR panel
 
 A sidebar section, alongside branches, tags and stashes. The transport is described in
@@ -713,6 +730,12 @@ binding depend on the keyboard.
 | **Conflicts** | |
 | `Cmd+]` / `Cmd+[` | Next / previous conflict |
 | `Cmd+Shift+.` | Continue operation |
+| **Rebase plan** | While it is open |
+| `↑` / `↓` | Move the selection |
+| `Cmd+↑` / `Cmd+↓` | Move the commit up / down |
+| `P` / `R` / `E` / `S` / `F` / `D` | Pick, reword, edit, squash, fixup, drop: the letters of Git's own todo list |
+| `Cmd+Enter` | Start the rebase |
+| `Esc` | Close without rebasing |
 
 **Focus.** `Tab` cycles sidebar → graph → detail, and the pane that has the keyboard carries a
 one-pixel outline in the accent colour. Only the colour changes with focus, never the width: a

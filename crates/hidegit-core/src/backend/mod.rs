@@ -37,9 +37,9 @@ use crate::model::{
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
-    MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePlan,
-    ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
-    StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePaused,
+    RebasePlan, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 
 /// Everything hideGit can ask of a repository.
@@ -350,6 +350,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// the state here rather than asking the caller to pass it means the UI
     /// cannot get the pairing wrong.
     fn control_sequence(&self, control: SequenceControl) -> Result<SequenceOutcome, GitError>;
+
+    /// Where the rebase in progress stopped, or `None` when there is none, or it
+    /// stopped at no commit in particular.
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError>;
 
     /// The reflog for `ref_name`, most recent entry first.
     ///

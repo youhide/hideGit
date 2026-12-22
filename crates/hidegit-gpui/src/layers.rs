@@ -28,6 +28,7 @@ use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 mod finders;
+mod plan;
 mod reference;
 pub mod settings;
 
@@ -61,6 +62,7 @@ enum Layer {
     Confirmation,
     Prompt,
     Sheet,
+    Plan,
     Search,
     Palette,
     Shortcuts,
@@ -69,12 +71,14 @@ enum Layer {
 impl Layer {
     fn top(state: &Hidegit) -> Option<Self> {
         let app = &state.app;
+        let planning = app.active_repo().is_some_and(|repo| repo.plan.is_some());
         let searching = app.active_repo().is_some_and(|repo| repo.search.is_some());
         [
             (app.forge.connecting.is_some(), Self::DeviceCode),
             (app.confirming.is_some(), Self::Confirmation),
             (app.prompt.is_some(), Self::Prompt),
             (app.sheet.is_some(), Self::Sheet),
+            (planning, Self::Plan),
             (searching, Self::Search),
             (app.palette.is_some(), Self::Palette),
             (app.shortcuts_open, Self::Shortcuts),
@@ -98,6 +102,10 @@ pub struct Layers {
     prompt: Option<(PromptKind, Vec<Field>)>,
     finder: Option<Field>,
     sheet: Option<(Entity<Menu>, Subscription)>,
+    /// The message of the plan's selected commit, while that is a reword.
+    reword: Option<plan::Reword>,
+    /// The plan's selected commit, and what is to happen to it.
+    planned: Option<plan::Selected>,
     /// The panels' lists. One is up at a time.
     scroll: ScrollHandle,
     hits: UniformListScrollHandle,
@@ -128,6 +136,8 @@ impl Layers {
             prompt: None,
             finder: None,
             sheet: None,
+            reword: None,
+            planned: None,
             scroll: ScrollHandle::new(),
             hits: UniformListScrollHandle::new(),
             settings: None,
@@ -178,6 +188,7 @@ impl Layers {
         self.keep_prompt(window, cx);
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
+        self.keep_plan(window, cx);
         self.keep_in_view(top, cx);
 
         if top == self.top {
@@ -187,6 +198,8 @@ impl Layers {
             self.before = window.focused(cx).map(|focus| focus.downgrade());
         }
         self.top = top;
+        // One of the rows' lists is up at a time, and starts from its top.
+        self.hits = UniformListScrollHandle::new();
         match top {
             None => {
                 if let Some(before) = self.before.take().and_then(|focus| focus.upgrade()) {
@@ -209,7 +222,7 @@ impl Layers {
                 let menu = self.sheet.as_ref();
                 return menu.map_or(self.focus.clone(), |(menu, _)| menu.focus_handle(cx));
             }
-            Layer::DeviceCode | Layer::Confirmation | Layer::Shortcuts => None,
+            Layer::DeviceCode | Layer::Confirmation | Layer::Shortcuts | Layer::Plan => None,
         };
         field.map_or(self.focus.clone(), |(field, _)| field.focus_handle(cx))
     }
@@ -399,6 +412,11 @@ impl Layers {
                     self.scroll.scroll_to_item(line);
                 }
             }
+            Some(Layer::Plan) => {
+                if let Some(plan) = app.active_repo().and_then(|repo| repo.plan.as_ref()) {
+                    self.show_row(plan);
+                }
+            }
             Some(Layer::Search) => {
                 if let Some(search) = app.active_repo().and_then(|repo| repo.search.as_ref()) {
                     let strategy = gpui::ScrollStrategy::Nearest;
@@ -457,6 +475,9 @@ impl Layers {
         match key {
             // The layer's own when no button of it has the keyboard, which would
             // rather be pressed.
+            Named::Enter if self.top == Some(Layer::Plan) && self.focus.is_focused(window) => {
+                self.write_message(window, cx);
+            }
             Named::Enter if self.focus.is_focused(window) => self.press(key, window, cx),
             Named::ArrowDown | Named::ArrowUp | Named::PageDown | Named::PageUp
                 if self.top == Some(Layer::Shortcuts) =>
@@ -717,6 +738,7 @@ impl Render for Layers {
             Layer::Confirmation => (self.confirmation(cx), None),
             Layer::Prompt => (self.asking(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
+            Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),
             Layer::Search => (
                 self.search(cx),

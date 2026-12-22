@@ -20,6 +20,7 @@ use hidegit_core::ops::{
     BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebaseStep, SearchResults,
     StartPoint,
 };
+use hidegit_core::reword::Messages;
 use hidegit_core::{GitBackend, LogPage};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
@@ -823,6 +824,8 @@ pub struct OpenRepo {
     pub parked: Vec<Resolver>,
     /// The interactive rebase being planned, if one is.
     pub plan: Option<RebaseEditor>,
+    /// The messages the rebase in progress still has to give.
+    pub rewords: Messages,
     /// The file open in the blame view, if one is.
     pub blame: Option<BlameView>,
     /// The commit search, if it is open.
@@ -968,6 +971,9 @@ pub struct RebaseEditor {
 pub struct PlannedStep {
     pub commit: Commit,
     pub action: RebaseAction,
+    /// What to call the commit, once somebody has typed something. A reword
+    /// without one stops at the commit and leaves the message to them.
+    pub message: Option<String>,
 }
 
 impl RebaseEditor {
@@ -979,6 +985,7 @@ impl RebaseEditor {
                 .map(|commit| PlannedStep {
                     commit,
                     action: RebaseAction::Pick,
+                    message: None,
                 })
                 .collect(),
             selected: 0,
@@ -1046,6 +1053,22 @@ impl RebaseEditor {
         )
     }
 
+    pub fn set_message(&mut self, at: usize, message: String) {
+        if let Some(step) = self.steps.get_mut(at) {
+            step.message = Some(message);
+        }
+    }
+
+    /// The messages to give on the way. One typed for a step that is no longer a
+    /// reword stays with it, and is not given.
+    pub fn messages(&self) -> Messages {
+        self.steps
+            .iter()
+            .filter(|step| step.action == RebaseAction::Reword)
+            .filter_map(|step| Some((step.commit.id, step.message.clone()?)))
+            .collect()
+    }
+
     /// How many commits survive the plan.
     pub fn kept(&self) -> usize {
         self.steps
@@ -1073,6 +1096,10 @@ impl RebaseEditor {
         }
         if self.kept() == 0 {
             return Some("plan.blocked.all-dropped");
+        }
+        // Git refuses a commit without one, half way through the rebase.
+        if self.messages().values().any(|text| text.trim().is_empty()) {
+            return Some("plan.blocked.no-message");
         }
         None
     }
