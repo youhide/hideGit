@@ -3186,12 +3186,12 @@ impl Hidegit {
                                 }
                                 if remarks.dropped > 0 {
                                     let count = [("count", &remarks.dropped as &dyn Display)];
+                                    let say = &self.app.text;
                                     let title = if remarks.dropped == 1 {
                                         "toast.dropped.title.one"
                                     } else {
                                         "toast.dropped.title.other"
                                     };
-                                    let say = &self.app.text;
                                     let note = UiError::new(
                                         say.fill(title, &count),
                                         say.get("toast.dropped.body"),
@@ -4680,7 +4680,6 @@ fn borrowed(paths: &[PathBuf]) -> Vec<&std::path::Path> {
     paths.iter().map(PathBuf::as_path).collect()
 }
 
-/// Names what a discard will destroy, rather than asking "are you sure?".
 /// What `message` brings into the working directory, for those that are to be
 /// looked up before they run.
 fn incoming(repo: &OpenRepo, message: &RepoMessage) -> Option<Incoming> {
@@ -4818,6 +4817,7 @@ fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirm
     }
 }
 
+/// Names what a discard will destroy, rather than asking "are you sure?".
 fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
     match paths {
         [one] => text.fill("dialog.discard.one", &[("path", &one.display())]),

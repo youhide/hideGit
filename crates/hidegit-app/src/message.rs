@@ -667,9 +667,9 @@ pub enum RepoMessage {
     // ---- the stash ----
     /// Stash, apply, pop. Dropping goes through a confirmation first.
     StashRequested(StashOp),
-    /// Asks to drop, which confirms rather than acting.
-    /// Applying or popping one came to an end. Which of the two is in the first.
+    /// One of those came to an end, and this says which.
     StashFinished(StashOp, Box<Result<StashOutcome, UiError>>),
+    /// Asks to drop, which confirms rather than acting.
     StashDropRequested(usize),
     /// The confirmation was accepted. Only ever sent by the dialog.
     StashDropConfirmed(ObjectId),
