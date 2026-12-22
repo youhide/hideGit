@@ -83,6 +83,7 @@ fn from_a_member_the_way_up_is_only_to_what_is_known() {
     let whole = Workspace {
         root: root.clone(),
         members: members(&root).unwrap(),
+        list: Default::default(),
     };
     let known = std::slice::from_ref(&root);
     assert_eq!(workspace_of(&root, &[]).unwrap(), Some(whole.clone()));

@@ -151,6 +151,7 @@ const BAR: &[(&str, &[Entry])] = &[
             Command("fetch-all"),
             Command("pull-all"),
             Asks("add-repository"),
+            Command("save-list"),
             Separator,
             Command("commit"),
             Command("commit-and-push"),

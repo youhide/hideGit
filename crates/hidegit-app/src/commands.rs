@@ -196,6 +196,13 @@ pub const COMMANDS: &[Command] = &[
         },
     },
     Command {
+        id: "save-list",
+        title: "command.save-list",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Making(MakingMessage::ListAsked)),
+    },
+    Command {
         id: "commit",
         title: "command.commit",
         section: "section.working-directory",

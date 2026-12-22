@@ -370,6 +370,10 @@ line in `.gitignore` is written first, so that the outer repository never shows 
 In `hidegit-app` one that is not there yet is a `Coming`, with where it comes from and how far it is, and
 `workspaces::rounds` brings it as it fetches the others.
 
+`hidegit_core::listed` reads and writes `workspace.toml`. What it says comes from a stranger, so a `Listed` can only be
+made by checking the path, the address and the branch, and only a `Listed` can be cloned by it. The clone has
+`GIT_PROTOCOL_FROM_USER=0`. The rules are in [ADR-0017](./adr/0017-a-list-of-repositories-when-asked.md).
+
 ### The areas of a repository
 
 `GitBackend::areas` reads the index and the manifests at the root as they are staged, and parses them. No package

@@ -603,6 +603,8 @@ pub struct Workspace {
     pub root: PathBuf,
     /// By path. It does not have the one around them.
     pub members: Vec<PathBuf>,
+    /// What its `workspace.toml` adds to that.
+    pub list: crate::listed::List,
 }
 
 /// What there is to know at a glance of a repository that is not open.

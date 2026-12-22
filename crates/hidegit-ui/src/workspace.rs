@@ -11,9 +11,9 @@ use hidegit_app::workspaces::rounds::{Action, Step};
 use hidegit_app::workspaces::{
     Drift, Member, Need, Totals, Workspace, WorkspaceMessage, is_at_rest,
 };
+use hidegit_core::listed::{NAME, Why};
 use hidegit_core::model::{Head, MemberSummary};
 use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
-use hidegit_core::redact::without_passwords;
 
 use crate::bar::{branch_caption, sends};
 use crate::components::{Accessible as _, Button, IconButton, Notice, Reads as _, Tone};
@@ -328,6 +328,14 @@ pub(crate) fn overview(
             })
             .child(self::coming(model, index, one, is_idle, state, theme))
     });
+    let save = (!is_first && !workspace.is_listed()).then(|| {
+        let save = sends(model, MakingMessage::ListAsked.into());
+        div().pt_3().flex().justify_end().child(
+            Button::new("list-save", text.get("command.save-list").to_owned())
+                .compact()
+                .on_click(move |_, window, cx| save(window, cx)),
+        )
+    });
     let page = div()
         .debug_selector(|| "workspace".into())
         .w_full()
@@ -352,9 +360,14 @@ pub(crate) fn overview(
                 )
                 .child(actions(model, workspace, state, theme)),
         )
-        .child(line(model, workspace, state, theme).pt_1().pb_3())
+        // Of none there is nothing to add up.
+        .child(match is_first {
+            true => div().pb_3(),
+            false => line(model, workspace, state, theme).pt_1().pb_3(),
+        })
         .children(outcome(model, workspace, state, theme))
         .children(first_commit(model, state))
+        .child(of_the_list(model, workspace, state))
         .child(
             div()
                 .flex()
@@ -383,7 +396,8 @@ pub(crate) fn overview(
                 .overflow_hidden()
                 .children(rows)
                 .children(coming),
-        );
+        )
+        .children(save);
     div()
         .id("workspace")
         .size_full()
@@ -407,21 +421,15 @@ fn coming(
     let text = &state.text;
     let say = |key: &str| text.get(key).to_owned();
     let name = one.place.to_string();
-    let from = match &one.source {
-        Source::Clone { url, .. } => without_passwords(url).into_owned(),
-        Source::Move { from } => from.display().to_string(),
-    };
+    let from = one.source.said(text);
     let note = one.step.as_ref().and_then(|step| Note::of(step, state));
     let under_way = matches!(one.step, Some(Step::UnderWay(_)));
     let again = match (&one.source, &one.step) {
         (_, Some(_)) => "making.again",
-        (Source::Clone { .. }, None) => "making.clone",
         (Source::Move { .. }, None) => "making.move",
+        (_, None) => "making.clone",
     };
-    let bring = sends(
-        model,
-        MakingMessage::Brought(Some(one.place.clone())).into(),
-    );
+    let bring = sends(model, MakingMessage::Brought(vec![one.pick()]).into());
     let forget = sends(model, MakingMessage::Forgotten(one.place.clone()).into());
     let remove = text.fill("making.remove", &[("name", &name)]);
     let buttons = is_idle.then(|| {
@@ -435,10 +443,13 @@ fn coming(
                     .compact()
                     .on_click(move |_, window, cx| bring(window, cx)),
             )
-            .child(
-                IconButton::new(("coming-forget", index), Icon::Close, remove)
-                    .on_click(move |_, window, cx| forget(window, cx)),
-            )
+            // One of the list would be back with the next look at it.
+            .when(!one.is_listed(), |buttons| {
+                buttons.child(
+                    IconButton::new(("coming-forget", index), Icon::Close, remove)
+                        .on_click(move |_, window, cx| forget(window, cx)),
+                )
+            })
     });
     div()
         .debug_selector(|| format!("coming-{index}"))
@@ -473,6 +484,63 @@ fn coming(
                 .children(note.map(|note| note.drawn(theme))),
         )
 }
+
+/// What the list of the workspace has that the folder does not, and what is wrong with
+/// the list.
+fn of_the_list(
+    model: &Entity<Model>,
+    workspace: &Workspace,
+    state: &State,
+) -> impl IntoElement + use<> {
+    let text = &state.text;
+    let list = &workspace.list;
+    let missing = workspace.missing().count();
+    // One has a button in its row.
+    let all = (missing > 1 && !workspace.is_under_way()).then(|| {
+        let ask = sends(model, MakingMessage::AllAsked.into());
+        let ask = Button::new("list-all", text.get("list.all").to_owned())
+            .on_click(move |_, window, cx| ask(window, cx));
+        let said = text.fill("list.missing", &[("count", &missing), ("file", &NAME)]);
+        Notice::new(said).action(ask)
+    });
+    let broken = list.broken.as_ref().map(|said| {
+        let what = text.fill("list.broken", &[("file", &NAME)]);
+        Notice::new(format!("{what}\n{}", said.trim_end())).tone(Tone::Warning)
+    });
+    let refused = (!list.refused.is_empty()).then(|| {
+        let each = list.refused.iter().take(REFUSED).map(|one| {
+            let key = match one.why {
+                Why::Path => "list.refused.path",
+                Why::Twice => "list.refused.twice",
+                Why::Address => "list.refused.address",
+                Why::Secret => "list.refused.secret",
+                Why::Branch => "list.refused.branch",
+            };
+            // Whatever somebody put there, it takes one line.
+            let path: String = one.path.escape_debug().take(60).collect();
+            format!("“{path}”: {}", text.get(key))
+        });
+        let mut lines = vec![text.fill("list.refused", &[("file", &NAME)])];
+        lines.extend(each);
+        if let Some(more) = list
+            .refused
+            .len()
+            .checked_sub(REFUSED)
+            .filter(|more| *more > 0)
+        {
+            lines.push(text.fill("list.refused.more", &[("count", &more)]));
+        }
+        Notice::new(lines.join("\n")).tone(Tone::Warning)
+    });
+    let each = all.into_iter().chain(broken).chain(refused);
+    div()
+        .flex()
+        .flex_col()
+        .children(each.map(|note| div().mb_2().child(note)))
+}
+
+/// How many entries of a list that are not offered are named.
+const REFUSED: usize = 3;
 
 /// The first commit of a repository that was just made is for the person to make.
 fn first_commit(model: &Entity<Model>, state: &State) -> Option<impl IntoElement + use<>> {

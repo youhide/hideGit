@@ -818,7 +818,8 @@ impl RenderOnce for Notice {
             .bg(color.opacity(0.14))
             .text_sm()
             .text_color(theme.text)
-            .child(div().flex_1().min_w_0().reads("notice", self.text))
+            // There can be two at a time, that do not say the same.
+            .child(div().flex_1().min_w_0().reads(self.text.clone(), self.text))
             .children(self.action)
     }
 }

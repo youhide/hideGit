@@ -878,7 +878,6 @@ pub fn arriving() -> Hidegit {
             place: Place::new(name).expect("a plain name"),
             source: Source::Clone {
                 url: format!("https://example.invalid/team/{name}.git"),
-                branch: None,
             },
             step: Some(step),
         })
@@ -887,5 +886,60 @@ pub fn arriving() -> Hidegit {
         name: local("main"),
     };
     app.app.repos[0].status.untracked = vec![".gitignore".into(), "README.md".into()];
+    app
+}
+
+/// What the list of a workspace says.
+fn listed(entries: &[(&str, &str, Option<&str>)]) -> hidegit_core::listed::List {
+    let mut said = String::new();
+    for (path, url, branch) in entries {
+        said += &format!("[[repository]]\npath = '{path}'\nurl = '{url}'\n");
+        if let Some(branch) = branch {
+            said += &format!("branch = '{branch}'\n");
+        }
+    }
+    hidegit_core::listed::List::parse(&said)
+}
+
+/// A workspace as it is right after it was cloned: a list, and none of what is in it.
+pub fn missing() -> Hidegit {
+    use hidegit_app::workspaces::WorkspaceMessage;
+
+    let mut app = workspace();
+    let root = PathBuf::from("/work/product");
+    app.app.workspaces.clear();
+    let found = hidegit_core::Workspace {
+        root: root.clone(),
+        members: Vec::new(),
+        list: listed(&[
+            ("api", "https://git.example.invalid/team/api.git", None),
+            ("app", "https://git.example.invalid/team/app.git", None),
+            (
+                "site/docs",
+                "git@git.example.invalid:team/docs.git",
+                Some("next"),
+            ),
+            (
+                "../infra",
+                "https://git.example.invalid/team/infra.git",
+                None,
+            ),
+            ("tools", "ext::sh -c tools", None),
+        ]),
+    };
+    let found = WorkspaceMessage::Found {
+        path: root,
+        workspace: Ok(Some(found)),
+    };
+    let _ = app.update(found.into());
+    app
+}
+
+/// The addresses, before all of them are cloned.
+pub fn cloning() -> Hidegit {
+    use hidegit_app::workspaces::making::MakingMessage;
+
+    let mut app = missing();
+    let _ = app.update(MakingMessage::AllAsked.into());
     app
 }

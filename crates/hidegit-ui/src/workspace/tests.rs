@@ -244,3 +244,65 @@ fn the_dialog_takes_addresses_and_says_what_becomes_of_a_folder(cx: &mut TestApp
     press_keys(bench.cx, "escape");
     assert!(format!("{:?}", bench.last()).contains("Dismissed"));
 }
+
+#[gpui::test]
+fn what_the_list_has_is_offered_with_its_address(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::missing());
+    let heard = bench.heard();
+    for said in [
+        "3 repositories of workspace.toml are not here",
+        "“../infra”: not a folder of this workspace",
+        "“tools”: not an address of a server",
+        "git@git.example.invalid:team/docs.git, branch next",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    assert!(!bench.draws("coming-forget-0"), "it would be back");
+    bench.click("coming-bring-1");
+    let sent = format!("{:?}", bench.last());
+    assert!(
+        sent.contains("Brought") && sent.contains("team/app.git"),
+        "{sent}"
+    );
+    assert!(!bench.draws("list-all"), "one round at a time");
+    let mut again = self::bench(cx, sample::missing());
+    again.click("list-all");
+    assert!(format!("{:?}", again.last()).contains("AllAsked"));
+}
+
+#[gpui::test]
+fn every_address_is_shown_before_all_are_cloned(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::cloning());
+    let heard = bench.heard();
+    for said in [
+        "Clone 3 repositories?",
+        "https://git.example.invalid/team/api.git",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    bench.click("layer-confirm");
+    assert!(format!("{:?}", bench.last()).contains("AllAccepted"));
+    let mut bench = self::bench(cx, sample::cloning());
+    press_keys(bench.cx, "escape");
+    assert!(format!("{:?}", bench.last()).contains("AllDismissed"));
+}
+
+#[gpui::test]
+fn saving_the_list_is_offered_until_all_are_in_it(cx: &mut TestAppContext) {
+    let mut state = sample::workspace();
+    let mut bench = bench(cx, sample::workspace());
+    bench.click("list-save");
+    assert!(format!("{:?}", bench.last()).contains("ListAsked"));
+
+    let workspace = &mut state.app.workspaces[0];
+    let paths = workspace.members.iter();
+    let paths = paths.map(|one| {
+        format!(
+            "[[repository]]\npath = '{}'\n",
+            workspace.name_of(&one.path)
+        )
+    });
+    let said: String = paths.collect();
+    workspace.list = hidegit_core::listed::List::parse(&said);
+    assert!(!self::bench(cx, state).draws("list-save"));
+}

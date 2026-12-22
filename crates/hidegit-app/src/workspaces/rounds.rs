@@ -11,10 +11,11 @@ use futures::stream::{self, StreamExt as _};
 use hidegit_core::GitError;
 use hidegit_core::ask::Conversation;
 use hidegit_core::gather::{self, Place};
+use hidegit_core::listed::clone_listed;
 use hidegit_core::ops::{CancelToken, Done, ProgressSink, ProgressUpdate};
 use hidegit_core::watch::Change;
 
-use super::making::Source;
+use super::making::{Pick, Source};
 use super::{AT_ONCE, Workspace, WorkspaceMessage};
 use crate::Hidegit;
 use crate::asking::AtTheWindow;
@@ -114,12 +115,12 @@ impl Workspace {
 
 impl Hidegit {
     /// Does it to all of the workspace around `root`. Those to bring can be only some,
-    /// at `places`.
+    /// that are in `picks`.
     pub(super) fn begin_round(
         &mut self,
         root: &Path,
         action: Action,
-        places: &[Place],
+        picks: &[Pick],
     ) -> Task<Message> {
         self.next_operation_id += 1;
         let id = self.next_operation_id;
@@ -142,7 +143,7 @@ impl Hidegit {
         let (mut round, mut work) = (Round::new(id, action), Vec::new());
         if action == Action::Bring {
             for one in &mut workspace.coming {
-                if !places.is_empty() && !places.contains(&one.place) {
+                if !picks.contains(&one.pick()) {
                     continue;
                 }
                 let stop = CancelToken::new();
@@ -298,10 +299,11 @@ fn one(
             match work {
                 Work::Fetch => hidegit_core::fetch_one(&at, &sink, &stop),
                 Work::Pull => hidegit_core::pull_one(&at, &sink, &stop),
-                Work::Bring(root, place, Source::Clone { url, branch }) => {
-                    let branch = branch.as_deref();
-                    gather::clone_member(&root, &place, &url, branch, &sink, &stop)
-                        .map(|()| Done::Arrived)
+                Work::Bring(root, place, Source::Clone { url }) => {
+                    gather::clone_member(&root, &place, &url, &sink, &stop).map(|()| Done::Arrived)
+                }
+                Work::Bring(root, _, Source::Listed(listed)) => {
+                    clone_listed(&root, &listed, &sink, &stop).map(|()| Done::Arrived)
                 }
                 Work::Bring(root, place, Source::Move { from }) => {
                     if stop.is_cancelled() {

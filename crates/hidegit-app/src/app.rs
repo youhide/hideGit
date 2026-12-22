@@ -4417,6 +4417,8 @@ impl Hidegit {
             Some(Modal::Prompt)
         } else if self.app.gathering.is_some() {
             Some(Modal::Gathering)
+        } else if self.app.cloning.is_some() {
+            Some(Modal::Cloning)
         } else if self.app.sheet.is_some() {
             Some(Modal::Sheet)
         } else {
@@ -4454,6 +4456,8 @@ impl Keys {
 pub enum Modal {
     /// What is to be in a workspace.
     Gathering,
+    /// The addresses that are about to be cloned.
+    Cloning,
     /// Git or `ssh` waits for an answer.
     Question,
     Confirmation,
@@ -4815,6 +4819,7 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
 
     match (key, modal) {
         (Key::Named(Named::Escape), Modal::Gathering) => MakingMessage::Dismissed.into(),
+        (Key::Named(Named::Escape), Modal::Cloning) => MakingMessage::AllDismissed.into(),
         // Enter in its field answers. Without one it would trust a server that nobody
         // has looked at, so here it does nothing.
         (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,

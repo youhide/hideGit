@@ -72,6 +72,8 @@ enum Layer {
     Prompt,
     /// What is to be in a workspace.
     Gather,
+    /// The addresses of what is about to be cloned.
+    CloneAll,
     Sheet,
     Plan,
     Search,
@@ -90,6 +92,7 @@ impl Layer {
             (app.confirming.is_some(), Self::Confirmation),
             (app.prompt.is_some(), Self::Prompt),
             (app.gathering.is_some(), Self::Gather),
+            (app.cloning.is_some(), Self::CloneAll),
             (app.sheet.is_some(), Self::Sheet),
             (planning, Self::Plan),
             (searching, Self::Search),
@@ -256,6 +259,7 @@ impl Layers {
             Layer::Question => self.answer.as_ref().and_then(|(_, field)| field.as_ref()),
             Layer::Prompt => self.prompt.as_ref().and_then(|(_, fields)| fields.first()),
             Layer::Search | Layer::Palette => self.finder.as_ref(),
+            Layer::CloneAll => None,
             Layer::Gather => {
                 let fields = self.gathering.as_ref();
                 fields.map(|fields| fields.name.as_ref().unwrap_or(&fields.url))
@@ -933,6 +937,7 @@ impl Render for Layers {
             Layer::Confirmation => (self.confirmation(cx), None),
             Layer::Prompt => (self.asking(window, cx), None),
             Layer::Gather => (self.gather(window, cx), None),
+            Layer::CloneAll => (self.clone_all(cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),

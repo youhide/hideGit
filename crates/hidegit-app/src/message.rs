@@ -76,6 +76,8 @@ pub enum ErrorKind {
     InTheWay,
     /// A name that no folder of a workspace can have.
     BadPlace,
+    /// The list of a workspace is not written as one.
+    BrokenList,
     /// A repository that stays where it is.
     Unmovable(Unmovable),
     /// The forge does not accept the token.
@@ -116,6 +118,7 @@ impl From<GitError> for UiError {
             GitError::FilesElsewhere(_) => ErrorKind::FilesElsewhere,
             GitError::InTheWay(_) => ErrorKind::InTheWay,
             GitError::BadPlace(_) => ErrorKind::BadPlace,
+            GitError::BrokenList(_) => ErrorKind::BrokenList,
             GitError::Unmovable(_, why) => ErrorKind::Unmovable(*why),
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
@@ -134,6 +137,7 @@ impl From<GitError> for UiError {
                 status.map_or_else(|| "killed by a signal".to_owned(), |s| s.to_string()),
             ),
             GitError::Auth(auth) => auth.said.clone(),
+            GitError::BrokenList(said) => said.clone(),
             GitError::LeaseRefused { said } => said.clone(),
             GitError::Signing(signing) => signing.said.trim().to_owned(),
             GitError::Cancelled {

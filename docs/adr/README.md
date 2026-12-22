@@ -69,3 +69,4 @@ If you want to change a decision an ADR recorded, **open an issue proposing a su
 before writing code.** The decision may well be wrong — [ADR-0002](./0002-git-backend-hybrid.md)
 in particular is expected to be superseded — but it should be reversed deliberately, not in
 passing.
+| [0017](./0017-a-list-of-repositories-when-asked.md) | A list of a workspace's repositories, when somebody asks for one | Accepted |

@@ -249,6 +249,17 @@ open one is closed first.
 A repository that fails keeps its row, with what Git said, *Try again*, and a way to take it off. Two with the same name
 get a number. What is in the way is never written over.
 
+**The list of the repositories** is `workspace.toml` in the outer repository ([ADR-0017](./adr/0017-a-list-of-repositories-when-asked.md)).
+*Save the list of repositories*, a button below the table while one of them is not in it, a menu and the palette, adds
+those that are not. A note says that it is there to be committed, and which ones were left out for having no address that
+others can use. What the list has and the folder does not is a row with its address, its branch if it names one, and
+*Clone*. With two or more a line above the table offers *Clone all…*, which shows every address in a dialog before
+anything is cloned. The dialog is about what it shows: if the file changes while it is open, an entry that is not the same
+any more stays where it is.
+
+What the list may not say is in a warning, with the path and the reason, the first three of them. A file that cannot be
+read is one too, with what is wrong with it.
+
 ### Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the

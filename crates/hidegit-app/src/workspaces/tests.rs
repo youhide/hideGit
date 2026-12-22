@@ -27,6 +27,7 @@ fn found(app: &mut Hidegit, members: &[&str]) -> bool {
     let workspace = hidegit_core::Workspace {
         root: "/product".into(),
         members: members.iter().map(PathBuf::from).collect(),
+        list: Default::default(),
     };
     let path = "/product".into();
     let workspace = Ok(Some(workspace));
@@ -48,6 +49,7 @@ fn product() -> Hidegit {
     around.workspace = Some(hidegit_core::Workspace {
         root: "/product".into(),
         members: vec!["/product/api".into(), "/product/site/docs".into()],
+        list: Default::default(),
     });
     let _ = app.update(Message::RepositoryOpened(Box::new(Ok(around))));
     assert!(

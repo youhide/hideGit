@@ -26,14 +26,28 @@ pub fn clone_repository(
     progress: &dyn ProgressSink,
     cancel: &CancelToken,
 ) -> Result<PathBuf, GitError> {
-    clone_into(url, into, None, progress, cancel)
+    let from = From {
+        url,
+        branch: None,
+        is_typed: true,
+    };
+    clone_into(&from, into, progress, cancel)
 }
 
-/// The same, with another branch checked out than the one that the remote names.
+/// Where a clone comes from.
+pub(crate) struct From<'a> {
+    pub(crate) url: &'a str,
+    /// To check out instead of the one that the remote names.
+    pub(crate) branch: Option<&'a str>,
+    /// Whether a person typed or picked it. Git takes fewer kinds of addresses from
+    /// anybody else.
+    pub(crate) is_typed: bool,
+}
+
+/// The same, from more than an address.
 pub(crate) fn clone_into(
-    url: &str,
+    from: &From<'_>,
     into: &Path,
-    branch: Option<&str>,
     progress: &dyn ProgressSink,
     cancel: &CancelToken,
 ) -> Result<PathBuf, GitError> {
@@ -57,10 +71,13 @@ pub(crate) fn clone_into(
     // `cwd` is set: both paths are absolute and the process should not inherit a
     // working directory that happens to be inside another repository.
     let mut command = GitCommand::new("clone").arg("--progress");
-    if let Some(branch) = branch {
+    if !from.is_typed {
+        command = command.env("GIT_PROTOCOL_FROM_USER", "0");
+    }
+    if let Some(branch) = from.branch {
         command = command.arg(format!("--branch={branch}"));
     }
-    let command = command.operands([OsStr::new(url), into.as_os_str()]);
+    let command = command.operands([OsStr::new(from.url), into.as_os_str()]);
 
     command.run_streaming(progress, cancel).map_err(|error| {
         // Git takes this away itself when it is asked to stop, but not when it had
@@ -68,7 +85,7 @@ pub(crate) fn clone_into(
         if matches!(error, GitError::Cancelled { .. }) && into.exists() {
             let _ = std::fs::remove_dir_all(into);
         }
-        classify_remote_failure(&without_passwords(url), error)
+        classify_remote_failure(&without_passwords(from.url), error)
     })?;
 
     Ok(into.to_path_buf())
@@ -78,6 +95,23 @@ pub(crate) fn clone_into(
 mod tests {
     use super::*;
     use crate::ops::NoProgress;
+
+    #[test]
+    fn an_address_that_nobody_typed_is_no_path_of_this_machine() {
+        let parent = tempfile::tempdir().unwrap();
+        let from = crate::fixture::fixture().commit("a").build();
+        let url = format!("file://{}", from.path().display());
+        for (is_typed, name) in [(false, "one"), (true, "two")] {
+            let from = From {
+                url: &url,
+                branch: None,
+                is_typed,
+            };
+            let into = parent.path().join(name);
+            let cloned = clone_into(&from, &into, &NoProgress, &CancelToken::new());
+            assert_eq!((cloned.is_ok(), into.exists()), (is_typed, is_typed));
+        }
+    }
 
     #[test]
     fn a_destination_that_exists_is_refused_before_git_is_spawned() {

@@ -65,7 +65,8 @@ impl Place {
             match fs::symlink_metadata(&at) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
                 Err(error) => return Err(error.into()),
-                Ok(about) if about.is_dir() => {}
+                // In another repository nobody would look for it.
+                Ok(about) if about.is_dir() && !at.join(".git").exists() => {}
                 Ok(_) => return Err(GitError::InTheWay(at)),
             }
         }
@@ -125,9 +126,24 @@ fn line_for(place: &Place) -> String {
 ///
 /// The line is added at the end. Everything else in the file stays as it is.
 pub fn ignore(root: &Path, place: &Place) -> Result<bool, GitError> {
-    if backend::is_ignored(root, Path::new(place.as_str()))? {
+    if backend::is_ignored(root, Path::new(place.as_str()), true)? {
         return Ok(false);
     }
+    add_rule(root, &line_for(place))?;
+    Ok(true)
+}
+
+/// Lets the file `name` of the repository at `root` be committed, if a rule there
+/// ignores it.
+pub(crate) fn unignore(root: &Path, name: &str) -> Result<(), GitError> {
+    if backend::is_ignored(root, Path::new(name), false)? {
+        add_rule(root, &format!("!/{name}"))?;
+    }
+    Ok(())
+}
+
+/// Adds a line at the end of `.gitignore`. The last rule that fits a path wins.
+fn add_rule(root: &Path, rule: &str) -> Result<(), GitError> {
     let path = root.join(IGNORE);
     let before = match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -144,14 +160,14 @@ pub fn ignore(root: &Path, place: &Place) -> Result<bool, GitError> {
     if !before.is_empty() && !before.ends_with(b"\n") {
         line.push_str(end);
     }
-    line.push_str(&line_for(place));
+    line.push_str(rule);
     line.push_str(end);
     let mut file = fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(&path)?;
     file.write_all(line.as_bytes())?;
-    Ok(true)
+    Ok(())
 }
 
 /// Clones `url` to `place`, which the workspace ignores from then on.
@@ -159,7 +175,22 @@ pub fn clone_member(
     root: &Path,
     place: &Place,
     url: &str,
-    branch: Option<&str>,
+    progress: &dyn ProgressSink,
+    cancel: &CancelToken,
+) -> Result<(), GitError> {
+    let from = crate::clone::From {
+        url,
+        branch: None,
+        is_typed: true,
+    };
+    bring(root, place, &from, progress, cancel)
+}
+
+/// The same, from wherever the address is.
+pub(crate) fn bring(
+    root: &Path,
+    place: &Place,
+    from: &crate::clone::From<'_>,
     progress: &dyn ProgressSink,
     cancel: &CancelToken,
 ) -> Result<(), GitError> {
@@ -169,7 +200,7 @@ pub fn clone_member(
     let path = place.free(root)?;
     // First, so that the workspace never shows it as something to commit.
     ignore(root, place)?;
-    crate::clone::clone_into(url, &path, branch, progress, cancel)?;
+    crate::clone::clone_into(from, &path, progress, cancel)?;
     Ok(())
 }
 

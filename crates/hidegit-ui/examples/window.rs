@@ -506,6 +506,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             |_, _, _| {},
         ),
         ("arriving", sample::arriving(), |_, _, _| {}),
+        ("missing", sample::missing(), |_, _, _| {}),
+        ("missing-pt", in_portuguese(sample::missing()), |_, _, _| {}),
+        ("cloning", sample::cloning(), |_, _, _| {}),
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

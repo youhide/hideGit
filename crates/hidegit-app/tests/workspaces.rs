@@ -273,12 +273,12 @@ fn one_that_fails_keeps_its_row_and_can_be_tried_again() {
         panic!("{:?}", workspace.coming);
     };
     assert!(matches!(web.step, Some(Step::Ended(Err(_)))));
-    let (place, tally) = (web.place.clone(), workspace.tally());
+    let (web, tally) = (web.pick(), workspace.tally());
     assert_eq!((tally.done, tally.failed), (1, 1));
     assert!(app.app.toasts.is_empty(), "its row says it");
 
     named(elsewhere.path(), "web");
-    say(&mut app, MakingMessage::Brought(Some(place)));
+    say(&mut app, MakingMessage::Brought(vec![web]));
     let workspace = &app.app.workspaces[0];
     assert_eq!((workspace.members.len(), workspace.coming.len()), (5, 0));
     let ignored = std::fs::read_to_string(repo.path().join(".gitignore")).unwrap();
@@ -306,4 +306,102 @@ fn a_name_that_is_taken_leaves_the_dialog_as_it_was() {
     assert!(gathering.is_ready() && gathering.members.len() == 1);
     assert!(app.app.toasts[0].summary.ends_with("is there already"));
     assert!(app.app.repos.is_empty() && app.app.workspaces.is_empty());
+}
+
+#[cfg(unix)]
+#[path = "../../hidegit-core/tests/servers/mod.rs"]
+mod servers;
+
+/// The list that a stranger wrote, and only what somebody presses is done with it.
+#[cfg(unix)]
+#[test]
+fn what_the_list_has_is_cloned_once_somebody_saw_the_addresses() {
+    let far = servers::Place::new();
+    let http = servers::Http::serving(far.path());
+    let entry = |path: &str, url: &str| format!("[[repository]]\npath = '{path}'\nurl = '{url}'\n");
+    let good = http.url("open");
+    let list = entry("api", &good) + &entry("site/docs", &good) + &entry("web", &http.url("refuses"));
+    let repo = fixture()
+        .edit(
+            "workspace.toml",
+            &(list.clone() + &entry("../up", &good)),
+            "List",
+        )
+        .build();
+
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    let workspace = app.app.overview_shown().expect("a fresh clone is one");
+    assert_eq!(
+        (workspace.coming.len(), workspace.list.refused.len()),
+        (3, 1)
+    );
+    assert!(http.seen.lock().unwrap().is_empty(), "nothing by itself");
+
+    say(&mut app, MakingMessage::AllAsked);
+    let asked = app.app.cloning.clone().unwrap();
+    let text = &app.app.text;
+    assert_eq!((asked.len(), asked[0].1.said(text)), (3, good.clone()));
+    say(&mut app, MakingMessage::AllDismissed);
+    say(&mut app, MakingMessage::AllAccepted);
+    assert!(http.seen.lock().unwrap().is_empty(), "it was not agreed to");
+
+    // While it is on screen the list changes: what was agreed to is not there any more.
+    say(&mut app, MakingMessage::AllAsked);
+    let other = list
+        .replace("'web'", "'app'")
+        .replacen(&good, &http.url("hangs"), 1);
+    std::fs::write(repo.path().join("workspace.toml"), other).unwrap();
+    look_again(&mut app);
+    say(&mut app, MakingMessage::AllAccepted);
+    let seen = |what: &str| {
+        let seen = http.seen.lock().unwrap();
+        seen.iter().any(|one| one.line.contains(what))
+    };
+    assert!(seen("/open/") && !seen("/hangs/") && !seen("/refuses/"));
+    let there = |name: &str| repo.path().join(name).join(".git").is_dir();
+    assert!(there("site/docs") && !there("api") && !there("app"));
+
+    std::fs::write(repo.path().join("workspace.toml"), &list).unwrap();
+    look_again(&mut app);
+    say(&mut app, MakingMessage::AllAsked);
+    say(&mut app, MakingMessage::AllAccepted);
+    let workspace = &app.app.workspaces[0];
+    assert_eq!(workspace.members.len(), 2);
+    let [web] = &workspace.coming[..] else {
+        panic!("{:?}", workspace.coming);
+    };
+    assert!(web.is_listed() && matches!(web.step, Some(Step::Ended(Err(_)))));
+    look_again(&mut app);
+    let web = &app.app.workspaces[0].coming[0];
+    assert!(web.step.is_some(), "why it failed stays");
+}
+
+fn look_again(app: &mut Hidegit) {
+    let task = app.update(Message::WindowFocused(true));
+    settle(app, task);
+}
+
+#[test]
+fn the_list_is_written_when_somebody_asks() {
+    let repo = followed();
+    let api = repo.path().join("api");
+    let url = "https://ana:pw@git.example.invalid/api.git";
+    Repo::git_in(&api, ["config", "remote.origin.url", url]);
+    let file = repo.path().join("workspace.toml");
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    assert!(!file.exists() && !app.app.workspaces[0].is_listed());
+
+    say(&mut app, MakingMessage::ListAsked);
+    let said = std::fs::read_to_string(&file).unwrap();
+    assert!(said.contains("https://git.example.invalid/api.git") && !said.contains("pw"));
+    let note = &app.app.toasts[0];
+    assert!(
+        note.is_note && note.advice.ends_with("app, docs"),
+        "{note:?}"
+    );
+    assert!(app.app.workspaces[0].list.has("api"));
+    let status = &app.app.active_repo().unwrap().status;
+    assert_eq!(status.untracked.len(), 1, "it is for the person to commit");
 }

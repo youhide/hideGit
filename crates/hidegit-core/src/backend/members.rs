@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use super::{GitBackend as _, HybridBackend, gix_read};
 use crate::error::GitError;
+use crate::listed;
 use crate::model::{Head, MemberSummary, ObjectId, RepoState, Workspace};
 use crate::ops::{CancelToken, Done, FastForward, FetchOpts, Incoming, LeftAlone};
 use crate::ops::{MergeOpts, MergeOutcome, ProgressSink};
@@ -42,15 +43,18 @@ pub(crate) fn is_skipped(name: &str) -> bool {
         .any(|skipped| name.eq_ignore_ascii_case(skipped))
 }
 
-/// Whether the repository at `root` ignores the folder at `path` in it.
-pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
+/// Whether the repository at `root` ignores the folder or the file at `path` in it.
+pub(crate) fn is_ignored(root: &Path, path: &Path, is_folder: bool) -> Result<bool, GitError> {
     let repo = open(root, Trust::Settings)?;
     let index = gix_read::index_of(&repo)?;
     let mut ignored = repo
         .excludes(&index, None, Default::default())
         .map_err(|e| GitError::gix("reading what is ignored", e))?;
-    let folder = Some(gix::index::entry::Mode::DIR);
-    Ok(ignored.at_path(path, folder)?.is_excluded())
+    let mode = match is_folder {
+        true => gix::index::entry::Mode::DIR,
+        false => gix::index::entry::Mode::FILE,
+    };
+    Ok(ignored.at_path(path, Some(mode))?.is_excluded())
 }
 
 /// Where the repository at `path` is cloned from: its `origin`, or its only remote.
@@ -77,9 +81,15 @@ pub(crate) fn origin(path: &Path) -> Result<Option<String>, GitError> {
 /// should not make a workspace of all that is below it.
 pub fn workspace_of(path: &Path, known: &[PathBuf]) -> Result<Option<Workspace>, GitError> {
     let members = members(path)?;
-    if !members.is_empty() {
+    let list = listed::read(path);
+    // What was cloned a moment ago has only the list.
+    if !members.is_empty() || !list.is_empty() {
         let root = path.to_path_buf();
-        return Ok(Some(Workspace { root, members }));
+        return Ok(Some(Workspace {
+            root,
+            members,
+            list,
+        }));
     }
     for above in path.ancestors().skip(1).take(DEPTH) {
         if !known.iter().any(|known| known == above) || !gix_read::is_repository(above) {
@@ -88,7 +98,12 @@ pub fn workspace_of(path: &Path, known: &[PathBuf]) -> Result<Option<Workspace>,
         let members = self::members(above)?;
         if members.iter().any(|member| member == path) {
             let root = above.to_path_buf();
-            return Ok(Some(Workspace { root, members }));
+            let list = listed::read(above);
+            return Ok(Some(Workspace {
+                root,
+                members,
+                list,
+            }));
         }
     }
     Ok(None)

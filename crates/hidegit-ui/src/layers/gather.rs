@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Focusable as _, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Focusable as _, SharedString, Window, div, prelude::*, px};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::workspaces::making::{From, Gathering, MakingMessage, Wanted, why_not};
 use hidegit_core::redact::without_passwords;
@@ -171,6 +171,72 @@ impl Layers {
                     .disabled(!gathering.is_ready())
                     .on_click(self.sends(MakingMessage::Accepted.into())),
             );
+        Some(self.dialog(560., &title, body, buttons, &theme))
+    }
+
+    /// What the list of a workspace would have cloned, address by address: somebody
+    /// else wrote it.
+    pub(super) fn clone_all(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let app = &self.model.read(cx).state().app;
+        let text = &app.text;
+        let picks = app.cloning.as_ref()?;
+        let rows = picks.iter().enumerate().map(|(at, (place, source))| {
+            div()
+                .flex_none()
+                .p_2()
+                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(div().reads(("clone-all-name", at), place.to_string()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted)
+                        .reads(("clone-all-from", at), source.said(text)),
+                )
+        });
+        let rows = div()
+            .id("clone-all")
+            .max_h(px(LIST * 1.4))
+            .min_h(px(60.))
+            .flex_shrink(1.)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .children(rows);
+        let what = [(
+            "file",
+            &hidegit_core::listed::NAME as &dyn std::fmt::Display,
+        )];
+        let body = div()
+            .min_h_0()
+            .flex_shrink(1.)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                spoken("dialog-body", text.fill("list.all.body", &what))
+                    .flex_none()
+                    .text_color(theme.muted),
+            )
+            .child(rows);
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("layer-cancel", text.get("dialog.cancel").to_owned())
+                    .on_click(self.sends(MakingMessage::AllDismissed.into())),
+            )
+            .child(
+                Button::new("layer-confirm", text.get("list.all.confirm").to_owned())
+                    .primary()
+                    .on_click(self.sends(MakingMessage::AllAccepted.into())),
+            );
+        let count = picks.len();
+        let title = text.plural(count, "list.all.title.one", "list.all.title.other");
+        let title = title.replace("{count}", &count.to_string());
         Some(self.dialog(560., &title, body, buttons, &theme))
     }
 

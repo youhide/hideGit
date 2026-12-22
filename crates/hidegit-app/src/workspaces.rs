@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use futures::stream::{self, StreamExt as _};
 use hidegit_core::GitError;
+use hidegit_core::listed::List;
 use hidegit_core::model::{Head, MemberSummary, RepoState};
 
 use crate::Hidegit;
@@ -73,6 +74,8 @@ pub struct Workspace {
     pub members: Vec<Member>,
     /// Those that are to be in it, and are not there yet.
     pub coming: Vec<Coming>,
+    /// What it says of its repositories itself: see ADR-0017.
+    pub list: List,
     /// It is being read, and one more round would say the same.
     reading: bool,
     /// It was just made, and nothing of it is open yet.
@@ -108,6 +111,7 @@ impl Workspace {
             root: Member::new(root),
             members: members.into_iter().map(Member::new).collect(),
             coming: Vec::new(),
+            list: List::default(),
             reading: false,
             is_opening: false,
             filter: None,
@@ -473,6 +477,7 @@ impl Hidegit {
             let is_other = one.root.path != *path;
             if !is_other {
                 one.members.clear();
+                one.read_list(List::default());
             }
             is_other || !one.coming.is_empty()
         });
@@ -524,6 +529,7 @@ impl Hidegit {
         };
         let is_done = |one: &Coming| one.step.as_ref().is_none_or(Step::is_over);
         now.coming.retain(|one| !(is_here(one) && is_done(one)));
+        now.read_list(found.list);
         // One that is new has not been read by the round that is under way.
         let paths: Vec<_> = now
             .all()

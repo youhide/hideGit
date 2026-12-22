@@ -22,7 +22,7 @@ fn read(root: &Path, file: &str) -> String {
 fn clone(root: &Path, at: &str, from: &Repo) -> Result<(), GitError> {
     let url = from.path().to_str().unwrap();
     let stop = CancelToken::new();
-    clone_member(root, &place(at), url, None, &NoProgress, &stop)
+    clone_member(root, &place(at), url, &NoProgress, &stop)
 }
 
 #[test]

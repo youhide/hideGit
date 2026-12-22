@@ -35,7 +35,7 @@ use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
-use crate::workspaces::making::{Gathering, why_not};
+use crate::workspaces::making::{Gathering, Pick, why_not};
 
 /// How many commits one background load fetches.
 ///
@@ -1622,6 +1622,8 @@ pub struct App {
     pub palette: Option<CommandPalette>,
     /// What is to be in a workspace, while the dialog about it is up.
     pub gathering: Option<Gathering>,
+    /// What is cloned once somebody has seen from where.
+    pub cloning: Option<Vec<Pick>>,
     /// The keyboard shortcut reference is open.
     ///
     /// Its own flag rather than a mode of the settings panel: it is opened from
@@ -1705,6 +1707,7 @@ impl Default for App {
             chord: None,
             palette: None,
             gathering: None,
+            cloning: None,
             shortcuts_open: false,
             settings_error: None,
             toasts: Vec::new(),
@@ -1858,6 +1861,10 @@ impl App {
             ErrorKind::InTheWay => {
                 let what = [("path", &error.about as &dyn Display)];
                 (self.text.fill("toast.in-the-way", &what), String::new())
+            }
+            ErrorKind::BrokenList => {
+                let what = [("file", &hidegit_core::listed::NAME as &dyn Display)];
+                (self.text.fill("list.broken", &what), String::new())
             }
             ErrorKind::BadPlace => {
                 let what = [("name", &error.about as &dyn Display)];

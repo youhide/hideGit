@@ -7,13 +7,17 @@
 use std::path::{Path, PathBuf};
 
 use hidegit_core::gather::{self, OnDisk, Place, Unmovable};
+use hidegit_core::listed::{self, List, Listed, Saved};
+
+use hidegit_core::redact::without_passwords;
+use hidegit_core::watch::Change;
 
 use super::rounds::{Action, Step};
 use super::{Workspace, WorkspaceMessage, folder_name};
 use crate::Hidegit;
 use crate::app::{blocking, pick_folder, repository_name};
 use crate::i18n::Catalogue;
-use crate::message::{Message, UiError};
+use crate::message::{Message, RepoMessage, UiError};
 use crate::task::Task;
 
 /// A repository that is to be in a workspace and is not there yet.
@@ -29,12 +33,82 @@ pub struct Coming {
 pub enum Source {
     Clone {
         url: String,
-        branch: Option<String>,
     },
+    /// From where the list of the workspace says.
+    Listed(Listed),
     /// From this folder, which is not there any more afterwards.
     Move {
         from: PathBuf,
     },
+}
+
+impl Source {
+    /// The address or the folder, for somebody to agree to.
+    pub fn said(&self, text: &Catalogue) -> String {
+        match self {
+            Self::Clone { url } => without_passwords(url).into_owned(),
+            Self::Move { from } => from.display().to_string(),
+            Self::Listed(listed) => match listed.branch() {
+                Some(branch) => {
+                    let what: [(&str, &dyn std::fmt::Display); 2] =
+                        [("url", &listed.url()), ("branch", &branch)];
+                    text.fill("list.with-branch", &what)
+                }
+                None => listed.url().to_owned(),
+            },
+        }
+    }
+}
+
+/// One that somebody wants here, and from where.
+pub type Pick = (Place, Source);
+
+impl Coming {
+    pub fn pick(&self) -> Pick {
+        (self.place.clone(), self.source.clone())
+    }
+
+    pub fn is_listed(&self) -> bool {
+        matches!(self.source, Source::Listed(_))
+    }
+
+    pub(super) fn is_under_way(&self) -> bool {
+        self.step.as_ref().is_some_and(|step| !step.is_over())
+    }
+}
+
+impl Workspace {
+    /// Those of the list that are not here, and that nothing is being done about.
+    pub fn missing(&self) -> impl Iterator<Item = &Coming> {
+        let coming = self.coming.iter();
+        coming.filter(|one| one.is_listed() && !one.is_under_way())
+    }
+
+    /// Whether the list has all that are here.
+    pub fn is_listed(&self) -> bool {
+        let mut members = self.members.iter();
+        members.all(|one| self.list.has(&self.name_of(&one.path)))
+    }
+
+    /// Takes in what the list says now.
+    pub(super) fn read_list(&mut self, list: List) {
+        let is_known = |one: &Coming| match &one.source {
+            Source::Listed(listed) => list.missing.contains(listed) || one.is_under_way(),
+            _ => true,
+        };
+        self.coming.retain(|one| is_known(one));
+        for listed in &list.missing {
+            if self.coming.iter().any(|one| one.place == *listed.place()) {
+                continue;
+            }
+            self.coming.push(Coming {
+                place: listed.place().clone(),
+                source: Source::Listed(listed.clone()),
+                step: None,
+            });
+        }
+        self.list = list;
+    }
 }
 
 /// What the dialog has so far.
@@ -73,14 +147,13 @@ pub enum From {
 
 impl Wanted {
     fn source(self) -> Source {
-        let branch = None;
         match self.from {
-            From::Url(url) => Source::Clone { url, branch },
+            From::Url(url) => Source::Clone { url },
             From::Disk { found, is_moved } if is_moved => Source::Move { from: found.path },
             From::Disk { found, .. } => {
                 let here = found.path.display().to_string();
                 let url = found.url.unwrap_or(here);
-                Source::Clone { url, branch }
+                Source::Clone { url }
             }
         }
     }
@@ -148,8 +221,16 @@ pub enum MakingMessage {
     Accepted,
     Dismissed,
     Made(PathBuf, Vec<Coming>, Result<(), UiError>),
-    /// Bring those that are not there: one, or all of them.
-    Brought(Option<Place>),
+    /// Bring these, which are not there. A list can change while somebody looks at it,
+    /// so this has what was on screen, and one that is not the same any more stays.
+    Brought(Vec<Pick>),
+    /// All that the list has and the folder does not. Every address is shown first.
+    AllAsked,
+    AllAccepted,
+    AllDismissed,
+    /// Write down which repositories there are, for whoever clones the workspace.
+    ListAsked,
+    ListSaved(PathBuf, Result<Saved, UiError>),
     /// Leave this one where it is.
     Forgotten(Place),
 }
@@ -192,7 +273,24 @@ impl Hidegit {
                 return Task::none();
             }
             MakingMessage::Made(root, coming, made) => return self.made(root, coming, made),
-            MakingMessage::Brought(place) => return self.bring(place.as_ref()),
+            MakingMessage::Brought(picks) => return self.bring(&picks),
+            MakingMessage::AllAsked => {
+                let missing = self.app.around().into_iter().flat_map(Workspace::missing);
+                let missing: Vec<_> = missing.map(Coming::pick).collect();
+                self.app.cloning = (!missing.is_empty()).then_some(missing);
+                // Its rows are where they arrive.
+                return self.go_to_overview();
+            }
+            MakingMessage::AllAccepted => {
+                let picks = self.app.cloning.take().unwrap_or_default();
+                return self.bring(&picks);
+            }
+            MakingMessage::AllDismissed => {
+                self.app.cloning = None;
+                return Task::none();
+            }
+            MakingMessage::ListAsked => return self.save_list(),
+            MakingMessage::ListSaved(root, saved) => return self.list_saved(root, saved),
             MakingMessage::Forgotten(place) => {
                 if let Some(workspace) = self.around_mut() {
                     workspace.coming.retain(|one| one.place != place);
@@ -297,14 +395,14 @@ impl Hidegit {
         });
         let coming: Vec<_> = coming.collect();
         if let Some(root) = gathering.into.clone() {
-            let places: Vec<_> = coming.iter().map(|one| one.place.clone()).collect();
+            let picks: Vec<_> = coming.iter().map(Coming::pick).collect();
             self.app.gathering = None;
             let mut all = self.app.workspaces.iter_mut();
             if let Some(workspace) = all.find(|one| one.root.path == root) {
                 workspace.coming.extend(coming);
             }
             let go = self.go_to_overview();
-            return Task::batch([go, self.bring_all(&root, &places)]);
+            return Task::batch([go, self.bring_all(&root, &picks)]);
         }
         let Some(root) = gathering.root() else {
             return Task::none();
@@ -333,24 +431,24 @@ impl Hidegit {
         }
         self.app.gathering = None;
         let mut workspace = Workspace::new(root.clone(), Vec::new());
+        let picks: Vec<_> = coming.iter().map(Coming::pick).collect();
         workspace.coming = coming;
         workspace.is_opening = true;
         self.app.workspaces.push(workspace);
-        let bring = self.bring_all(&root, &[]);
+        let bring = self.bring_all(&root, &picks);
         Task::batch([Task::done(Message::OpenRepository(root)), bring])
     }
 
-    /// Brings one that is not there, or all of them, to the workspace on screen.
-    fn bring(&mut self, place: Option<&Place>) -> Task<Message> {
+    /// Brings what is not there to the workspace on screen.
+    fn bring(&mut self, picks: &[Pick]) -> Task<Message> {
         let Some(root) = self.app.around().map(|one| one.root.path.clone()) else {
             return Task::none();
         };
-        self.bring_all(&root, place.map_or(&[], std::slice::from_ref))
+        self.bring_all(&root, picks)
     }
 
-    /// Brings those at `places`, or all that are not there without any.
-    fn bring_all(&mut self, root: &Path, places: &[Place]) -> Task<Message> {
-        let is_meant = |one: &Coming| places.is_empty() || places.contains(&one.place);
+    fn bring_all(&mut self, root: &Path, picks: &[Pick]) -> Task<Message> {
+        let is_meant = |one: &Coming| picks.contains(&one.pick());
         // One that is moved is closed first: what is open is its old folder.
         let mut all = self.app.workspaces.iter();
         let workspace = all.find(|one| one.root.path == *root);
@@ -369,7 +467,45 @@ impl Hidegit {
             }
             closing.push(self.update(Message::RepositoryForgotten(from)));
         }
-        closing.push(self.begin_round(root, Action::Bring, places));
+        closing.push(self.begin_round(root, Action::Bring, picks));
         Task::batch(closing)
+    }
+
+    fn save_list(&self) -> Task<Message> {
+        let Some(workspace) = self.app.around() else {
+            return Task::none();
+        };
+        let root = workspace.root.path.clone();
+        let members = workspace.members.iter().map(|one| one.path.clone());
+        let members: Vec<_> = members.collect();
+        let at = root.clone();
+        blocking(move || listed::save(&at, &members))
+            .map(move |saved| MakingMessage::ListSaved(root.clone(), saved).into())
+    }
+
+    fn list_saved(&mut self, root: PathBuf, saved: Result<Saved, UiError>) -> Task<Message> {
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.app.toast(&error);
+                return Task::none();
+            }
+        };
+        let left_out = saved.left_out.join(", ");
+        let (title, body) = match (saved.added, saved.left_out.is_empty()) {
+            (0, true) => ("list.saved.nothing", "list.saved.nothing.body"),
+            (0, false) => ("list.saved.nothing", "list.saved.left-out"),
+            (_, true) => ("list.saved", "list.saved.body"),
+            (_, false) => ("list.saved", "list.saved.left-out"),
+        };
+        let what: [(&str, &dyn std::fmt::Display); 2] =
+            [("file", &listed::NAME), ("names", &left_out)];
+        self.app.note(title, body, &what);
+        let mut open = self.app.repos.iter();
+        let open = open.position(|repo| repo.path == root).map(|index| {
+            let changed = RepoMessage::RepositoryChanged(Change::Repository);
+            Task::done(Message::Repo(index, changed))
+        });
+        Task::batch([self.look_around(root)].into_iter().chain(open))
     }
 }

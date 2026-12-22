@@ -86,6 +86,10 @@ pub enum GitError {
     #[error("{} is in the way, and would be deleted; nothing was changed", .0.display())]
     InTheWay(PathBuf),
 
+    /// The list of a workspace cannot be read, so nothing is added to it.
+    #[error("workspace.toml cannot be read")]
+    BrokenList(String),
+
     /// Not a folder inside a workspace, or one that nobody would look into.
     #[error("{0} is not a place for a repository of a workspace")]
     BadPlace(String),
