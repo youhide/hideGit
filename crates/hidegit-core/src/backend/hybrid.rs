@@ -240,6 +240,57 @@ impl HybridBackend {
         Ok(None)
     }
 
+    /// The commits of the rebase in progress, when it folds some of them together.
+    fn squashing(&self) -> Result<Vec<ObjectId>, GitError> {
+        let mut squashes = false;
+        let mut commits = Vec::new();
+        for name in ["rebase-merge/done", "rebase-merge/git-rebase-todo"] {
+            let steps = std::fs::read_to_string(self.git_dir.join(name)).unwrap_or_default();
+            for step in steps.lines() {
+                let mut words = step.split_whitespace();
+                let verb = words.next().unwrap_or_default();
+                squashes |= matches!(verb, "squash" | "s" | "fixup" | "f");
+                let id = words.find(|word| !word.starts_with('-'));
+                commits.extend(id.and_then(|id| self.commit_of(id).ok()));
+            }
+        }
+        Ok(if squashes { commits } else { Vec::new() })
+    }
+
+    /// A command that opens an editor on the messages of `commits`, one after the
+    /// other, with comments of Git's in between that are taken out again.
+    ///
+    /// Any line of a message that looks like a comment goes with them, and "#42 fix"
+    /// is a subject. So Git is given a mark that begins no line of theirs.
+    fn marking_comments(
+        &self,
+        commits: &[ObjectId],
+        subcommand: &'static str,
+    ) -> Result<GitCommand, GitError> {
+        Ok(match self.other_mark(commits)? {
+            Some(mark) => GitCommand::new("-c")
+                .arg(format!("core.commentChar={mark}"))
+                .arg(subcommand),
+            None => GitCommand::new(subcommand),
+        })
+    }
+
+    /// `None` when the usual mark is in nobody's way, or when each is in somebody's.
+    fn other_mark(&self, commits: &[ObjectId]) -> Result<Option<char>, GitError> {
+        let repo = self.repo();
+        let mut begins = std::collections::HashSet::new();
+        for id in commits {
+            let message = gix_read::raw_message(&repo, *id)?;
+            begins.extend(message.lines().filter_map(|line| line.chars().next()));
+        }
+        let usual = gix_read::comment_mark(&repo);
+        if !begins.iter().any(|first| usual.starts_with(*first)) {
+            return Ok(None);
+        }
+        // Those that Git itself chooses from when it is left to.
+        Ok(";@!$%^&|:#".chars().find(|mark| !begins.contains(mark)))
+    }
+
     /// Commits what was resolved, where `--continue` would spoil the message.
     ///
     /// Git takes the lines that begin with `#` out of it, and "#42 fix" is a
@@ -280,7 +331,11 @@ impl HybridBackend {
         let Ok(message) = String::from_utf8(message) else {
             return Ok(false);
         };
-        let message = without_conflicts(&message, &mark);
+        // A rebase that squashes may have been given another mark.
+        let message = match self.other_mark(&self.squashing()?)? {
+            Some(other) => without_conflicts(&message, &other.to_string()),
+            None => without_conflicts(&message, &mark),
+        };
         if !message.lines().any(|line| line.starts_with(&mark)) {
             return Ok(false);
         }
@@ -1271,7 +1326,16 @@ impl GitBackend for HybridBackend {
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError> {
         self.guard_index()?;
 
-        let mut command = GitCommand::new("rebase")
+        let squashed = match plan {
+            RebasePlan::Ordinary => Vec::new(),
+            RebasePlan::Autosquash => {
+                let (repo, onto) = (self.repo(), self.commit_of(onto)?);
+                gix_read::only_in(&repo, self.head_id()?, onto)?
+            }
+            RebasePlan::Steps(steps) => steps.iter().map(|step| step.commit).collect(),
+        };
+        let mut command = self
+            .marking_comments(&squashed, "rebase")?
             // Without this, a `reword` or a conflict opens an editor hideGit
             // cannot see, and the task hangs forever with no way to answer it.
             .env("GIT_EDITOR", "true");
@@ -1410,7 +1474,9 @@ impl GitBackend for HybridBackend {
             }
         }
 
-        let result = GitCommand::new(subcommand)
+        let marked = self.squashing()?;
+        let result = self
+            .marking_comments(&marked, subcommand)?
             .arg(flag)
             // `--continue` opens an editor for the commit message unless told
             // not to, and an editor hideGit cannot see would hang the task

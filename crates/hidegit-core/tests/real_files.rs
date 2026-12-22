@@ -705,3 +705,68 @@ fn several_commits_with_a_merge_among_them_are_refused_before_the_first() {
         ""
     );
 }
+
+/// Squashing opens an editor, and what comes out of one has its comments taken
+/// away. "#42 fix" went with them.
+#[test]
+fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
+    let messages = "#1 one\n\n# Why\nit\n\n#2 two\n\n# How\nso";
+    let side = |conflict: bool| {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git switch -q -c side
+             echo 1 > a && git add a && printf '#1 one\n\n# Why\nit\n' | git commit -q -F - --cleanup=whitespace
+             echo 2 > f && git add f && printf '#2 two\n\n# How\nso\n' | git commit -q -F - --cleanup=whitespace
+             echo 3 > c && git add c && git commit -qm three && git switch -q main",
+        );
+        let other = if conflict { "f" } else { "g" };
+        repo.sh(&format!(
+            "echo main > {other} && git commit -qam main && git switch -q side"
+        ));
+        repo
+    };
+    let plan = |repo: &Repo| {
+        let ids = commits(repo, "main..side");
+        let actions = [RebaseAction::Pick, RebaseAction::Squash, RebaseAction::Pick];
+        let steps = ids.into_iter().zip(actions);
+        let steps = steps.map(|(commit, action)| RebaseStep { action, commit });
+        RebasePlan::Steps(steps.collect())
+    };
+
+    let repo = side(false);
+    let done = repo.backend().rebase("main", &plan(&repo)).unwrap();
+    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
+
+    // And where the second one stops on a conflict.
+    let repo = side(true);
+    let stopped = repo.backend().rebase("main", &plan(&repo)).unwrap();
+    assert!(
+        matches!(stopped, SequenceOutcome::Stopped { .. }),
+        "{stopped:?}"
+    );
+    repo.sh("echo both > f && git add f");
+    let done = repo.backend().control_sequence(SequenceControl::Continue);
+    assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+    assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
+    assert_eq!(repo.sh("git log --format=%s -1"), "three");
+
+    // The same of a commit that names the one it goes into.
+    let repo = side(false);
+    repo.sh("echo 9 > a && git commit -qa --squash :/three -m '# more'");
+    let done = repo
+        .backend()
+        .rebase("main", &RebasePlan::Autosquash)
+        .unwrap();
+    assert_eq!(done, SequenceOutcome::Completed);
+    let message = repo.sh("git log -1 --format=%B");
+    assert!(
+        message.starts_with("three") && message.contains("# more"),
+        "{message}"
+    );
+    assert!(!message.contains("combination"), "{message}");
+    assert_eq!(
+        repo.sh("git log -1 --format=%B HEAD~2"),
+        "#1 one\n\n# Why\nit"
+    );
+}

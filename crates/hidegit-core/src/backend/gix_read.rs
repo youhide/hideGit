@@ -1732,6 +1732,17 @@ pub(crate) fn index_of(
     Ok(File::from_state(full, repo.index_path()).into())
 }
 
+/// A message as it is stored, to the last line.
+pub(crate) fn raw_message(repo: &gix::Repository, id: ObjectId) -> Result<String, GitError> {
+    let commit = repo
+        .find_commit(to_gix_id(id))
+        .map_err(|e| GitError::gix("reading a commit", e))?;
+    let message = commit
+        .message_raw()
+        .map_err(|e| GitError::gix("reading a commit message", e))?;
+    Ok(message.to_str_lossy().into_owned())
+}
+
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
 pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
     index_of(repo).is_ok_and(|index| {
