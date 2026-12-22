@@ -13,6 +13,7 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
+    both_names,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
@@ -1782,11 +1783,13 @@ impl Hidegit {
             }
 
             RepoMessage::StageRequested(paths) => {
+                let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.stage(&borrowed(&paths)))
             }
 
             RepoMessage::UnstageRequested(paths) => {
+                let paths = both_names(&paths, &repo.status.staged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.unstage(&borrowed(&paths)))
             }
@@ -1805,6 +1808,7 @@ impl Hidegit {
             }
 
             RepoMessage::DiscardConfirmed(paths) => {
+                let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.discard(&borrowed(&paths)))
             }
@@ -3236,6 +3240,7 @@ impl Hidegit {
                 }
                 let unstaged = repo.status.unstaged.iter().map(|change| &change.path);
                 let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
+                let paths = both_names(&paths, &repo.status.unstaged);
                 if paths.is_empty() {
                     return Task::none();
                 }

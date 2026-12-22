@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry, Submodule,
-    Worktree, WorktreeStatus,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
+    LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
+    StashEntry, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -492,10 +492,17 @@ impl GitBackend for HybridBackend {
         // and has to be deleted outright. `git restore` fails on the latter,
         // so they are separated first rather than discovered by failure.
         let status = gix_read::status(&self.repo())?;
-        let is_tracked = |path: &Path| status.unstaged.iter().any(|change| change.path == path);
-        let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
-            .iter()
-            .partition(|p| !is_tracked(p) && status.untracked.iter().any(|u| u == *p));
+        let is_new = |path: &Path| {
+            let change = status.unstaged.iter().find(|change| change.path == path);
+            match change.map(|change| &change.status) {
+                // The index has the file under the name it had before.
+                Some(ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. }) => true,
+                Some(_) => false,
+                None => status.untracked.iter().any(|new| new == path),
+            }
+        };
+        let (untracked, tracked): (Vec<&Path>, Vec<&Path>) =
+            paths.iter().partition(|path| is_new(path));
 
         // Before anything is touched.
         for path in &tracked {

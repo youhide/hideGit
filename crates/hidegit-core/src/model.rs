@@ -568,6 +568,21 @@ impl WorktreeStatus {
     }
 }
 
+/// `paths`, and for each that is a renamed file in `changes`, the name it had.
+///
+/// A rename is one entry and two paths to Git. Given the new one alone, it takes
+/// a new file, and the old one stays where it was.
+pub fn both_names(paths: &[PathBuf], changes: &[FileChange]) -> Vec<PathBuf> {
+    let before = changes.iter().filter_map(|change| match &change.status {
+        ChangeStatus::Renamed { from } if paths.contains(&change.path) => Some(from),
+        _ => None,
+    });
+    let mut all: Vec<_> = paths.iter().chain(before).cloned().collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// What a diff is being computed between.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffTarget {
