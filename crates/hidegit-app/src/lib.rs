@@ -10,6 +10,7 @@
 
 pub mod alerts;
 pub mod app;
+pub mod areas;
 pub mod asking;
 pub mod changes;
 pub mod colour;

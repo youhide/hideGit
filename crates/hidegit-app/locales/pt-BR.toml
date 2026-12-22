@@ -588,6 +588,14 @@
 "changes.count.some" = "{shown} de {count} arquivos alterados"
 "changes.stash" = "Stash…"
 "changes.none" = "Nenhuma alteração."
+"areas.name" = "Área"
+"areas.all" = "Todas as áreas"
+"areas.none" = "Fora das áreas"
+"areas.find" = "Buscar uma área"
+"areas.stage" = "Pôr no stage todos os arquivos de {area}"
+"areas.reading" = "{read} de {total} lidos"
+"areas.commits.one" = "{count} commit"
+"areas.commits.other" = "{count} commits"
 "changes.stage" = "Pôr no stage"
 "changes.unstage" = "Tirar do stage"
 "changes.discard" = "Descartar alterações…"
@@ -597,6 +605,8 @@
 "commit.sign-off" = "Sign-off"
 "commit.blocked.in-progress" = "Conclua ou aborte primeiro a operação em andamento."
 "commit.blocked.conflicts" = "Resolva os conflitos primeiro."
+"commit.areas" = "Mexe em {count} áreas: {areas}"
+"commit.areas.more" = "Mexe em {count} áreas: {areas} e mais {more}"
 
 # ---- A janela em volta de tudo --------------------------------------------
 
@@ -606,6 +616,7 @@
 "view.overview" = "Visão geral"
 "view.resize" = "Redimensionar a coluna"
 "history.none" = "Nenhum commit ainda."
+"history.none-in-area" = "Nenhum commit mudou algo aqui."
 "history.search" = "Buscar commits"
 "history.widen" = "Mostrar o histórico na janela inteira"
 "history.narrow" = "Mostrar o histórico ao lado do commit"

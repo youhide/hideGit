@@ -607,6 +607,14 @@
 "changes.count.some" = "{shown} of {count} changed files"
 "changes.stash" = "Stash…"
 "changes.none" = "No changes."
+"areas.name" = "Area"
+"areas.all" = "All areas"
+"areas.none" = "In no area"
+"areas.find" = "Find an area"
+"areas.stage" = "Stage every file of {area}"
+"areas.reading" = "{read} of {total} read"
+"areas.commits.one" = "{count} commit"
+"areas.commits.other" = "{count} commits"
 "changes.stage" = "Stage"
 "changes.unstage" = "Unstage"
 "changes.discard" = "Discard changes…"
@@ -616,6 +624,8 @@
 "commit.sign-off" = "Sign off"
 "commit.blocked.in-progress" = "Finish or abort what is in progress first."
 "commit.blocked.conflicts" = "Resolve the conflicts first."
+"commit.areas" = "Touches {count} areas: {areas}"
+"commit.areas.more" = "Touches {count} areas: {areas} and {more} more"
 
 # ---- The window around it all --------------------------------------------
 
@@ -625,6 +635,7 @@
 "view.overview" = "Overview"
 "view.resize" = "Resize the column"
 "history.none" = "No commits yet."
+"history.none-in-area" = "No commit changed something here."
 "history.search" = "Search commits"
 "history.widen" = "Show the history over the whole window"
 "history.narrow" = "Show the history beside the commit"

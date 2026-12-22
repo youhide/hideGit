@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::areas::Below;
 use crate::asking::Asking;
 use crate::commands::Front;
 use crate::conflicts::Whole;
@@ -855,6 +856,12 @@ pub struct OpenRepo {
     /// What is being done on this machine, once it has taken long enough to say so.
     pub working: Option<String>,
     pub graph: GraphView,
+    /// The folders of its packages. Empty for a repository that is one thing.
+    pub areas: Vec<PathBuf>,
+    /// The area whose history is shown, instead of all of it.
+    pub below: Option<Below>,
+    /// The area whose changes are shown, instead of all of them.
+    pub changes_in: Option<PathBuf>,
     pub selection: Option<Selection>,
     pub detail: DetailPane,
     /// What the open file's diff has no lines for.

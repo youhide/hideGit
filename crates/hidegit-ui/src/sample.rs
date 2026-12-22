@@ -764,3 +764,40 @@ fn pull_request(number: u64, title: &str, role: PrRole) -> PullRequest {
         comments: 0,
     }
 }
+
+/// Several packages in one repository, with changes in three of them and beside them.
+pub fn monorepo() -> Hidegit {
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let folders = ["apps/admin", "apps/web", "packages/api", "packages/ui"];
+    repo.areas = folders.map(PathBuf::from).to_vec();
+    let change = |path: &str| change(path, ChangeStatus::Modified);
+    repo.status.staged = vec![
+        change("apps/web/src/login.ts"),
+        change("packages/api/src/session.ts"),
+    ];
+    repo.status.unstaged = vec![
+        change("README.md"),
+        change("apps/web/src/nav.ts"),
+        change("packages/ui/src/button.ts"),
+    ];
+    repo.status.untracked = vec!["packages/api/src/token.ts".into()];
+    repo.selection = Some(Selection::WorkingDirectory);
+    app
+}
+
+/// The same in the history of one package.
+pub fn area_history(is_reading: bool) -> Hidegit {
+    let mut app = monorepo();
+    let commits = app.app.repos[0].graph.commits.clone();
+    let area = Some(PathBuf::from("packages/api"));
+    let _ = app.update(Message::Repo(0, RepoMessage::HistoryNarrowed(area)));
+    let below = app.app.repos[0].below.as_mut().expect("it was asked for");
+    below.view.commits = commits.into_iter().step_by(2).collect();
+    below.view.total = below.view.commits.len();
+    below.view.loading_more = is_reading;
+    (below.read, below.total) = (16_384, 100_003);
+    let first = below.view.commits[0].id;
+    app.app.repos[0].selection = Some(Selection::Commit(first));
+    app
+}

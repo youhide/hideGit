@@ -125,9 +125,9 @@ fn the_checkbox_above_them_all_takes_only_what_the_filter_shows(cx: &mut TestApp
 fn a_filter_says_how_many_files_it_leaves_out(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     let counted = |bench: &mut Bench<'_>| {
-        bench
-            .view
-            .read_with(bench.cx, |view, _| view.counted(&Catalogue::default()))
+        bench.view.read_with(bench.cx, |view, _| {
+            view.counted(false, &Catalogue::default())
+        })
     };
     assert_eq!(counted(&mut bench), "3 changed files");
     bench.type_in(|view| &view.filter, "graph");

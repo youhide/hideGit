@@ -515,8 +515,8 @@ a terminal. **That is 1.0.**
 | A workspace is found: a repository and those in its folders ([ADR-0016](./adr/0016-workspaces-are-found.md)) | Landed |
 | An overview of its members, and the list in the bar | Landed |
 | Fetch all, and Pull all where it is simple | Landed |
-| Areas of a monorepo: changes and history by package | Planned |
-| Make a workspace, and add a repository to one | Planned |
+| Areas of a monorepo: changes and history by package | Landed |
+| Make a workspace, and add a repository to one | Next |
 | Save the list of repositories, and clone those that are missing | Planned |
 | One task across repositories: a branch, a commit and a pull request in each | Planned |
 

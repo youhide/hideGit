@@ -15,7 +15,7 @@ use hidegit_core::conflict::{ConflictFile, Resolution};
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
-    Submodule, Worktree, WorktreeStatus,
+    Stretch, Submodule, Worktree, WorktreeStatus,
 };
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
@@ -331,6 +331,7 @@ pub struct OpenedRepository {
     /// What it is part of. Looked for on the way in, because what is shown first
     /// depends on it.
     pub workspace: Option<hidegit_core::Workspace>,
+    pub areas: Vec<PathBuf>,
     pub total: usize,
     pub first_page: Vec<Commit>,
 }
@@ -990,6 +991,12 @@ pub enum RepoMessage {
     },
 
     // ---- async results ----
+    /// Show the history of one area only, or all of it again.
+    HistoryNarrowed(Option<PathBuf>),
+    /// One more stretch of history was read for the area.
+    AreaRead(u64, Box<Result<Stretch, UiError>>),
+    /// The same for the changes.
+    ChangesNarrowed(Option<PathBuf>),
     CommitsLoaded(Box<Result<Page, UiError>>),
     /// The O(n) pass that makes scrolling to an arbitrary row cheap.
     CheckpointsBuilt(Checkpoints),
@@ -1092,6 +1099,7 @@ pub struct Refreshed {
     pub remotes: Vec<Remote>,
     pub submodules: Vec<Submodule>,
     pub worktrees: Vec<Worktree>,
+    pub areas: Vec<PathBuf>,
     pub total: usize,
     pub first_page: Vec<Commit>,
 }

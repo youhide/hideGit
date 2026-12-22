@@ -386,6 +386,23 @@ commit's own list and not the filtered one: an index taken from the visible list
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
 be hidden with nothing on screen saying why. Nothing matching says so.
 
+### One package of several
+
+A repository with several packages has **areas**, which are their folders. The tracked files say which: the `members` of
+a Cargo workspace, the `workspaces` of npm and Yarn, and `pnpm-workspace.yaml`. Without one of those they are the
+folders at the top that have a manifest of their own. A repository with fewer than two looks as it always did.
+
+- **Changes** has the files of each area below a heading, whose checkbox stages all of them. Paths begin inside the
+  area. One with a conflict comes first, and what is in no area last.
+- A button beside the count narrows the changes to one area. Its list has only the areas with changes. The button in
+  History does the same there, and offers all of them. The two do not follow each other.
+- **The history of one area is a list, without the graph**: two commits that follow each other in it have others
+  between them, and a line would hide that. It has the commits that changed something in the folder as it is called
+  now, and a merge only when it differs from all of its parents. Rows appear while the rest is read, and the line says
+  how far that is. Choosing a commit from somewhere else that is not in the list leaves the area.
+- What is about to be committed can touch more than one area. A line above the button names them, and nothing is
+  held up by it.
+
 ## Commit composer
 
 Under the list of files, because it is about the whole commit rather than about whichever file is open.

@@ -496,6 +496,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             in_portuguese(sample::workspace_round(true)),
             |_, _, _| {},
         ),
+        ("areas", sample::monorepo(), |_, _, _| {}),
+        ("areas-pt", in_portuguese(sample::monorepo()), |_, _, _| {}),
+        ("areas-history", sample::area_history(true), |_, _, _| {}),
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

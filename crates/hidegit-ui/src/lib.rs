@@ -21,6 +21,7 @@ macro_rules! secondary {
 }
 
 pub mod about;
+mod areas;
 pub mod bar;
 pub mod blame;
 pub mod branches;

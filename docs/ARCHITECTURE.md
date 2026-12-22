@@ -359,6 +359,24 @@ In `hidegit-app`, `workspaces::rounds` runs one of them in all, four at a time. 
 
 Ten repositories beside 3,660 other folders are found in 5 ms, and all summed up in 10 ms one after the other.
 
+### The areas of a repository
+
+`GitBackend::areas` reads the index and the manifests at the root as they are staged, and parses them. No package
+manager is asked, so nothing of the repository runs. For the pnpm list, which is YAML, it reads the one key it needs.
+
+`GitBackend::log_below` is the history of one folder. It compares the id that the folder has in a commit with the one it
+has in the parents, which takes the commit and one tree for each part of the path. It reads 16,384 commits at a time,
+from the newest on and on four threads, and `hidegit-app` asks for the next when one has arrived. On a repository made
+for this, with 100,000 commits and 40 packages, on four cores:
+
+| | First rows | All of history |
+|---|---|---|
+| The package with the most commits, 30,839 | 0.14 s | 0.83 s |
+| The one with the fewest, 875 | 0.07 s | 0.42 s |
+
+`git log -- <path>` takes 1.4 s and 0.55 s there. That is why there is no index of paths: it would have to be built, kept
+up to date and written somewhere, to save less than a second.
+
 ## Shelling out safely
 
 The subprocess boundary is the most security-sensitive part of hideGit, because branch names,

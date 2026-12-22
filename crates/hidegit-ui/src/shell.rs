@@ -185,8 +185,9 @@ impl Shell {
                 View::Overview => Some(Selection::Overview),
                 View::Changes => Some(Selection::WorkingDirectory),
                 View::History => {
-                    let commits = &repo.graph.commits;
-                    let commit = commits.get(repo.graph.selected).or_else(|| commits.first());
+                    let list = repo.listed();
+                    let commit = list.commits.get(list.selected);
+                    let commit = commit.or_else(|| list.commits.first());
                     commit.map(|commit| Selection::Commit(commit.id))
                 }
             };

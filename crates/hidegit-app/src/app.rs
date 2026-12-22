@@ -32,6 +32,7 @@ use futures::channel::mpsc;
 use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::areas::Below;
 use crate::asking::{self, AtTheWindow};
 use crate::i18n::Catalogue;
 use crate::keyboard;
@@ -84,7 +85,7 @@ pub struct Hidegit {
 ///
 /// The whole concurrency model in one function: `update` returns this, work
 /// happens off the UI thread, completion arrives as a `Message`.
-fn blocking<T, F>(f: F) -> Task<Result<T, UiError>>
+pub(crate) fn blocking<T, F>(f: F) -> Task<Result<T, UiError>>
 where
     F: FnOnce() -> Result<T, GitError> + Send + 'static,
     T: Send + 'static,
@@ -1312,6 +1313,9 @@ impl Hidegit {
             pending: None,
             working: None,
             graph,
+            areas: opened.areas,
+            below: None,
+            changes_in: None,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
             preview: None,
@@ -1754,9 +1758,15 @@ impl Hidegit {
                     // Everything in it is read already.
                     Selection::Overview => Task::none(),
                     Selection::Commit(id) => {
-                        if let Some(row) = repo.graph.commits.iter().position(|c| c.id == id) {
-                            repo.graph.selected = row;
-                            repo.graph.scroll_to_selection();
+                        // One that is not among those of the area is still to be seen.
+                        let is_in = |below: &Below| below.view.commits.iter().any(|c| c.id == id);
+                        repo.below = repo.below.take().filter(is_in);
+                        let below = below_of(&mut repo.below);
+                        for view in [Some(&mut repo.graph), below].into_iter().flatten() {
+                            if let Some(row) = view.commits.iter().position(|c| c.id == id) {
+                                view.selected = row;
+                                view.scroll_to_selection();
+                            }
                         }
                         repo.detail = DetailPane::Loading;
                         repo.hunk = 0;
@@ -1816,9 +1826,19 @@ impl Hidegit {
                 }
             }
 
+            RepoMessage::HistoryNarrowed(area) => self.narrow_history(index, area),
+
+            RepoMessage::AreaRead(id, read) => self.area_read(index, id, *read),
+
+            RepoMessage::ChangesNarrowed(area) => {
+                repo.changes_in = area;
+                Task::none()
+            }
+
             RepoMessage::GraphScrolled(rows) => {
-                repo.graph.scroll += rows;
-                repo.graph.clamp_scroll();
+                let view = repo.listed_mut();
+                view.scroll += rows;
+                view.clamp_scroll();
                 Task::none()
             }
 
@@ -1826,11 +1846,12 @@ impl Hidegit {
                 // The scrollable range is the history minus one screenful: the
                 // last row belongs at the bottom of the window, not at the top
                 // of an empty one.
-                let total = repo.graph.total.max(repo.graph.commits.len());
-                let last = total.saturating_sub(repo.graph.viewport_rows.max(1));
+                let view = repo.listed_mut();
+                let total = view.total.max(view.commits.len());
+                let last = total.saturating_sub(view.viewport_rows.max(1));
 
-                repo.graph.scroll = fraction.clamp(0.0, 1.0) * last as f32;
-                repo.graph.clamp_scroll();
+                view.scroll = fraction.clamp(0.0, 1.0) * last as f32;
+                view.clamp_scroll();
 
                 // Dragging to somewhere history has not been loaded yet is the
                 // whole point of a scrollbar on a hundred thousand commits.
@@ -1838,17 +1859,17 @@ impl Hidegit {
             }
 
             RepoMessage::SelectionMoved(delta) => {
-                if repo.graph.is_empty() {
+                let view = repo.listed_mut();
+                if view.is_empty() {
                     return Task::none();
                 }
-                let last = repo.graph.commits.len() - 1;
-                let next =
-                    (repo.graph.selected as i64 + delta as i64).clamp(0, last as i64) as usize;
+                let last = view.commits.len() - 1;
+                let next = (view.selected as i64 + delta as i64).clamp(0, last as i64) as usize;
 
-                repo.graph.selected = next;
-                repo.graph.scroll_to_selection();
+                view.selected = next;
+                view.scroll_to_selection();
 
-                let id = repo.graph.commits[next].id;
+                let id = view.commits[next].id;
                 Task::done(Message::Repo(
                     index,
                     RepoMessage::Selected(Selection::Commit(id)),
@@ -1894,8 +1915,11 @@ impl Hidegit {
             }
 
             RepoMessage::ViewportChanged(rows) => {
-                repo.graph.viewport_rows = rows;
-                repo.graph.clamp_scroll();
+                let below = below_of(&mut repo.below);
+                for view in [Some(&mut repo.graph), below].into_iter().flatten() {
+                    view.viewport_rows = rows;
+                    view.clamp_scroll();
+                }
                 Task::none()
             }
 
@@ -3998,6 +4022,10 @@ impl Hidegit {
                     }
                 };
 
+                // History is only another one once a reference is elsewhere.
+                let is_moved = repo.head != refreshed.head || repo.refs != refreshed.refs;
+                let is_other = repo.areas != refreshed.areas;
+                repo.areas = refreshed.areas;
                 repo.head = refreshed.head;
                 repo.refs = refreshed.refs;
                 repo.state = refreshed.state;
@@ -4081,6 +4109,9 @@ impl Hidegit {
                     )));
                 }
                 tasks.extend(once_more);
+                if is_moved || is_other {
+                    tasks.push(self.read_area_again(index));
+                }
                 Task::batch(tasks)
             }
 
@@ -4862,6 +4893,7 @@ fn open_repository(
     say(OpenPhase::History);
     let first_page = backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?;
 
+    let areas = backend.areas()?;
     let path = backend.workdir().to_path_buf();
     // It opens without it too.
     let workspace = hidegit_core::workspace_of(&path, known).unwrap_or_else(|error| {
@@ -4882,6 +4914,7 @@ fn open_repository(
         worktrees,
         needs_lfs,
         workspace,
+        areas,
         total,
         first_page,
     })
@@ -5262,6 +5295,8 @@ fn reread(backend: &dyn GitBackend) -> Result<Refreshed, GitError> {
         // this one can no longer check out, and a stale list makes that
         // refusal look like a bug.
         worktrees: backend.worktrees()?,
+        // The index and the manifests at the root: a millisecond for forty packages.
+        areas: backend.areas()?,
         total: backend.commit_count(&RevSpec::All)?,
         first_page: backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?,
     })
@@ -5278,6 +5313,10 @@ fn load_status(backend: &dyn GitBackend) -> Result<StatusLoad, GitError> {
         staged: backend.diff(&DiffTarget::Staged)?,
         unstaged: backend.diff(&DiffTarget::Unstaged)?,
     })
+}
+
+fn below_of(below: &mut Option<Below>) -> Option<&mut GraphView> {
+    below.as_mut().map(|below| &mut below.view)
 }
 
 fn load_commit(backend: &dyn GitBackend, id: ObjectId) -> Result<CommitLoad, GitError> {
@@ -5645,6 +5684,7 @@ mod tests {
             remotes: Vec::new(),
             submodules: Vec::new(),
             worktrees: Vec::new(),
+            areas: Vec::new(),
             total: survivors.len(),
             first_page: survivors,
         };
@@ -5684,6 +5724,7 @@ mod tests {
             submodules: Vec::new(),
             worktrees: Vec::new(),
             // More history exists than arrived, so the graph is still loading.
+            areas: Vec::new(),
             total: 5_000,
             first_page: commits(2),
         };
@@ -9109,6 +9150,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 100,
                 first_page: commits(100),
             }))),
@@ -9157,6 +9199,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 101,
                 first_page: grown,
             }))),
@@ -10289,6 +10332,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
@@ -10363,6 +10407,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: vec![added],
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
@@ -10406,6 +10451,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: vec![moved],
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
