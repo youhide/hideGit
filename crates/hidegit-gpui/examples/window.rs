@@ -14,7 +14,7 @@ use hidegit_app::Hidegit;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{
-    DetailPane, DiffMode, Operation, Prompt, PromptField, PromptKind, Selection, Toast,
+    DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
 };
 use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
@@ -67,6 +67,20 @@ fn resolved() -> Hidegit {
     ] {
         let _ = state.update(Message::Repo(0, message));
     }
+    state
+}
+
+fn signed_out() -> Hidegit {
+    let mut state = sample::repository();
+    state.app.repos[0].prs.items.clear();
+    state
+}
+
+/// The last poll failed.
+fn stale() -> Hidegit {
+    let mut state = sample::pull_requests();
+    let why = "The network is unreachable.".to_owned();
+    state.app.repos[0].prs.state = PrState::Stale(why);
     state
 }
 
@@ -177,6 +191,20 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("binary", binary, |_, _, _| {}),
         ("picked", picked, |_, _, _| {}),
         ("blame", sample::blamed(), |_, _, _| {}),
+        ("pull-request", sample::pull_requests(), |_, _, _| {}),
+        (
+            "pull-requests",
+            sample::pull_requests(),
+            |bar, window, cx| {
+                bar.open_branches(1, window, cx);
+            },
+        ),
+        ("pull-requests-stale", stale(), |bar, window, cx| {
+            bar.open_branches(1, window, cx);
+        }),
+        ("signed-out", signed_out(), |bar, window, cx| {
+            bar.open_branches(1, window, cx);
+        }),
         ("planning", sample::planning(), |_, _, _| {}),
         ("planning-first", refused(), |_, _, _| {}),
         ("resolving", sample::conflicted(), |_, _, _| {}),

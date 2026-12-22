@@ -13,7 +13,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::components::{Button, Segmented, caption};
+use crate::components::{Button, IconButton, Segmented, Tone, Tooltip, caption};
 use crate::icons::{Icon, icon};
 use crate::menu::Menu;
 use crate::text_field::{self, TextField, TextFieldEvent};
@@ -32,10 +32,20 @@ pub struct Row {
     detail: Option<SharedString>,
     section: Option<SharedString>,
     icon: Icon,
+    marks: Vec<Option<Mark>>,
     current: bool,
     disabled: bool,
     on_choose: OnChoose,
     menu: Option<FillMenu>,
+}
+
+/// Something about a row that is read down the list, always in the same place.
+#[derive(Clone, Debug)]
+pub struct Mark {
+    pub icon: Icon,
+    pub tone: Tone,
+    /// What it says in words. A colour is not enough to tell two apart.
+    pub label: SharedString,
 }
 
 impl std::fmt::Debug for Row {
@@ -55,6 +65,7 @@ impl Row {
             detail: None,
             section: None,
             icon,
+            marks: Vec::new(),
             current: false,
             disabled: false,
             on_choose: Rc::new(on_choose),
@@ -65,6 +76,12 @@ impl Row {
     /// Said at the end of the row, and searched along with the label.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Marks at the end of the row. An empty place keeps the others aligned.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = Option<Mark>>) -> Self {
+        self.marks = marks.into_iter().collect();
         self
     }
 
@@ -113,6 +130,10 @@ pub struct List {
     /// What to say when there is nothing in it.
     empty: SharedString,
     rows: Vec<Row>,
+    /// What to know before reading it.
+    note: Option<SharedString>,
+    /// What can be done about this list, in place of the panel's own buttons.
+    actions: Option<Vec<Action>>,
 }
 
 impl List {
@@ -125,7 +146,19 @@ impl List {
             name: name.into(),
             empty: empty.into(),
             rows,
+            note: None,
+            actions: None,
         }
+    }
+
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
+        self
+    }
+
+    pub fn actions(mut self, actions: Vec<Action>) -> Self {
+        self.actions = Some(actions);
+        self
     }
 }
 
@@ -134,6 +167,8 @@ impl List {
 pub struct Action {
     label: SharedString,
     icon: Icon,
+    small: bool,
+    stays: bool,
     on_choose: OnChoose,
 }
 
@@ -152,8 +187,22 @@ impl Action {
         Self {
             label: label.into(),
             icon,
+            small: false,
+            stays: false,
             on_choose: Rc::new(on_choose),
         }
+    }
+
+    /// Only the icon, with the label where the pointer rests.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    /// Leaves the panel open, for what changes the list in it.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
+        self
     }
 }
 
@@ -241,6 +290,12 @@ impl Picker {
         };
         this.refresh(cx);
         this
+    }
+
+    #[must_use]
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = width;
+        self
     }
 
     #[must_use]
@@ -448,6 +503,29 @@ impl Picker {
                     .text_color(theme.muted)
                     .child(detail)
             }))
+            .children(row.marks.iter().map(|mark| {
+                let place = div().flex_none().size(px(14.));
+                let Some(mark) = mark else {
+                    return place.into_any_element();
+                };
+                let (label, tone) = (mark.label.clone(), mark.tone);
+                place
+                    .id(label.clone())
+                    .debug_selector(|| format!("mark-{line}-{label}"))
+                    .role(Role::Image)
+                    .aria_label(label.clone())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
+                    .child(icon(
+                        mark.icon,
+                        px(14.),
+                        if tone == Tone::Neutral {
+                            theme.muted
+                        } else {
+                            tone.color(&theme)
+                        },
+                    ))
+                    .into_any_element()
+            }))
             .when(has_menu, |this| {
                 this.child(
                     div()
@@ -483,6 +561,8 @@ impl Render for Picker {
         #[allow(clippy::cast_precision_loss)]
         let height = px(ROW * (count as f32).min(MOST_ROWS));
 
+        let own = self.lists.get(self.at).and_then(|l| l.actions.as_ref());
+        let actions = own.unwrap_or(&self.actions);
         let nothing = self.lists.get(self.at).map(|list| {
             if list.rows.is_empty() {
                 list.empty.clone()
@@ -536,6 +616,19 @@ impl Render for Picker {
                     .full_width(),
                 )
             })
+            .children(
+                self.lists
+                    .get(self.at)
+                    .and_then(|list| list.note.clone())
+                    .map(|note| {
+                        div()
+                            .debug_selector(|| "picker-note".into())
+                            .px_2()
+                            .text_xs()
+                            .text_color(theme.warning)
+                            .child(note)
+                    }),
+            )
             .when(count > 0, |panel| {
                 panel.child(
                     uniform_list(
@@ -559,7 +652,7 @@ impl Render for Picker {
                         .children(nothing),
                 )
             })
-            .when(!self.actions.is_empty(), |panel| {
+            .when(!actions.is_empty(), |panel| {
                 panel.child(
                     div()
                         .flex()
@@ -567,18 +660,31 @@ impl Render for Picker {
                         .pt_2()
                         .border_t_1()
                         .border_color(theme.border)
-                        .children(self.actions.iter().enumerate().map(|(i, action)| {
+                        .items_center()
+                        .children(actions.iter().enumerate().map(|(i, action)| {
                             let this = this.clone();
-                            let what = action.on_choose.clone();
-                            div().flex_1().child(
-                                Button::new(("picker-action", i), action.label.clone())
-                                    .icon(action.icon)
-                                    .full_width()
-                                    .on_click(move |_, window, cx| {
-                                        let what = what.clone();
-                                        this.update(cx, |this, cx| this.leave(what, window, cx));
-                                    }),
-                            )
+                            let (what, stays) = (action.on_choose.clone(), action.stays);
+                            let choose =
+                                move |_: &gpui::ClickEvent,
+                                      window: &mut Window,
+                                      cx: &mut gpui::App| {
+                                    let what = what.clone();
+                                    if stays {
+                                        return what(window, cx);
+                                    }
+                                    this.update(cx, |this, cx| this.leave(what, window, cx));
+                                };
+                            let (id, label) = (("picker-action", i), action.label.clone());
+                            if action.small {
+                                let button = IconButton::new(id, action.icon, label);
+                                return button.on_click(choose).into_any_element();
+                            }
+                            let button = Button::new(id, label).icon(action.icon).full_width();
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(button.on_click(choose))
+                                .into_any_element()
                         })),
                 )
             })

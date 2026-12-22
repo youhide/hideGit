@@ -13,13 +13,12 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
-use hidegit_app::state::{
-    App as State, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
-};
+use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
+use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{Button, IconButton, Segmented, caption};
@@ -729,18 +728,7 @@ impl Card {
                     title: say("suggest.pr"),
                     why: text.fill("suggest.pr.why", names),
                     action: say("suggest.pr.action"),
-                    message: Message::PromptRequested(Box::new(Prompt {
-                        kind: PromptKind::NewPullRequest {
-                            head: head.clone(),
-                            base: base.clone(),
-                        },
-                        title: text.fill("suggest.pr.prompt", names),
-                        confirm_label: say("suggest.pr.confirm"),
-                        fields: vec![
-                            PromptField::new(say("suggest.pr.title"), ""),
-                            PromptField::new(say("suggest.pr.description"), ""),
-                        ],
-                    })),
+                    message: Message::PromptRequested(Box::new(new_pull_request(head, base, text))),
                 }
             }
             Suggestion::Review { number, title } => Self {
