@@ -625,3 +625,34 @@ fn a_part_of_a_new_folder_can_be_discarded() {
     backend.discard(&[Path::new("new/part")]).unwrap();
     assert_eq!(repo.sh("find new -type f"), "new/y");
 }
+
+/// A sparse index has a whole folder as one entry, and no status could be read.
+#[test]
+fn a_sparse_index_is_read_like_any_other() {
+    let repo = Repo::holding(
+        "mkdir -p in out/deep && echo 1 > in/f && echo 1 > out/f && echo 1 > out/deep/f && echo 1 > top",
+    );
+    repo.sh(
+        "git sparse-checkout set --sparse-index in && git ls-files --sparse | grep -q '^out/$'",
+    );
+    repo.sh("echo 2 > in/f && echo new > in/new");
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    assert_eq!(status.unstaged.len(), 1, "{status:?}");
+    assert_eq!(status.untracked, [Path::new("in/new")]);
+    assert!(status.staged.is_empty());
+
+    backend.stage(&[Path::new("in/f")]).unwrap();
+    let diff = file(&backend, &DiffTarget::Staged, "in/f");
+    backend.stage_patch(&part(&diff, 0, true)).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), " M in/f\n?? in/new");
+    // It is still one, for Git to be fast with.
+    repo.sh("git ls-files --sparse | grep -q '^out/$'");
+
+    // Changed in the part that is not checked out.
+    repo.sh("git update-index --add --cacheinfo 100644,$(git rev-parse :top),out/more");
+    backend.invalidate();
+    let staged = backend.status().unwrap().staged;
+    let paths: Vec<_> = staged.iter().map(|change| &*change.path).collect();
+    assert_eq!(paths, [Path::new("out/more")], "{staged:?}");
+}

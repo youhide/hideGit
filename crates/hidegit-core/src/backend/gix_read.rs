@@ -1248,9 +1248,7 @@ pub(crate) fn conflict_stages(repo: &gix::Repository, path: &Path) -> Result<Sta
     use gix::index::entry::Stage as Side;
 
     let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| GitError::gix("reading the index", e))?;
+    let index = index_of(repo)?;
     let stage = |side| {
         let entry = index.entry_by_path_and_stage(name.as_ref(), side)?;
         Some(Stage {
@@ -1563,9 +1561,7 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
         // An unborn HEAD has no tree; everything staged reads as an addition.
         Err(_) => None,
     };
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| GitError::gix("reading the index", e))?;
+    let index = index_of(repo)?;
 
     let mut filters = (half == Half::Unstaged).then(|| Filters::new(repo));
     let mut files = Vec::with_capacity(changes.len());
@@ -1680,9 +1676,47 @@ pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
     }
 }
 
+/// The index, with every file as an entry of its own.
+///
+/// A sparse one has a folder that is not checked out as a single entry, which
+/// gitoxide reads and then refuses to compare. The files are filled in from the
+/// tree of that folder, in memory: the one on disk stays as Git wrote it.
+pub(crate) fn index_of(
+    repo: &gix::Repository,
+) -> Result<gix::worktree::IndexPersistedOrInMemory, GitError> {
+    use gix::index::{File, State, entry::Flags};
+
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| GitError::gix("reading the index", e))?;
+    if !index.is_sparse() {
+        return Ok(index.into());
+    }
+    let mut full = State::new(repo.object_hash());
+    full.set_timestamp(index.timestamp());
+    for entry in index.entries() {
+        let path = entry.path(&index);
+        if !entry.mode.is_sparse() {
+            full.dangerously_push_entry(entry.stat, entry.id, entry.flags, entry.mode, path);
+            continue;
+        }
+        let folder = repo
+            .index_from_tree(&entry.id)
+            .map_err(|e| GitError::gix("reading a folder that is not checked out", e))?;
+        for file in folder.entries() {
+            // The entry of a folder ends in a slash.
+            let path = [&**path, &**file.path(&folder)].concat();
+            let flags = Flags::SKIP_WORKTREE;
+            full.dangerously_push_entry(file.stat, file.id, flags, file.mode, path[..].into());
+        }
+    }
+    full.sort_entries();
+    Ok(File::from_state(full, repo.index_path()).into())
+}
+
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
 pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
-    repo.index_or_empty().is_ok_and(|index| {
+    index_of(repo).is_ok_and(|index| {
         let named = gix::index::entry::Flags::INTENT_TO_ADD;
         index_entry(&index, path).is_some_and(|entry| entry.flags.contains(named))
     })
@@ -1690,7 +1724,7 @@ pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
 
 /// Whether the index has a submodule at `path`.
 pub(crate) fn is_submodule(repo: &gix::Repository, path: &Path) -> bool {
-    repo.index_or_empty()
+    index_of(repo)
         .is_ok_and(|index| index_entry(&index, path).is_some_and(|entry| entry.mode.is_submodule()))
 }
 
@@ -1802,10 +1836,7 @@ pub(crate) fn sides(
             .map_err(|e| GitError::gix("reading a tree", e))?;
         in_tree(repo, tree, path)
     };
-    let index = || {
-        repo.index_or_empty()
-            .map_err(|e| GitError::gix("reading the index", e))
-    };
+    let index = || index_of(repo);
     let staged = |path: &Path| -> Result<Option<Vec<u8>>, GitError> {
         let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
         let index = index()?;
@@ -2127,6 +2158,7 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         // `git status` reports them, rather than listing every file beneath an
         // unopened `target/`.
         .untracked_files(gix::status::UntrackedFiles::Collapsed)
+        .index(index_of(repo)?)
         // Rename detection on both halves. Without it a rename reads as a
         // delete plus an unrelated addition, and the diff for it is the whole
         // file twice over.
