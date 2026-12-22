@@ -30,6 +30,14 @@ const NO_WINDOW: &str = if cfg!(target_os = "linux") {
     "start.no-window.other"
 };
 
+/// Whether there is a display to open a window on, by what GPUI looks for.
+#[cfg(target_os = "linux")]
+fn has_display(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+        .into_iter()
+        .any(|name| variable(name).is_some_and(|value| !value.is_empty()))
+}
+
 /// The icon of the window, which `cargo run -p xtask -- icons` draws.
 const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
 
@@ -76,6 +84,13 @@ fn reachable(window: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
 /// `app` and `task` are what `Hidegit::new` returned; `place` is where the window
 /// was last time. `keeper` writes down what should be there next time.
 pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn Keeper>) {
+    // GPUI would run without a window, and nobody would know that it does.
+    #[cfg(target_os = "linux")]
+    if !has_display(|name| std::env::var_os(name)) {
+        eprintln!("{}", app.app.text.get("start.no-display"));
+        std::process::exit(1);
+    }
+
     let application = gpui_platform::application().with_assets(Assets);
     application.run(move |cx: &mut App| {
         #[cfg(target_os = "linux")]

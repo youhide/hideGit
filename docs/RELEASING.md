@@ -96,6 +96,8 @@ Some decisions in there are not obvious:
   starts itself again with no Vulkan to find. `HIDEGIT_SOFTWARE_DRIVER=vulkan`, or any variable of the
   Vulkan loader, turns that off. With Vulkan alone it stays with Vulkan. With neither it says so, on
   the terminal and in a notification, and exits with 1.
+- **Without a display or a usable `git`, it exits with 1** and says which on stderr. GPUI would run on
+  with no window otherwise, when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set.
 - **The Windows installer keeps one `AppId` for ever.** It is how a new version finds the installed
   one and upgrades it instead of sitting beside it.
 - **No certificate is involved.** An AppImage is unsigned, exactly like the tarball beside it.

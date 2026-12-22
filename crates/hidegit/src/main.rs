@@ -69,7 +69,7 @@ fn main() {
         Ok(found) => git.used = Some(found),
         Err(error) => {
             report_missing_git(&error);
-            return;
+            std::process::exit(1);
         }
     }
 
