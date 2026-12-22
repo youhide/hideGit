@@ -152,7 +152,9 @@ Download the archive for your platform from
 
   The AppImage carries the keyboard library, and the tarball does not: it needs libxkbcommon with its X11
   half, which Debian and Ubuntu call `libxkbcommon-x11-0`. Both take the graphics driver from your
-  distribution, because a bundled one runs only on the machine that built it.
+  distribution, because a bundled one runs only on the machine that built it. Without a GPU, as in most
+  virtual machines, hideGit draws with OpenGL and needs EGL: `libegl1` on Debian and Ubuntu,
+  `mesa-libEGL` on Fedora.
 
 Every release carries a `SHA256SUMS.txt` to check a download against. There is no
 Windows installer yet, and no Flatpak: a sandbox cannot see the credential helpers, hooks and LFS
@@ -241,3 +243,6 @@ Security issues: please follow [SECURITY.md](./SECURITY.md) rather than opening 
 ## License
 
 [GPL-3.0](./LICENSE) © hideGit contributors.
+
+The Linux build carries DejaVu Sans and DejaVu Sans Mono, for a machine with no fonts, under
+[their own licence](./assets/fonts/LICENSE-DejaVu.txt).
