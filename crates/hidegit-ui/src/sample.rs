@@ -62,6 +62,7 @@ pub fn repository() -> Hidegit {
             name: local(name),
             target,
             upstream: Some(format!("refs/remotes/origin/{name}")),
+            push: Default::default(),
         })
         .into();
     repo.refs.remotes = ["feature/graph", "fix/windows-paths", "main"]
@@ -73,6 +74,7 @@ pub fn repository() -> Hidegit {
             },
             target,
             upstream: None,
+            push: Default::default(),
         })
         .into();
     repo.refs.tags = vec![Tag {

@@ -50,9 +50,27 @@ has begun shipping one is a valid security report. The App's *client identifier*
 is not a secret: it names the application and authorises nothing on its own, which is exactly the
 property the device flow is designed around.
 
-Git remote credentials are not handled by hideGit at all. They are delegated to your configured
+A remote can have a password in its URL, which Git keeps as plain text in `.git/config`. hideGit shows it only
+in the field where that URL is edited, and takes it out of error messages, the list of remotes, the log and
+crash reports.
+
+Git remote credentials are not stored by hideGit. They are delegated to your configured
 Git credential helper, which is one of the reasons operations that touch a remote are delegated
 to the system `git` binary. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
+
+On Linux and macOS hideGit asks for what no helper and no agent has: a password, a passphrase, whether to trust
+a server. `git` and `ssh` start the `hidegit` binary for it, which reaches the open window through a socket.
+[ADR-0013](./docs/adr/0013-ask-what-git-would-ask.md) has the design. What it promises:
+
+- The socket is in a folder of mode 0700, made for one command and removed with it. Whoever connects needs a
+  random secret that is only in the environment of that `git`, and what it starts.
+- The answer is in no argument, environment variable, file, log, crash report or `Debug` output. It is kept in
+  memory while the operation lasts and then overwritten, as far as hideGit holds the only copy.
+- What a server says is shown apart from what hideGit says, without control characters.
+- A changed host key is never offered for acceptance.
+
+What it does not do is protect from another program that runs as the same user, or from a hook, which Git
+starts with the same environment and which could ask a question of its own.
 
 ### Shelling out to `git`
 
@@ -74,7 +92,12 @@ security-sensitive boundary in the application, so it is constrained:
   2.43 refuses `--end-of-options`. The revision is resolved by `rev-parse` first, and an id cannot be
   read as an option.
 - **`GIT_TERMINAL_PROMPT=0`** — a subprocess must never silently block waiting on hidden input.
-- The environment passed to the subprocess is controlled, not inherited wholesale.
+  `SSH_ASKPASS_REQUIRE=force` says the same to `ssh`: a passphrase, or whether to trust a server, is asked
+  by the program in `SSH_ASKPASS`, which is hideGit itself for an operation that somebody started, or not
+  at all.
+- The environment passed to the subprocess is controlled, not inherited wholesale. `GIT_SSL_NO_VERIFY` is
+  left out on purpose. A repository that has to do without a verified certificate can say so with
+  `http.sslVerify`.
 
 A repository is untrusted input. Branch names, tag names, remote URLs, commit messages, author
 names and file paths all come from a repository that may have been cloned from anywhere. Any code

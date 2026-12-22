@@ -104,7 +104,7 @@ fn an_update_is_announced_once_and_never_installed() {
     let mut first = bench();
     first.send(found());
     let toast = first.app.app.toasts.first().expect("it was said");
-    assert!(toast.details.contains("does not install"));
+    assert!(toast.advice.contains("does not install"));
 
     // The next start knows it from the file.
     let state = first.state();
@@ -134,7 +134,7 @@ fn a_panic_report_is_announced_on_the_next_start_only() {
     };
     let (app, _) = application(Vec::new(), None, &Config::default(), &session);
     let toast = app.app.toasts.first().expect("it was said");
-    assert!(toast.details.contains("panic-1.txt"));
+    assert!(toast.advice.contains("panic-1.txt"));
 
     let mut bench = bench();
     let paths = bench.keeper.paths.take();

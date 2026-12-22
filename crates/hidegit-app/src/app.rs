@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hidegit_core::ask::{Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -31,6 +32,7 @@ use futures::channel::mpsc;
 use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::asking::{self, AtTheWindow};
 use crate::i18n::Catalogue;
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
@@ -42,8 +44,8 @@ use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
-    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
-    Section, Selection,
+    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, PushTarget,
+    RebaseEditor, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
@@ -108,13 +110,38 @@ where
 /// `futures`' channel rather than tokio's, because its receiver is already the
 /// stream a `Task` wants and `unbounded_send` works from a blocking thread
 /// without an async context.
-struct ChannelSink(mpsc::UnboundedSender<ProgressUpdate>);
+struct ChannelSink<F> {
+    window: mpsc::UnboundedSender<Message>,
+    /// What a report is to the application.
+    report: F,
+    conversation: Conversation,
+}
 
-impl ProgressSink for ChannelSink {
+impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ChannelSink<F> {
+    /// For the `operation` that somebody has just started, who is then there to be
+    /// asked.
+    fn new(window: mpsc::UnboundedSender<Message>, operation: String, report: F) -> Self {
+        let person = AtTheWindow {
+            window: window.clone(),
+            operation,
+        };
+        Self {
+            window,
+            report,
+            conversation: Conversation::with(person),
+        }
+    }
+}
+
+impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ProgressSink for ChannelSink<F> {
     fn report(&self, update: ProgressUpdate) {
         // A closed receiver means the UI stopped listening. The work carries on —
         // it is cancellation that stops it, not a missing audience.
-        let _ = self.0.unbounded_send(update);
+        let _ = self.window.unbounded_send((self.report)(update));
+    }
+
+    fn conversation(&self) -> Option<&Conversation> {
+        Some(&self.conversation)
     }
 }
 
@@ -127,7 +154,13 @@ impl ProgressSink for ChannelSink {
 /// The sink is moved into the blocking closure, so the sender is dropped exactly
 /// when the work returns — which is what tells the stream to stop waiting for
 /// progress and go and collect the result.
-fn streaming<F>(index: usize, id: u64, cancel: CancelToken, f: F) -> Task<Message>
+fn streaming<F>(
+    index: usize,
+    id: u64,
+    operation: String,
+    cancel: CancelToken,
+    f: F,
+) -> Task<Message>
 where
     F: FnOnce(&dyn ProgressSink, &CancelToken) -> Result<OperationOutcome, GitError>
         + Send
@@ -142,58 +175,65 @@ where
     /// streaming operation out of reach of the test harness, which cannot call
     /// `update` from inside a runtime.
     enum Step<F> {
-        Start(F, CancelToken),
+        Start(F, String, CancelToken),
         Running(
-            mpsc::UnboundedReceiver<ProgressUpdate>,
+            mpsc::UnboundedReceiver<Message>,
             tokio::task::JoinHandle<Result<OperationOutcome, GitError>>,
         ),
     }
 
-    let stream = stream::unfold(Some(Step::Start(f, cancel)), move |state| async move {
-        let (mut receiver, worker) = match state? {
-            Step::Start(f, cancel) => {
-                let (sender, receiver) = mpsc::unbounded();
-                let worker = tokio::task::spawn_blocking(move || {
-                    let sink = ChannelSink(sender);
-                    f(&sink, &cancel)
-                });
-                (receiver, worker)
-            }
-            Step::Running(receiver, worker) => (receiver, worker),
-        };
+    let stream = stream::unfold(
+        Some(Step::Start(f, operation, cancel)),
+        move |state| async move {
+            let (mut receiver, worker) = match state? {
+                Step::Start(f, operation, cancel) => {
+                    let (sender, receiver) = mpsc::unbounded();
+                    let worker = tokio::task::spawn_blocking(move || {
+                        let sink = ChannelSink::new(sender, operation, move |update| {
+                            Message::Repo(index, RepoMessage::OperationProgress(id, update))
+                        });
+                        f(&sink, &cancel)
+                    });
+                    (receiver, worker)
+                }
+                Step::Running(receiver, worker) => (receiver, worker),
+            };
 
-        match receiver.next().await {
-            Some(update) => Some((
-                Message::Repo(index, RepoMessage::OperationProgress(id, update)),
-                Some(Step::Running(receiver, worker)),
-            )),
-            // Every sender is gone, so the work has returned.
-            None => {
-                let result = match worker.await {
-                    Ok(result) => result.map_err(UiError::from),
-                    Err(join) => Err(UiError::new(
-                        "a background Git operation panicked",
-                        join.to_string(),
-                    )),
-                };
-                Some((
-                    Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
-                    None,
-                ))
+            match receiver.next().await {
+                Some(message) => Some((message, Some(Step::Running(receiver, worker)))),
+                // Every sender is gone, so the work has returned.
+                None => {
+                    let result = match worker.await {
+                        Ok(result) => result.map_err(UiError::from),
+                        Err(join) => Err(UiError::new(
+                            "a background Git operation panicked",
+                            join.to_string(),
+                        )),
+                    };
+                    Some((
+                        Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
+                        None,
+                    ))
+                }
             }
-        }
-    });
+        },
+    );
 
     Task::stream(stream)
 }
 
 /// Clones a repository, delivering its progress and then where it landed.
-fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message> {
+fn cloning_into(
+    url: String,
+    into: PathBuf,
+    operation: String,
+    cancel: CancelToken,
+) -> Task<Message> {
     // Spawned on the stream's first poll, for the reason `streaming` gives.
     let start = async move {
         let (sender, receiver) = mpsc::unbounded();
         let worker = tokio::task::spawn_blocking(move || {
-            let sink = ChannelSink(sender);
+            let sink = ChannelSink::new(sender, operation, Message::CloneProgress);
             hidegit_core::clone_repository(&url, &into, &sink, &cancel)
         });
 
@@ -205,9 +245,7 @@ fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message
                 Err(join) => Err(UiError::new("the clone panicked", join.to_string())),
             }))
         };
-        receiver
-            .map(Message::CloneProgress)
-            .chain(stream::once(finish))
+        receiver.chain(stream::once(finish))
     };
 
     Task::stream(stream::once(start).flatten())
@@ -301,26 +339,21 @@ impl Hidegit {
 
         // Said the same way a theme file that would not load is: once, on
         // screen, and then the interface carries on in English.
-        for problem in &text.problems {
-            this.app.toast(&UiError::new(
-                text.fill("toast.translation.title", &[("language", &problem.locale)]),
-                text.fill("toast.translation.body", &[("reason", &problem.reason)]),
-            ));
-        }
+        let problems = text.problems.clone();
         this.app.text = text;
+        for problem in &problems {
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("language", &problem.locale), ("reason", &problem.reason)];
+            (this.app).complain("toast.translation.title", "toast.translation.body", &what);
+        }
 
         // Same treatment as a theme file that would not load: said on screen,
         // once, and then ignored. A shortcut line with a typo in it is worth
         // saying out loud and not worth a window that does not open.
         for problem in &keymap.problems {
-            this.app.toast(&UiError::new(
-                this.app
-                    .text
-                    .fill("toast.shortcut.title", &[("command", &problem.action)]),
-                this.app
-                    .text
-                    .fill("toast.shortcut.body", &[("reason", &problem.reason)]),
-            ));
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("command", &problem.action), ("reason", &problem.reason)];
+            (this.app).complain("toast.shortcut.title", "toast.shortcut.body", &what);
         }
         this.app.keymap = keymap.shared();
 
@@ -328,14 +361,9 @@ impl Hidegit {
         // reported as the parse error it is rather than only as the "no theme
         // called that" that follows from it.
         for problem in &custom.problems {
-            this.app.toast(&UiError::new(
-                this.app
-                    .text
-                    .fill("toast.theme.title", &[("file", &problem.file)]),
-                this.app
-                    .text
-                    .fill("toast.theme.body", &[("reason", &problem.reason)]),
-            ));
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("file", &problem.file), ("reason", &problem.reason)];
+            (this.app).complain("toast.theme.title", "toast.theme.body", &what);
         }
 
         // An unknown name falls back rather than refusing to start: a typo in a
@@ -358,19 +386,14 @@ impl Hidegit {
                     "unknown theme name"
                 );
                 let known: Vec<&str> = this.app.themes.iter().map(|t| t.name.as_str()).collect();
-                this.app.toast(&UiError::new(
-                    this.app
-                        .text
-                        .fill("toast.theme-unknown.title", &[("theme", &theme)]),
-                    this.app.text.fill(
-                        "toast.theme-unknown.body",
-                        &[
-                            ("theme", &theme),
-                            ("used", &crate::theme::Theme::DARK_NAME),
-                            ("known", &known.join(", ")),
-                        ],
-                    ),
-                ));
+                let known = known.join(", ");
+                let what: [(&str, &dyn std::fmt::Display); 3] = [
+                    ("theme", &theme),
+                    ("used", &crate::theme::Theme::DARK_NAME),
+                    ("known", &known),
+                ];
+                let (title, body) = ("toast.theme-unknown.title", "toast.theme-unknown.body");
+                this.app.complain(title, body, &what);
             }
         }
 
@@ -667,13 +690,11 @@ impl Hidegit {
                 let Some(toast) = self.app.toasts.iter().find(|t| t.id == id) else {
                     return Task::none();
                 };
-                // Summary and details together: the details alone are often a
-                // wall of stderr with no statement of what was being attempted.
-                let text = if toast.details.is_empty() {
-                    toast.summary.clone()
-                } else {
-                    format!("{}\n\n{}", toast.summary, toast.details)
-                };
+                // All of it: the details alone are often a wall of stderr with no
+                // statement of what was being attempted.
+                let parts = [&toast.summary, &toast.advice, &toast.details];
+                let parts = parts.into_iter().filter(|part| !part.is_empty());
+                let text = parts.cloned().collect::<Vec<_>>().join("\n\n");
                 Task::request(UiRequest::Copy(text))
             }
 
@@ -760,7 +781,7 @@ impl Hidegit {
                             !forge::same_identity(self.app.forge.identity.as_ref(), &identity);
                         if changed {
                             for repo in &mut self.app.repos {
-                                repo.prs.watcher.reset();
+                                repo.prs.forget();
                             }
                         }
                         self.app.forge.identity = Some(identity);
@@ -809,7 +830,7 @@ impl Hidegit {
                     repo.prs.state = PrState::Idle;
                     // Signing in as somebody else makes every role different,
                     // and that difference is not news about the pull requests.
-                    repo.prs.watcher.reset();
+                    repo.prs.forget();
                 }
                 // A pull request in the detail pane came from a session that no
                 // longer exists, so it goes with it.
@@ -837,16 +858,13 @@ impl Hidegit {
             Message::UpdateChecked(None) => Task::none(),
             Message::UpdateChecked(Some(update)) => {
                 if self.app.announced_update.as_deref() != Some(update.tag.as_str()) {
-                    let text = &self.app.text;
                     let current = env!("CARGO_PKG_VERSION");
-                    let said = UiError::new(
-                        text.fill("toast.update.title", &[("version", &update.tag)]),
-                        text.fill(
-                            "toast.update.body",
-                            &[("current", &current), ("url", &update.url)],
-                        ),
+                    let note = self.app.note(
+                        "toast.update.title",
+                        "toast.update.body",
+                        &[("version", &update.tag), ("current", &current)],
                     );
-                    self.app.toast(&said);
+                    note.link = Some(update.url);
                     self.app.announced_update = Some(update.tag);
                 }
                 Task::none()
@@ -953,17 +971,18 @@ impl Hidegit {
                 // chose for other reasons is how a home folder gets a `.git`.
                 let into = parent.join(repository_name(&url));
                 let cancel = CancelToken::new();
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.clone", &[("path", &into.display())]);
                 self.cloning = Some(Operation {
                     id: 0,
-                    label: self
-                        .app
-                        .text
-                        .fill("operation.clone", &[("path", &into.display())]),
+                    label: label.clone(),
                     cancel: cancel.clone(),
                     progress: None,
                 });
 
-                cloning_into(url, into, cancel)
+                cloning_into(url, into, label, cancel)
             }
 
             // A cancelled picker is not an event worth reporting.
@@ -982,16 +1001,30 @@ impl Hidegit {
                     // The reward for cloning is the repository, so it opens.
                     Ok(path) => Task::done(Message::OpenRepository(path)),
                     Err(error) => {
-                        // Cancelling is what was asked for. A partial clone is left
-                        // on disk rather than deleted: hideGit did not create the
-                        // folder the user picked and will not go removing things
-                        // inside it.
+                        // Cancelling is what was asked for, and it leaves nothing.
                         if !matches!(error.kind, ErrorKind::Cancelled { .. }) {
                             self.app.toast(&error);
                         }
                         Task::none()
                     }
                 }
+            }
+
+            Message::Asked(asking) => {
+                self.app.asking.push_back(*asking);
+                Task::none()
+            }
+
+            Message::Answered(id, answer) => self.answer(id, Answer::Given(answer)),
+            Message::Trusted(id) => self.answer(id, Answer::Given(asking::yes())),
+            Message::AnswerRefused => match self.app.asking.front().map(|asking| asking.id) {
+                Some(id) => self.answer(id, Answer::Cancelled),
+                None => Task::none(),
+            },
+
+            Message::AskedTooLong(id) => {
+                self.app.asking.retain(|asking| asking.id != id);
+                Task::none()
             }
 
             Message::CloneCancelled => {
@@ -1135,10 +1168,7 @@ impl Hidegit {
         // files where its content should be, which reads as corruption. Naming
         // what is missing is the whole fix.
         if opened.needs_lfs {
-            self.app.toast(&UiError::new(
-                self.app.text.get("toast.lfs.title"),
-                self.app.text.get("toast.lfs.body"),
-            ));
+            self.app.note("toast.lfs.title", "toast.lfs.body", &[]);
         }
 
         self.app.remember(opened.path.clone());
@@ -1187,6 +1217,42 @@ impl Hidegit {
         ])
     }
 
+    /// Answers the question on screen, which makes room for the next one.
+    fn answer(&mut self, id: u64, answer: Answer) -> Task<Message> {
+        if let Some(asking) = self.app.asking.pop_front_if(|asking| asking.id == id) {
+            asking.reply(answer);
+        }
+        Task::none()
+    }
+
+    /// Asks before a push that replaces what is there, and starts any other.
+    fn push_chosen(&mut self, index: usize, force: ForceMode, target: PushTarget) -> Task<Message> {
+        let into = target.on_remote.clone();
+        let what: [(&str, &dyn std::fmt::Display); 2] =
+            [("branch", &into), ("remote", &target.remote.clone())];
+        let push = Message::Repo(index, RepoMessage::PushConfirmed { force, target });
+        if force == ForceMode::None {
+            return Task::done(push);
+        }
+
+        let lease = force == ForceMode::WithLease;
+        let (body, confirm) = if lease {
+            (
+                "dialog.force-push.with-lease",
+                "dialog.force-push.confirm-with-lease",
+            )
+        } else {
+            ("dialog.force-push.body", "dialog.force-push.confirm")
+        };
+        self.app.confirming = Some(Confirmation {
+            title: self.app.text.fill("dialog.force-push.title", &what),
+            body: self.app.text.fill(body, &what),
+            confirm_label: self.app.text.get(confirm).to_owned(),
+            action: Box::new(push),
+        });
+        Task::none()
+    }
+
     /// Starts a network operation, if one is not already running.
     ///
     /// The one place that decides an operation is allowed and records it, so the
@@ -1195,6 +1261,24 @@ impl Hidegit {
     /// the banner, so the only way to get here is a keyboard shortcut, and a toast
     /// saying "wait" would be noise.
     fn start_operation<F>(&mut self, index: usize, label: String, work: F) -> Task<Message>
+    where
+        F: FnOnce(&dyn ProgressSink, &CancelToken) -> Result<OperationOutcome, GitError>
+            + Send
+            + 'static,
+    {
+        let asks_as = label.clone();
+        self.start_asking_as(index, label, asks_as, work)
+    }
+
+    /// The same for one whose banner does not say which remote it is about. A question
+    /// of Git's or `ssh`'s has to.
+    fn start_asking_as<F>(
+        &mut self,
+        index: usize,
+        label: String,
+        asks_as: String,
+        work: F,
+    ) -> Task<Message>
     where
         F: FnOnce(&dyn ProgressSink, &CancelToken) -> Result<OperationOutcome, GitError>
             + Send
@@ -1218,7 +1302,7 @@ impl Hidegit {
             progress: None,
         });
 
-        streaming(index, id, cancel, work)
+        streaming(index, id, asks_as, cancel, work)
     }
 
     /// Loads ahead/behind for every tracking branch.
@@ -1390,18 +1474,23 @@ impl Hidegit {
     /// Silent when there is nothing to ask: no client yet, not signed in, or a
     /// repository whose remotes name no forge. None of those is an error, and
     /// all three are ordinary.
-    fn poll_task(&self, index: usize) -> Task<Message> {
+    fn poll_task(&mut self, index: usize) -> Task<Message> {
         let Some(client) = self.app.forge.client.clone() else {
             return Task::none();
         };
         if !self.app.forge.is_connected() {
             return Task::none();
         }
-        let Some(repo) = self.app.repos.get(index).and_then(|r| r.prs.repo.clone()) else {
+        let Some(panel) = self.app.repos.get_mut(index).map(|repo| &mut repo.prs) else {
             return Task::none();
         };
+        let Some(repo) = panel.repo.clone() else {
+            return Task::none();
+        };
+        self.app.forge.polls += 1;
+        panel.asked.insert(self.app.forge.polls);
 
-        forge::poll(client, index, repo)
+        forge::poll(client, index, repo, self.app.forge.polls)
     }
 
     /// Polls every open repository, and marks each as loading.
@@ -1420,7 +1509,8 @@ impl Hidegit {
             }
         }
 
-        Task::batch(indices.into_iter().map(|index| self.poll_task(index)))
+        let polls: Vec<_> = indices.into_iter().map(|i| self.poll_task(i)).collect();
+        Task::batch(polls)
     }
 
     /// A drag on a pane divider, wherever it was raised from.
@@ -1848,8 +1938,11 @@ impl Hidegit {
                     paths.into_iter().partition(|path| status.is_nested(path));
                 if paths.is_empty() {
                     if !left.is_empty() {
-                        self.app
-                            .note("toast.discard-nested.title", "toast.discard-nested.body");
+                        self.app.note(
+                            "toast.discard-nested.title",
+                            "toast.discard-nested.body",
+                            &[],
+                        );
                     }
                     return Task::none();
                 }
@@ -2090,9 +2183,16 @@ impl Hidegit {
                     tags: false,
                     all_remotes: true,
                 };
-                self.start_operation(
+                let asks_as = {
+                    let from = repo.remote_names();
+                    self.app
+                        .text
+                        .fill("operation.fetch-from", &[("remote", &from)])
+                };
+                self.start_asking_as(
                     index,
                     self.app.text.get("operation.fetch").to_owned(),
+                    asks_as,
                     move |progress, cancel| {
                         backend
                             .fetch("", &opts, progress, cancel)
@@ -2107,9 +2207,16 @@ impl Hidegit {
                     ..PullOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
-                self.start_operation(
+                let asks_as = {
+                    let from = repo.pulls_from();
+                    self.app
+                        .text
+                        .fill("operation.pull-from", &[("remote", &from)])
+                };
+                self.start_asking_as(
                     index,
                     self.app.text.get("operation.pull").to_owned(),
+                    asks_as,
                     move |progress, cancel| {
                         backend
                             .pull(&opts, progress, cancel)
@@ -2124,48 +2231,41 @@ impl Hidegit {
                 let Some(target) = repo.push_target() else {
                     return Task::none();
                 };
-                if force == ForceMode::None {
-                    return Task::done(Message::Repo(index, RepoMessage::PushConfirmed { force }));
+                if !target.is_doubtful {
+                    return self.push_chosen(index, force, target);
                 }
-
-                let lease = force == ForceMode::WithLease;
-                self.app.confirming = Some(Confirmation {
-                    title: self.app.text.fill(
-                        "dialog.force-push.title",
-                        &[("branch", &target.branch), ("remote", &target.remote)],
+                let chosen =
+                    |force, target| Message::Repo(index, RepoMessage::PushChosen { force, target });
+                // Started from another branch, or renamed since. Only one of the two
+                // is meant for the branch of everybody else.
+                let own = format!("{}/{}", target.remote, target.branch);
+                let other = format!("{}/{}", target.remote, target.on_remote);
+                let text = &self.app.text;
+                self.app.sheet = Some(
+                    ActionSheet::new(text.fill(
+                        "sheet.push.title",
+                        &[("branch", &target.branch), ("other", &other)],
+                    ))
+                    // Never by force: what is there under that name is not what this
+                    // branch came from.
+                    .item(
+                        text.fill("sheet.push.own", &[("own", &own)]),
+                        chosen(ForceMode::None, target.under_its_own_name()),
+                    )
+                    .item(
+                        text.fill("sheet.push.other", &[("other", &other)]),
+                        chosen(force, target),
                     ),
-                    body: if lease {
-                        self.app.text.fill(
-                            "dialog.force-push.with-lease",
-                            &[("remote", &target.remote), ("branch", &target.branch)],
-                        )
-                    } else {
-                        self.app.text.fill(
-                            "dialog.force-push.body",
-                            &[("remote", &target.remote), ("branch", &target.branch)],
-                        )
-                    },
-                    confirm_label: self
-                        .app
-                        .text
-                        .get(if lease {
-                            "dialog.force-push.confirm-with-lease"
-                        } else {
-                            "dialog.force-push.confirm"
-                        })
-                        .to_owned(),
-                    action: Box::new(Message::Repo(index, RepoMessage::PushConfirmed { force })),
-                });
+                );
                 Task::none()
             }
 
-            RepoMessage::PushConfirmed { force } => {
-                let Some(target) = repo.push_target() else {
-                    return Task::none();
-                };
+            RepoMessage::PushChosen { force, target } => self.push_chosen(index, force, target),
+
+            RepoMessage::PushConfirmed { force, target } => {
                 let backend = Arc::clone(&repo.backend);
                 let spec = PushSpec {
-                    refspec: target.refspec,
+                    refspec: target.refspec(),
                     force,
                     set_upstream: target.set_upstream,
                 };
@@ -2209,18 +2309,13 @@ impl Hidegit {
                             && !push.rejected.is_empty()
                         {
                             let rejected = push.rejected.join(", ");
-                            self.app.toast(&UiError::new(
-                                self.app
-                                    .text
-                                    .fill("toast.push-refused.title", &[("refused", &rejected)]),
-                                self.app.text.fill(
-                                    "toast.push-refused.body",
-                                    &[
-                                        ("updated", &push.updated.join(", ")),
-                                        ("refused", &rejected),
-                                    ],
-                                ),
-                            ));
+                            let what: [(&str, &dyn std::fmt::Display); 2] = [
+                                ("updated", &push.updated.join(", ")),
+                                ("refused", &rejected),
+                            ];
+                            let (title, body) =
+                                ("toast.push-refused.title", "toast.push-refused.body");
+                            self.app.complain(title, body, &what);
                         }
                         // The same principle as a partly refused push: an
                         // operation that reported success and changed nothing
@@ -2230,20 +2325,13 @@ impl Hidegit {
                             settled: false,
                         } = &outcome
                         {
-                            self.app.toast(&UiError::new(
-                                self.app.text.fill(
-                                    "toast.submodule-stuck.title",
-                                    &[("path", &path.display())],
-                                ),
-                                self.app.text.fill(
-                                    "toast.submodule-stuck.body",
-                                    &[("path", &path.display())],
-                                ),
-                            ));
+                            let (title, body) =
+                                ("toast.submodule-stuck.title", "toast.submodule-stuck.body");
+                            (self.app).complain(title, body, &[("path", &path.display())]);
                         }
                         if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
                             self.app
-                                .note("toast.autostash.title", "toast.autostash.body");
+                                .note("toast.autostash.title", "toast.autostash.body", &[]);
                         }
                         if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
                             &outcome
@@ -2313,7 +2401,8 @@ impl Hidegit {
                 // The refresh says that it worked, and shows the conflicts. That a
                 // pop kept the stash because of them is seen nowhere.
                 if let (StashOp::Pop(_), Ok(StashOutcome::Conflicted(_))) = (&op, &*result) {
-                    self.app.note("toast.pop-kept.title", "toast.pop-kept.body");
+                    self.app
+                        .note("toast.pop-kept.title", "toast.pop-kept.body", &[]);
                 }
                 Task::done(Message::Repo(
                     index,
@@ -2562,10 +2651,8 @@ impl Hidegit {
                 let head = match &repo.head {
                     hidegit_core::model::Head::Branch { name, .. } => name.short.clone(),
                     _ => {
-                        self.app.toast(&UiError::new(
-                            self.app.text.get("toast.detached.title"),
-                            self.app.text.get("toast.detached.body"),
-                        ));
+                        self.app
+                            .note("toast.detached.title", "toast.detached.body", &[]);
                         return Task::none();
                     }
                 };
@@ -2575,16 +2662,11 @@ impl Hidegit {
                 } else if source == head {
                     target.clone()
                 } else {
-                    self.app.toast(&UiError::new(
-                        self.app.text.fill(
-                            "toast.neither-branch.title",
-                            &[("source", &source), ("target", &target)],
-                        ),
-                        self.app.text.fill(
-                            "toast.neither-branch.body",
-                            &[("source", &source), ("target", &target)],
-                        ),
-                    ));
+                    self.app.note(
+                        "toast.neither-branch.title",
+                        "toast.neither-branch.body",
+                        &[("source", &source), ("target", &target)],
+                    );
                     return Task::none();
                 };
 
@@ -2640,7 +2722,7 @@ impl Hidegit {
                 Ok(outcome) => {
                     if let MergeOutcome::StashKept(_) = outcome {
                         self.app
-                            .note("toast.autostash.title", "toast.autostash.body");
+                            .note("toast.autostash.title", "toast.autostash.body", &[]);
                     }
                     // A conflict is reported by the refreshed state — the banner
                     // and the conflicted list — rather than by a toast, because
@@ -3181,22 +3263,20 @@ impl Hidegit {
                             SequenceOutcome::Completed(remarks) => {
                                 repo.rewords.clear();
                                 if remarks.stash_kept {
-                                    self.app
-                                        .note("toast.autostash.title", "toast.autostash.body");
+                                    self.app.note(
+                                        "toast.autostash.title",
+                                        "toast.autostash.body",
+                                        &[],
+                                    );
                                 }
                                 if remarks.dropped > 0 {
                                     let count = [("count", &remarks.dropped as &dyn Display)];
-                                    let say = &self.app.text;
                                     let title = if remarks.dropped == 1 {
                                         "toast.dropped.title.one"
                                     } else {
                                         "toast.dropped.title.other"
                                     };
-                                    let note = UiError::new(
-                                        say.fill(title, &count),
-                                        say.get("toast.dropped.body"),
-                                    );
-                                    self.app.toast(&note);
+                                    self.app.note(title, "toast.dropped.body", &count);
                                 }
                             }
                         }
@@ -3756,7 +3836,10 @@ impl Hidegit {
                 self.poll_task(index)
             }
 
-            RepoMessage::PrsLoaded(result) => {
+            RepoMessage::PrsLoaded(number, result) => {
+                if !repo.prs.takes(number) {
+                    return Task::none();
+                }
                 match *result {
                     Ok(PrsLoad::Loaded { items, budget }) => {
                         repo.prs.schedule.succeeded(budget);
@@ -3809,15 +3892,24 @@ impl Hidegit {
                         repo.prs.schedule.failed();
                         tracing::debug!(error = %error.summary, "a poll failed");
                         repo.prs.state = PrState::Stale(error.summary);
+                        // It stays that way until somebody signs in, and so do the
+                        // alerts. Said once: every other repository hears the same.
+                        if error.kind == ErrorKind::SignedOut
+                            && self.app.forge.identity.take().is_some()
+                        {
+                            let (title, body) = ("toast.signed-out.title", "toast.signed-out.body");
+                            self.app.note(title, body, &[]);
+                        }
                     }
                 }
                 Task::none()
             }
 
-            RepoMessage::PrEndingLoaded(result) => {
-                // A lookup that fails costs one notification, never the poll:
-                // the pull request is gone from the list either way.
+            RepoMessage::PrEndingLoaded(number, result) => {
+                // Never the poll's trouble: the pull request is gone from the list
+                // either way. How it ended is asked again with the next one.
                 let Ok(detail) = *result else {
+                    repo.prs.watcher.ending_unknown(number);
                     return Task::none();
                 };
 
@@ -4011,7 +4103,9 @@ impl Hidegit {
     /// confirmation raised from a sheet sits over that sheet, so `Esc` has to
     /// dismiss the confirmation rather than the thing underneath it.
     fn modal_keys(&self) -> Option<Modal> {
-        if self.app.forge.connecting.is_some() {
+        if !self.app.asking.is_empty() {
+            Some(Modal::Question)
+        } else if self.app.forge.connecting.is_some() {
             Some(Modal::DeviceCode)
         } else if self.app.confirming.is_some() {
             Some(Modal::Confirmation)
@@ -4052,6 +4146,8 @@ impl Keys {
 /// Which modal layer is on top, for deciding what a key means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    /// Git or `ssh` waits for an answer.
+    Question,
     Confirmation,
     Prompt,
     Sheet,
@@ -4406,6 +4502,9 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     use keyboard::key::{Key, Named};
 
     match (key, modal) {
+        // Enter in its field answers. Without one it would trust a server that nobody
+        // has looked at, so here it does nothing.
+        (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,
         (Key::Named(Named::Escape), Modal::Confirmation) => Message::ConfirmationDismissed,
         (Key::Named(Named::Enter), Modal::Confirmation) => Message::ConfirmationAccepted,
         (Key::Named(Named::Escape), Modal::Prompt) => Message::PromptDismissed,
@@ -4733,7 +4832,8 @@ async fn looked(backend: Arc<dyn GitBackend>, by: Incoming) -> Vec<PathBuf> {
     }
 }
 
-/// The first few of `files`, and how many more there are.
+/// The first few of `files`, one to a line because a name can have spaces and commas
+/// in it, and how many more there are.
 fn some_of(files: &[PathBuf], text: &Catalogue) -> String {
     const NAMED: usize = 5;
 
@@ -4742,7 +4842,7 @@ fn some_of(files: &[PathBuf], text: &Catalogue) -> String {
         .iter()
         .map(|file| file.display().to_string())
         .collect();
-    let names = named.join(", ");
+    let names = named.join("\n");
     match files.len().checked_sub(NAMED) {
         None | Some(0) => names,
         Some(more) => text.fill("dialog.files.more", &[("names", &names), ("count", &more)]),
@@ -4821,7 +4921,10 @@ fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirm
 fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
     match paths {
         [one] => text.fill("dialog.discard.one", &[("path", &one.display())]),
-        many => text.fill("dialog.discard.many", &[("count", &many.len())]),
+        many => {
+            let lost = text.fill("dialog.discard.many", &[("count", &many.len())]);
+            format!("{lost}\n\n{}", some_of(many, text))
+        }
     }
 }
 
@@ -6342,9 +6445,9 @@ mod tests {
             toast.summary
         );
         assert!(
-            toast.details.contains(crate::theme::Theme::LIGHT_NAME),
+            toast.advice.contains(crate::theme::Theme::LIGHT_NAME),
             "and says what the real options are: {:?}",
-            toast.details
+            toast.advice
         );
     }
 
@@ -6437,9 +6540,9 @@ mod tests {
             .find(|toast| toast.summary.contains("zinc.toml"))
             .expect("the file that failed is named");
         assert!(
-            reported.details.contains("`accent` is not a colour"),
+            reported.advice.contains("`accent` is not a colour"),
             "and says why: {:?}",
-            reported.details
+            reported.advice
         );
     }
 
@@ -8167,6 +8270,7 @@ mod tests {
             },
             target: id,
             upstream: None,
+            push: Default::default(),
         });
         assert!(app.app.repos[0].undoable().is_none(), "pushed");
 
@@ -9282,6 +9386,44 @@ mod tests {
         );
     }
 
+    /// Git would have asked. Here it is said what to run where it can.
+    #[test]
+    fn a_remote_that_lets_nobody_in_says_what_to_do_in_the_language_of_the_window() {
+        use hidegit_core::{AuthError, AuthProblem};
+
+        let said_by = |remote: &str, said: &str| {
+            let mut app = app_with(1);
+            app.app.text = crate::i18n::Catalogue::for_locale("pt-BR");
+            app.app.toast(&UiError::from(GitError::Auth(AuthError {
+                problem: AuthProblem::UnknownHost,
+                remote: remote.to_owned(),
+                said: said.to_owned(),
+            })));
+            app.app.toasts.remove(0)
+        };
+        let refused = |remote: &str| said_by(remote, "Host key verification failed.\r\n");
+        let toast = refused("work");
+        assert_eq!(toast.summary, "O ssh ainda não conhece o servidor de work");
+        assert!(
+            toast.advice.contains("`git fetch work`"),
+            "{}",
+            toast.advice
+        );
+        assert!(toast.details.ends_with("Host key verification failed."));
+        // There is no remote yet while it is cloned.
+        let toast = refused("git@h.example:a/b.git");
+        assert!(
+            toast
+                .advice
+                .contains("`git ls-remote git@h.example:a/b.git`")
+        );
+        // As Git LFS 3.8 says it, whose server a fetch does not ask.
+        let no = "batch response: Git credentials for https://h.example not found.";
+        let toast = said_by("work", &format!("Error downloading object: a.bin: {no}"));
+        assert!(toast.advice.contains("`git lfs fetch`"), "{}", toast.advice);
+        assert!(said_by("work", no).advice.contains("`git push work`"));
+    }
+
     #[test]
     fn a_cancelled_operation_is_silent_because_it_is_what_was_asked_for() {
         let mut app = app_with(1);
@@ -9379,7 +9521,7 @@ mod tests {
             confirmation.title
         );
         assert!(
-            confirmation.body.contains("refuses if the remote moved"),
+            confirmation.body.contains("refuses if there are commits"),
             "a lease says what protects you: {}",
             confirmation.body
         );
@@ -9432,6 +9574,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: Some("refs/remotes/origin/main".into()),
+                push: Default::default(),
             }],
             remotes: vec![hidegit_core::model::Branch {
                 name: RefName {
@@ -9441,6 +9584,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
+                push: Default::default(),
             }],
             tags: Vec::new(),
         }
@@ -9468,7 +9612,7 @@ mod tests {
             .expect("a tracking branch has somewhere to go");
 
         assert_eq!(target.remote, "origin");
-        assert_eq!(target.refspec, "refs/heads/main:refs/heads/main");
+        assert_eq!(target.refspec(), "refs/heads/main:refs/heads/main");
         assert!(
             !target.set_upstream,
             "it already has one; recording it again would be noise"
@@ -9497,10 +9641,40 @@ mod tests {
 
         assert_eq!(target.remote, "origin");
         assert_eq!(
-            target.refspec, "refs/heads/main-renamed:refs/heads/main",
+            target.refspec(),
+            "refs/heads/main-renamed:refs/heads/main",
             "the destination is the tracked branch, not the local name"
         );
         assert!(!target.set_upstream);
+
+        // Git refuses this one. Which of the two is meant is asked.
+        let push = RepoMessage::PushRequested {
+            force: ForceMode::WithLease,
+        };
+        let _ = app.update(Message::Repo(0, push.clone()));
+        let sheet = app.app.sheet.take().expect("it asks");
+        assert!(sheet.items[0].label.contains("origin/main-renamed"));
+        assert!(sheet.items[1].label.ends_with("origin/main"));
+        match &sheet.items[0].message {
+            Message::Repo(0, RepoMessage::PushChosen { force, target }) => {
+                assert_eq!(*force, ForceMode::None);
+                assert!(target.set_upstream);
+                assert_eq!(
+                    target.refspec(),
+                    "refs/heads/main-renamed:refs/heads/main-renamed"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // The question before the force names what is replaced.
+        let _ = app.update(sheet.items[1].message.clone());
+        let title = &app.app.confirming.take().unwrap().title;
+        assert!(title.contains("Force push main to origin"), "{title}");
+
+        // Set to go there, so it is what was asked for.
+        app.app.repos[0].refs.locals[0].push.into_upstream = true;
+        let _ = app.update(Message::Repo(0, push));
+        assert!(app.app.sheet.is_none());
     }
 
     #[test]
@@ -9514,7 +9688,7 @@ mod tests {
         app.app.repos[0].head = head_on("main");
 
         let target = app.app.repos[0].push_target().expect("it tracks something");
-        assert_eq!(target.refspec, "refs/heads/main:refs/heads/release/1.x");
+        assert_eq!(target.refspec(), "refs/heads/main:refs/heads/release/1.x");
     }
 
     #[test]
@@ -9527,7 +9701,7 @@ mod tests {
 
         assert_eq!(target.remote, "origin");
         assert_eq!(
-            target.refspec,
+            target.refspec(),
             "refs/heads/feat/graph:refs/heads/feat/graph"
         );
         assert!(
@@ -9566,6 +9740,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
+            push: Default::default(),
         });
         app.app.repos[0].refs = refs;
 
@@ -9584,6 +9759,7 @@ mod tests {
                 },
                 target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
                 upstream: None,
+                push: Default::default(),
             }],
             ..Refs::default()
         };
@@ -9812,9 +9988,9 @@ mod tests {
             toast.summary
         );
         assert!(
-            toast.details.contains("git lfs pull"),
+            toast.advice.contains("git lfs pull"),
             "and says what to run once it is installed: {}",
-            toast.details
+            toast.advice
         );
     }
 
@@ -9934,6 +10110,7 @@ mod tests {
             },
             target: ObjectId::from_hex(&"0".repeat(40)).unwrap(),
             upstream: None,
+            push: Default::default(),
         }
     }
 
@@ -10432,10 +10609,7 @@ mod tests {
         let _ = app.update(answered(7));
         let mut now = pull_request(7);
         now.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![now])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![now])));
         let DetailPane::PullRequest(open) = &app.app.repos[0].detail else {
             panic!("it is still open");
         };
@@ -10458,6 +10632,22 @@ mod tests {
             remaining: 5_000,
             reset: OffsetDateTime::UNIX_EPOCH,
         }
+    }
+
+    /// The answer to a poll of the first repository.
+    fn polled(app: &mut Hidegit, answer: Result<PrsLoad, UiError>) -> Task<Message> {
+        let number = asked(app);
+        app.update(Message::Repo(
+            0,
+            RepoMessage::PrsLoaded(number, Box::new(answer)),
+        ))
+    }
+
+    /// As if one had been sent.
+    fn asked(app: &mut Hidegit) -> u64 {
+        app.app.forge.polls += 1;
+        app.app.repos[0].prs.asked.insert(app.app.forge.polls);
+        app.app.forge.polls
     }
 
     fn loaded(items: Vec<hidegit_forge::PullRequest>) -> PrsLoad {
@@ -10484,19 +10674,13 @@ mod tests {
         // like every pull request having been closed.
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         assert_eq!(app.app.repos[0].prs.items.len(), 1);
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
-                "could not reach github.com",
-                "",
-            )))),
-        ));
+        let _ = polled(
+            &mut app,
+            Err(UiError::new("could not reach github.com", "")),
+        );
 
         assert_eq!(
             app.app.repos[0].prs.items.len(),
@@ -10514,12 +10698,12 @@ mod tests {
     fn not_installed_is_a_state_with_an_action_rather_than_an_empty_list() {
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(PrsLoad::NotInstalled {
+        let _ = polled(
+            &mut app,
+            Ok(PrsLoad::NotInstalled {
                 install_url: "https://github.com/apps/hidegit/installations/new".into(),
-            }))),
-        ));
+            }),
+        );
 
         match &app.app.repos[0].prs.state {
             PrState::NotInstalled { install_url } => {
@@ -10542,10 +10726,7 @@ mod tests {
             avatar_url: None,
         });
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         app.app.repos[0].selection = Some(Selection::PullRequest(47));
 
         let _ = app.update(Message::ForgeSignedOut(Box::new(Ok(()))));
@@ -10602,10 +10783,7 @@ mod tests {
     fn a_pull_request_that_a_poll_also_brought_is_not_listed_twice() {
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(48)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(48)])));
         let _ = app.update(Message::Repo(
             0,
             RepoMessage::PrCreated(Box::new(Ok(pull_request(48)))),
@@ -10689,10 +10867,7 @@ mod tests {
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         assert!(recorder.shown().is_empty());
     }
@@ -10703,17 +10878,11 @@ mod tests {
         let mut app = app_with_forge_repo();
         app.app.notifier = recorder.clone();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
 
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         let shown = recorder.shown();
         assert_eq!(shown.len(), 1);
@@ -10731,15 +10900,9 @@ mod tests {
 
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
 
         assert!(
             recorder.shown().is_empty(),
@@ -10754,16 +10917,10 @@ mod tests {
         app.app.notifier = recorder.clone();
         app.app.alerts.muted = vec!["youhide/hideGit".to_owned()];
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         assert!(recorder.shown().is_empty());
         assert_eq!(
@@ -10779,17 +10936,11 @@ mod tests {
         let mut app = app_with_forge_repo();
         app.app.notifier = recorder.clone();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
-                "could not reach github.com",
-                "",
-            )))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
+        let _ = polled(
+            &mut app,
+            Err(UiError::new("could not reach github.com", "")),
+        );
 
         assert!(recorder.shown().is_empty());
     }
@@ -10804,16 +10955,19 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrEndingLoaded(Box::new(Ok(hidegit_forge::PullRequestDetail {
-                pr: pull_request(47),
-                lifecycle: hidegit_forge::Lifecycle::Merged,
-                body: String::new(),
-                reviews: Vec::new(),
-                commits: 1,
-                changed_files: 1,
-                additions: 1,
-                deletions: 0,
-            }))),
+            RepoMessage::PrEndingLoaded(
+                47,
+                Box::new(Ok(hidegit_forge::PullRequestDetail {
+                    pr: pull_request(47),
+                    lifecycle: hidegit_forge::Lifecycle::Merged,
+                    body: String::new(),
+                    reviews: Vec::new(),
+                    commits: 1,
+                    changed_files: 1,
+                    additions: 1,
+                    deletions: 0,
+                })),
+            ),
         ));
 
         let shown = recorder.shown();
@@ -10831,19 +10985,58 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrEndingLoaded(Box::new(Ok(hidegit_forge::PullRequestDetail {
-                pr: pull_request(47),
-                lifecycle: hidegit_forge::Lifecycle::Open,
-                body: String::new(),
-                reviews: Vec::new(),
-                commits: 1,
-                changed_files: 1,
-                additions: 1,
-                deletions: 0,
-            }))),
+            RepoMessage::PrEndingLoaded(
+                47,
+                Box::new(Ok(hidegit_forge::PullRequestDetail {
+                    pr: pull_request(47),
+                    lifecycle: hidegit_forge::Lifecycle::Open,
+                    body: String::new(),
+                    reviews: Vec::new(),
+                    commits: 1,
+                    changed_files: 1,
+                    additions: 1,
+                    deletions: 0,
+                })),
+            ),
         ));
 
         assert!(recorder.shown().is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_was_overtaken_says_nothing_twice() {
+        let recorder = Arc::new(hidegit_forge::Recorder::default());
+        let mut app = app_with_forge_repo();
+        app.app.notifier = recorder.clone();
+        let mut failing = pull_request(47);
+        failing.checks = hidegit_forge::CheckState::Failing;
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
+
+        let (slow, quick) = (asked(&mut app), asked(&mut app));
+        let answer = |number, pr| {
+            let load = Box::new(Ok(loaded(vec![pr])));
+            Message::Repo(0, RepoMessage::PrsLoaded(number, load))
+        };
+        let _ = app.update(answer(quick, failing.clone()));
+        let _ = app.update(answer(slow, pull_request(47)));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
+        assert_eq!(recorder.shown().len(), 1);
+    }
+
+    #[test]
+    fn a_token_that_is_not_accepted_any_more_is_said_once_and_nothing_is_asked_with_it() {
+        let mut app = app_with_forge_repo();
+        app.app.forge.identity = Some(hidegit_forge::Identity {
+            login: "youhide".to_owned(),
+            name: None,
+            avatar_url: None,
+        });
+        for _ in 0..2 {
+            let over = hidegit_forge::ForgeError::NotAuthenticated(hidegit_forge::ForgeId::GitHub);
+            let _ = polled(&mut app, Err(UiError::from(over)));
+        }
+        assert_eq!(app.app.toasts.len(), 1);
+        assert!(!app.app.forge.is_connected());
     }
 
     #[test]

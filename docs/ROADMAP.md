@@ -142,15 +142,12 @@ Daily-driver capability for a normal, linear workflow. The first milestone that 
 — happens without opening a terminal, on all three platforms, including over SSH with a passphrase
 and over HTTPS with a credential helper.
 
-**Status: complete, with one part of that bar unverified.** Everything in the scope above is
-implemented, covered by tests against real repositories, and checked by eye. The one thing that has
-*not* been verified is the last clause: **SSH with a passphrase and HTTPS with a credential helper**.
-Every remote in the test suite is a bare repository on a local path, which needs no authentication,
-and CI cannot hold a credential. `GIT_TERMINAL_PROMPT=0` makes a missing credential fail fast rather
-than hang, and the failure is classified into an actionable `AuthError` — but that classification is
-string matching against Git's stderr, exercised only against synthetic input. Saying M3 is done on
-CI alone would be claiming something nobody has tried, so it is written down here instead: real
-credentials remain a manual check.
+**Status: complete.** Everything in the scope above is implemented, covered by tests against real
+repositories, and checked by eye. SSH with a passphrase and HTTP with a credential helper are tested
+against an OpenSSH server and a `git http-backend` that the suite starts itself, on Unix. Doing that found
+what synthetic input had hidden: Cancel did nothing while a server said nothing, `ssh` asked in the
+terminal hideGit was started from, and a refused key was told like a wrong password. The same has not
+been run on Windows.
 
 Four things fell out of building it that the plan did not anticipate.
 

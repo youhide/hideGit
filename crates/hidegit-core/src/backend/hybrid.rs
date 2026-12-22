@@ -186,6 +186,20 @@ impl HybridBackend {
         }
     }
 
+    /// What keeps a new branch from following the one of a remote it starts from,
+    /// unless it has that one's name.
+    ///
+    /// Git makes it follow, and then refuses to push it because the names differ.
+    /// hideGit pushes to what a branch follows, which would put the work in a
+    /// `topic` started from `origin/main` straight into `main`.
+    fn following(name: &str, from: &StartPoint) -> Option<&'static str> {
+        let StartPoint::Ref(from) = from else {
+            return None;
+        };
+        let (_, theirs) = from.strip_prefix("refs/remotes/")?.split_once('/')?;
+        (theirs != name).then_some("--no-track")
+    }
+
     /// The commit `HEAD` currently points at.
     ///
     /// Read through `git rev-parse` rather than gitoxide because every caller
@@ -879,6 +893,7 @@ impl GitBackend for HybridBackend {
             // starting with `-` is still a value and never a flag.
             CheckoutTarget::NewBranch { name, from } => GitCommand::new("switch")
                 .arg(format!("--create={name}"))
+                .args(Self::following(name, from))
                 .operands([Self::start_point(from)]),
 
             // `--track` is what makes the new branch's upstream the remote
@@ -898,7 +913,11 @@ impl GitBackend for HybridBackend {
 
     fn create_branch(&self, name: &str, from: &StartPoint) -> Result<(), GitError> {
         self.guard_index()?;
-        self.write(GitCommand::new("branch").operands([name.to_owned(), Self::start_point(from)]))
+        self.write(
+            GitCommand::new("branch")
+                .args(Self::following(name, from))
+                .operands([name.to_owned(), Self::start_point(from)]),
+        )
     }
 
     fn rename_branch(&self, from: &str, to: &str) -> Result<(), GitError> {
@@ -1058,13 +1077,14 @@ impl GitBackend for HybridBackend {
 
         // A fetch does not take the index lock, so it is not routed through
         // `write` — but it does move refs, so the memoised walk and the config
-        // snapshot still have to be dropped afterwards.
+        // snapshot still have to be dropped afterwards. Also when it failed: of all
+        // remotes one is enough for that, and the others have been fetched.
         let output = command
             .cwd(&self.workdir)
             .takes_locks()
-            .run_streaming(progress, cancel)
-            .map_err(|error| classify_remote_failure(remote, error))?;
+            .run_streaming(progress, cancel);
         self.invalidate();
+        let output = output.map_err(|error| classify_remote_failure(remote, error))?;
 
         Ok(parse_fetch(&output.stderr))
     }
@@ -1078,6 +1098,8 @@ impl GitBackend for HybridBackend {
         self.guard_index()?;
 
         let before = self.head()?.target();
+        // For what to say when it cannot be reached.
+        let upstream = gix_read::upstream_remote(&self.repo());
 
         // What comes is only known once it is here. Then Git is asked for the pull
         // as a whole, so that it stays the user's own: a merge or a rebase of ours
@@ -1090,7 +1112,7 @@ impl GitBackend for HybridBackend {
             let fetched = fetch.cwd(&self.workdir).run_streaming(progress, cancel);
             self.invalidate();
             fetched.map_err(|error| {
-                let remote = opts.remote.as_deref().unwrap_or("the upstream remote");
+                let remote = opts.remote.as_deref().unwrap_or(&upstream);
                 classify_remote_failure(remote, error)
             })?;
             // With no upstream there is nothing to pull, and Git says so below.
@@ -1134,7 +1156,7 @@ impl GitBackend for HybridBackend {
                 return Ok(PullOutcome::Conflicted(conflicts));
             }
             return Err(classify_remote_failure(
-                opts.remote.as_deref().unwrap_or("the upstream remote"),
+                opts.remote.as_deref().unwrap_or(&upstream),
                 error,
             ));
         }
@@ -1186,7 +1208,7 @@ impl GitBackend for HybridBackend {
             ForceMode::None => command,
             // The default whenever a force is requested at all: it refuses if the
             // remote moved since the last fetch.
-            ForceMode::WithLease => command.arg("--force-with-lease"),
+            ForceMode::WithLease => command.args(["--force-with-lease", "--force-if-includes"]),
             // Never a fallback for a failed lease. Reaching this means the user
             // selected it deliberately.
             ForceMode::Force => command.arg("--force"),
@@ -1217,6 +1239,12 @@ impl GitBackend for HybridBackend {
                     if !outcome.updated.is_empty() {
                         return Ok(outcome);
                     }
+                    let theirs = ["(stale info)", "(remote ref updated since checkout)"];
+                    if theirs.iter().any(|why| stderr.contains(why)) {
+                        return Err(GitError::LeaseRefused {
+                            said: stderr.clone(),
+                        });
+                    }
                 }
                 Err(classify_remote_failure(remote, error))
             }
@@ -1242,11 +1270,11 @@ impl GitBackend for HybridBackend {
         // "every submodule" — the same answer as omitting the separator, and
         // uniform argument vectors are worth more than saving one element.
         // Paths, not revisions, so it is `operands` rather than `revisions`.
-        command
+        let updated = command
             .operands(paths)
             .cwd(&self.workdir)
             .takes_locks()
-            .run_streaming(progress, cancel)?;
+            .run_streaming(progress, cancel);
 
         // `--init` writes `submodule.<name>.url` into `.git/config`, and
         // gitoxide answers from the snapshot it took when the repository was
@@ -1259,6 +1287,7 @@ impl GitBackend for HybridBackend {
         // snapshot is invisible *here*. It is not invisible to the next caller,
         // and this is the rule that exists because the symptom is quiet.
         self.invalidate();
+        updated.map_err(|error| classify_remote_failure("", error))?;
 
         // Read back, because success here does not mean anything happened.
         gix_read::submodules(&self.repo())

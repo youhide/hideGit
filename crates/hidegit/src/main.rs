@@ -13,7 +13,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task, update_check};
-use hidegit_core::{GitError, MINIMUM_GIT_VERSION, choose_git, program};
+use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, program};
 use hidegit_ui::model::Placement;
 
 use crate::config::{Config, Geometry, Paths, RecentRepository, State};
@@ -33,6 +33,12 @@ OPTIONS:
 ";
 
 fn main() {
+    // `git` and `ssh` start this program to ask for a password. Before anything that
+    // logs, writes or reads a setting.
+    if let Some(done) = ask::answer_git() {
+        std::process::exit(if done { 0 } else { 1 });
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("HIDEGIT_LOG")
@@ -57,6 +63,11 @@ fn main() {
         .as_ref()
         .map(|p| config::load(&p.config))
         .unwrap_or_default();
+
+    // This program again, to ask with. One that was replaced on disk is not it.
+    if let Some(hidegit) = std::env::current_exe().ok().filter(|path| path.is_file()) {
+        ask::through(hidegit);
+    }
 
     // Settled here, so that having no usable `git` is an actionable message
     // rather than a mystery failure the first time someone pushes.
@@ -207,10 +218,8 @@ fn application(
     // Deliberately not "hideGit crashed": a panic in Git or network work leaves
     // the window open.
     if let Some(path) = &session.unannounced_panic {
-        ui.app.toast(&hidegit_app::message::UiError::new(
-            ui.app.text.get("toast.panic.title"),
-            ui.app.text.fill("toast.panic.body", &[("path", &path)]),
-        ));
+        let (title, body) = ("toast.panic.title", "toast.panic.body");
+        ui.app.complain(title, body, &[("path", path)]);
     }
 
     let check = update_check::check(

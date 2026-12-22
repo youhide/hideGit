@@ -18,6 +18,10 @@ tempfile = { version = "3", optional = true }
 thiserror.workspace = true
 time.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 # A self dev-dependency, so integration tests and benchmarks — which link the

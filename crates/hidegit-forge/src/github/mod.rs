@@ -9,9 +9,14 @@ mod query;
 mod translate;
 
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use octocrab::{GraphqlResponse, Octocrab};
+use octocrab::service::middleware::retry::RetryConfig;
+use octocrab::{
+    DefaultOctocrabBuilderConfig, GraphqlResponse, NoAuth, NoSvc, NotLayerReady, Octocrab,
+    OctocrabBuilder,
+};
 use serde_json::json;
 use time::OffsetDateTime;
 
@@ -80,7 +85,16 @@ pub struct GitHub {
     /// Swapped when a token is issued or refreshed, so the credential lives in
     /// exactly one place and every request picks up the current one.
     crab: RwLock<Octocrab>,
+    /// The token `crab` sends, to know when it runs out.
+    held: RwLock<Option<StoredToken>>,
+    /// A refresh token is good once, so only one request at a time may use it. The
+    /// others wait and find that it has been done.
+    refreshing: tokio::sync::Mutex<()>,
+    patience: Duration,
 }
+
+/// How long a server may say nothing.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 
 impl GitHub {
     /// A client with no credentials yet.
@@ -89,13 +103,24 @@ impl GitHub {
         client_id: impl Into<String>,
         store: Arc<dyn TokenStore>,
     ) -> Self {
-        let crab = build(&endpoint.api, None);
+        let crab = build(&endpoint.api, None, PATIENCE);
         Self {
             endpoint,
             client_id: client_id.into(),
             store,
             crab: RwLock::new(crab),
+            held: RwLock::new(None),
+            refreshing: tokio::sync::Mutex::new(()),
+            patience: PATIENCE,
         }
+    }
+
+    #[cfg(test)]
+    fn patient_for(mut self, patience: Duration) -> Self {
+        self.patience = patience;
+        let held = self.held();
+        self.put(held);
+        self
     }
 
     /// `github.com`, hideGit's registered app, and the OS keychain.
@@ -105,6 +130,9 @@ impl GitHub {
 
     /// Restores a saved session, refreshing the token if it is about to expire.
     ///
+    /// Without a network that is left for the first request that finds one: the
+    /// session is not over because it could not be asked for.
+    ///
     /// `Ok(None)` when nothing is stored, which is the ordinary state of a
     /// first run rather than a failure.
     pub async fn resume(&self) -> Result<Option<Identity>, ForgeError> {
@@ -112,13 +140,14 @@ impl GitHub {
             return Ok(None);
         };
 
-        let token = if token.needs_refresh(OffsetDateTime::now_utc()) {
-            self.refreshed(&token).await?
-        } else {
-            token
-        };
-
         self.adopt(&token);
+        if let Err(error) = self.current().await {
+            if matches!(error, ForgeError::NotAuthenticated(_)) {
+                self.adopt_none();
+                return Err(error);
+            }
+            tracing::warn!(%error, "the token could not be refreshed yet");
+        }
         Ok(Some(Identity {
             login: token.login,
             name: None,
@@ -128,12 +157,32 @@ impl GitHub {
 
     /// Forgets the token, here and in the keychain.
     pub async fn sign_out(&self) -> Result<(), ForgeError> {
+        // Or one that is being refreshed would come back after it.
+        let _alone = self.refreshing.lock().await;
         self.adopt_none();
         token::clear(&self.store, &self.endpoint.host).await
     }
 
-    /// Exchanges a refresh token and stores what came back.
-    async fn refreshed(&self, token: &StoredToken) -> Result<StoredToken, ForgeError> {
+    /// The client to send a request with, with a token that is good for a while yet.
+    ///
+    /// Asked for before every one. A token lasts eight hours, and hideGit is left
+    /// open for longer.
+    async fn current(&self) -> Result<Octocrab, ForgeError> {
+        let ends = || {
+            self.held()
+                .filter(|token| token.needs_refresh(OffsetDateTime::now_utc()))
+        };
+        if ends().is_some() {
+            let _alone = self.refreshing.lock().await;
+            if let Some(token) = ends() {
+                self.refresh(&token).await?;
+            }
+        }
+        Ok(self.crab())
+    }
+
+    /// Exchanges a refresh token, and adopts and stores what came back.
+    async fn refresh(&self, token: &StoredToken) -> Result<(), ForgeError> {
         let refresh = token
             .refresh
             .as_ref()
@@ -147,14 +196,18 @@ impl GitHub {
         )
         .await?;
         let fresh = issued.into_stored(token.login.clone());
-        token::save(&self.store, &self.endpoint.host, fresh.clone()).await?;
-        Ok(fresh)
+        self.adopt(&fresh);
+        // The old one is spent, so this is the session now, stored or not.
+        if let Err(error) = token::save(&self.store, &self.endpoint.host, fresh).await {
+            tracing::warn!(%error, "the new token is not stored, and lasts until hideGit is closed");
+        }
+        Ok(())
     }
 
     /// A client for the OAuth endpoints, which are unauthenticated and live on
     /// the website rather than the API host.
     fn oauth_client(&self) -> Octocrab {
-        Octocrab::builder()
+        builder(self.patience)
             .base_uri(&self.endpoint.oauth)
             .and_then(|builder| {
                 // GitHub's OAuth endpoints answer form-encoded by default;
@@ -172,13 +225,24 @@ impl GitHub {
     }
 
     fn adopt(&self, token: &StoredToken) {
-        *self.crab.write().unwrap_or_else(PoisonError::into_inner) =
-            build(&self.endpoint.api, Some(token));
+        self.put(Some(token.clone()));
     }
 
     fn adopt_none(&self) {
+        self.put(None);
+    }
+
+    fn put(&self, token: Option<StoredToken>) {
         *self.crab.write().unwrap_or_else(PoisonError::into_inner) =
-            build(&self.endpoint.api, None);
+            build(&self.endpoint.api, token.as_ref(), self.patience);
+        *self.held.write().unwrap_or_else(PoisonError::into_inner) = token;
+    }
+
+    fn held(&self) -> Option<StoredToken> {
+        self.held
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The HTTP client, recovered if a panic poisoned the lock.
@@ -214,7 +278,8 @@ impl GitHub {
         let payload = json!({ "query": document, "variables": variables });
 
         let response: GraphqlResponse<T> = self
-            .crab()
+            .current()
+            .await?
             .post("/graphql", Some(&payload))
             .await
             .map_err(|error| self.transport(error))?;
@@ -241,6 +306,39 @@ impl GitHub {
                 }
             }
         }
+    }
+
+    /// Posts to `path`, and once more to where GitHub says that it is now.
+    ///
+    /// It says so for a repository that was renamed or moved. The HTTP client follows
+    /// that by itself for a request with nothing in it, and not for this. The token
+    /// goes along, so nothing is sent to another server.
+    async fn post_following(
+        &self,
+        path: String,
+        body: &serde_json::Value,
+    ) -> Result<octocrab::models::pulls::PullRequest, ForgeError> {
+        let crab = self.current().await?;
+        let failed = |error| self.transport(error);
+        let mut answer = crab._post(path, Some(body)).await.map_err(failed)?;
+        if answer.status().is_redirection()
+            && let Some(there) = self.on_this_server(answer.headers())
+        {
+            answer = crab._post(there, Some(body)).await.map_err(failed)?;
+        }
+        let answer = octocrab::map_github_error(answer).await.map_err(failed)?;
+        let text = crab.body_to_string(answer).await.map_err(failed)?;
+        serde_json::from_str(&text).map_err(|error| ForgeError::Malformed {
+            host: self.endpoint.host.clone(),
+            detail: error.to_string(),
+        })
+    }
+
+    /// Where a redirect goes, if that is the server that it came from.
+    fn on_this_server(&self, headers: &http::HeaderMap) -> Option<String> {
+        let to = headers.get(http::header::LOCATION)?.to_str().ok()?;
+        let path = to.strip_prefix(self.endpoint.api.trim_end_matches('/'))?;
+        path.starts_with('/').then(|| path.to_owned())
     }
 
     /// Classifies an octocrab failure, keeping GitHub's own words.
@@ -428,14 +526,17 @@ impl Forge for GitHub {
         // REST rather than the GraphQL mutation, which needs the repository's
         // node id and therefore a round trip to look it up first.
         let created = self
-            .crab()
-            .pulls(&repo.owner, &repo.name)
-            .create(&draft.title, &draft.head, &draft.base)
-            .body(&draft.body)
-            .draft(draft.draft)
-            .send()
-            .await
-            .map_err(|error| self.transport(error))?;
+            .post_following(
+                format!("/repos/{}/{}/pulls", repo.owner, repo.name),
+                &json!({
+                    "title": draft.title,
+                    "head": draft.head,
+                    "base": draft.base,
+                    "body": draft.body,
+                    "draft": draft.draft,
+                }),
+            )
+            .await?;
 
         // Review and check state are deliberately not invented here. A pull
         // request one second old has no review decision and no checks that have
@@ -489,14 +590,27 @@ impl Forge for GitHub {
     }
 }
 
+/// What every client starts from: one that gives up on a server that says nothing,
+/// and that asks once. By itself it asks three more times at once, also when it was
+/// told that it asks too much. When to ask again is for `poll::Schedule`.
+pub(crate) fn builder(
+    patience: Duration,
+) -> OctocrabBuilder<NoSvc, DefaultOctocrabBuilderConfig, NoAuth, NotLayerReady> {
+    Octocrab::builder()
+        .add_retry_config(RetryConfig::None)
+        .set_connect_timeout(Some(patience))
+        .set_read_timeout(Some(patience))
+        .set_write_timeout(Some(patience))
+}
+
 /// An API client, with a token if there is one.
 ///
 /// `user_access_token` rather than `personal_token`: both send a bearer token,
 /// but the first is what a GitHub App's user-to-server token is, and naming it
 /// correctly is what keeps the next reader from concluding the App path was
 /// never implemented.
-fn build(api: &str, token: Option<&StoredToken>) -> Octocrab {
-    let builder = Octocrab::builder();
+fn build(api: &str, token: Option<&StoredToken>, patience: Duration) -> Octocrab {
+    let builder = builder(patience);
     let builder = match token {
         Some(token) => builder.user_access_token(token.access.expose().to_owned()),
         None => builder,

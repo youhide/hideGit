@@ -3991,6 +3991,7 @@ version = "0.0.3"
 dependencies = [
  "directories",
  "embed-resource",
+ "futures",
  "hidegit-app",
  "hidegit-core",
  "hidegit-forge",
@@ -4000,6 +4001,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "time",
+ "tokio",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.13+spec-1.1.0",
  "tracing",
@@ -4032,10 +4034,12 @@ dependencies = [
  "gix",
  "hidegit-core",
  "notify-debouncer-full",
+ "rustix",
  "tempfile",
  "thiserror 2.0.19",
  "time",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -4077,6 +4081,7 @@ dependencies = [
  "tracing",
  "ttf-parser",
  "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]

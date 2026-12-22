@@ -21,7 +21,7 @@ use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
-use crate::components::{Button, IconButton, Segmented, caption};
+use crate::components::{Button, IconButton, Segmented, caption, prose};
 use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
@@ -637,8 +637,9 @@ impl Shell {
             )
     }
 
-    /// What went wrong, in Git's own words. The newest is at the bottom, nearest
-    /// to where the last one was read.
+    /// What went wrong, in Git's own words, and the notes that nothing else on
+    /// screen would tell. The newest is at the bottom, nearest to where the last one
+    /// was read.
     fn toasts(&self, state: &State, cx: &App) -> Option<impl IntoElement + use<>> {
         if state.toasts.is_empty() {
             return None;
@@ -651,6 +652,23 @@ impl Shell {
                 self.sends(Message::ToastCopied(toast.id)),
             );
             let id = usize::try_from(toast.id).unwrap_or_default();
+            let (kind, color) = if toast.is_note {
+                (Icon::Info, theme.accent)
+            } else {
+                (Icon::Warning, theme.danger)
+            };
+            let button = if let Some(link) = &toast.link {
+                let open = self.sends(Message::OpenUrl(link.clone()));
+                let label = text.get("toast.update.open").to_owned();
+                let button = Button::new(("toast-open", id), label).icon(Icon::External);
+                Some(button.on_click(move |_, window, cx| open(window, cx)))
+            } else if toast.is_note || (toast.advice.is_empty() && toast.details.is_empty()) {
+                None
+            } else {
+                let label = text.get("toast.copy").to_owned();
+                let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
+                Some(button.on_click(move |_, window, cx| copy(window, cx)))
+            };
             div()
                 .id(("toast", id))
                 .debug_selector(|| format!("toast-{id}"))
@@ -672,11 +690,7 @@ impl Shell {
                         .flex()
                         .items_start()
                         .gap_2()
-                        .child(
-                            div()
-                                .pt(px(2.))
-                                .child(icon(Icon::Warning, px(14.), theme.danger)),
-                        )
+                        .child(div().pt(px(2.)).child(icon(kind, px(14.), color)))
                         .child(div().flex_1().min_w_0().child(toast.summary.clone()))
                         .child(
                             IconButton::new(
@@ -687,6 +701,18 @@ impl Shell {
                             .on_click(move |_, window, cx| dismiss(window, cx)),
                         ),
                 )
+                // Under the title. The words of others get the whole width.
+                .when(!toast.advice.is_empty(), |card| {
+                    let advice = div().id(("toast-advice", id)).pl(px(22.));
+                    card.child(
+                        advice
+                            .debug_selector(|| format!("toast-advice-{id}"))
+                            .max_h(px(TOAST_DETAILS))
+                            .overflow_y_scroll()
+                            .text_color(theme.muted)
+                            .child(prose(&toast.advice, cx)),
+                    )
+                })
                 .when(!toast.details.is_empty(), |card| {
                     card.child(
                         div()
@@ -698,15 +724,8 @@ impl Shell {
                             .text_color(theme.muted)
                             .child(toast.details.clone()),
                     )
-                    .child(
-                        div().flex().justify_end().child(
-                            Button::new(("toast-copy", id), text.get("toast.copy").to_owned())
-                                .icon(Icon::Copy)
-                                .quiet()
-                                .on_click(move |_, window, cx| copy(window, cx)),
-                        ),
-                    )
                 })
+                .children(button.map(|button| div().flex().justify_end().child(button.quiet())))
         };
         Some(
             div()

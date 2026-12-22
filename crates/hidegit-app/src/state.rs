@@ -5,10 +5,12 @@
 //! the start, because multi-repository tabs are M6 and retrofitting them into a
 //! single-repository shape would be a rewrite rather than an addition.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::asking::Asking;
 use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
@@ -21,14 +23,14 @@ use hidegit_core::ops::{
     SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{GitBackend, LogPage};
+use hidegit_core::{AuthProblem, GitBackend, LogPage};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
     PullRequestDetail, RepoRef, Schedule, Watcher,
 };
 
 use crate::i18n::Catalogue;
-use crate::message::{Message, UiError};
+use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 
 /// How many commits one background load fetches.
@@ -134,6 +136,8 @@ pub struct ForgeSession {
     /// has to say which of the two it is: "sign in" and "hideGit cannot store a
     /// token on this machine" call for entirely different next actions.
     pub no_keychain: bool,
+    /// How many polls there have been, which numbers them.
+    pub polls: u64,
 }
 
 impl ForgeSession {
@@ -159,9 +163,29 @@ pub struct PrPanel {
     /// What was seen last time, so a poll produces *transitions* rather than
     /// state. Per repository, because the numbers are.
     pub watcher: Watcher,
+    /// The polls that have not been answered.
+    pub asked: BTreeSet<u64>,
 }
 
 impl PrPanel {
+    /// Whether the answer to a poll still counts. One that comes after the answer to
+    /// a later poll is older than what is known: compared with it, everything would
+    /// have changed back, and be news again next time.
+    pub fn takes(&mut self, answer: u64) -> bool {
+        let counts = self.asked.contains(&answer);
+        if counts {
+            self.asked = self.asked.split_off(&(answer + 1));
+        }
+        counts
+    }
+
+    /// Starts again for somebody else, who has other roles. That difference is not
+    /// news, and neither is what was asked for the one before.
+    pub fn forget(&mut self) {
+        self.watcher.reset();
+        self.asked.clear();
+    }
+
     pub fn find(&self, number: u64) -> Option<&PullRequest> {
         self.items.iter().find(|pr| pr.number == number)
     }
@@ -504,9 +528,31 @@ impl Operation {
 pub struct PushTarget {
     pub remote: String,
     pub branch: String,
-    pub refspec: String,
+    /// What it is called there.
+    pub on_remote: String,
     /// True when the branch has no upstream yet, so the push should record one.
     pub set_upstream: bool,
+    /// Whether the two names differ and nothing in the configuration says that this
+    /// is meant. Git refuses such a push.
+    pub is_doubtful: bool,
+}
+
+impl PushTarget {
+    /// Fully qualified on both sides, so a branch whose name also matches a tag
+    /// cannot be resolved to the wrong thing on either end.
+    pub fn refspec(&self) -> String {
+        format!("refs/heads/{}:refs/heads/{}", self.branch, self.on_remote)
+    }
+
+    /// The same branch under its own name, which it follows from then on.
+    pub fn under_its_own_name(&self) -> Self {
+        Self {
+            on_remote: self.branch.clone(),
+            set_upstream: true,
+            is_doubtful: false,
+            ..self.clone()
+        }
+    }
 }
 
 /// A transient message.
@@ -514,7 +560,14 @@ pub struct PushTarget {
 pub struct Toast {
     pub id: u64,
     pub summary: String,
+    /// What hideGit has to say about it, such as what to do.
+    pub advice: String,
+    /// What Git said, or the forge or the system.
     pub details: String,
+    /// Whether nothing failed.
+    pub is_note: bool,
+    /// Where a note leads, for the button on it.
+    pub link: Option<String>,
 }
 
 /// Loaded history, plus where the viewport sits in it.
@@ -1339,31 +1392,62 @@ impl OpenRepo {
         // upstream pointing at the old one, which is the ordinary state — pushing
         // to the local name instead would quietly create a second branch on the
         // remote rather than updating the one being tracked.
-        let upstream = self
-            .refs
-            .locals
-            .iter()
-            .find(|b| b.name.full == name.full)
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        let upstream = local
             .and_then(|b| b.upstream.as_deref())
             .and_then(|full| full.strip_prefix("refs/remotes/"))
-            .and_then(|rest| rest.split_once('/'))
-            .map(|(remote, on_remote)| (remote.to_owned(), on_remote.to_owned()));
+            .and_then(|rest| self.remote_and_branch(rest));
 
         let set_upstream = upstream.is_none();
-        let (remote, on_remote) = match upstream {
-            Some(pair) => pair,
+        let (remote, on_remote) = match (local.and_then(|b| b.push.remote.clone()), upstream) {
+            // Set up to go somewhere else than it comes from, which is what a fork
+            // is for. There it has its own name, as Git would have it.
+            (Some(fork), Some((from, _))) if fork != from => (fork, branch.clone()),
+            (_, Some(pair)) => pair,
             // Nothing tracked yet, so it goes out under its own name.
-            None => (self.default_remote()?, branch.clone()),
+            (Some(remote), None) => (remote, branch.clone()),
+            (None, None) => (self.default_remote()?, branch.clone()),
         };
 
+        let into_upstream = local.is_some_and(|b| b.push.into_upstream);
         Some(PushTarget {
             remote,
-            // Fully qualified on both sides, so a branch whose name also matches a
-            // tag cannot be resolved to the wrong thing on either end.
-            refspec: format!("refs/heads/{branch}:refs/heads/{on_remote}"),
-            branch,
             set_upstream,
+            is_doubtful: on_remote != branch && !into_upstream,
+            branch,
+            on_remote,
         })
+    }
+
+    /// Every remote, as a fetch goes to them.
+    pub fn remote_names(&self) -> String {
+        let names: Vec<&str> = self.remotes.iter().map(|r| r.name.as_str()).collect();
+        names.join(", ")
+    }
+
+    /// The remote that a pull goes to.
+    pub fn pulls_from(&self) -> String {
+        let Head::Branch { name, .. } = &self.head else {
+            return self.remote_names();
+        };
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        local
+            .and_then(|b| b.upstream.as_deref()?.strip_prefix("refs/remotes/"))
+            .and_then(|rest| self.remote_and_branch(rest))
+            .map_or_else(|| self.remote_names(), |(remote, _)| remote)
+    }
+
+    /// `origin/release/1.x` as the remote and the branch on it. The name of a remote
+    /// can have a slash too, so it is looked for among those there are.
+    fn remote_and_branch(&self, short: &str) -> Option<(String, String)> {
+        let known = self.remotes.iter().filter_map(|remote| {
+            let branch = short.strip_prefix(&remote.name)?.strip_prefix('/')?;
+            Some((remote.name.as_str(), branch))
+        });
+        known
+            .max_by_key(|(remote, _)| remote.len())
+            .or_else(|| short.split_once('/'))
+            .map(|(remote, branch)| (remote.to_owned(), branch.to_owned()))
     }
 
     /// Ahead/behind for a branch, or `None` when it tracks nothing.
@@ -1399,6 +1483,9 @@ pub struct App {
     pub toasts: Vec<Toast>,
     /// The confirmation currently on screen, if any.
     pub confirming: Option<Confirmation>,
+    /// What Git and `ssh` want to know, the first of them on screen. More than one if
+    /// two repositories have an operation at the same time.
+    pub asking: VecDeque<Asking>,
     /// The action sheet currently on screen, if any.
     /// The settings panel is open.
     ///
@@ -1514,6 +1601,7 @@ impl Default for App {
             settings_error: None,
             toasts: Vec::new(),
             confirming: None,
+            asking: VecDeque::new(),
             sheet: None,
             prompt: None,
             forge: ForgeSession::default(),
@@ -1607,19 +1695,79 @@ impl App {
 
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
+        let (summary, advice) = match error.kind {
+            ErrorKind::Auth(problem) => self.what_to_do(problem, error),
+            ErrorKind::LeaseRefused => {
+                let say = |key: &str| self.text.get(key).to_owned();
+                (say("toast.lease.title"), say("toast.lease.body"))
+            }
+            _ => (error.summary.clone(), String::new()),
+        };
+        let details = error.details.trim_end().to_owned();
+        self.add_toast(summary, advice, details);
+    }
+
+    fn add_toast(&mut self, summary: String, advice: String, details: String) -> &mut Toast {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(Toast {
             id,
-            summary: error.summary.clone(),
-            details: error.details.clone(),
+            summary,
+            advice,
+            details,
+            is_note: false,
+            link: None,
         });
+        self.toasts.last_mut().expect("one was just added")
     }
 
-    /// Something worth saying about an operation that went well.
-    pub fn note(&mut self, title: &str, body: &str) {
-        let note = UiError::new(self.text.get(title), self.text.get(body));
-        self.toast(&note);
+    /// What happened at a remote that let nobody in, and what to do about it.
+    fn what_to_do(&self, problem: AuthProblem, error: &UiError) -> (String, String) {
+        let (title, body) = match problem {
+            AuthProblem::NoCredentials => ("auth.no-credentials.title", "auth.no-credentials.body"),
+            AuthProblem::Rejected => ("auth.rejected.title", "auth.rejected.body"),
+            AuthProblem::KeyRefused => ("auth.key-refused.title", "auth.key-refused.body"),
+            AuthProblem::KeyLocked => ("auth.key-locked.title", "auth.key-locked.body"),
+            AuthProblem::UnknownHost => ("auth.unknown-host.title", "auth.unknown-host.body"),
+            AuthProblem::ChangedHost => ("auth.changed-host.title", "auth.changed-host.body"),
+            AuthProblem::Certificate => ("auth.certificate.title", "auth.certificate.body"),
+        };
+        // One where Git can ask. A clone has no remote yet, and no folder to be in.
+        let is_url = error.remote.contains([':', '/']);
+        let verb = if is_url { "ls-remote" } else { "fetch" };
+        // Git LFS has a server of its own, which a fetch by hand would not ask.
+        let of_lfs = error.details.contains("batch response: ");
+        let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
+            (error.remote.clone(), "git lfs fetch".to_owned())
+        } else if of_lfs {
+            (error.remote.clone(), format!("git push {}", error.remote))
+        } else if error.remote.is_empty() {
+            let name = self.text.get("auth.some-remote").to_owned();
+            (name, "git fetch --all".to_owned())
+        } else {
+            (error.remote.clone(), format!("git {verb} {}", error.remote))
+        };
+        let what = [("remote", &remote as &dyn Display), ("command", &command)];
+        let body = self.text.fill(body, &what);
+        (self.text.fill(title, &what), body)
+    }
+
+    /// Something that is not right and that hideGit noticed itself. `title` and `body`
+    /// are keys of the catalogue, and `values` go into both.
+    pub fn complain(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) {
+        self.say(title, body, values);
+    }
+
+    /// Something worth saying when nothing failed, from the catalogue too.
+    pub fn note(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) -> &mut Toast {
+        let note = self.say(title, body, values);
+        note.is_note = true;
+        note
+    }
+
+    fn say(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) -> &mut Toast {
+        let (title, body) = (self.text.fill(title, values), self.text.fill(body, values));
+        self.add_toast(title, body, String::new())
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {

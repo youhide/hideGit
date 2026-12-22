@@ -195,6 +195,19 @@ be done to it. Under a list is the way to make what it holds.
 **A branch only a remote has is under that remote's name**, and one a local branch tracks is left out,
 because it is the same line of work. A remote that has been added and never fetched says so in its own list.
 
+**A new branch follows the branch of a remote it was started from only if it has the same name.** Git makes it
+follow in any case and then refuses to push it there; hideGit pushes to what a branch follows, and a `topic`
+started from `origin/main` would have gone into `main`. It is published under its own name instead.
+
+**A push goes where the branch comes from, and to the branch it follows there.** When that one has another
+name, because the branch was started from it in a terminal or was renamed since, a sheet asks: publish it under
+its own name, which it then follows, or push into the other, named in full. Git refuses to push there at all.
+With `push.default` set to `upstream` nothing is asked, because then that is what was asked for.
+
+`branch.<name>.pushRemote` and `remote.pushDefault` send it to another remote, a fork, under its own name. The
+arrows still count against the branch it follows, so after a push to a fork they say what the project does not
+have, and not what the fork does not.
+
 **Ahead/behind has three states that must stay distinct.** A branch that tracks nothing shows nothing
 at all, because `↑0 ↓0` would claim an upstream that does not exist. A branch level with its upstream
 also shows nothing — the absence *is* the "no news" state, and a column of zeroes is noise. Only real
@@ -359,6 +372,16 @@ because that text is the most useful thing hideGit has to say when a command fai
 silent: the refresh that follows an operation is its result, and a toast per click is noise. There is
 one exception — a push that was *partly* refused says so, because a push that appears to have worked
 and did not is exactly the lie the silence rule exists to avoid.
+
+What hideGit has to say itself, such as what to do about a refused key, is a sentence between the title and
+that text, in the font of the interface. Git's words are monospaced below it, so that the two cannot be taken
+for each other. **Copy details** takes all of it.
+
+A **note** is a toast for what nothing else on screen would tell when nothing failed: a stash that was
+kept, commits a rebase left out, a missing `git-lfs`, a newer hideGit, a sign-in that ran out. It has the accent and not the danger
+colour, reads as a sentence and not as output, and has no **Copy details**.
+
+A question that names files puts each on a line of its own, five at most and then how many more.
 
 ## Diff view
 
@@ -810,7 +833,8 @@ which is enough for a small diff, and past that draws the text plain and the col
 
 **Destructive actions.** Discard, hard reset, force push, branch delete, tag delete, remote removal and
 stash drop each name what will be lost — "Discard changes to 3 files? This cannot be undone." — and
-never rely on a generic confirmation. Force push is `--force-with-lease`, and its confirmation says what the
+never rely on a generic confirmation. Force push is `--force-with-lease
+--force-if-includes`: a lease alone holds again after any fetch, also one made only to look. Its confirmation says what the
 lease protects. No control offers a plain `--force`.
 
 **What Git would replace without a word is asked about first.** It refuses to touch an untracked file, except
@@ -820,6 +844,24 @@ commit. So hideGit looks up what the operation brings and names up to five of th
 there are: in the question that a hard reset or a rebase asks anyway, and in one of its own for the others,
 which otherwise ask nothing. A file that already is what it would become is not named. A pull fetches first,
 because only then is it known what comes.
+
+What an update of a submodule would replace *inside the submodule* is not looked up. Git refuses there what it
+refuses anywhere, and replaces an ignored file without a word.
+
+**What Git and `ssh` would ask in a terminal is asked in a dialog**: a user name, a password or token, the
+passphrase of a key, whether to trust a server, and anything else that wants a text. Its title is the operation
+that somebody started, with the remote. hideGit's own words are above the field, and what Git or `ssh` says is
+below it, monospaced and in a box, because part of that can come from the server.
+
+- Only a user name is legible while it is typed. The other fields cannot be copied from, have no undo, and give
+  a screen reader dots.
+- After a wrong answer it asks again and says that the last one was not accepted.
+- Escape and *Cancel the operation* do that. Enter answers, but it does not trust a server: that takes the button,
+  after the fingerprint, which is shown in full.
+- A server whose key has *changed* is refused, and no button accepts it.
+- An operation that ends takes its question away. Two repositories that ask at once are asked about in turn.
+- Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
+  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
 
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by

@@ -103,6 +103,11 @@ pub enum GitError {
     #[error("the operation was cancelled")]
     Cancelled { stale_lock: Option<PathBuf> },
 
+    /// A push that replaces what is there was refused, because that has commits this
+    /// branch never had. `said` is what Git said.
+    #[error("the remote has commits that this push would throw away")]
+    LeaseRefused { said: String },
+
     /// A `git` invocation exited non-zero. Carries the argument vector and
     /// Git's own stderr, so a bug report contains what is needed to reproduce
     /// it and the UI can show Git's message verbatim instead of paraphrasing.
@@ -152,67 +157,139 @@ impl GitError {
     }
 }
 
-/// Recognises a credential failure in a network command's stderr.
+/// Recognises, in a network command's stderr, a failure to prove who one is, or to
+/// believe who the server is.
 ///
-/// The point is to let the UI offer the action that fixes it — "no credential
-/// helper answered for `origin`" with the remote named — instead of only showing
-/// a wall of text.
+/// The point is to let the UI say what to do about it, which Git and `ssh` leave
+/// out: they would have asked, in a terminal, and here there is none.
 ///
 /// **Matching on Git's wording is a real maintenance cost.** Its messages are
 /// good but they are not an interface, and they change. That is mitigated by
 /// returning the original [`GitError::Command`] untouched whenever nothing
 /// matches: a phrase hideGit stops recognising degrades to "here is exactly what
 /// git said", which is never wrong, rather than to a confident wrong diagnosis.
+///
+/// `remote` may be empty, for `git fetch --all` and submodules. Which one it was is
+/// then in what Git said.
 pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError {
-    let GitError::Command { ref stderr, .. } = error else {
+    let GitError::Command { stderr, .. } = &error else {
         return error;
     };
 
-    // `GIT_TERMINAL_PROMPT=0` is set on every invocation precisely so a missing
-    // credential fails fast instead of hanging on a prompt nobody can see. These
-    // are the shapes that failure takes.
-    const NO_CREDENTIALS: &[&str] = &[
-        "terminal prompts disabled",
-        "could not read Username",
-        "could not read Password",
-        "no askpass",
-    ];
-    const REJECTED: &[&str] = &[
-        "Authentication failed",
-        "Permission denied (publickey)",
-        "Invalid username or token",
-        "access denied or repository not exported",
-    ];
-
-    let contains = |needles: &[&str]| needles.iter().any(|needle| stderr.contains(needle));
-
-    if contains(NO_CREDENTIALS) {
-        return AuthError::NoCredentials {
-            remote: remote.to_owned(),
-        }
-        .into();
+    let Some(problem) = recognise(stderr) else {
+        return error;
+    };
+    let failed = stderr.lines().find_map(|line| {
+        let of_a_submodule = line
+            .strip_prefix("fatal: clone of '")
+            .and_then(|rest| Some(rest.split_once("' into submodule path")?.0));
+        of_a_submodule
+            .or_else(|| line.strip_prefix("error: could not fetch "))
+            .or_else(|| line.strip_prefix("error: Could not fetch "))
+    });
+    let remote = if remote.is_empty() {
+        failed.unwrap_or_default().trim()
+    } else {
+        remote
+    };
+    AuthError {
+        problem,
+        remote: remote.to_owned(),
+        said: stderr.clone(),
     }
-    if contains(REJECTED) {
-        return AuthError::Rejected {
-            remote: remote.to_owned(),
-        }
-        .into();
-    }
-
-    error
+    .into()
 }
 
-/// Why authentication failed. Populated from M3, when writes to a remote
-/// start going through the user's credential helper.
-#[derive(Debug, Error)]
-pub enum AuthError {
-    #[error("authentication failed for {remote}")]
-    Rejected { remote: String },
+fn recognise(stderr: &str) -> Option<AuthProblem> {
+    use AuthProblem as P;
 
-    /// `git` wanted to prompt on a terminal that does not exist. hideGit sets
-    /// `GIT_TERMINAL_PROMPT=0` precisely so this fails fast instead of hanging.
-    #[error("{remote} needs credentials, and no credential helper supplied them")]
-    NoCredentials { remote: String },
+    // The first that is there counts: a changed host key is also one that could not
+    // be verified, and a locked key also one that was refused.
+    const WORDS: &[(&str, P)] = &[
+        ("REMOTE HOST IDENTIFICATION HAS CHANGED", P::ChangedHost),
+        ("Host key verification failed", P::UnknownHost),
+        // It looked for somebody to ask, and there is nobody.
+        ("ssh_askpass: exec", P::KeyLocked),
+        ("Permission denied (", P::KeyRefused),
+        // `GIT_TERMINAL_PROMPT=0` is set on every invocation precisely so a missing
+        // credential fails fast instead of hanging on a prompt nobody can see. These
+        // are the shapes that failure takes.
+        ("terminal prompts disabled", P::NoCredentials),
+        ("could not read Username", P::NoCredentials),
+        ("could not read Password", P::NoCredentials),
+        ("no askpass", P::NoCredentials),
+        ("Authentication failed", P::Rejected),
+        ("Invalid username or token", P::Rejected),
+        ("access denied or repository not exported", P::Rejected),
+        // Of the libraries Git is built with: OpenSSL and the system's, GnuTLS.
+        ("SSL certificate problem", P::Certificate),
+        ("server certificate verification failed", P::Certificate),
+        ("SSL certificate verification failed", P::Certificate),
+    ];
+    let known = WORDS.iter().find(|(words, _)| stderr.contains(words));
+    known.map(|(_, problem)| *problem)
+}
+
+/// Whether a command failed because a user name or a password was wrong.
+pub(crate) fn is_wrong_password(error: &GitError) -> bool {
+    let GitError::Command { stderr, .. } = error else {
+        return false;
+    };
+    matches!(recognise(stderr), Some(AuthProblem::Rejected))
+}
+
+/// Why a remote could not be reached with what there is to prove.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{}", problem.about(remote))]
+pub struct AuthError {
+    pub problem: AuthProblem,
+    /// Its name, or its URL while it is cloned. Empty when Git does not say.
+    pub remote: String,
+    /// Everything Git and `ssh` said.
+    pub said: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthProblem {
+    /// `git` wanted to ask for a name and a password, and there was no helper that
+    /// knew them.
+    NoCredentials,
+    /// The name or the password was wrong.
+    Rejected,
+    /// The server takes none of the SSH keys it was offered. A key whose passphrase
+    /// was asked for and not given is among those too.
+    KeyRefused,
+    /// The key has a passphrase, and there is no program to ask for it.
+    KeyLocked,
+    /// `ssh` has not seen the server before, and would have asked.
+    UnknownHost,
+    /// The server has another key than the one on record.
+    ChangedHost,
+    /// Nobody Git trusts vouches for the certificate of the server.
+    Certificate,
+}
+
+impl AuthProblem {
+    fn about(self, remote: &str) -> String {
+        let remote = if remote.is_empty() {
+            "the remote"
+        } else {
+            remote
+        };
+        match self {
+            Self::NoCredentials => {
+                format!("{remote} asks for a password, and no credential helper has one")
+            }
+            Self::Rejected => format!("{remote} did not accept the user name or the password"),
+            Self::KeyRefused => format!("{remote} accepted none of your SSH keys"),
+            Self::KeyLocked => format!("the SSH key for {remote} needs its passphrase"),
+            Self::UnknownHost => format!("ssh does not know the server of {remote} yet"),
+            Self::ChangedHost => {
+                format!("the server of {remote} has another key than the one ssh knows")
+            }
+            Self::Certificate => format!("the certificate of {remote} cannot be verified"),
+        }
+    }
 }
 
 /// A three-component version number, as reported by `git --version`.
@@ -251,33 +328,58 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_prompt_that_could_not_be_shown_is_a_missing_credential() {
-        let error = classify_remote_failure(
-            "origin",
-            failure(
-                "fatal: could not read Username for 'https://example.invalid': \
-                 terminal prompts disabled\n",
-            ),
-        );
-
-        match error {
-            GitError::Auth(AuthError::NoCredentials { remote }) => assert_eq!(remote, "origin"),
-            other => panic!("expected NoCredentials, got {other:?}"),
+    fn problem(remote: &str, stderr: &str) -> (AuthProblem, String) {
+        match classify_remote_failure(remote, failure(stderr)) {
+            GitError::Auth(error) => {
+                assert_eq!(error.said, stderr, "Git's words are kept");
+                (error.problem, error.remote)
+            }
+            other => panic!("not recognised: {other:?}"),
         }
     }
 
     #[test]
-    fn a_refused_key_or_password_is_a_rejection() {
-        for stderr in [
-            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://example.invalid'\n",
-            "git@example.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.\n",
+    fn each_failure_to_get_in_is_told_from_the_others() {
+        let denied = "git@example.invalid: Permission denied (publickey).\r\n\
+                      fatal: Could not read from remote repository.\n";
+        let nobody = "ssh_askpass: exec(/usr/bin/ssh-askpass): No such file or directory\r\n";
+        for (stderr, expected) in [
+            (
+                "fatal: could not read Username for 'https://example.invalid': \
+                 terminal prompts disabled\n",
+                AuthProblem::NoCredentials,
+            ),
+            (
+                "remote: Invalid username or token.\n\
+                 fatal: Authentication failed for 'https://example.invalid'\n",
+                AuthProblem::Rejected,
+            ),
+            (denied, AuthProblem::KeyRefused),
+            (&format!("{nobody}{denied}"), AuthProblem::KeyLocked),
+            (
+                "Host key verification failed.\r\n",
+                AuthProblem::UnknownHost,
+            ),
+            (
+                "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\r\n\
+                 Host key verification failed.\r\n",
+                AuthProblem::ChangedHost,
+            ),
+            (
+                "fatal: unable to access 'https://example.invalid/': \
+                 SSL certificate problem: self-signed certificate\n",
+                AuthProblem::Certificate,
+            ),
         ] {
-            match classify_remote_failure("upstream", failure(stderr)) {
-                GitError::Auth(AuthError::Rejected { remote }) => assert_eq!(remote, "upstream"),
-                other => panic!("expected Rejected for {stderr:?}, got {other:?}"),
-            }
+            assert_eq!(problem("origin", stderr), (expected, "origin".to_owned()));
         }
+    }
+
+    #[test]
+    fn fetching_every_remote_names_the_one_that_failed() {
+        let stderr = "fatal: could not read Username for 'https://example.invalid': \
+                      terminal prompts disabled\nerror: could not fetch work\n";
+        assert_eq!(problem("", stderr).1, "work");
     }
 
     #[test]

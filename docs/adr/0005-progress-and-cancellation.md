@@ -129,3 +129,10 @@ credential helpers. One mechanism covers all four, and the same
   for fetch *and* push, this ADR should be superseded rather than amended: the
   stderr parsing would go away entirely, which is a different design and not a
   tweak to this one.
+
+## Update: the whole group is stopped
+
+Two of the gaps above are closed. A cancelled command is asked to stop together with everything it started,
+and killed after three seconds; on Windows `taskkill` ends the tree at once, which no test runs. And the
+credential paths are tested against an OpenSSH server and a `git http-backend` that the suite starts, so the
+words that `classify_remote_failure` looks for are those of a real Git and a real `ssh`.

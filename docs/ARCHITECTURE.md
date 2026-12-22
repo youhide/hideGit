@@ -348,10 +348,12 @@ helper wraps every invocation and enforces:
 | `--end-of-options` instead, on `rev-parse --verify` and `rev-list` | On those, `--` means *paths follow*, which is a different and wrong request |
 | `git reset` is given a full object id, never a name | It means *paths follow* by `--` too, and as late as 2.43 it refuses `--end-of-options` |
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
+| `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
+| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)) |
 | `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
-| Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration |
+| Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration. What reaches Git is listed in `process.rs`: the SSH agent and command, who asks for a password, where credential helpers keep theirs, proxies and certificates |
 | `stderr` surfaced to the user **verbatim** on failure | Git's error messages are good. Paraphrasing them destroys information |
 | Every invocation logged at `debug` with its full argument vector | Bug reports become diagnosable |
 | Arbitrary user text on **stdin**, or attached to its option as `--opt=value` | A commit message or a branch name can never become a separate argument, whatever it starts with |
@@ -640,7 +642,8 @@ truth.
 
 **User tokens expire**, eight hours by default, and arrive with a refresh token. The keychain holds
 the access token, the refresh token and the expiry together, and a token within a minute of expiry
-is refreshed before it is used. If the App has expiry turned off, GitHub issues no refresh token,
+is refreshed before it is used, whenever that is: hideGit is left open for longer than eight hours. A
+refresh token is good once, so the requests of several repositories wait for one refresh. If the App has expiry turned off, GitHub issues no refresh token,
 the refresh path is never taken, and nothing has to be configured for either shape to work.
 
 **GitHub Enterprise is not wired up.** A self-hosted instance puts REST on `/api/v3` and GraphQL on
@@ -650,6 +653,9 @@ is a change in one place; detection alone only ever claims `github.com`, because
 a host hideGit merely guessed was GitHub is not a guess worth making.
 
 ### Polling
+
+A request that gets no answer for thirty seconds is given up on, and one that fails is not sent again by
+itself: the schedule below says when to ask next.
 
 Only repositories currently open in hideGit are polled. **One GraphQL query per repository per
 poll** returns every field the list and every notification need — review decision, check rollup,
@@ -668,10 +674,9 @@ nested page sizes are a rate-limit decision rather than a display one.
 | Window focused, PR panel open | 60 seconds |
 | Application in background | 15 minutes |
 
-The budget is read from the `rateLimit` block inside each response, and from
-`x-ratelimit-remaining` / `x-ratelimit-reset` alongside it: below 20% remaining the interval
-widens, below 5% polling stops until reset and says so in the UI. `Retry-After` is honoured
-exactly. Network failures back off exponentially from 30s to a 30-minute ceiling with jitter, and
+The budget is read from the `rateLimit` block inside each response: below 20% remaining the interval
+widens, below 5% polling stops until reset and says so in the UI. A refusal says nothing hideGit
+reads about when to come back, `Retry-After` included, so it is treated like a network failure. Those back off exponentially from 30s to a 30-minute ceiling with jitter, and
 never produce a notification — a failed poll updates a status indicator.
 
 **The scheduler lives in `hidegit-forge`; the timer that drives it is `hidegit-app`'s to ask for.**
@@ -684,14 +689,20 @@ tick.
 Notifications fire on *transitions*, not on state, and the first poll after startup establishes a
 baseline silently so launching the app never produces a burst of alerts for things already known.
 Signing in as a different account resets that baseline for the same reason: every role changes, and
-the change is not news about the pull requests. Events and their defaults are listed in
+the change is not news about the pull requests. What happened while hideGit was closed is therefore
+not told: nothing about the pull requests is kept from one start to the next. Events and their defaults are listed in
 [UI_SPEC.md](./UI_SPEC.md#pull-requests).
 
 **An ending arrives as an absence.** The poll asks only for open pull requests, so a merge and a
 close both look like a row disappearing — and `PrMerged` and `PrClosed` are different events. Each
 disappearance of a pull request *you wrote* therefore costs one extra request to read its state.
 That is a handful a day rather than one per poll, and it is the alternative to reporting both as
-the same thing.
+the same thing. If that request fails it is made again after the next poll.
+
+**An alert is given once.** A poll reads the fifty pull requests that changed last, so one of many
+leaves the page and comes back; what was known about it is kept, and it is not new. An answer that
+arrives after the answer to a later poll is dropped. When GitHub no longer accepts the token, polling
+stops and that is said once, because alerts that have stopped look like no news.
 
 **Delivery is behind a `Notifier` trait.** Nothing in CI can receive a notification — a Linux runner
 has no notification daemon and a macOS runner has no bundle to send from — so everything that
@@ -737,7 +748,10 @@ Some of these deserve emphasis:
 - **`Cancelled`** is what was asked for, so the UI reports it silently — unless `stale_lock` is set,
   which names an `index.lock` the killed `git` left behind. hideGit never deletes one.
 - **`Auth`** is produced by classifying a failed network command's stderr, which is how a missing
-  credential becomes an actionable message instead of a wall of text. Matching on Git's wording is a
+  credential becomes an actionable message instead of a wall of text. It tells seven things apart: no
+  password to give, a wrong one, a refused SSH key, one whose passphrase nobody can ask for, a server `ssh`
+  does not know, one whose key changed, and a certificate nobody vouches for. The interface says what to
+  do about each, with the command to run where Git can ask, and shows Git's own words below. Matching on Git's wording is a
   real maintenance cost, and anything unrecognised falls back to the verbatim `Command` error: a
   phrase we stop recognising degrades to "here is exactly what git said" rather than to a confident
   wrong diagnosis.
@@ -814,15 +828,21 @@ Stated plainly, because a reader should meet these here rather than discover the
    stderr, which has no machine form, and the fetch and push summaries, where
    [ADR-0005](./adr/0005-progress-and-cancellation.md) records why. All three fail soft — an
    unrecognised line costs a summary entry, never the operation.
-3. **Cancelling a network operation on Windows may leave a helper process behind.** Killing a process
-   there does not kill its children, and `git` spawns `git-remote-https` or an SSH client. Nothing in
-   a hermetic test suite is slow enough to exercise this, so it is a known gap rather than a solved
-   problem. ([ADR-0005](./adr/0005-progress-and-cancellation.md))
-4. **Credential helpers and SSH passphrases are not covered by the test suite.** Every remote in it
-   is a bare repository on a local path, which needs no authentication. `GIT_TERMINAL_PROMPT=0` makes
-   a missing credential fail fast rather than hang, and the failure is classified into `AuthError` —
-   but that classification is only ever exercised against synthetic stderr. Real credentials stay a
-   manual check on a developer's machine.
+3. **Cancelling a network operation is only tested on Linux and macOS.** `git` starts others for the
+   connection, and they are stopped with it: on Unix as one group, which is asked first so that `git`
+   takes away its locks and half-written packs, and killed after three seconds. Windows has no such
+   request, so there `taskkill` ends them all at once, and nothing in the suite runs that.
+   ([ADR-0005](./adr/0005-progress-and-cancellation.md))
+4. **Credentials are tested against servers of our own, on Unix.** `crates/hidegit-core/tests/network.rs`
+   starts OpenSSH and `git http-backend` with throwaway keys and passwords: a passphrase from the agent and
+   from `SSH_ASKPASS`, a credential helper with the right password, a wrong one and none, unknown and
+   changed servers, cancelling, a hook that refuses. The SSH part skips itself where OpenSSH is missing.
+   Nothing in it runs on Windows or reaches a hosting service, HTTPS differs from HTTP only by the
+   certificate, which was checked by hand, and `AuthError` still goes by the words of Git and `ssh`.
+   A helper or a proxy that never answers is waited for until Cancel, as Git itself does.
+   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. On Windows
+   hideGit asks nothing ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)), and OpenSSH before 8.4 still asks
+   in the terminal that hideGit was started from. A security key that waits to be touched does not say so.
 5. **GitHub is the only forge, and will be until 1.0.** That is
    [ADR-0003](./adr/0003-forge-github-first.md)'s decision — GitHub only *before* 1.0, behind a
    `Forge` trait from the start — not the end of the subject. A second provider is expected after

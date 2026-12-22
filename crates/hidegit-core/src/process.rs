@@ -17,12 +17,16 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use crate::error::{GitError, Version};
+use crate::ask::Conversation;
+#[cfg(unix)]
+use crate::ask::Door;
+use crate::error::{GitError, Version, is_wrong_password};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
 use crate::program::Program;
+use crate::redact::without_passwords;
 
 /// The oldest `git` hideGit runs against.
 ///
@@ -55,12 +59,42 @@ const INHERITED_VARS: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
-    // Credential and SSH plumbing, needed from M3 onward.
+    "XDG_CONFIG_HOME",
+    // How to reach an SSH server, and with what.
     "SSH_AUTH_SOCK",
     "SSH_AGENT_PID",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    // Who asks for a password or a passphrase, and what it needs to be on screen.
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
     "DISPLAY",
-    "XDG_CONFIG_HOME",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    // Where credential helpers keep what they know: the keyring of the desktop,
+    // the store Git Credential Manager was told to use, `pass` and GnuPG.
     "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GCM_CREDENTIAL_STORE",
+    "PASSWORD_STORE_DIR",
+    "GNUPGHOME",
+    "KRB5CCNAME",
+    // The way out of this network, in the spellings that curl and Git LFS read.
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    // And whose certificates to believe there.
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
 ];
 
 /// What [`INHERITED_VARS`] hold here.
@@ -192,11 +226,12 @@ impl GitCommand {
         self
     }
 
-    /// The argument vector, lossily stringified for logs and error reports.
+    /// The argument vector for logs and error reports: lossily stringified, and
+    /// without the passwords that a URL can have in it.
     pub fn argv(&self) -> Vec<String> {
         self.args
             .iter()
-            .map(|a| a.to_string_lossy().into_owned())
+            .map(|a| without_passwords(&a.to_string_lossy()).into_owned())
             .collect()
     }
 
@@ -208,6 +243,11 @@ impl GitCommand {
         // A subprocess blocking on a hidden prompt is an app that appears to
         // hang, so prompting is off and a missing credential is an error.
         env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        // `ssh` does not go by that. It asks in the terminal hideGit was started
+        // from, where nobody looks, unless it is told to leave that to a program:
+        // the one in `SSH_ASKPASS`, or none, and then it gives up. OpenSSH before
+        // 8.4 does not know this, and Cancel is the way out there.
+        env.push(("SSH_ASKPASS_REQUIRE".into(), "force".into()));
         // Git's output must not shift under the user's locale.
         env.push(("LC_ALL".into(), "C".into()));
         env.push(("LANG".into(), "C".into()));
@@ -316,10 +356,78 @@ impl GitCommand {
     /// words the way `run` does. Cancellation kills the child and then checks for
     /// a leftover `index.lock`, which is **reported, never deleted**: whatever
     /// holds it may still be working.
+    ///
+    /// Where there is somebody to ask, what Git and `ssh` want to know is asked, and
+    /// the command runs again when a password was wrong. See [`crate::ask`].
     pub fn run_streaming(
         &self,
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        let Some(conversation) = progress.conversation() else {
+            return self.run_once(progress, cancel, Vec::new());
+        };
+        loop {
+            let outcome = self.run_asking(conversation, progress, cancel);
+            let refused = matches!(&outcome, Err(error) if is_wrong_password(error));
+            if !refused || !conversation.may_run_again() {
+                return outcome;
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_asking(
+        &self,
+        conversation: &Conversation,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        /// Also when the command panics, or the scope would wait for ever.
+        struct Closing<'a>(&'a Door);
+        impl Drop for Closing<'_> {
+            fn drop(&mut self) {
+                self.0.close();
+            }
+        }
+
+        // Somebody who has one of their own keeps it.
+        let has_own = std::env::var_os("SSH_ASKPASS").is_some();
+        let door = (!has_own).then(Door::open).transpose();
+        let door = door.unwrap_or_else(|error| {
+            tracing::warn!(%error, "nobody can be asked for a password");
+            None
+        });
+        let Some((door, asks)) = door
+            .as_ref()
+            .and_then(|door| Some((door, door.environment()?)))
+        else {
+            return self.run_once(progress, cancel, Vec::new());
+        };
+        let asks = asks.map(|(name, value)| (name.into(), value));
+        std::thread::scope(|scope| {
+            scope.spawn(|| door.serve(conversation, cancel));
+            let _closing = Closing(door);
+            self.run_once(progress, cancel, asks.into())
+        })
+    }
+
+    /// Nobody is asked there. ADR-0013 says why.
+    #[cfg(not(unix))]
+    fn run_asking(
+        &self,
+        _: &Conversation,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        self.run_once(progress, cancel, Vec::new())
+    }
+
+    fn run_once(
+        &self,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+        asks: Vec<(OsString, OsString)>,
     ) -> Result<GitOutput, GitError> {
         // Checked before spawning as well as during: a click on Cancel while the
         // task was still queued should not start a network operation at all.
@@ -336,6 +444,7 @@ impl GitCommand {
             .args(&self.args)
             .env_clear()
             .envs(self.environment(&program))
+            .envs(asks)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -343,6 +452,10 @@ impl GitCommand {
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }
+
+        // `git` starts others for the connection, and they are stopped with it.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -391,12 +504,9 @@ impl GitCommand {
 
         loop {
             if cancel.is_cancelled() {
-                // Killing the child closes both pipes, which is what lets the
-                // reader threads finish rather than blocking for ever.
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stderr_reader.join();
-                let _ = stdout_reader.join();
+                stop(&mut child, &incoming);
+                // The threads that read are not waited for. They end with the pipes,
+                // and those are open for as long as anybody down the line holds them.
                 return Err(self.cancelled());
             }
 
@@ -432,7 +542,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: status.code(),
-                stderr: reason(stderr, &stdout),
+                stderr: reason(without_progress(&stderr), &stdout),
             });
         }
 
@@ -454,14 +564,97 @@ impl GitCommand {
     }
 }
 
+/// How long `git` has to clean up after itself.
+const TIME_TO_CLEAN_UP: Duration = Duration::from_secs(3);
+
+/// Stops `git` and everything it started: the program behind the connection, the
+/// one that unpacks. They hold its pipes, and one that waits for a server that says
+/// nothing does not notice that `git` is gone.
+///
+/// Asked first and killed after a while. Asked, `git` takes away its locks, the
+/// packs it was writing and the folder of a clone.
+fn stop(child: &mut Child, output: &std::sync::mpsc::Receiver<Vec<u8>>) {
+    signal_all(child, false);
+    let end = Instant::now() + TIME_TO_CLEAN_UP;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match output.recv_timeout(left) {
+            Ok(_) => {}
+            // Every one of them has let go of the pipe.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            // Somebody is there still, so the group is, and is this one.
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                signal_all(child, true);
+                break;
+            }
+        }
+    }
+    // Without its pipe it is as good as gone.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn signal_all(child: &Child, at_once: bool) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let signal = if at_once { Signal::KILL } else { Signal::TERM };
+    // It leads a group of its own, by its own number.
+    if let Err(error) = kill_process_group(Pid::from_child(child), signal) {
+        tracing::debug!(%error, "nothing left to stop");
+    }
+}
+
+/// There is no asking on Windows: a program without a window has nothing to be
+/// asked through. So the first time already takes them all.
+#[cfg(not(unix))]
+fn signal_all(child: &Child, _at_once: bool) {
+    let stopped = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if let Err(error) = stopped {
+        tracing::warn!(%error, "could not stop what git had started");
+    }
+}
+
+/// What is left of Git's stderr when it stops counting. Every step of every
+/// percentage is in it, and the reason comes after all of them.
+fn without_progress(stderr: &str) -> String {
+    let counts = |line: &str| {
+        let line = line.trim_start_matches("remote: ");
+        ProgressUpdate::parse(line).is_some()
+            // These go with it, and have no steps.
+            || line.starts_with("Enumerating objects: ")
+            || line.starts_with("Delta compression using ")
+            || (line.starts_with("Total ") && line.contains("pack-reused"))
+    };
+    let mut kept = String::new();
+    // `ssh` ends its lines in both.
+    for line in stderr.replace("\r\n", "\n").split(['\r', '\n']) {
+        // What the server says is filled up with spaces, to cover what was there.
+        let line = line.trim_end();
+        if !counts(line) && !(line.is_empty() && kept.is_empty()) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept.truncate(kept.trim_end().len());
+    kept
+}
+
 /// What Git said about a failure. Some of it goes to stdout, "nothing to commit"
 /// for one, and then stderr is empty.
 fn reason(stderr: String, stdout: &[u8]) -> String {
-    if stderr.trim().is_empty() {
+    let said = if stderr.trim().is_empty() {
         String::from_utf8_lossy(stdout).into_owned()
     } else {
         stderr
-    }
+    };
+    // Git leaves them out itself. A hook, a helper or an older one may not.
+    without_passwords(&said).into_owned()
 }
 
 /// Reports every progress line that is terminated, leaving any partial tail.

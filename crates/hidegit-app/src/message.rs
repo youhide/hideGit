@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::conflicts::Whole;
+use hidegit_core::ask::Secret;
 use hidegit_core::conflict::{ConflictFile, Resolution};
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -22,12 +23,13 @@ use hidegit_core::ops::{
     SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
-use hidegit_core::{GitBackend, GitError};
+use hidegit_core::{AuthProblem, GitBackend, GitError};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
 
-use crate::state::{Prompt, Selection, StagingRow};
+use crate::asking::Asking;
+use crate::state::{Prompt, PushTarget, Selection, StagingRow};
 
 /// A failure, in the shape the UI shows it.
 ///
@@ -41,6 +43,8 @@ pub struct UiError {
     pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
+    /// The remote it is about, for one that did not let anybody in.
+    pub remote: String,
 }
 
 /// What `update` has to know about a failure besides how to show it.
@@ -59,6 +63,13 @@ pub enum ErrorKind {
     NoKeychain,
     /// A file changed on disk since it was read, and was not written over.
     FileChanged,
+    /// The forge does not accept the token.
+    SignedOut,
+    /// A forced push would have thrown away commits of somebody else.
+    LeaseRefused,
+    /// A remote did not let anybody in. What to do about it is said in the language
+    /// of the interface, over what Git said.
+    Auth(AuthProblem),
 }
 
 impl UiError {
@@ -68,6 +79,7 @@ impl UiError {
             kind: ErrorKind::Other,
             summary: summary.into(),
             details: details.into(),
+            remote: String::new(),
         }
     }
 }
@@ -79,6 +91,8 @@ impl From<GitError> for UiError {
                 left_a_lock: stale_lock.is_some(),
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
+            GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
+            GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -91,13 +105,20 @@ impl From<GitError> for UiError {
                 argv.join(" "),
                 status.map_or_else(|| "killed by a signal".to_owned(), |s| s.to_string()),
             ),
+            GitError::Auth(auth) => auth.said.clone(),
+            GitError::LeaseRefused { said } => said.clone(),
             other => format!("{other:?}"),
+        };
+        let remote = match &error {
+            GitError::Auth(auth) => auth.remote.clone(),
+            _ => String::new(),
         };
 
         Self {
             kind,
             summary: error.to_string(),
             details,
+            remote,
         }
     }
 }
@@ -112,6 +133,7 @@ impl From<ForgeError> for UiError {
     fn from(error: ForgeError) -> Self {
         let kind = match &error {
             ForgeError::NoKeychain => ErrorKind::NoKeychain,
+            ForgeError::NotAuthenticated(_) => ErrorKind::SignedOut,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -132,6 +154,7 @@ impl From<ForgeError> for UiError {
             kind,
             summary: error.to_string(),
             details,
+            remote: String::new(),
         }
     }
 }
@@ -335,6 +358,17 @@ pub enum Message {
     CloneDestinationPicked(String, Option<PathBuf>),
     /// Progress from the clone in flight.
     CloneProgress(ProgressUpdate),
+    /// Git or `ssh` wants to know something of whoever started an operation.
+    Asked(Box<Asking>),
+    /// The question of that number is answered. Another can have taken its place since,
+    /// and a password must not go to that one.
+    Answered(u64, Secret),
+    /// The server that the question of that number is about is the right one.
+    Trusted(u64),
+    /// No answer to the one on screen, and no operation.
+    AnswerRefused,
+    /// Nobody waits for the answer to that one any more.
+    AskedTooLong(u64),
     /// The clone ended. On success its path is opened.
     CloneFinished(Box<Result<PathBuf, UiError>>),
     /// The Cancel button on the clone banner.
@@ -650,9 +684,16 @@ pub enum RepoMessage {
     PushRequested {
         force: ForceMode,
     },
-    /// A force push was confirmed. Only ever sent by the dialog.
+    /// Where to is settled. What was asked about goes along, because another branch
+    /// can be checked out before the answer.
+    PushChosen {
+        force: ForceMode,
+        target: PushTarget,
+    },
+    /// Nothing is left to ask.
     PushConfirmed {
         force: ForceMode,
+        target: PushTarget,
     },
     /// A report from the operation in flight, tagged with which one.
     ///
@@ -911,7 +952,8 @@ pub enum RepoMessage {
     // ---- pull requests ----
     /// Ask the forge for this repository's open pull requests.
     PrsRefreshRequested,
-    PrsLoaded(Box<Result<PrsLoad, UiError>>),
+    /// The answer to the poll of that number.
+    PrsLoaded(u64, Box<Result<PrsLoad, UiError>>),
     /// A pull request of yours that is no longer open, loaded to find out
     /// *how* it ended.
     ///
@@ -919,7 +961,7 @@ pub enum RepoMessage {
     /// an absence cannot say whether it was merged or closed. Those are
     /// different events, so each disappearance costs one more request — a
     /// handful a day, not one per poll.
-    PrEndingLoaded(Box<Result<PullRequestDetail, UiError>>),
+    PrEndingLoaded(u64, Box<Result<PullRequestDetail, UiError>>),
     /// A pull request row. Loads its detail into the detail pane.
     PrDetailLoaded(Box<Result<PullRequestDetail, UiError>>),
     /// Open one in the browser — the trait is narrow, and everything past

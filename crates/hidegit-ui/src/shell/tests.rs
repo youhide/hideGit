@@ -216,13 +216,34 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     state.app.toasts = vec![Toast {
         id: 7,
         summary: "Push was refused".to_owned(),
+        advice: String::new(),
         details: "fetch first".to_owned(),
+        is_note: false,
+        link: None,
     }];
     let mut bench = bench(cx, state);
     bench.click("toast-copy-7");
     assert!(matches!(bench.last(), Message::ToastCopied(7)));
     bench.click("toast-dismiss-7");
     assert!(!bench.drawn("toast-7"));
+}
+
+#[gpui::test]
+fn a_note_has_nothing_to_copy_and_opens_where_it_leads(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.note("toast.lfs.title", "toast.lfs.body", &[]).id = 1;
+    let update = ("toast.update.title", "toast.update.body");
+    let note = state.app.note(update.0, update.1, &[]);
+    note.id = 2;
+    note.link = Some("https://example.invalid/release".to_owned());
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("toast-1") && !bench.drawn("toast-copy-1"));
+    assert!(!bench.drawn("toast-copy-2"));
+    bench.click("toast-open-2");
+    let Message::OpenUrl(url) = bench.last() else {
+        panic!("it opens nothing");
+    };
+    assert_eq!(url, "https://example.invalid/release");
 }
 
 #[gpui::test]

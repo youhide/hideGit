@@ -17,6 +17,7 @@
 //! something formatted one into it, which is said in the file rather than
 //! quietly hoped about — but nothing here *adds* one.
 
+use hidegit_core::redact::without_passwords;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,8 @@ pub fn install(dir: Option<PathBuf>) {
 /// only be exercised by panicking, and a test that panics on purpose to read a
 /// file it wrote is a test that fights the harness.
 pub fn report(message: &str, location: Option<&str>, backtrace: &str) -> String {
+    // Meant to be attached to an issue, and it may quote the URL of a remote.
+    let message = without_passwords(message);
     format!(
         "hideGit {version} panicked.\n\
          \n\
@@ -197,6 +200,15 @@ mod tests {
         // both are otherwise reasonable to assume the other way.
         assert!(text.contains("Nothing was sent anywhere"), "{text}");
         assert!(text.contains("leaves the window open"), "{text}");
+    }
+
+    #[test]
+    fn a_report_has_no_password_of_a_remote_in_it() {
+        let text = report("no host in https://ana:hunter2@h.example/r", None, "");
+        assert!(
+            text.contains("h.example/r") && !text.contains("hunter2"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -1,9 +1,13 @@
 //! The layers, driven by the keyboard and the pointer.
 
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, WindowAppearance};
+use std::sync::mpsc::Receiver;
+
+use hidegit_app::asking::Asking;
 use hidegit_app::fixtures::commits;
 use hidegit_app::keymap::Keymap;
 use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
+use hidegit_core::ask::{Answer, Question};
 use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
 use hidegit_core::program::Preference;
 use hidegit_forge::DeviceCode;
@@ -516,4 +520,89 @@ impl Bench<'_> {
             context.iter().any(|context| context.contains(KEY_CONTEXT))
         })
     }
+}
+
+/// Something that Git or `ssh` wants to know, on screen.
+fn asked(bench: &mut Bench<'_>, id: u64, wanted: Wanted, again: bool) -> Receiver<Answer> {
+    let said = "what ssh says".to_owned();
+    let question = Question {
+        wanted,
+        said,
+        again,
+    };
+    let (asking, answered) = Asking::new(id, "Pushing main to origin".to_owned(), question);
+    bench.send(Message::Asked(Box::new(asking)));
+    answered
+}
+
+#[gpui::test]
+fn a_password_goes_from_the_field_to_whoever_waits_and_nowhere_else(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let answered = asked(&mut bench, 7, Wanted::Password, false);
+    assert!(!bench.drawn("question-again"));
+    // Nothing to answer with yet.
+    bench.keys("enter");
+    assert!(answered.try_recv().is_err());
+
+    bench.keys("h u n t e r 2");
+    bench.keys("cmd-a cmd-c ctrl-a ctrl-c cmd-z ctrl-z");
+    let clip = bench.cx.read_from_clipboard().and_then(|clip| clip.text());
+    assert_eq!(clip, None);
+    let typing = format!("{:?}", bench.sent());
+    assert!(!typing.contains("hunter2"), "{typing}");
+    let shown = bench.app(|app| format!("{:?}", app.asking));
+    assert!(!shown.contains("hunter2"), "{shown}");
+
+    bench.keys("enter");
+    assert_eq!(
+        answered.try_recv(),
+        Ok(Answer::Given(Secret::new("hunter2")))
+    );
+    assert!(!format!("{:?}", bench.sent()).contains("hunter2"));
+    assert!(!bench.drawn("layer-card"));
+}
+
+#[gpui::test]
+fn the_next_question_has_a_field_of_its_own(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let name = asked(&mut bench, 1, Wanted::UserName, false);
+    let password = asked(&mut bench, 2, Wanted::Password, true);
+    bench.keys("a n a enter");
+    assert_eq!(name.try_recv(), Ok(Answer::Given(Secret::new("ana"))));
+    assert!(bench.drawn("question-again"));
+    bench.keys("p w enter");
+    assert_eq!(password.try_recv(), Ok(Answer::Given(Secret::new("pw"))));
+}
+
+#[gpui::test]
+fn an_answer_to_a_question_that_is_gone_goes_to_no_other(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let first = asked(&mut bench, 1, Wanted::Password, false);
+    let second = asked(&mut bench, 2, Wanted::Password, false);
+    bench.keys("p w");
+    bench.send(Message::AskedTooLong(1));
+    bench.send(Message::Answered(1, Secret::new("pw")));
+    assert!(first.try_recv().is_err());
+    assert!(second.try_recv().is_err());
+    // What was typed for the first is not in the field for the second.
+    bench.keys("enter");
+    assert!(second.try_recv().is_err());
+}
+
+#[gpui::test]
+fn enter_trusts_no_server_and_escape_ends_the_operation(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let trust = || Wanted::Trust {
+        fingerprint: "SHA256:abc".to_owned(),
+    };
+    let answered = asked(&mut bench, 1, trust(), false);
+    assert!(bench.drawn("question-fingerprint"));
+    bench.keys("enter space y");
+    assert!(answered.try_recv().is_err());
+    bench.click("layer-confirm");
+    assert_eq!(answered.try_recv(), Ok(Answer::Given(Secret::new("yes"))));
+
+    let answered = asked(&mut bench, 2, trust(), false);
+    bench.keys("escape");
+    assert_eq!(answered.try_recv(), Ok(Answer::Cancelled));
 }

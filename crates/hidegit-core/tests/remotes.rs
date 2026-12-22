@@ -914,12 +914,40 @@ fn force_with_lease_refuses_when_the_remote_moved_since_the_last_fetch() {
         .expect_err("the lease is stale, so the push is refused");
 
     match error {
-        GitError::Command { stderr, .. } => assert!(
-            stderr.contains("stale info") || stderr.contains("rejected"),
-            "got {stderr}"
-        ),
-        other => panic!("expected a Command error, got {other:?}"),
+        GitError::LeaseRefused { said } => assert!(said.contains("stale info"), "got {said}"),
+        other => panic!("expected the lease to be refused, got {other:?}"),
     }
+}
+
+#[test]
+fn a_fetch_does_not_make_a_forced_push_throw_away_what_it_brought() {
+    // The lease compares with what was last fetched, and any fetch renews it: one
+    // made only to look, or one by another program.
+    let repo = fixture()
+        .commit("A")
+        .with_remote("origin")
+        .commit_on_remote("origin", "theirs")
+        .commit("mine")
+        .build();
+    repo.git(["fetch", "origin"]);
+    let theirs = Repo::git_in(repo.remote_path("origin"), ["rev-parse", "refs/heads/main"]);
+
+    let spec = PushSpec {
+        refspec: "refs/heads/main:refs/heads/main".to_owned(),
+        force: ForceMode::WithLease,
+        set_upstream: false,
+    };
+    let outcome = repo
+        .backend()
+        .push("origin", &spec, &NoProgress, &CancelToken::new());
+    assert!(
+        matches!(outcome, Err(GitError::LeaseRefused { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        Repo::git_in(repo.remote_path("origin"), ["rev-parse", "refs/heads/main"]),
+        theirs
+    );
 }
 
 #[test]

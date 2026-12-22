@@ -214,6 +214,7 @@ mod tests {
             push_url: None,
         }];
         repo.refs.locals = vec![Branch {
+            push: Default::default(),
             name: name.clone(),
             target,
             upstream: tracked.then(|| format!("refs/remotes/origin/{branch}")),
@@ -226,6 +227,7 @@ mod tests {
             },
             target,
             upstream: None,
+            push: Default::default(),
         }];
         repo.head = Head::Branch { name, target };
         app

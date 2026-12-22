@@ -28,6 +28,7 @@ time = { workspace = true, optional = true }
 # because `spawn_blocking`, its timers and the forge client need tokio.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 tracing.workspace = true
+zeroize.workspace = true
 unicode-segmentation.workspace = true
 
 # The one thing GPUI does not say about a menu: see `menus::name_return`.

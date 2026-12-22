@@ -13,6 +13,7 @@ use hidegit_core::model::{
     Branch, Divergence, Head, Remote, StashEntry, Submodule, SubmoduleState, Tag, Worktree,
 };
 use hidegit_core::ops::{CheckoutTarget, StartPoint, StashOp};
+use hidegit_core::redact::without_passwords;
 
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
@@ -423,10 +424,10 @@ fn new_stashes(repo: &OpenRepo, send: &Send, text: &Catalogue) -> Vec<Action> {
 /// one that no branch has come from.
 fn a_remote(remote: &Remote, unseen: bool, send: &Send, text: &Catalogue) -> Row {
     let edit = prompts::edit_remote(remote, text);
-    let mut detail = remote.fetch_url.clone();
+    let mut detail = without_passwords(&remote.fetch_url).into_owned();
     // A push that goes somewhere else is what has to be found here.
     if let Some(push) = &remote.push_url {
-        detail = format!("push: {push} · {detail}");
+        detail = format!("push: {} · {detail}", without_passwords(push));
     }
     if unseen {
         detail = format!("{} · {detail}", text.get("remote.not-fetched"));

@@ -221,6 +221,8 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     multiline: bool,
     secret: bool,
+    /// Whether what it is for is written above it.
+    labelled: bool,
     code: bool,
     disabled: bool,
     undo: Vec<Snapshot>,
@@ -243,6 +245,14 @@ impl std::fmt::Debug for TextField {
             .field("selection", &self.selection)
             .field("multiline", &self.multiline)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for TextField {
+    fn drop(&mut self) {
+        if self.secret {
+            zeroize::Zeroize::zeroize(&mut self.text);
+        }
     }
 }
 
@@ -277,6 +287,7 @@ impl TextField {
             marked: None,
             multiline: false,
             secret: false,
+            labelled: false,
             code: false,
             disabled: false,
             undo: Vec::new(),
@@ -299,10 +310,19 @@ impl TextField {
     }
 
     /// Draws dots in place of the text, and gives it to nobody: not to the
-    /// clipboard, a screen reader or an input method.
+    /// clipboard, a screen reader, an input method or undo. It is overwritten when
+    /// the field goes.
     #[must_use]
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// Leaves out what is drawn while it is empty, because that is above the field.
+    /// A screen reader still has it from here.
+    #[must_use]
+    pub fn labelled(mut self) -> Self {
+        self.labelled = true;
         self
     }
 
@@ -492,6 +512,14 @@ impl TextField {
         cx.notify();
     }
 
+    /// Makes what is there a step that undo can return to.
+    fn remember(&mut self) {
+        // It would be a copy of the secret for every few characters of it.
+        if !self.secret {
+            self.undo.push(self.snapshot());
+        }
+    }
+
     /// Replaces `range` with `new`, as one undo step. A run of typed characters
     /// up to the next space counts as one.
     fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Context<Self>) {
@@ -501,7 +529,7 @@ impl TextField {
         let typed =
             range.is_empty() && new.chars().count() == 1 && !new.chars().all(char::is_whitespace);
         if !(typed && self.typing) {
-            self.undo.push(self.snapshot());
+            self.remember();
         }
         self.redo.clear();
         self.typing = typed;
@@ -695,7 +723,7 @@ impl EntityInputHandler for TextField {
             .unwrap_or_else(|| self.selection.clone());
         // One undo step for the whole composition, taken where it starts.
         if self.marked.is_none() {
-            self.undo.push(self.snapshot());
+            self.remember();
             self.redo.clear();
         }
         self.typing = false;
@@ -795,7 +823,9 @@ impl Element for TextElement {
         let field = self.0.read(cx);
         let style = window.text_style();
         let empty = field.text.is_empty();
-        let text: SharedString = if empty {
+        let text: SharedString = if empty && field.labelled {
+            SharedString::default()
+        } else if empty {
             field.placeholder.clone()
         } else {
             field.shown()

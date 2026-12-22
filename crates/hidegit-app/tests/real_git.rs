@@ -12,7 +12,7 @@ use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
 use hidegit_core::model::{Head, ObjectId, RepoState};
-use hidegit_core::ops::{CheckoutTarget, ResetMode, StashOp};
+use hidegit_core::ops::{CheckoutTarget, ForceMode, ResetMode, StartPoint, StashOp};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -75,6 +75,18 @@ struct Driver {
 }
 
 impl Driver {
+    /// Pushes without a question.
+    fn push(&mut self) {
+        let target = self.app.app.repos[0]
+            .push_target()
+            .expect("somewhere to go");
+        assert!(!target.is_doubtful, "{target:?}");
+        self.send(RepoMessage::PushConfirmed {
+            force: ForceMode::None,
+            target,
+        });
+    }
+
     fn run(&self, task: Task<Message>) {
         let Some(mut stream) = task.into_stream() else {
             return;
@@ -252,7 +264,7 @@ fn nothing_in_no_commit_is_replaced_without_a_question() {
         app.until("it asks", |app| app.app.confirming.is_some());
         let asked = app.app.app.confirming.as_ref().unwrap();
         assert!(asked.body.contains("i.log"), "{}", asked.body);
-        assert!(!asked.body.contains("u,"), "{}", asked.body);
+        assert!(!asked.body.contains("\nu\n"), "{}", asked.body);
         assert_eq!(
             repo.sh("cat i.log; git branch --show-current"),
             "mine\nmain"
@@ -265,7 +277,7 @@ fn nothing_in_no_commit_is_replaced_without_a_question() {
     app.send(ways[3](id, branch()));
     app.until("it asks", |app| app.app.confirming.is_some());
     let asked = app.app.app.confirming.as_ref().unwrap();
-    assert!(asked.body.contains("i.log, u"), "{}", asked.body);
+    assert!(asked.body.ends_with("\n\ni.log\nu"), "{}", asked.body);
     repo.sh("rm u");
 
     // And a yes goes ahead.
@@ -446,4 +458,71 @@ fn a_repository_is_found_inside_a_folder_that_is_new() {
     let status = &app.repo().status;
     assert!(!status.nested.is_empty(), "{status:?}");
     assert_eq!(status.new_repositories(&status.untracked), status.nested);
+}
+
+/// `git` leaves the new branch following the one it was started from, and refuses
+/// to push it there. Here the push went to `main` of everybody.
+#[test]
+fn a_branch_started_from_one_of_a_remote_is_published_under_its_own_name() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git init -q --bare .git/up && git remote add origin .git/up
+             git push -q origin main && git fetch -q origin");
+    let before = repo.sh("git -C .git/up rev-parse main");
+    let mut app = repo.opened();
+    app.send(RepoMessage::CheckoutRequested(CheckoutTarget::NewBranch {
+        name: "topic".to_owned(),
+        from: StartPoint::Ref("refs/remotes/origin/main".to_owned()),
+    }));
+    app.until("it is checked out", |app| on(app, "topic"));
+    repo.sh("echo 2 > f && git commit -qam second");
+    app.push();
+    app.until("it is pushed", |app| {
+        let repo = &app.app.repos[0];
+        repo.pending.is_none() && repo.refs.locals.iter().any(|b| b.upstream.is_some())
+    });
+    assert_eq!(repo.sh("git -C .git/up rev-parse main"), before);
+    assert_eq!(
+        repo.sh("git -C .git/up rev-parse topic"),
+        repo.sh("git rev-parse HEAD")
+    );
+}
+
+/// The way of working with a fork: fetched from one, pushed to the other.
+#[test]
+fn a_push_goes_to_the_remote_that_is_set_for_pushing() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git init -q --bare .git/up && git init -q --bare .git/fork
+             git remote add origin .git/up && git remote add me/fork .git/fork
+             git push -q -u origin main && git config remote.pushDefault me/fork
+             echo 2 > f && git commit -qam second");
+    let before = repo.sh("git -C .git/up rev-parse main");
+    let mut app = repo.opened();
+    app.push();
+    app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(repo.sh("git -C .git/up rev-parse main"), before);
+    assert_eq!(
+        repo.sh("git -C .git/fork rev-parse main"),
+        repo.sh("git rev-parse HEAD")
+    );
+    assert_eq!(repo.sh("git config branch.main.remote"), "origin");
+}
+
+fn on(app: &Hidegit, branch: &str) -> bool {
+    matches!(&app.app.repos[0].head, Head::Branch { name, .. } if name.short == branch)
+}
+
+#[test]
+fn a_remote_with_a_slash_in_its_name_is_pushed_to() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git init -q --bare .git/fork && git remote add me/fork .git/fork
+             git push -q -u me/fork main && echo 2 > f && git commit -qam second",
+    );
+    let mut app = repo.opened();
+    app.push();
+    app.until("it is pushed", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(
+        repo.sh("git -C .git/fork rev-parse main"),
+        repo.sh("git rev-parse HEAD")
+    );
 }
