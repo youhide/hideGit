@@ -9,6 +9,7 @@
 //! binary. Both sides sit behind [`GitBackend`], which is what makes the split
 //! auditable in one file. See `docs/adr/0002-git-backend-hybrid.md`.
 
+pub mod ask;
 pub mod backend;
 pub mod clone;
 pub mod conflict;

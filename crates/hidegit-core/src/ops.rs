@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::ask::Conversation;
 use crate::model::{Commit, Conflict, ObjectId};
 
 /// How a commit differs from a plain one.
@@ -477,6 +478,12 @@ pub struct ProgressUpdate {
 /// particular async runtime; the UI adapts it to a `Subscription`.
 pub trait ProgressSink: Send + Sync {
     fn report(&self, update: ProgressUpdate);
+
+    /// The one with the person who started this and is there to be asked. Without it
+    /// nobody is, and what would have been asked fails.
+    fn conversation(&self) -> Option<&Conversation> {
+        None
+    }
 }
 
 impl ProgressUpdate {

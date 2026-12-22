@@ -20,7 +20,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::error::{GitError, Version};
+use crate::ask::Conversation;
+#[cfg(unix)]
+use crate::ask::Door;
+use crate::error::{GitError, Version, is_wrong_password};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
 use crate::program::Program;
 use crate::redact::without_passwords;
@@ -353,10 +356,78 @@ impl GitCommand {
     /// words the way `run` does. Cancellation kills the child and then checks for
     /// a leftover `index.lock`, which is **reported, never deleted**: whatever
     /// holds it may still be working.
+    ///
+    /// Where there is somebody to ask, what Git and `ssh` want to know is asked, and
+    /// the command runs again when a password was wrong. See [`crate::ask`].
     pub fn run_streaming(
         &self,
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        let Some(conversation) = progress.conversation() else {
+            return self.run_once(progress, cancel, Vec::new());
+        };
+        loop {
+            let outcome = self.run_asking(conversation, progress, cancel);
+            let refused = matches!(&outcome, Err(error) if is_wrong_password(error));
+            if !refused || !conversation.may_run_again() {
+                return outcome;
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_asking(
+        &self,
+        conversation: &Conversation,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        /// Also when the command panics, or the scope would wait for ever.
+        struct Closing<'a>(&'a Door);
+        impl Drop for Closing<'_> {
+            fn drop(&mut self) {
+                self.0.close();
+            }
+        }
+
+        // Somebody who has one of their own keeps it.
+        let has_own = std::env::var_os("SSH_ASKPASS").is_some();
+        let door = (!has_own).then(Door::open).transpose();
+        let door = door.unwrap_or_else(|error| {
+            tracing::warn!(%error, "nobody can be asked for a password");
+            None
+        });
+        let Some((door, asks)) = door
+            .as_ref()
+            .and_then(|door| Some((door, door.environment()?)))
+        else {
+            return self.run_once(progress, cancel, Vec::new());
+        };
+        let asks = asks.map(|(name, value)| (name.into(), value));
+        std::thread::scope(|scope| {
+            scope.spawn(|| door.serve(conversation, cancel));
+            let _closing = Closing(door);
+            self.run_once(progress, cancel, asks.into())
+        })
+    }
+
+    /// Nobody is asked there. ADR-0013 says why.
+    #[cfg(not(unix))]
+    fn run_asking(
+        &self,
+        _: &Conversation,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+    ) -> Result<GitOutput, GitError> {
+        self.run_once(progress, cancel, Vec::new())
+    }
+
+    fn run_once(
+        &self,
+        progress: &dyn ProgressSink,
+        cancel: &CancelToken,
+        asks: Vec<(OsString, OsString)>,
     ) -> Result<GitOutput, GitError> {
         // Checked before spawning as well as during: a click on Cancel while the
         // task was still queued should not start a network operation at all.
@@ -373,6 +444,7 @@ impl GitCommand {
             .args(&self.args)
             .env_clear()
             .envs(self.environment(&program))
+            .envs(asks)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

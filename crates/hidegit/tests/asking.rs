@@ -1,0 +1,343 @@
+//! `git` and `ssh` ask, through the program that hideGit is, and somebody answers.
+//!
+//! See ADR-0013. The servers are those of `hidegit-core`'s own tests.
+#![cfg(unix)]
+
+#[path = "../../hidegit-core/tests/servers/mod.rs"]
+mod servers;
+
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hidegit_core::ask::{self, Answer, Conversation, Person, Question, Secret, Wanted};
+use hidegit_core::error::{AuthProblem, GitError};
+use hidegit_core::ops::{CancelToken, FetchOpts, ProgressSink, ProgressUpdate, PullOpts};
+use hidegit_core::{GitBackend as _, HybridBackend, clone_repository};
+use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
+
+type Asked = Arc<Mutex<Vec<Question>>>;
+
+/// Somebody with one answer to everything of a kind, and the operation they started.
+struct Started(Conversation, Asked);
+
+struct Somebody<F>(F, Asked);
+
+impl<F: Fn(&Question, &dyn Fn() -> bool) -> Answer + Send + Sync> Person for Somebody<F> {
+    fn ask(&self, question: &Question, waited_for: &dyn Fn() -> bool) -> Answer {
+        self.1.lock().unwrap().push(question.clone());
+        (self.0)(question, waited_for)
+    }
+}
+
+impl Started {
+    fn by(
+        answers: impl Fn(&Question, &dyn Fn() -> bool) -> Answer + Send + Sync + 'static,
+    ) -> Self {
+        ask::through(env!("CARGO_BIN_EXE_hidegit").into());
+        let asked = Asked::default();
+        let somebody = Somebody(answers, Arc::clone(&asked));
+        Self(Conversation::with(somebody), asked)
+    }
+
+    fn asked(&self) -> Vec<Question> {
+        std::mem::take(&mut *self.1.lock().unwrap())
+    }
+}
+
+impl ProgressSink for Started {
+    fn report(&self, _: ProgressUpdate) {}
+
+    fn conversation(&self) -> Option<&Conversation> {
+        Some(&self.0)
+    }
+}
+
+fn given(text: &str) -> Answer {
+    Answer::Given(Secret::new(text))
+}
+
+/// Whoever runs this has an askpass of their own, and keeps it.
+fn has_own() -> bool {
+    let names = ["SSH_ASKPASS", "GIT_ASKPASS"];
+    let own = names.iter().any(|name| std::env::var_os(name).is_some());
+    if own {
+        eprintln!("skipped: {} is set here", names.join(" or "));
+    }
+    own
+}
+
+fn fetch(here: &Path, started: &Started) -> Result<(), GitError> {
+    let backend = HybridBackend::open(here).unwrap();
+    let opts = FetchOpts::default();
+    let outcome = backend.fetch("origin", &opts, started, &CancelToken::new());
+    outcome.map(drop)
+}
+
+fn over_ssh(place: &Place, sshd: &Sshd, key: &str) {
+    let (url, client) = (sshd.url(place), sshd.client(key));
+    place.sh(&format!(
+        "cd here && git remote add origin {url} && git config core.sshCommand '{client}'"
+    ));
+}
+
+#[test]
+fn a_name_and_a_password_are_asked_for_once_and_a_wrong_one_again() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {} && git -C here fetch -q ../far.git
+         git -C here config branch.main.remote origin
+         git -C here config branch.main.merge refs/heads/main",
+        http.url("auth")
+    ));
+
+    // A pull is two trips to the server.
+    let started = Started::by(|question, _| match question.wanted {
+        Wanted::UserName => given(USER),
+        Wanted::Password => given(PASSWORD),
+        _ => Answer::Cancelled,
+    });
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let opts = PullOpts::default();
+    backend.pull(&opts, &started, &CancelToken::new()).unwrap();
+    let asked = started.asked();
+    let wanted: Vec<_> = asked.iter().map(|question| &question.wanted).collect();
+    assert_eq!(wanted, [&Wanted::UserName, &Wanted::Password]);
+    let port = http.port;
+    let said = format!("Password for 'http://{USER}@127.0.0.1:{port}':");
+    assert_eq!(asked[1].said, said);
+
+    let started = Started::by(|question, _| match (&question.wanted, question.again) {
+        (Wanted::UserName, _) => given(USER),
+        (Wanted::Password, true) => given(PASSWORD),
+        (Wanted::Password, false) => given("not it"),
+        _ => Answer::Cancelled,
+    });
+    fetch(&place.here(), &started).unwrap();
+    assert_eq!(started.asked().len(), 4);
+
+    // Three times, and then it is said.
+    let started = Started::by(|_, _| given("never"));
+    match fetch(&place.here(), &started) {
+        Err(GitError::Auth(error)) => {
+            assert_eq!(error.problem, AuthProblem::Rejected);
+            assert!(!format!("{error:?}").contains("never"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(started.asked().len(), 6);
+}
+
+#[test]
+fn what_was_right_goes_to_the_helper_and_the_helper_comes_first() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    let store = place.path().join("store");
+    place.sh(&format!(
+        "git -C here remote add origin {}
+         git -C here config credential.helper 'store --file {}'",
+        http.url("auth"),
+        store.display()
+    ));
+    let started = Started::by(|question, _| match question.wanted {
+        Wanted::UserName => given(USER),
+        _ => given(PASSWORD),
+    });
+    fetch(&place.here(), &started).unwrap();
+    assert_eq!(started.asked().len(), 2);
+    assert!(std::fs::read_to_string(&store).unwrap().contains(PASSWORD));
+    fetch(&place.here(), &started).unwrap();
+    assert_eq!(started.asked(), []);
+}
+
+#[test]
+fn a_passphrase_and_a_server_nobody_knows_are_asked_about() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    over_ssh(&place, &sshd, "locked");
+    sshd.knows("");
+    let print = place.sh("ssh-keygen -l -f ssh/host.pub");
+    let print = print.split(' ').nth(1).unwrap().to_owned();
+    let started = Started::by(|question, _| match (&question.wanted, question.again) {
+        (Wanted::Trust { .. }, _) => given("yes"),
+        (Wanted::Passphrase, true) => given(PASSPHRASE),
+        (Wanted::Passphrase, false) => given("not it"),
+        _ => Answer::Cancelled,
+    });
+    fetch(&place.here(), &started).unwrap();
+    let asked = started.asked();
+    assert_eq!(asked[0].wanted, Wanted::Trust { fingerprint: print });
+    assert_eq!(asked.len(), 3);
+
+    // It has another key now, and nobody is asked whether that is fine.
+    sshd.knows("other-host");
+    match fetch(&place.here(), &started) {
+        Err(GitError::Auth(error)) => assert_eq!(error.problem, AuthProblem::ChangedHost),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(started.asked(), []);
+}
+
+#[test]
+fn no_answer_cancels_the_operation_and_leaves_nothing() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    let started = Started::by(|_, _| Answer::Cancelled);
+    let into = place.path().join("cloned");
+    let cloned = clone_repository(&http.url("auth"), &into, &started, &CancelToken::new());
+    assert!(
+        matches!(cloned, Err(GitError::Cancelled { .. })),
+        "{cloned:?}"
+    );
+    assert!(!into.exists());
+    assert_eq!(started.asked().len(), 1);
+}
+
+/// Cancel in the window, while the question is there.
+#[test]
+fn an_operation_that_is_cancelled_takes_its_question_with_it() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    let cancel = CancelToken::new();
+    let stops = cancel.clone();
+    let started = Started::by(move |_, waited_for| {
+        stops.cancel();
+        while waited_for() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Answer::TooLate
+    });
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let outcome = backend.fetch("origin", &FetchOpts::default(), &started, &cancel);
+    assert!(matches!(outcome, Err(GitError::Cancelled { .. })));
+}
+
+/// A question comes only from the command that was given the way to ask, and nothing of
+/// the answer is where another could read it.
+#[test]
+fn whoever_does_not_have_the_secret_is_told_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    // A helper is started with what the askpass is started with.
+    place.sh("git -C here config credential.helper '!f() { env > ../env; }; f'");
+    let there = place.path().to_owned();
+    let guessing = Mutex::new(None);
+    let started = Started::by(move |question, _| {
+        let mut guessing = guessing.lock().unwrap();
+        if let Some(guess) = guessing.take() {
+            // It came in after the first question, and before this one.
+            let guess: std::process::Output = Child::wait_with_output(guess).unwrap();
+            assert!(!guess.status.success());
+            assert_eq!(String::from_utf8_lossy(&guess.stdout), "");
+            return given(PASSWORD);
+        }
+        assert_eq!(question.wanted, Wanted::UserName);
+        let env = std::fs::read_to_string(there.join("env")).unwrap();
+        let at = env
+            .lines()
+            .find_map(|line| line.strip_prefix("HIDEGIT_ASK_AT="));
+        let at = at.expect("the way to ask");
+        let folder = Path::new(at).parent().unwrap();
+        let mode = std::fs::metadata(folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::write(there.join("at"), folder.display().to_string()).unwrap();
+        let guess = Command::new(env!("CARGO_BIN_EXE_hidegit"))
+            .arg(&question.said)
+            .env("HIDEGIT_ASK_AT", at)
+            .env("HIDEGIT_ASK_WITH", "0".repeat(64))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn();
+        *guessing = Some(guess.unwrap());
+        // Until it has knocked.
+        std::thread::sleep(Duration::from_millis(300));
+        given(USER)
+    });
+    fetch(&place.here(), &started).unwrap();
+    assert_eq!(started.asked().len(), 2);
+    assert!(!place.sh("cat env").contains(PASSWORD));
+    // Nothing is left of the way in.
+    assert!(!Path::new(&place.sh("cat at")).exists());
+}
+
+/// Without a person nothing is offered to `git`, and it fails as it did.
+#[test]
+fn nobody_is_asked_for_what_nobody_started() {
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    ask::through(env!("CARGO_BIN_EXE_hidegit").into());
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let nobody = hidegit_core::ops::NoProgress;
+    match backend.fetch(
+        "origin",
+        &FetchOpts::default(),
+        &nobody,
+        &CancelToken::new(),
+    ) {
+        Err(GitError::Auth(error)) => assert_eq!(error.problem, AuthProblem::NoCredentials),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Git looks there before it comes to hideGit.
+#[test]
+fn the_askpass_that_somebody_has_chosen_is_the_one_that_asks() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let place = Place::new();
+    if has_own() {
+        return;
+    }
+    let http = Http::serving(place.path());
+    let own = place.path().join("own");
+    let script = format!("#!/bin/sh\ncase $1 in User*) echo {USER};; *) echo {PASSWORD};; esac\n");
+    std::fs::write(&own, script).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    place.sh(&format!(
+        "git -C here remote add origin {} && git -C here config core.askPass {}",
+        http.url("auth"),
+        own.display()
+    ));
+    let started = Started::by(|_, _| Answer::Cancelled);
+    fetch(&place.here(), &started).unwrap();
+    assert_eq!(started.asked(), []);
+}

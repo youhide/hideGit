@@ -172,11 +172,36 @@ impl GitError {
 /// `remote` may be empty, for `git fetch --all` and submodules. Which one it was is
 /// then in what Git said.
 pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError {
-    use AuthProblem as P;
-
     let GitError::Command { stderr, .. } = &error else {
         return error;
     };
+
+    let Some(problem) = recognise(stderr) else {
+        return error;
+    };
+    let failed = stderr.lines().find_map(|line| {
+        let of_a_submodule = line
+            .strip_prefix("fatal: clone of '")
+            .and_then(|rest| Some(rest.split_once("' into submodule path")?.0));
+        of_a_submodule
+            .or_else(|| line.strip_prefix("error: could not fetch "))
+            .or_else(|| line.strip_prefix("error: Could not fetch "))
+    });
+    let remote = if remote.is_empty() {
+        failed.unwrap_or_default().trim()
+    } else {
+        remote
+    };
+    AuthError {
+        problem,
+        remote: remote.to_owned(),
+        said: stderr.clone(),
+    }
+    .into()
+}
+
+fn recognise(stderr: &str) -> Option<AuthProblem> {
+    use AuthProblem as P;
 
     // The first that is there counts: a changed host key is also one that could not
     // be verified, and a locked key also one that was refused.
@@ -202,28 +227,15 @@ pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError
         ("SSL certificate verification failed", P::Certificate),
     ];
     let known = WORDS.iter().find(|(words, _)| stderr.contains(words));
-    let Some((_, problem)) = known else {
-        return error;
+    known.map(|(_, problem)| *problem)
+}
+
+/// Whether a command failed because a user name or a password was wrong.
+pub(crate) fn is_wrong_password(error: &GitError) -> bool {
+    let GitError::Command { stderr, .. } = error else {
+        return false;
     };
-    let failed = stderr.lines().find_map(|line| {
-        let of_a_submodule = line
-            .strip_prefix("fatal: clone of '")
-            .and_then(|rest| Some(rest.split_once("' into submodule path")?.0));
-        of_a_submodule
-            .or_else(|| line.strip_prefix("error: could not fetch "))
-            .or_else(|| line.strip_prefix("error: Could not fetch "))
-    });
-    let remote = if remote.is_empty() {
-        failed.unwrap_or_default().trim()
-    } else {
-        remote
-    };
-    AuthError {
-        problem: *problem,
-        remote: remote.to_owned(),
-        said: stderr.clone(),
-    }
-    .into()
+    matches!(recognise(stderr), Some(AuthProblem::Rejected))
 }
 
 /// Why a remote could not be reached with what there is to prove.

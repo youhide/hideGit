@@ -21,6 +21,7 @@ and re-litigated every six months.
 | [0010](./0010-gpui-for-the-ui.md) | GPUI for the interface, and the identity hideGit's siblings share | Accepted |
 | [0011](./0011-a-git-of-our-own-in-reserve.md) | A Git of our own, in reserve on macOS and Windows | Accepted |
 | [0012](./0012-menus-drawn-by-gpui.md) | The same menus on every platform, through GPUI | Accepted |
+| [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
 
 ## Conventions
 
