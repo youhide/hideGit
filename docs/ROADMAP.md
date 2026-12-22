@@ -14,6 +14,7 @@ behaviour someone can check, not a feeling of completeness.
 | ✅ | [M4 — Pull request alerts](#m4--pull-request-alerts) | Forge integration |
 | ✅ | [M5 — History operations](#m5--history-operations) | Stop dropping to a terminal |
 | ⬜ | [M6 — Polish & release](#m6--polish--release) | 1.0 |
+| ✅ | [0.2.0 — Several repositories](#020--several-repositories) | A product that is more than one |
 | ⬜ | [Post-1.0](#post-10) | Breadth |
 
 ---
@@ -510,6 +511,9 @@ a terminal. **That is 1.0.**
 
 **Goal: see a product that is several repositories as one, and work on it so.**
 
+**Status: complete**, and [what is new](./releases/0.2.0.md) in it. It came before M6 was finished, because it is what
+hideGit is used for.
+
 | Part | State |
 |---|---|
 | A workspace is found: a repository and those in its folders ([ADR-0016](./adr/0016-workspaces-are-found.md)) | Landed |
@@ -519,6 +523,13 @@ a terminal. **That is 1.0.**
 | Make a workspace, and add a repository to one | Landed |
 | Save the list of repositories, and clone those that are missing | Landed |
 | One task across repositories: a branch, a commit and a pull request in each | Landed |
+
+**Not in it, on purpose:** a push or a commit for a whole workspace, merging the pull requests of a task together, and
+anything that promises that several repositories change in one step. [ADR-0018](./adr/0018-one-task-in-several-repositories.md)
+says why.
+
+**Not in it, for now:** pull requests of the project when `origin` is a fork of it, the graph in the history of one
+package, and that history across a renamed folder.
 
 ---
 
