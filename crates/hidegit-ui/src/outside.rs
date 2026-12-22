@@ -65,6 +65,8 @@ pub(crate) fn file_items(
     gone: bool,
     cx: &App,
 ) -> Vec<MenuItem> {
+    let text = &model.read(cx).state().app.text;
+    let missing = text.get("menu.why.deleted").to_owned();
     ways(&model.read(cx).state().app)
         .into_iter()
         .filter(|way| way.kind != Kind::Terminal)
@@ -75,7 +77,7 @@ pub(crate) fn file_items(
                 open(&model, kind, Some(file.clone()), window, cx);
             })
             .icon(way.icon)
-            .disabled(gone && kind == Kind::Editor)
+            .off((gone && kind == Kind::Editor).then(|| missing.clone()))
         })
         .collect()
 }

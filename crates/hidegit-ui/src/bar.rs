@@ -180,6 +180,14 @@ impl Bar {
         let tracks = repo.push_target().is_some_and(|to| !to.set_upstream);
         let push = |force| self.sends(Message::Repo(index, RepoMessage::PushRequested { force }));
         let say = |key: &str| text.get(key).to_owned();
+        let without = |is_there: bool, key: &str| {
+            let key = match (has_remote, can_push) {
+                (false, _) => "menu.why.no-remote",
+                (true, false) => "menu.why.no-branch",
+                (true, true) => key,
+            };
+            (!is_there).then(|| say(key))
+        };
 
         let mut items = vec![
             MenuItem::new(
@@ -187,20 +195,20 @@ impl Bar {
                 self.sends(Message::Repo(index, RepoMessage::FetchRequested)),
             )
             .icon(Icon::Refresh)
-            .disabled(!has_remote),
+            .off(without(has_remote, "menu.why.no-remote")),
             MenuItem::new(
                 say("sync.pull"),
                 self.sends(Message::Repo(index, RepoMessage::PullRequested)),
             )
             .icon(Icon::ArrowDown)
-            .disabled(!tracks),
+            .off(without(tracks, "menu.why.not-published")),
             MenuItem::new(say("sync.push"), push(ForceMode::None))
                 .icon(Icon::ArrowUp)
-                .disabled(!can_push),
+                .off(without(can_push, "menu.why.not-published")),
             MenuItem::new(say("sync.push.lease"), push(ForceMode::WithLease))
                 .icon(Icon::Warning)
                 .danger()
-                .disabled(!tracks),
+                .off(without(tracks, "menu.why.not-published")),
         ];
         let add = MenuItem::new(
             say("remote.add"),

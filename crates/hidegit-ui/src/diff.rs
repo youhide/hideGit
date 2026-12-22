@@ -321,13 +321,18 @@ impl DiffView {
                 send(&model, RepoMessage::BlameRequested { path, at }, window, cx);
             }
         })
-        .icon(Icon::Person)
-        .disabled(blamed_at.is_none());
+        .icon(Icon::Person);
         let copy = copies(text.get("diff.copy-path"), path.display().to_string());
         let gone = matches!(
             self.file.as_ref().map(|file| &file.status),
             Some(ChangeStatus::Deleted)
         );
+        let why = if gone {
+            "menu.why.deleted"
+        } else {
+            "menu.why.new"
+        };
+        let blame = blame.off(blamed_at.is_none().then(|| text.get(why).to_owned()));
         let outside = outside::file_items(&self.model, &path, gone, cx);
         let menu = cx.new(|cx| {
             let menu = Menu::new(cx).at(at).item(blame).item(copy).separator();

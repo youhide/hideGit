@@ -221,22 +221,29 @@ impl Changes {
             })
         };
         let paths = vec![file.path.clone()];
-        let conflicted = file.is_conflicted();
+        let whole = file.staged == Staged::Everything;
+        let why = |key: &str, is_off: bool| {
+            let key = match file.is_conflicted() {
+                true => "menu.why.conflict",
+                false => is_off.then_some(key)?,
+            };
+            Some(text.get(key).to_owned())
+        };
         let stage = item("changes.stage", RepoMessage::StageRequested(paths.clone()))
             .icon(Icon::Plus)
-            .disabled(conflicted || file.staged == Staged::Everything);
+            .off(why("menu.why.staged", whole));
         let unstage = item(
             "changes.unstage",
             RepoMessage::UnstageRequested(paths.clone()),
         )
         .icon(Icon::Minus)
-        .disabled(conflicted || file.staged == Staged::Nothing);
+        .off(why("menu.why.not-staged", file.staged == Staged::Nothing));
         // What is staged survives a discard, so a file that is staged whole has
         // nothing to lose here.
         let discard = item("changes.discard", RepoMessage::DiscardRequested(paths))
             .icon(Icon::Trash)
             .danger()
-            .disabled(conflicted || file.staged == Staged::Everything);
+            .off(why("menu.why.staged", whole));
         let discard = (!file.nested).then_some(discard);
 
         let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
