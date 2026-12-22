@@ -41,7 +41,13 @@ fn has_display(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
 /// The icon of the window, which `cargo run -p xtask -- icons` draws.
 const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
 
-fn icon() -> Option<Arc<image::RgbaImage>> {
+/// The icon to give a window, where the system wants to be given one: only X11 does. macOS
+/// takes it from the bundle, Windows from the executable, and Wayland from the `.desktop`
+/// file.
+pub(crate) fn icon() -> Option<Arc<image::RgbaImage>> {
+    if cfg!(not(target_os = "linux")) {
+        return None;
+    }
     match image::load_from_memory_with_format(ICON, image::ImageFormat::Png) {
         Ok(icon) => Some(Arc::new(icon.into_rgba8())),
         Err(error) => {
@@ -113,9 +119,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
             app_owns_titlebar_drag: true,
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some(APPLICATION_ID.into()),
-            // X11 is the only one to ask: macOS takes it from the bundle, Windows
-            // from the executable, and Wayland from the `.desktop` file.
-            icon: cfg!(target_os = "linux").then(icon).flatten(),
+            icon: icon(),
             ..WindowOptions::default()
         };
 
@@ -168,6 +172,7 @@ mod tests {
 
     #[test]
     fn the_window_has_an_icon_and_the_name_of_the_desktop_file() {
+        #[cfg(target_os = "linux")]
         assert_eq!(icon().expect("it decodes").dimensions(), (256, 256));
 
         let packaging = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/linux");

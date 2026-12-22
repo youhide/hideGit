@@ -36,6 +36,8 @@ const BRANCH_WIDTH: f32 = 230.;
 const SYNC_WIDTH: f32 = 230.;
 /// What those two give up when the window has the caption buttons as well.
 const LEAST: f32 = 140.;
+/// What of the bar is left empty at the least.
+const GRIP: f32 = 48.;
 
 type Dismiss = Box<dyn Fn(&mut App)>;
 
@@ -786,7 +788,8 @@ impl Render for Bar {
             .children(
                 repo.map(|(index, repo)| self.sync_cell(index, repo, &state.text, window, cx)),
             )
-            .child(div().flex_1())
+            // However narrow the window is, there is something to move it by.
+            .child(div().flex_1().min_w(px(GRIP)))
             .child(self.right_side(state, cx))
             .children(chrome::captions(window, theme, &state.text))
     }

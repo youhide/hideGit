@@ -124,7 +124,8 @@ changed", rather than each operation remembering which views it invalidated.
 ```
 
 **The bar is the title bar.** It moves the window, and a double click does what the platform does with
-one. Where the system draws no buttons to minimise, maximise and close, hideGit does.
+one, and some of it is empty however narrow the window is. Where the system draws no buttons to minimise,
+maximise and close, hideGit does, and gives the settings a title bar too.
 
 **The first cell is the repository.** It lists the open ones, then the recent ones, and opens or clones
 another. `Cmd+1` … `Cmd+9` go to an open one. Paths given on the command line open one each.
