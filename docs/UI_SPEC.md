@@ -897,7 +897,8 @@ much, so that a refused push cannot carry the toast's own buttons away. When som
 said about it is shown in its place, and scrolls inside the pane.
 
 **What Git said is shown once.** The title of a toast is the command that failed, or what hideGit makes of it, and
-Git's words are under it.
+Git's words are under it. Toasts take the height between the bar and the bottom, the newest first, and scroll
+where there are more.
 
 **Errors.** Recoverable errors appear inline where the action was attempted, with the action that
 fixes them. Unexpected errors become a toast with a **Copy details** action containing the argument

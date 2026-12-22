@@ -14,7 +14,7 @@ use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
@@ -298,7 +298,9 @@ impl Shell {
         let theme = cx.theme();
         let text = &state.text;
         let suggestions = Suggestion::of(repo);
-        let body = if suggestions.is_empty() {
+        let body = if matches!(repo.head, Head::Unborn { .. }) {
+            "suggest.body.unborn"
+        } else if suggestions.is_empty() {
             "suggest.body"
         } else {
             "suggest.body.next"
@@ -676,6 +678,7 @@ impl Shell {
                 .aria_label(toast.summary.clone())
                 .occlude()
                 .w_full()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -730,14 +733,26 @@ impl Shell {
         Some(
             div()
                 .absolute()
+                .top(px(crate::bar::HEIGHT + 8.))
                 .bottom_4()
                 .right_4()
                 .w(px(400.))
                 .flex()
                 .flex_col()
-                .gap_2()
+                .justify_end()
                 .text_sm()
-                .children(state.toasts.iter().map(toast)),
+                // Under the bar at the most. The newest is first, so that it is what
+                // shows when they are more than the window holds.
+                .child(
+                    div()
+                        .id("toasts")
+                        .max_h_full()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(state.toasts.iter().rev().map(toast)),
+                ),
         )
     }
 }

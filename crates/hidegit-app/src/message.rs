@@ -115,7 +115,10 @@ impl From<GitError> for UiError {
             GitError::Auth(auth) => auth.said.clone(),
             GitError::LeaseRefused { said } => said.clone(),
             GitError::Signing(signing) => signing.said.trim().to_owned(),
-            other => format!("{other:?}"),
+            GitError::Cancelled {
+                stale_lock: Some(lock),
+            } => lock.display().to_string(),
+            other => what_is_under(other),
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
@@ -135,6 +138,13 @@ impl From<GitError> for UiError {
             about,
         }
     }
+}
+
+/// What an error was made of, the outermost first. Its own words are the title.
+fn what_is_under(error: &dyn std::error::Error) -> String {
+    let causes = std::iter::successors(error.source(), |cause| cause.source());
+    let causes: Vec<_> = causes.map(ToString::to_string).collect();
+    causes.join("\n")
 }
 
 /// The part of a command that says what it does: `rebase` in `-c a=b rebase --continue`.
@@ -174,7 +184,7 @@ impl From<ForgeError> for UiError {
             ForgeError::NotInstalled { repo, install_url } => {
                 format!("{repo}\n{install_url}")
             }
-            other => format!("{other:?}"),
+            other => what_is_under(other),
         };
 
         Self {
@@ -1127,5 +1137,19 @@ mod tests {
             "and once is enough for them"
         );
         assert!(refused.details.contains("cancelled -> cancelled"));
+    }
+
+    /// A folder that is no repository was shown as `NotARepository("/there")`.
+    #[test]
+    fn no_error_is_shown_in_the_words_of_the_code() {
+        let nothing = UiError::from(GitError::NotARepository("/there".into()));
+        assert_eq!(nothing.summary, "/there is not a Git repository");
+        assert_eq!(nothing.details, "");
+
+        let source = Box::new(std::io::Error::other("the disk is gone"));
+        let context = "could not read the index";
+        let under = UiError::from(GitError::Gix { context, source });
+        assert_eq!(under.summary, context);
+        assert_eq!(under.details, "the disk is gone");
     }
 }

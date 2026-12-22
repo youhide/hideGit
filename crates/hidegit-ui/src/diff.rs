@@ -21,7 +21,7 @@ use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
-use crate::changes::is_folder;
+use crate::changes::{is_folder, split};
 use crate::code::{self, Line};
 use crate::components::{Button, IconButton, Segmented};
 use crate::icons::{Icon, icon};
@@ -571,11 +571,9 @@ impl DiffView {
             }
             _ => None,
         };
-        let shown = path.display().to_string();
-        let (folder, name) = match shown.rfind(['/', '\\']) {
-            Some(at) => (shown[..=at].to_owned(), shown[at + 1..].to_owned()),
-            None => (String::new(), shown.clone()),
-        };
+        let (folder, name) = split(path);
+        // One piece of text, or the two would be cut and wrapped each by itself.
+        let before = from.unwrap_or_default() + &folder.unwrap_or_default();
 
         let halves = match repo.selection {
             Some(Selection::WorkingDirectory) => halves(path, &repo.status),
@@ -648,8 +646,7 @@ impl DiffView {
                                     .min_w_0()
                                     .truncate()
                                     .text_color(theme.muted)
-                                    .children(from)
-                                    .child(folder),
+                                    .child(before),
                             )
                             .child(div().flex_none().max_w_full().truncate().child(name)),
                     )

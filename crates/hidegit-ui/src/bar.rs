@@ -11,8 +11,8 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
-use hidegit_core::model::RepoState;
-use hidegit_core::ops::{ForceMode, StartPoint};
+use hidegit_core::model::{Head, RepoState};
+use hidegit_core::ops::ForceMode;
 use hidegit_forge::PrRole;
 
 use crate::branches;
@@ -132,10 +132,6 @@ impl Bar {
         // Worktrees and submodules add their names to the row of lists.
         let width = if lists.len() > 5 { 620. } else { 440. };
         let text = self.model.read(cx).state().app.text.clone();
-        let new = self.sends(Message::PromptRequested(Box::new(branches::new_branch(
-            StartPoint::Head,
-            &text,
-        ))));
         let picker = cx.new(|cx| {
             let mut picker = Picker::new(
                 text.get("selector.search").to_owned(),
@@ -144,12 +140,7 @@ impl Bar {
                 window,
                 cx,
             )
-            .width(px(width))
-            .action(Action::new(
-                Icon::Plus,
-                text.get("branch.new").to_owned(),
-                new,
-            ));
+            .width(px(width));
             picker.show_list(list, cx);
             picker
         });
@@ -510,6 +501,11 @@ impl Bar {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
+        // The name has the line for itself: with more after it, it is cut off.
+        let (caption, label) = match &repo.head {
+            Head::Unborn { name } => ("bar.branch.unborn", name.short.clone()),
+            _ => (branch_caption(repo.state), repo.head_label(text)),
+        };
         div()
             .relative()
             .flex_shrink(1.)
@@ -522,8 +518,8 @@ impl Bar {
                 cell(
                     "bar-branch",
                     Icon::Branch,
-                    text.get(branch_caption(repo.state)).to_owned().into(),
-                    repo.head_label(text).into(),
+                    text.get(caption).to_owned().into(),
+                    label.into(),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))

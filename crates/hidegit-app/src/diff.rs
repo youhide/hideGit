@@ -5,7 +5,9 @@
 
 use std::ops::Range;
 
-use hidegit_core::model::{DiffLine, FileDiff, FileDiffContent, Hunk, LfsPointer, LineKind};
+use hidegit_core::model::{
+    ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LfsPointer, LineKind,
+};
 
 use crate::format;
 use crate::i18n::Catalogue;
@@ -198,7 +200,13 @@ pub fn open(detail: &DetailPane) -> Option<&FileDiff> {
 pub fn instead(file: &FileDiff, text: &Catalogue) -> Option<String> {
     match &file.content {
         FileDiffContent::Text { hunks } if hunks.is_empty() => {
-            Some(text.get("diff.mode-only").to_owned())
+            let what = match file.status {
+                ChangeStatus::Renamed { .. } => "diff.name-only",
+                ChangeStatus::Copied { .. } => "diff.copy-only",
+                ChangeStatus::Added | ChangeStatus::Deleted => "diff.empty-file",
+                ChangeStatus::Modified | ChangeStatus::TypeChange => "diff.mode-only",
+            };
+            Some(text.get(what).to_owned())
         }
         FileDiffContent::Text { .. } => None,
         FileDiffContent::Binary => Some(text.get("diff.binary").to_owned()),
@@ -243,6 +251,27 @@ fn lfs(old: Option<&LfsPointer>, new: Option<&LfsPointer>, text: &Catalogue) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file that was only renamed said that its permissions had changed.
+    #[test]
+    fn a_diff_without_lines_says_what_did_change() {
+        let text = Catalogue::for_locale("en");
+        let said = |status| {
+            let file = FileDiff {
+                path: "b".into(),
+                status,
+                modes: Default::default(),
+                content: FileDiffContent::Text { hunks: Vec::new() },
+            };
+            instead(&file, &text).unwrap()
+        };
+        let from = "a".into();
+        let renamed = said(ChangeStatus::Renamed { from });
+        assert_eq!(renamed, "Only the file's name changed.");
+        assert_eq!(said(ChangeStatus::Added), "This file is empty.");
+        let changed = said(ChangeStatus::Modified);
+        assert_eq!(changed, "Only the file's permissions changed.");
+    }
 
     fn hunk(lines: &[(LineKind, &str)]) -> Hunk {
         Hunk {
