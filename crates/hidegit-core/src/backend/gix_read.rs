@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use gix::bstr::ByteSlice;
 use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader};
 use gix::diff::blob::{Algorithm, InternedInput, UnifiedDiff, sources::byte_lines};
+use gix::dir::walk::EmissionMode;
 
 use crate::error::GitError;
 use crate::model::{
@@ -2243,6 +2244,10 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         // `git status` reports them, rather than listing every file beneath an
         // unopened `target/`.
         .untracked_files(gix::status::UntrackedFiles::Collapsed)
+        // Ignored folders have to collapse too, though nothing here lists them. A folder
+        // that does not, because all that is in it is ignored, keeps every folder around
+        // it from collapsing, and each file beside it becomes a row of its own.
+        .dirwalk_options(|walk| walk.emit_ignored(Some(EmissionMode::CollapseDirectory)))
         .index(index_of(repo)?)
         // Rename detection on both halves. Without it a rename reads as a
         // delete plus an unrelated addition, and the diff for it is the whole
@@ -2422,6 +2427,7 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
             // A cache hint, not a change at all.
             EntryStatus::NeedsUpdate(_) => {}
         },
+        // Those that are ignored are only there for the others to collapse.
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {
                 let path = path_from(entry.rela_path.as_ref());
