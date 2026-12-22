@@ -27,7 +27,8 @@ const SPONSOR: &str = "https://github.com/sponsors/youhide";
 /// The documentation, on the website.
 const DOCS: &str = "https://youhide.github.io/hideGit/docs/";
 
-/// How large the window is. It cannot be another size.
+/// How large the window is. GPUI keeps it so on macOS and Windows, and on Linux it can be
+/// made larger.
 pub const SIZE: (f32, f32) = (380., 480.);
 
 /// How long the version says that it was copied.
@@ -67,6 +68,7 @@ pub(crate) fn open(model: Entity<Model>, cx: &mut App) {
             appears_transparent: true,
             traffic_light_position: Some(point(px(12.), px(12.))),
         }),
+        window_min_size: Some(size),
         is_resizable: false,
         is_minimizable: false,
         app_id: Some(crate::window::APPLICATION_ID.into()),

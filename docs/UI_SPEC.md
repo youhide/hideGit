@@ -411,7 +411,7 @@ buttons, and goes through these:
 | Found, and this copy is a package manager's | That it is updated the way it was installed | **What is new** |
 | Downloading | How much of how much | **Cancel** |
 | Ready | That it takes the place of this one on a restart or on quitting | **Restart** |
-| Failed | What the system or the network said, and that nothing changed | **What is new**, **Try again**, **Copy details** |
+| Failed | What the system or the network said, and that nothing changed | **What is new**, **Copy details**, **Try again** |
 
 **Restart** opens the repositories that were open, and waits for Git to finish first. Closing the first one means
 no more of that version until a newer one is out. **Check for updates…**, in the application's menu and in the
@@ -668,11 +668,12 @@ because nothing runs behind one.
 wearing their names. Editing belongs to the operating system's machinery, and reimplementing it
 would get its behaviour subtly wrong in every text field at once.
 
-**About hideGit is a small window of its own**, that cannot change its size: the icon, the version, one line on what
-hideGit is, who makes it, the documentation, the repository, a way to support it, and the licence. A click on the
-version copies it. The licences of what hideGit is built with open from there too, where the package has that file. Asked
-for again, the same window comes to the front. `Esc` and `Cmd+W` close it and leave hideGit running, and closing the
-main window ends hideGit with it open. A link the system cannot open is said in the main window.
+**About hideGit is a small window of its own**, of one size except on Linux, where it can be made larger: the icon,
+the version, one line on what hideGit is, who makes it, the documentation, the repository, a way to support it, and
+the licence. A click on the version copies it. The licences of what hideGit is built with open from there too, where
+the package has that file. Asked for again, the same window comes to the front. `Esc` and `Cmd+W` close it and leave
+hideGit running, and closing the main window ends hideGit with it open. A link the system cannot open is said in the
+main window.
 
 **Nothing lives only in the menu.** But for About, every command in the bar is still reachable by chord, from the
 command palette, or from a control on screen.
