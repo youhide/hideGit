@@ -575,7 +575,8 @@ hideGit   File   Edit   View   Repository   Pull Requests   Window   Help
 message it sends and the shortcut beside it come from `commands::COMMANDS`, so a menu item
 that disagreed with the palette would have to disagree with itself. Adding a command to that table
 does not add it to a menu — that is a deliberate choice about where it belongs, and a test holds
-that every id a menu names exists.
+that every id a menu names exists. The one thing a menu adds is "…" after what opens a dialog or a
+window to ask for more, as Settings and Clone do: the palette leaves it out.
 
 **The shortcut shown is the user's own.** `[shortcuts]` in `config.toml` moves a command, and a menu
 accelerator is taken by the operating system before the window ever sees the key — so a menu showing
