@@ -390,7 +390,7 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
   back on every file save would be worse than what it reports
 - **A picture is shown, not described**: before and after side by side, or the one
   version there is when it was added or deleted. Either version over 20 MB is left unread, and the pane
-  says so
+  says so. One of more than 64 million pixels, or that no decoder can read, says that it cannot be shown
 
 ## Opening things elsewhere
 
@@ -463,6 +463,8 @@ column, the result goes under the two sides.
 The commits a rebase would replay, **oldest first**, which is the order of Git's todo list and the
 reverse of the graph's. Nothing has run while it is open, so closing it asks nothing.
 
+- Merges are not in the list, and a line under the title says how many there are. Git leaves them out of
+  its own: it replays what each side brought, and not the merge, nor a conflict solved in it.
 - A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
 - `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
   struck through, to be found and kept after all.
@@ -575,7 +577,8 @@ hideGit   File   Edit   View   Repository   Pull Requests   Window   Help
 message it sends and the shortcut beside it come from `commands::COMMANDS`, so a menu item
 that disagreed with the palette would have to disagree with itself. Adding a command to that table
 does not add it to a menu — that is a deliberate choice about where it belongs, and a test holds
-that every id a menu names exists.
+that every id a menu names exists. The one thing a menu adds is "…" after what opens a dialog or a
+window to ask for more, as Settings and Clone do: the palette leaves it out.
 
 **The shortcut shown is the user's own.** `[shortcuts]` in `config.toml` moves a command, and a menu
 accelerator is taken by the operating system before the window ever sees the key — so a menu showing
@@ -783,8 +786,13 @@ a custom theme gets the right one.
 
 Context lines lose their muting, because every line now carries its own colours. What separates
 added from removed is the marker glyph and the row background — which is what has to carry it
-anyway, since colour alone never does. A file whose extension syntect does not know, or a diff over
-4,000 lines, renders plain.
+anyway, since colour alone never does. A file whose extension syntect does not know, a diff over
+4,000 lines or 200,000 bytes, or with a line of more than 20,000, or a file the highlighter fails on, renders
+plain.
+
+**Colouring never holds the window.** It runs on another thread, because the slowest grammars take 18 ms for
+each thousand bytes and up to a quarter of a second the first time they are used. The window waits 8 ms for it,
+which is enough for a small diff, and past that draws the text plain and the colours when they come.
 
 ## Interaction rules
 

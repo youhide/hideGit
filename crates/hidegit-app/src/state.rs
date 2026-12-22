@@ -17,8 +17,8 @@ use hidegit_core::model::{
     Submodule, Worktree, WorktreeStatus,
 };
 use hidegit_core::ops::{
-    BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebaseStep, SearchResults,
-    StartPoint,
+    BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebasePreview, RebaseStep,
+    SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
 use hidegit_core::{GitBackend, LogPage};
@@ -884,6 +884,8 @@ pub struct RebaseEditor {
     /// The plan, in the order it will be applied — **oldest first**, which is
     /// the order `git rebase --interactive` writes its todo list in.
     pub steps: Vec<PlannedStep>,
+    /// How many merges Git leaves out of it.
+    pub merges: usize,
     /// Which row the keyboard and the move buttons act on.
     pub selected: usize,
     /// The row a drag started on, while one is in progress.
@@ -905,10 +907,12 @@ pub struct PlannedStep {
 }
 
 impl RebaseEditor {
-    pub fn new(onto: String, commits: Vec<Commit>) -> Self {
+    pub fn new(onto: String, preview: RebasePreview) -> Self {
         Self {
             onto,
-            steps: commits
+            merges: preview.merges,
+            steps: preview
+                .commits
                 .into_iter()
                 .map(|commit| PlannedStep {
                     commit,

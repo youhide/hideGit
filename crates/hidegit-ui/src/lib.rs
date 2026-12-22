@@ -31,6 +31,10 @@ pub mod code;
 pub mod components;
 pub mod detail;
 pub mod diff;
+#[cfg(target_os = "linux")]
+pub mod drawing;
+#[cfg(target_os = "linux")]
+mod fonts;
 pub mod graph;
 pub mod history;
 pub mod icons;
@@ -42,6 +46,7 @@ mod menus;
 pub mod model;
 mod outside;
 pub mod picker;
+mod pictures;
 pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]

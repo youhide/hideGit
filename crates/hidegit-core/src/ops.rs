@@ -251,6 +251,17 @@ pub struct RebaseStep {
     pub commit: ObjectId,
 }
 
+/// What `git rebase --interactive` would put in its todo list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RebasePreview {
+    /// The commits it would replay, **oldest first**.
+    pub commits: Vec<Commit>,
+    /// How many merges it would leave out. A rebase flattens them: what each side
+    /// brought is replayed, and the merge itself, with any conflict solved in it,
+    /// is not.
+    pub merges: usize,
+}
+
 /// What kind of rebase to run.
 ///
 /// An enum rather than a struct with a list and a flag, because two of the

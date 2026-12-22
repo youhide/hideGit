@@ -2611,7 +2611,7 @@ impl Hidegit {
 
             RepoMessage::RebasePlanLoaded(result) => {
                 match *result {
-                    Ok((onto, commits)) => repo.plan = Some(RebaseEditor::new(onto, commits)),
+                    Ok((onto, preview)) => repo.plan = Some(RebaseEditor::new(onto, preview)),
                     Err(error) => {
                         repo.plan = None;
                         self.app.toast(&error);

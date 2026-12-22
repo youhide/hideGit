@@ -73,7 +73,7 @@ impl Notifier for Desktop {
         // The icon is looked up by name in the hicolor theme, which
         // `packaging/linux/install.sh` populates. It is ignored elsewhere.
         #[cfg(target_os = "linux")]
-        notification.icon("hidegit");
+        notification.icon("com.youhide.hidegit");
 
         if let Err(error) = notification.show() {
             // Logged rather than surfaced. A machine with no notification

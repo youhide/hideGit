@@ -20,8 +20,9 @@ gpui_platform.workspace = true
 hidegit-app.workspace = true
 hidegit-core.workspace = true
 hidegit-forge.workspace = true
-# The window's icon, in the type GPUI takes it in.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# The window's icon, and the pictures a repository holds. GPUI compiles it with
+# these formats already.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 time = { workspace = true, optional = true }
 # GPUI has an executor of its own. This one runs what `hidegit-app` hands over,
 # because `spawn_blocking`, its timers and the forge client need tokio.
@@ -43,12 +44,19 @@ hidegit-app = { workspace = true, features = ["fixtures"] }
 hidegit-core = { workspace = true, features = ["fake"] }
 time.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ttf-parser = "0.25"
+
 [[example]]
 name = "window"
 required-features = ["fixtures"]
 
 [[example]]
 name = "scroll"
+required-features = ["fixtures"]
+
+[[example]]
+name = "portraits"
 required-features = ["fixtures"]
 
 [lints]

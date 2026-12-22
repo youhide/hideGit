@@ -11,6 +11,8 @@
 # ARCH is the machine the binary was built for: x86_64 or aarch64.
 
 set -eu
+# The directories of the packages take their permissions from here.
+umask 022
 
 version=${1:?usage: packages.sh VERSION}
 arch=${ARCH:-x86_64}
@@ -30,7 +32,12 @@ mkdir -p "$out"
 files=$stage/files
 DESTDIR="$files" PREFIX=/usr "$here/install.sh" install >/dev/null
 mkdir -p "$files/usr/share/doc/hidegit"
-install -m 644 "$root/LICENSE" "$files/usr/share/doc/hidegit/copyright"
+{
+	cat "$root/LICENSE"
+	printf '\n\nThe fonts inside /usr/bin/hidegit are under a licence of their own:\n\n'
+	cat "$root/assets/fonts/LICENSE-DejaVu.txt"
+} > "$files/usr/share/doc/hidegit/copyright"
+chmod 644 "$files/usr/share/doc/hidegit/copyright"
 
 summary="A desktop Git client with pull request alerts built in"
 homepage="https://github.com/youhide/hideGit"
@@ -43,6 +50,9 @@ package_version=$(printf %s "$version" | tr - '~')
 # The libraries are named rather than read from the binary, because the windowing
 # ones are opened at run time and no tool sees them. git has an epoch in Debian,
 # and 2.30 is the oldest version hideGit accepts.
+#
+# Recommended rather than required: libegl1 draws where there is no GPU, xdg-utils
+# opens links and folders, and the fonts are fuller than the ones hideGit carries.
 deb=$stage/deb
 mkdir -p "$deb/DEBIAN"
 cp -R "$files/usr" "$deb/"
@@ -53,7 +63,8 @@ Section: vcs
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: git (>= 1:2.30), libc6 (>= 2.35), libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libvulkan1
+Depends: git (>= 1:2.30), libc6 (>= 2.35), libgcc-s1, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+Recommends: fonts-dejavu-core, libegl1, xdg-utils
 Maintainer: hideGit contributors <noreply@github.com>
 Homepage: $homepage
 Description: $summary
@@ -67,7 +78,8 @@ dpkg-deb --root-owner-group --build "$deb" \
 # --- .rpm ---------------------------------------------------------------------
 #
 # rpmbuild reads what the binary links and requires it. What is opened at run
-# time has to be said.
+# time has to be said. git-core is the git that hideGit runs: the git beside it adds
+# Perl and the commands that need it. The icon directories are the theme's.
 rpm=$stage/rpm
 mkdir -p "$rpm"
 cat > "$rpm/hidegit.spec" <<SPEC
@@ -77,13 +89,16 @@ Name: hidegit
 Version: $package_version
 Release: 1
 Summary: $summary
-License: GPL-3.0-only
+License: GPL-3.0-only AND Bitstream-Vera
 URL: $homepage
-Requires: git >= 2.30
+Requires: git-core >= 2.30
+Requires: hicolor-icon-theme
 Requires: libvulkan.so.1()(64bit)
 Requires: libwayland-client.so.0()(64bit)
-Requires: libxkbcommon.so.0()(64bit)
-Requires: libxkbcommon-x11.so.0()(64bit)
+Recommends: libEGL.so.1()(64bit)
+Recommends: dejavu-sans-fonts
+Recommends: dejavu-sans-mono-fonts
+Recommends: xdg-utils
 
 %description
 hideGit shows a repository's history as a graph, stages by the file, the hunk
@@ -98,6 +113,7 @@ cp -R "$files/usr" %{buildroot}/
 /usr/bin/hidegit
 /usr/share/applications/com.youhide.hidegit.desktop
 /usr/share/icons/hicolor/*/apps/com.youhide.hidegit.png
+%dir /usr/share/doc/hidegit
 %license /usr/share/doc/hidegit/copyright
 SPEC
 rpmbuild --quiet --define "_topdir $rpm" --define "_build_id_links none" \

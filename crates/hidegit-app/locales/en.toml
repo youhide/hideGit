@@ -382,6 +382,8 @@
 "window.restore" = "Restore"
 "window.close" = "Close"
 "window.quit" = "Quit hideGit"
+"start.no-window.linux" = "hideGit found no Vulkan or OpenGL driver to draw its window with: install the one for your graphics card, or Mesa's (mesa-vulkan-drivers and libegl1 on Debian and Ubuntu, mesa-vulkan-drivers and mesa-libEGL on Fedora)."
+"start.no-window.other" = "hideGit could not open its window: update the driver of your graphics card and try again."
 
 # ---- Finding a repository or a branch ------------------------------------
 
@@ -671,6 +673,8 @@
 "plan.all.one" = "{count} commit, oldest first. Nothing changes until you start."
 "plan.all.other" = "{count} commits, oldest first. Nothing changes until you start."
 "plan.some" = "{kept} of {count} commits kept, oldest first. Nothing changes until you start."
+"plan.merges.one" = "{count} merge is left out: a rebase replays what it brought in, and not the merge."
+"plan.merges.other" = "{count} merges are left out: a rebase replays what they brought in, and not the merges."
 "plan.pick" = "Keeps the commit as it is."
 "plan.reword" = "Keeps the changes and gives the commit this message:"
 "plan.edit" = "Stops after the commit, so that you can change it."

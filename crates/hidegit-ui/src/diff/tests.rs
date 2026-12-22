@@ -90,28 +90,37 @@ fn the_same_file_read_again_keeps_its_place_and_another_does_not(cx: &mut TestAp
     assert_eq!(top(&view, cx), 0);
 }
 
-#[gpui::test]
-fn a_long_diff_is_readable_before_it_is_coloured(cx: &mut TestAppContext) {
-    let file = long("let a = 1;");
-    assert!(file_lines(&file) < COLOURED_AT_ONCE);
-    let hunks = "@@ -1,400 +1,400 @@\n".to_owned() + &" let a = 1;\n".repeat(400);
-    let file = sample::diff_of("src/graph.rs", ChangeStatus::Modified, &hunks);
-
+/// `ticks` is how much of the colouring the window waits for: none, or all.
+fn coloured(
+    cx: &mut TestAppContext,
+    file: FileDiff,
+    ticks: usize,
+) -> (Entity<DiffView>, Vec<Vec<Line>>) {
     cx.update(crate::init);
+    cx.executor().set_block_on_ticks(ticks..=ticks);
     let model = cx.new(|cx| Model::fixed(with(file), cx));
     let view = cx.new(|cx| DiffView::new(model, cx));
-    let first = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.lines[0][0].clone());
-    let plain = first(cx);
-    assert_eq!(plain.text, "let a = 1;");
-    cx.run_until_parked();
-    assert_ne!(first(cx), plain, "coloured by now");
+    let first = view.read_with(cx, |view, _| view.lines.clone());
+    (view, first)
 }
 
-fn file_lines(file: &FileDiff) -> usize {
-    match &file.content {
-        FileDiffContent::Text { hunks } => hunks.iter().map(|hunk| hunk.lines.len()).sum(),
-        _ => 0,
-    }
+#[gpui::test]
+fn a_diff_is_readable_before_it_is_coloured_unless_that_is_quick(cx: &mut TestAppContext) {
+    let (view, first) = coloured(cx, long("let a = 1;"), 0);
+    cx.run_until_parked();
+    let then = view.read_with(cx, |view, _| view.lines.clone());
+    assert_ne!(then, first, "coloured by now");
+    let text = |lines: &[Vec<Line>]| -> Vec<_> {
+        lines
+            .iter()
+            .flatten()
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    assert_eq!(text(&then), text(&first));
+
+    let (_, at_once) = coloured(cx, long("let a = 1;"), 1_000);
+    assert_eq!(at_once, then, "never plain");
 }
 
 #[gpui::test]
@@ -137,4 +146,23 @@ fn a_picture_is_drawn_and_goes_when_another_file_opens(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(cx.debug_bounds("pictures").is_none());
     assert!(cx.debug_bounds("hunk-0").is_some());
+}
+
+#[gpui::test]
+fn a_diff_no_grammar_survives_is_shown_plain_whichever_thread_finds_out(cx: &mut TestAppContext) {
+    use hidegit_app::contained::TRIPWIRE;
+
+    let count = 40;
+    let ordinary = " let a = 1;\n".repeat(count);
+    let hunks = format!("@@ -1,{0} +1,{0} @@\n{ordinary} {TRIPWIRE}\n", count + 1);
+    for ticks in [0, 1_000] {
+        let file = sample::diff_of("src/graph.rs", ChangeStatus::Modified, &hunks);
+        let (view, _) = coloured(cx, file, ticks);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.lines[0].len(), count + 1);
+            let plain = code::hunks(Path::new(""), view.hunks(), &view.theme);
+            assert_eq!(view.lines, plain, "{ticks} ticks");
+        });
+    }
 }

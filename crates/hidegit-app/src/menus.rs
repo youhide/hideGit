@@ -73,13 +73,16 @@ impl Standard {
 enum Entry {
     /// By its id in [`COMMANDS`].
     Command(&'static str),
+    /// A command that opens something to ask for more before it does anything,
+    /// which a menu says with "…" after its title.
+    Asks(&'static str),
     /// A page in the browser, by `url:` and its address, and what it is called.
     Page(&'static str, &'static str),
     Standard(Standard),
     Separator,
 }
 
-use Entry::{Command, Page, Separator};
+use Entry::{Asks, Command, Page, Separator};
 
 /// In the order macOS gives them: the application's own first, then File and
 /// Edit, with Window and Help last.
@@ -89,7 +92,7 @@ const BAR: &[(&str, &[Entry])] = &[
         &[
             Entry::Standard(Standard::About),
             Separator,
-            Command("settings"),
+            Asks("settings"),
             Separator,
             Entry::Standard(Standard::Services),
             Separator,
@@ -103,8 +106,8 @@ const BAR: &[(&str, &[Entry])] = &[
     (
         "menu.file",
         &[
-            Command("open"),
-            Command("clone"),
+            Asks("open"),
+            Asks("clone"),
             Separator,
             Command("open-editor"),
             Command("open-terminal"),
@@ -144,14 +147,14 @@ const BAR: &[(&str, &[Entry])] = &[
             Command("commit"),
             Command("commit-and-push"),
             Command("undo-commit"),
-            Command("discard"),
+            Asks("discard"),
             Separator,
             Command("continue"),
         ],
     ),
     (
         "menu.pull-requests",
-        &[Command("connect"), Command("refresh-pull-requests")],
+        &[Asks("connect"), Command("refresh-pull-requests")],
     ),
     (
         "menu.window",
@@ -221,13 +224,14 @@ pub fn build(
                     chord: None,
                     enabled: true,
                 },
-                Command(id) => {
+                Command(id) | Asks(id) => {
                     let Some(command) = COMMANDS.iter().find(|command| command.id == id) else {
                         continue;
                     };
+                    let more = if matches!(entry, Asks(_)) { "…" } else { "" };
                     Line::Item {
                         id,
-                        label: text.get(command.title).to_owned(),
+                        label: text.get(command.title).to_owned() + more,
                         chord: keymap.chord_for(command).map(str::to_owned),
                         enabled: !covered && is_enabled(id, active),
                     }
@@ -286,7 +290,7 @@ mod tests {
     fn every_entry_is_a_command_and_in_one_menu_only() {
         let mut seen = Vec::new();
         for entry in BAR.iter().flat_map(|(_, entries)| *entries) {
-            if let Command(id) = entry {
+            if let Command(id) | Asks(id) = entry {
                 assert!(COMMANDS.iter().any(|command| command.id == *id), "{id}");
                 assert!(!seen.contains(id), "{id} is there twice");
                 seen.push(*id);
@@ -312,6 +316,25 @@ mod tests {
         let moved = Keymap::parse([("push", "Cmd+U")]);
         let moved = built(Some(0), false, &moved, true);
         assert_eq!(item(&moved, "push").0.as_deref(), Some("Cmd+U"));
+    }
+
+    #[test]
+    fn what_asks_for_more_ends_in_an_ellipsis_whatever_the_platform_and_language() {
+        let asking = ["settings", "open", "clone", "discard", "connect"];
+        for (tag, mac) in [
+            ("en", true),
+            ("en", false),
+            ("pt-BR", true),
+            ("pt-BR", false),
+        ] {
+            let text = Catalogue::for_locale(tag);
+            let menus = build(Some(0), false, &Keymap::default(), &text, mac);
+            for line in menus.iter().flat_map(|menu| &menu.lines) {
+                if let Line::Item { id, label, .. } = line {
+                    assert_eq!(label.ends_with('…'), asking.contains(id), "{label}");
+                }
+            }
+        }
     }
 
     #[test]

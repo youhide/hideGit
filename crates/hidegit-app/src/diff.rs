@@ -96,6 +96,15 @@ fn blocks(lines: &[DiffLine]) -> Vec<Block> {
 /// that has little in common with its counterpart was replaced, not edited, and
 /// gets nothing: marking nearly all of it says less than marking none.
 pub fn edits(hunk: &Hunk) -> Vec<(usize, Range<usize>)> {
+    #[cfg(any(test, feature = "fixtures"))]
+    assert!(
+        !hunk
+            .lines
+            .iter()
+            .any(|line| line.text.contains(crate::contained::TRIPWIRE)),
+        "on purpose"
+    );
+
     let mut edits = Vec::new();
     for block in blocks(&hunk.lines) {
         let Block::Change { removed, added } = block else {

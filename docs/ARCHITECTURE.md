@@ -138,7 +138,7 @@ states.
 | `notify-rust` | 4 | Native desktop notifications | M4 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
-| `two-face` | 0.4 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
+| `two-face` | 0.5 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
 in one place. Crates whose milestone has not arrived carry no version here — recording a number
@@ -289,8 +289,24 @@ says rather than leaves to be assumed. The hook chains to the previous one, so `
 working.
 
 They are called panic reports, not crash reports. A panic on a blocking task is caught and shown as a toast,
-and the window stays. One on the window's own thread, or in work the window waits for, such as colouring a long
-diff, closes it. A report is evidence of a bug, and does not say which of the two it was.
+and the window stays. One on the window's own thread, or in work the window waits for, closes it. A report is
+evidence of a bug, and does not say which of the two it was.
+
+**What a repository holds must not close the window.** Two things read it with other people's code where the
+window runs or awaits the work: the syntax highlighter and the picture decoders. Both go through
+`hidegit_app::contained`, which catches the panic after the hook has written its report. A diff is then shown
+without colours, and a picture as one that cannot be shown. A picture of more than 64 million pixels, its
+frames together, is refused before it is decoded, because a file of a few bytes can ask for any size.
+
+Catching does nothing against a parser that never returns, and the highlighter cannot be interrupted within a
+line. syntect 5.3.0 goes round for ever where a grammar replaces one context with another and back without
+reading a character. With the grammars of `two-face` 0.4, `a = b /* c */` in a JavaScript file was enough.
+0.5.3 is known to have two left, `Scala` and `Command Help`, which `highlight.rs` refuses by name, so their
+files have no colours. A new version of `two-face`, `syntect` or `fancy-regex` needs every grammar tried again:
+
+```sh
+cargo test --release -p hidegit-app every_grammar_finishes -- --ignored --nocapture
+```
 
 **Topological order is computed by hideGit, not by gitoxide.** `gix` offers breadth-first and
 date-ordered traversal but not `--topo-order`, so the date-ordered walk is corrected afterwards by

@@ -116,10 +116,13 @@ pub fn app_planning() -> Hidegit {
     let mut app = app_with(3);
     let commits = app.app.active_repo().unwrap().graph.commits.clone();
     // Oldest first, as `rebase_preview` returns them.
-    let oldest_first: Vec<_> = commits.into_iter().rev().collect();
+    let preview = hidegit_core::ops::RebasePreview {
+        commits: commits.into_iter().rev().collect(),
+        merges: 0,
+    };
     let _ = app.update(Message::Repo(
         0,
-        RepoMessage::RebasePlanLoaded(Box::new(Ok(("main".to_owned(), oldest_first)))),
+        RepoMessage::RebasePlanLoaded(Box::new(Ok(("main".to_owned(), preview)))),
     ));
     app
 }
