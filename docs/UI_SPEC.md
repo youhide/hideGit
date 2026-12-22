@@ -556,6 +556,16 @@ Rules:
   reading it again keeps the decisions about the conflicts that are still the same.
 - Text typed into the result takes the file's own line endings, and never joins the line after it.
 
+**What has no lines to choose between is settled whole.** A picture, another binary file, a link, a
+submodule, and a file that one side deleted or renamed show what each side has, a picture as a
+picture, and offer to take ours, take theirs, or delete the file. What an editor or another program
+left on disk can be used as it is, unless it still has conflict markers. A text file gets there with
+**Whole file…**, which is how a lock file is settled.
+
+A side is not offered when Git filled it with conflict markers, as it does with a file both sides
+renamed: taking it would commit them. Before Git 2.34, a file whose name became a directory on the
+other side cannot be settled here, and Git's own message says so.
+
 In the GPUI window the changes column stays, because it lists the files in conflict. The result is
 always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,
 skipping and continuing are in the banner over the window. When fewer than 840px are left of the

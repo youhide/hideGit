@@ -9,6 +9,7 @@ use gpui::{
     ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
+use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{OpenRepo, Resolver as Open};
 use hidegit_core::conflict::Resolution;
@@ -20,6 +21,10 @@ use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
+
+mod whole;
+
+pub use whole::WholeFile;
 
 /// Under this, three panes side by side are too narrow to read code in, and the
 /// result goes under the two sides.
@@ -339,13 +344,7 @@ impl Resolver {
     fn footer(&self, repo: &OpenRepo, open: &Open, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
-        let others = repo.status.conflicted.len().saturating_sub(1);
-        let after = if others == 0 {
-            text.get("resolver.last").to_owned()
-        } else {
-            text.plural(others, "resolver.others.one", "resolver.others.other")
-                .replace("{count}", &others.to_string())
-        };
+        let after = after(repo, text);
         div()
             .flex()
             .flex_none()
@@ -364,6 +363,14 @@ impl Resolver {
                     .text_color(theme.muted)
                     .child(after),
             )
+            // A lock file is not read line by line.
+            .child(
+                Button::new("whole-file", text.get("resolver.whole").to_owned())
+                    .quiet()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(RepoMessage::ConflictWholeRequested, window, cx);
+                    })),
+            )
             .child(
                 Button::new("mark-resolved", text.get("resolver.mark").to_owned())
                     .primary()
@@ -373,6 +380,16 @@ impl Resolver {
                     })),
             )
     }
+}
+
+/// What is left once this file is settled.
+fn after(repo: &OpenRepo, text: &Catalogue) -> String {
+    let others = repo.status.conflicted.len().saturating_sub(1);
+    if others == 0 {
+        return text.get("resolver.last").to_owned();
+    }
+    text.plural(others, "resolver.others.one", "resolver.others.other")
+        .replace("{count}", &others.to_string())
 }
 
 fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> AnyElement {
@@ -434,33 +451,6 @@ impl Render for Resolver {
             .flex()
             .flex_col()
             .text_sm();
-
-        let Some(_) = open.focused_region() else {
-            return whole
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .p_6()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(text.get("resolver.none.title").to_owned()),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(420.))
-                                .text_center()
-                                .text_color(theme.muted)
-                                .child(text.get("resolver.none.body").to_owned()),
-                        ),
-                )
-                .child(self.footer(repo, open, cx));
-        };
 
         let across = f32::from(window.viewport_size().width) - app.layout.sidebar();
         let rule = |across: bool| {

@@ -1149,6 +1149,7 @@ impl Hidegit {
                 ..PrPanel::default()
             },
             resolver: None,
+            whole: None,
             parked: Vec::new(),
             plan: None,
             rewords: Default::default(),
@@ -2808,18 +2809,54 @@ impl Hidegit {
                 if repo.resolver.as_ref().is_some_and(|r| r.path == path) {
                     return Task::none();
                 }
-                read_conflict(index, repo.path.clone(), path)
+                read_conflict(index, repo, path, false)
             }
 
             RepoMessage::ConflictReadAgain => match &repo.resolver {
-                Some(open) => read_conflict(index, repo.path.clone(), open.path.clone()),
+                Some(open) => read_conflict(index, repo, open.path.clone(), false),
                 None => Task::none(),
             },
+
+            RepoMessage::ConflictWholeRequested => match &repo.resolver {
+                Some(open) => read_conflict(index, repo, open.path.clone(), true),
+                None => Task::none(),
+            },
+
+            RepoMessage::ConflictWholeLoaded(whole) => {
+                repo.park_resolver();
+                repo.whole = Some(*whole);
+                Task::none()
+            }
+
+            RepoMessage::ConflictTaken(take) => {
+                let Some(open) = repo.whole.as_ref().filter(|open| open.can_take(take)) else {
+                    return Task::none();
+                };
+                let path = open.path.clone();
+                let backend = Arc::clone(&repo.backend);
+                blocking(move || backend.take(&path, take).map(|()| path)).map(move |result| {
+                    Message::Repo(index, RepoMessage::ConflictSaved(Box::new(result)))
+                })
+            }
+
+            RepoMessage::ConflictTakenAsIs => {
+                let ready = |open: &&conflicts::Whole| open.disk == conflicts::OnDisk::Ready;
+                let Some(open) = repo.whole.as_ref().filter(ready) else {
+                    return Task::none();
+                };
+                let path = open.path.clone();
+                let backend = Arc::clone(&repo.backend);
+                blocking(move || backend.stage(&[path.as_path()]).map(|()| path)).map(
+                    move |result| {
+                        Message::Repo(index, RepoMessage::ConflictSaved(Box::new(result)))
+                    },
+                )
+            }
 
             RepoMessage::ConflictFileLoaded(result) => {
                 match *result {
                     Ok((path, file)) => {
-                        repo.park_resolver();
+                        repo.close_conflict();
                         repo.resolver = Some(repo.unpark_resolver(path, file));
                     }
                     Err(error) => {
@@ -2827,7 +2864,7 @@ impl Hidegit {
                         // have been hand-edited into a shape Git never writes,
                         // and rewriting it from a half-understood parse would
                         // lose a side.
-                        repo.park_resolver();
+                        repo.close_conflict();
                         self.app.toast(&error);
                     }
                 }
@@ -2924,6 +2961,9 @@ impl Hidegit {
                     if repo.resolver.as_ref().is_some_and(|r| r.path == path) {
                         repo.resolver = None;
                     }
+                    if repo.whole.as_ref().is_some_and(|open| open.path == path) {
+                        repo.whole = None;
+                    }
                     Task::done(Message::Repo(
                         index,
                         RepoMessage::RepositoryChanged(Change::Repository),
@@ -2973,6 +3013,7 @@ impl Hidegit {
 
             RepoMessage::SequenceAbortConfirmed => {
                 repo.resolver = None;
+                repo.whole = None;
                 repo.parked.clear();
                 repo.rewords.clear();
                 let backend = Arc::clone(&repo.backend);
@@ -2992,7 +3033,10 @@ impl Hidegit {
                         // one commit after another, and each stop is a new file
                         // to resolve rather than a failure to report.
                         match outcome {
-                            SequenceOutcome::Stopped { .. } => repo.resolver = None,
+                            SequenceOutcome::Stopped { .. } => {
+                                repo.resolver = None;
+                                repo.whole = None;
+                            }
                             SequenceOutcome::Completed => repo.rewords.clear(),
                         }
                         Task::done(Message::Repo(
@@ -3138,7 +3182,7 @@ impl Hidegit {
                         }
                     }
                     _ => {
-                        repo.park_resolver();
+                        repo.close_conflict();
                         Task::none()
                     }
                 }
@@ -4218,13 +4262,30 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     }
 }
 
-/// Reads a file in conflict for the resolver.
-fn read_conflict(index: usize, workdir: PathBuf, path: PathBuf) -> Task<Message> {
+/// Reads a path in conflict, to be settled by its parts when it has any, or as a
+/// `whole` when that is asked for.
+fn read_conflict(index: usize, repo: &OpenRepo, path: PathBuf, whole: bool) -> Task<Message> {
+    let mut conflicted = repo.status.conflicted.iter();
+    let Some(kind) = conflicted.find(|c| c.path == path).map(|c| c.kind) else {
+        return Task::none();
+    };
+    let (backend, workdir) = (Arc::clone(&repo.backend), repo.path.clone());
     blocking(move || {
-        let file = conflicts::read(&workdir.join(&path))?;
-        Ok((path, file))
+        let opened = conflicts::open(&*backend, &workdir, &path, kind, whole)?;
+        Ok((path, opened))
     })
-    .map(move |result| Message::Repo(index, RepoMessage::ConflictFileLoaded(Box::new(result))))
+    .map(move |result| {
+        let message = match result {
+            Ok((path, conflicts::Opened::Parts(file))) => {
+                RepoMessage::ConflictFileLoaded(Box::new(Ok((path, file))))
+            }
+            Ok((_, conflicts::Opened::Whole(whole))) => {
+                RepoMessage::ConflictWholeLoaded(Box::new(whole))
+            }
+            Err(error) => RepoMessage::ConflictFileLoaded(Box::new(Err(error))),
+        };
+        Message::Repo(index, message)
+    })
 }
 
 /// Opens a repository and reads enough to render its first screen.

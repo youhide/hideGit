@@ -33,14 +33,14 @@ use std::path::Path;
 use crate::error::GitError;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Submodule, Worktree,
     WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePaused,
     RebasePlan, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
-    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 
 /// Everything hideGit can ask of a repository.
@@ -375,6 +375,14 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// the state here rather than asking the caller to pass it means the UI
     /// cannot get the pairing wrong.
     fn control_sequence(&self, control: SequenceControl) -> Result<SequenceOutcome, GitError>;
+
+    /// The versions of a path in conflict.
+    fn conflict_stages(&self, path: &Path) -> Result<Stages, GitError>;
+
+    /// Ends the conflict over a path with one version of it, whole, in the index
+    /// and on disk. For what has no lines to choose between: a picture, a link, a
+    /// submodule, or a file one side deleted.
+    fn take(&self, path: &Path, take: Take) -> Result<(), GitError>;
 
     /// Where the rebase in progress stopped, or `None` when there is none, or it
     /// stopped at no commit in particular.

@@ -499,6 +499,43 @@ pub enum ConflictKind {
     BothDeleted,
 }
 
+/// What a path is in one version of a conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageKind {
+    File,
+    Link,
+    /// A submodule, whose id is a commit of another repository.
+    Submodule,
+}
+
+/// One version of a path in conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage {
+    pub id: ObjectId,
+    /// As Git writes it in octal: `100755` for an executable file.
+    pub mode: u32,
+    /// How large it is. Nothing for a submodule, which is not kept here.
+    pub bytes: u64,
+}
+
+impl Stage {
+    pub fn kind(&self) -> StageKind {
+        match self.mode {
+            0o120_000 => StageKind::Link,
+            0o160_000 => StageKind::Submodule,
+            _ => StageKind::File,
+        }
+    }
+}
+
+/// The versions Git keeps of a path in conflict. One is missing where that side
+/// has no such file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stages {
+    pub ours: Option<Stage>,
+    pub theirs: Option<Stage>,
+}
+
 /// What operation, if any, the repository is in the middle of.
 ///
 /// Not cosmetic: a repository mid-rebase must not offer "commit" as though

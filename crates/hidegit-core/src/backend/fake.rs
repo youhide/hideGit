@@ -15,14 +15,14 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
     Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
-    Sides, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Sides, Stages, StashEntry, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushOutcome,
     PushSpec, RebasePaused, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery,
     SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
-    SubmoduleUpdate, TagSpec, WorktreeSpec,
+    SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 
 /// An error the fake should return instead of data.
@@ -66,6 +66,10 @@ impl Failure {
 /// `WithLease` — without a repository on disk to inspect afterwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteCall {
+    Take {
+        path: PathBuf,
+        take: Take,
+    },
     Stage(Vec<PathBuf>),
     StagePatch(Patch),
     Unstage(Vec<PathBuf>),
@@ -777,6 +781,18 @@ impl GitBackend for FakeBackend {
             SequenceControl::Abort => Ok(SequenceOutcome::Completed),
             _ => Ok(self.sequence_outcome.clone()),
         }
+    }
+
+    fn conflict_stages(&self, _path: &Path) -> Result<Stages, GitError> {
+        self.check()?;
+        Ok(Stages::default())
+    }
+
+    fn take(&self, path: &Path, take: Take) -> Result<(), GitError> {
+        self.record(WriteCall::Take {
+            path: path.to_owned(),
+            take,
+        })
     }
 
     fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {

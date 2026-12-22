@@ -11,13 +11,14 @@ use gpui::{
     WindowOptions, point, prelude::*, px, size,
 };
 use hidegit_app::Hidegit;
+use hidegit_app::conflicts::{OnDisk, Version};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{
     DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
 };
 use hidegit_core::conflict::Resolution;
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{ConflictKind, RepoState};
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
 use hidegit_core::ops::RebaseAction;
@@ -54,6 +55,42 @@ fn over(message: Message) -> Hidegit {
         search.results.hits = hits.collect();
     }
     state
+}
+
+fn whole_picture() -> Hidegit {
+    let version = |bytes: &'static [u8]| {
+        Some(Version::File {
+            bytes: bytes.len() as u64,
+            picture: Some(Arc::new(bytes.to_vec())),
+        })
+    };
+    let sides = [
+        version(include_bytes!(
+            "../../../assets/generated/window-icon-256.png"
+        )),
+        version(include_bytes!("../../../assets/generated/icon-512.png")),
+    ];
+    let kind = ConflictKind::BothModified;
+    sample::whole("assets/icon.png", kind, sides, OnDisk::Ready)
+}
+
+/// In a rebase, where the two sides are not who one would think.
+fn whole_deleted() -> Hidegit {
+    let theirs = Version::File {
+        bytes: 18_400,
+        picture: None,
+    };
+    let kind = ConflictKind::DeletedByUs;
+    let sides = [None, Some(theirs)];
+    let mut state = sample::whole("docs/plan.pdf", kind, sides, OnDisk::Ready);
+    state.app.repos[0].state = RepoState::Rebasing;
+    state
+}
+
+fn whole_renamed() -> Hidegit {
+    let kind = ConflictKind::AddedByUs;
+    let sides = [Some(Version::Marked), None];
+    sample::whole("src/lanes.rs", kind, sides, OnDisk::Parts)
 }
 
 /// The file was edited elsewhere after it was read.
@@ -222,6 +259,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("resolving", sample::conflicted(), |_, _, _| {}),
         ("resolving-decided", resolved(), |_, _, _| {}),
         ("resolving-changed", changed_on_disk(), |_, _, _| {}),
+        ("whole-picture", whole_picture(), |_, _, _| {}),
+        ("whole-deleted", whole_deleted(), |_, _, _| {}),
+        ("whole-renamed", whole_renamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),

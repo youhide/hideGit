@@ -17,13 +17,22 @@ use std::fmt;
 /// The three marker prefixes Git writes, and the one it writes only under
 /// `merge.conflictStyle = diff3` or `zdiff3`.
 ///
-/// Git writes exactly seven characters, and a line inside a conflict may itself
+/// Git repeats the character seven times, and a line inside a conflict may itself
 /// begin with fewer or more — a file of Markdown or of Git documentation is the
 /// obvious way to hit that — so the count is checked rather than assumed.
-const OURS: &str = "<<<<<<<";
-const BASE: &str = "|||||||";
-const SPLIT: &str = "=======";
-const THEIRS: &str = ">>>>>>>";
+///
+/// It writes more where a side of the conflict may hold markers of its own: eight
+/// for a file both sides renamed differently, and more for a merge of merges.
+const OURS: char = '<';
+const BASE: char = '|';
+const SPLIT: char = '=';
+const THEIRS: char = '>';
+
+/// How many characters a marker has, unless Git says otherwise.
+const MARKER: usize = 7;
+/// Git adds one for a rename and two for every merge inside a merge, so longer
+/// ones than this are somebody's drawing.
+const LONGEST_MARKER: usize = 15;
 
 /// The common ancestor of a conflicting region.
 ///
@@ -101,9 +110,11 @@ pub enum Segment {
 }
 
 /// A conflicted file, split into its conflicting and non-conflicting runs.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictFile {
     pub segments: Vec<Segment>,
+    /// How long its markers are, to write an undecided conflict back as it was.
+    marker: usize,
 }
 
 /// Why a file could not be parsed as a conflicted one.
@@ -180,20 +191,23 @@ fn terminator(line: &str) -> &str {
     }
 }
 
-/// True when `line` is a marker of exactly seven characters, and returns what
+/// True when `line` is a marker of exactly `size` characters, and returns what
 /// Git wrote after it.
 ///
-/// The eighth character must be a space or the end of the line: `<<<<<<<<` is
-/// eight `<` and is content, not a marker. Getting this wrong on a file that
+/// What follows must be a space or the end of the line: with markers of seven,
+/// `<<<<<<<<` is eight `<` and is content. Getting this wrong on a file that
 /// documents conflict markers — this project's own docs, for instance — would
 /// corrupt it.
-fn marker<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+fn marker(line: &str, sign: char, size: usize) -> Option<&str> {
     let trimmed = line.trim_end_matches(['\r', '\n']);
-    let rest = trimmed.strip_prefix(prefix)?;
+    let rest = trimmed.trim_start_matches(sign);
+    // Every sign is one byte long.
+    if trimmed.len() - rest.len() != size {
+        return None;
+    }
     match rest.chars().next() {
         None => Some(""),
         Some(' ') => Some(rest[1..].trim_end()),
-        // A longer run of the same character, so not this marker.
         Some(_) => None,
     }
 }
@@ -205,21 +219,34 @@ fn marker<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
 /// hand looks like, and refusing it would make the resolver useless on exactly
 /// the files a careful user has already started fixing.
 pub fn parse(content: &str) -> Result<ConflictFile, ConflictParseError> {
+    let usual = parse_with(content, MARKER);
+    if usual.as_ref().is_ok_and(|file| file.conflict_count() > 0) {
+        return usual;
+    }
+    // The shortest there are, because the longer ones are inside them. What does
+    // not add up was not written by Git.
+    let longer = (MARKER + 1..=LONGEST_MARKER)
+        .filter_map(|size| parse_with(content, size).ok())
+        .find(|file| file.conflict_count() > 0);
+    longer.map_or(usual, Ok)
+}
+
+fn parse_with(content: &str, size: usize) -> Result<ConflictFile, ConflictParseError> {
     let lines = split_lines(content);
     let mut segments = Vec::new();
     let mut context: Vec<String> = Vec::new();
 
     let mut index = 0;
     while index < lines.len() {
-        let Some(ours_label) = marker(&lines[index], OURS) else {
+        let Some(ours_label) = marker(&lines[index], OURS, size) else {
             // A closing marker out here has nothing to close. Left alone it
             // would be written back into the file as ordinary text, quietly
             // producing a file that still looks conflicted.
             for stray in [SPLIT, THEIRS] {
-                if marker(&lines[index], stray).is_some() {
+                if marker(&lines[index], stray, size).is_some() {
                     return Err(ConflictParseError::StrayMarker {
                         line: index + 1,
-                        marker: stray.to_owned(),
+                        marker: stray.to_string().repeat(size),
                     });
                 }
             }
@@ -251,10 +278,10 @@ pub fn parse(content: &str) -> Result<ConflictFile, ConflictParseError> {
         while index < lines.len() {
             let line = &lines[index];
 
-            if marker(line, OURS).is_some() {
+            if marker(line, OURS, size).is_some() {
                 return Err(ConflictParseError::NestedConflict { line: index + 1 });
             }
-            if let Some(label) = marker(line, BASE)
+            if let Some(label) = marker(line, BASE, size)
                 && side == 0
             {
                 base = Some(ConflictBase {
@@ -265,12 +292,12 @@ pub fn parse(content: &str) -> Result<ConflictFile, ConflictParseError> {
                 index += 1;
                 continue;
             }
-            if marker(line, SPLIT).is_some() && side < 2 {
+            if marker(line, SPLIT, size).is_some() && side < 2 {
                 side = 2;
                 index += 1;
                 continue;
             }
-            if let Some(label) = marker(line, THEIRS) {
+            if let Some(label) = marker(line, THEIRS, size) {
                 if side != 2 {
                     return Err(ConflictParseError::MissingSeparator { line: index + 1 });
                 }
@@ -309,7 +336,10 @@ pub fn parse(content: &str) -> Result<ConflictFile, ConflictParseError> {
         segments.push(Segment::Context(context));
     }
 
-    Ok(ConflictFile { segments })
+    Ok(ConflictFile {
+        segments,
+        marker: size,
+    })
 }
 
 impl ConflictFile {
@@ -357,7 +387,7 @@ impl ConflictFile {
                     let resolution = resolutions.get(next).unwrap_or(&Resolution::Unresolved);
                     next += 1;
                     let before = out.len();
-                    region.write_into(&mut out, resolution);
+                    region.write_into(&mut out, resolution, self.marker);
                     // Typed text can end without a terminator, and what follows
                     // would join its last line.
                     let open = out.len() > before && terminator(&out).is_empty();
@@ -397,25 +427,27 @@ impl ConflictRegion {
         }
     }
 
-    fn write_into(&self, out: &mut String, resolution: &Resolution) {
+    fn write_into(&self, out: &mut String, resolution: &Resolution, size: usize) {
         if matches!(resolution, Resolution::Unresolved) {
+            let [ours, base_sign, split, theirs] =
+                [OURS, BASE, SPLIT, THEIRS].map(|sign| sign.to_string().repeat(size));
             let eol = &self.eol;
-            out.push_str(&format!("{OURS} {}{eol}", self.ours_label));
+            out.push_str(&format!("{ours} {}{eol}", self.ours_label));
             out.extend(self.ours.iter().map(String::as_str));
             if let Some(base) = &self.base {
                 // The label is written back because Git puts the ancestor's
                 // short hash there, and a round-trip that dropped it would
                 // rewrite a line the user never touched.
                 if base.label.is_empty() {
-                    out.push_str(&format!("{BASE}{eol}"));
+                    out.push_str(&format!("{base_sign}{eol}"));
                 } else {
-                    out.push_str(&format!("{BASE} {}{eol}", base.label));
+                    out.push_str(&format!("{base_sign} {}{eol}", base.label));
                 }
                 out.extend(base.lines.iter().map(String::as_str));
             }
-            out.push_str(&format!("{SPLIT}{eol}"));
+            out.push_str(&format!("{split}{eol}"));
             out.extend(self.theirs.iter().map(String::as_str));
-            out.push_str(&format!("{THEIRS} {}{eol}", self.theirs_label));
+            out.push_str(&format!("{theirs} {}{eol}", self.theirs_label));
             return;
         }
 
@@ -522,6 +554,24 @@ theirs line
             file.render(&[Resolution::BothReversed]),
             "context before\ntheirs line\nours line\ncontext after\n"
         );
+    }
+
+    #[test]
+    fn longer_markers_are_read_and_written_back_as_they_were() {
+        // What Git leaves in a file both sides renamed differently.
+        let long = "a\n<<<<<<<< HEAD:b\nx\n========\ny\n>>>>>>>> side:c\nb\n";
+        let file = parse(long).unwrap();
+        assert_eq!(file.conflict_count(), 1);
+        assert_eq!(file.render(&[Resolution::Unresolved]), long);
+        assert_eq!(file.render(&[Resolution::Ours]), "a\nx\nb\n");
+
+        // Inside ordinary ones they are content, and so is what does not add up.
+        let inside = format!("<<<<<<< HEAD\n{long}=======\nz\n>>>>>>> side\n");
+        let file = parse(&inside).unwrap();
+        assert_eq!(file.conflict_count(), 1);
+        assert_eq!(file.render(&[Resolution::Ours]), long);
+        assert_eq!(parse("========\n").unwrap().conflict_count(), 0);
+        assert_eq!(parse("<<<<<<<<\n").unwrap().conflict_count(), 0);
     }
 
     #[test]
@@ -668,7 +718,7 @@ second theirs
         );
 
         let mut out = String::new();
-        unterminated.write_into(&mut out, &Resolution::Both);
+        unterminated.write_into(&mut out, &Resolution::Both, MARKER);
         assert_eq!(out, "ours\ntheirs\n", "the missing terminator is supplied");
     }
 
@@ -699,7 +749,7 @@ second theirs
             error,
             ConflictParseError::StrayMarker {
                 line: 2,
-                marker: SPLIT.to_owned()
+                marker: "=======".to_owned()
             }
         );
     }

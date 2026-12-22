@@ -6,10 +6,11 @@
 //! single-repository shape would be a rewrite rather than an addition.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
@@ -825,6 +826,9 @@ pub struct OpenRepo {
     pub prs: PrPanel,
     /// The conflicted file open in the resolver, if one is.
     pub resolver: Option<Resolver>,
+    /// The path in conflict that is settled as a whole, if one is open. Never at
+    /// the same time as the resolver.
+    pub whole: Option<Whole>,
     /// Files with decisions already made that something else was opened over.
     pub parked: Vec<Resolver>,
     /// The interactive rebase being planned, if one is.
@@ -1286,11 +1290,25 @@ impl OpenRepo {
     /// The conflicted file to show, while the working directory is what is
     /// selected. A file settled in a terminal meanwhile is not one any more.
     pub fn resolving(&self) -> Option<&Resolver> {
+        let open = self.resolver.as_ref();
+        open.filter(|open| self.is_conflicted_here(&open.path))
+    }
+
+    /// Like [`Self::resolving`], for a path that is settled as a whole.
+    pub fn choosing(&self) -> Option<&Whole> {
+        let open = self.whole.as_ref();
+        open.filter(|open| self.is_conflicted_here(&open.path))
+    }
+
+    fn is_conflicted_here(&self, path: &Path) -> bool {
         let here = matches!(self.selection, Some(Selection::WorkingDirectory) | None);
-        self.resolver.as_ref().filter(|resolver| {
-            let mut conflicted = self.status.conflicted.iter();
-            here && conflicted.any(|entry| entry.path == resolver.path)
-        })
+        here && self.status.conflicted.iter().any(|c| c.path == path)
+    }
+
+    /// Closes whatever file in conflict is open.
+    pub fn close_conflict(&mut self) {
+        self.park_resolver();
+        self.whole = None;
     }
 
     /// Closes the resolver and keeps what was decided in it.

@@ -68,6 +68,11 @@ pub enum GitError {
     #[error("{} has changed on disk since it was read; nothing was written", .0.display())]
     FileChanged(PathBuf),
 
+    /// A side of a conflict was asked for that is not there, because a terminal
+    /// settled it in the meantime.
+    #[error("{} is no longer in conflict that way; nothing was changed", .0.display())]
+    NoSuchSide(PathBuf),
+
     /// A file that would be shown whole, and is too big for that.
     #[error("the file is too large to show: {bytes} bytes")]
     TooLarge { bytes: u64 },
