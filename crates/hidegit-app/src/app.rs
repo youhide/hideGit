@@ -1808,7 +1808,6 @@ impl Hidegit {
             }
 
             RepoMessage::DiscardConfirmed(paths) => {
-                let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.discard(&borrowed(&paths)))
             }

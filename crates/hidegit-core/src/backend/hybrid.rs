@@ -16,7 +16,7 @@ use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
     Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
     LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
-    StashEntry, Submodule, Worktree, WorktreeStatus,
+    StashEntry, Submodule, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -556,6 +556,9 @@ impl GitBackend for HybridBackend {
         // and has to be deleted outright. `git restore` fails on the latter,
         // so they are separated first rather than discovered by failure.
         let status = gix_read::status(&self.repo())?;
+        // A renamed file goes back to the name it had, and is not just deleted.
+        let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+        let paths = both_names(&owned, &status.unstaged);
         let is_new = |path: &Path| {
             let change = status.unstaged.iter().find(|change| change.path == path);
             match change.map(|change| &change.status) {
@@ -565,8 +568,10 @@ impl GitBackend for HybridBackend {
                 None => status.untracked.iter().any(|new| new == path),
             }
         };
-        let (untracked, tracked): (Vec<&Path>, Vec<&Path>) =
-            paths.iter().partition(|path| is_new(path));
+        let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
+            .iter()
+            .map(PathBuf::as_path)
+            .partition(|path| is_new(path));
 
         // Before anything is touched.
         for path in &tracked {

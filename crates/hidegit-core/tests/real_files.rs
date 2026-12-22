@@ -607,3 +607,12 @@ fn the_last_commit_of_a_shallow_clone_opens_as_the_first_there_is() {
     let names: Vec<_> = files.iter().map(|file| &*file.path).collect();
     assert_eq!(names, [Path::new("a"), Path::new("b")]);
 }
+
+/// The new name alone was deleted, and the file was gone under both.
+#[test]
+fn discarding_a_renamed_file_brings_the_old_name_back() {
+    let repo = Repo::holding("seq 9 > old");
+    repo.sh("mv old new");
+    repo.backend().discard(&[Path::new("new")]).unwrap();
+    assert_eq!(repo.sh("git status --porcelain; ls"), "old");
+}
