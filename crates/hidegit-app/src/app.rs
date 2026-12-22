@@ -837,16 +837,13 @@ impl Hidegit {
             Message::UpdateChecked(None) => Task::none(),
             Message::UpdateChecked(Some(update)) => {
                 if self.app.announced_update.as_deref() != Some(update.tag.as_str()) {
-                    let text = &self.app.text;
                     let current = env!("CARGO_PKG_VERSION");
-                    let said = UiError::new(
-                        text.fill("toast.update.title", &[("version", &update.tag)]),
-                        text.fill(
-                            "toast.update.body",
-                            &[("current", &current), ("url", &update.url)],
-                        ),
+                    let note = self.app.note(
+                        "toast.update.title",
+                        "toast.update.body",
+                        &[("version", &update.tag), ("current", &current)],
                     );
-                    self.app.toast(&said);
+                    note.link = Some(update.url);
                     self.app.announced_update = Some(update.tag);
                 }
                 Task::none()
@@ -1135,10 +1132,7 @@ impl Hidegit {
         // files where its content should be, which reads as corruption. Naming
         // what is missing is the whole fix.
         if opened.needs_lfs {
-            self.app.toast(&UiError::new(
-                self.app.text.get("toast.lfs.title"),
-                self.app.text.get("toast.lfs.body"),
-            ));
+            self.app.note("toast.lfs.title", "toast.lfs.body", &[]);
         }
 
         self.app.remember(opened.path.clone());
@@ -1848,8 +1842,11 @@ impl Hidegit {
                     paths.into_iter().partition(|path| status.is_nested(path));
                 if paths.is_empty() {
                     if !left.is_empty() {
-                        self.app
-                            .note("toast.discard-nested.title", "toast.discard-nested.body");
+                        self.app.note(
+                            "toast.discard-nested.title",
+                            "toast.discard-nested.body",
+                            &[],
+                        );
                     }
                     return Task::none();
                 }
@@ -2243,7 +2240,7 @@ impl Hidegit {
                         }
                         if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
                             self.app
-                                .note("toast.autostash.title", "toast.autostash.body");
+                                .note("toast.autostash.title", "toast.autostash.body", &[]);
                         }
                         if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
                             &outcome
@@ -2313,7 +2310,8 @@ impl Hidegit {
                 // The refresh says that it worked, and shows the conflicts. That a
                 // pop kept the stash because of them is seen nowhere.
                 if let (StashOp::Pop(_), Ok(StashOutcome::Conflicted(_))) = (&op, &*result) {
-                    self.app.note("toast.pop-kept.title", "toast.pop-kept.body");
+                    self.app
+                        .note("toast.pop-kept.title", "toast.pop-kept.body", &[]);
                 }
                 Task::done(Message::Repo(
                     index,
@@ -2562,10 +2560,8 @@ impl Hidegit {
                 let head = match &repo.head {
                     hidegit_core::model::Head::Branch { name, .. } => name.short.clone(),
                     _ => {
-                        self.app.toast(&UiError::new(
-                            self.app.text.get("toast.detached.title"),
-                            self.app.text.get("toast.detached.body"),
-                        ));
+                        self.app
+                            .note("toast.detached.title", "toast.detached.body", &[]);
                         return Task::none();
                     }
                 };
@@ -2575,16 +2571,11 @@ impl Hidegit {
                 } else if source == head {
                     target.clone()
                 } else {
-                    self.app.toast(&UiError::new(
-                        self.app.text.fill(
-                            "toast.neither-branch.title",
-                            &[("source", &source), ("target", &target)],
-                        ),
-                        self.app.text.fill(
-                            "toast.neither-branch.body",
-                            &[("source", &source), ("target", &target)],
-                        ),
-                    ));
+                    self.app.note(
+                        "toast.neither-branch.title",
+                        "toast.neither-branch.body",
+                        &[("source", &source), ("target", &target)],
+                    );
                     return Task::none();
                 };
 
@@ -2640,7 +2631,7 @@ impl Hidegit {
                 Ok(outcome) => {
                     if let MergeOutcome::StashKept(_) = outcome {
                         self.app
-                            .note("toast.autostash.title", "toast.autostash.body");
+                            .note("toast.autostash.title", "toast.autostash.body", &[]);
                     }
                     // A conflict is reported by the refreshed state — the banner
                     // and the conflicted list — rather than by a toast, because
@@ -3181,22 +3172,20 @@ impl Hidegit {
                             SequenceOutcome::Completed(remarks) => {
                                 repo.rewords.clear();
                                 if remarks.stash_kept {
-                                    self.app
-                                        .note("toast.autostash.title", "toast.autostash.body");
+                                    self.app.note(
+                                        "toast.autostash.title",
+                                        "toast.autostash.body",
+                                        &[],
+                                    );
                                 }
                                 if remarks.dropped > 0 {
                                     let count = [("count", &remarks.dropped as &dyn Display)];
-                                    let say = &self.app.text;
                                     let title = if remarks.dropped == 1 {
                                         "toast.dropped.title.one"
                                     } else {
                                         "toast.dropped.title.other"
                                     };
-                                    let note = UiError::new(
-                                        say.fill(title, &count),
-                                        say.get("toast.dropped.body"),
-                                    );
-                                    self.app.toast(&note);
+                                    self.app.note(title, "toast.dropped.body", &count);
                                 }
                             }
                         }
@@ -4733,7 +4722,8 @@ async fn looked(backend: Arc<dyn GitBackend>, by: Incoming) -> Vec<PathBuf> {
     }
 }
 
-/// The first few of `files`, and how many more there are.
+/// The first few of `files`, one to a line because a name can have spaces and commas
+/// in it, and how many more there are.
 fn some_of(files: &[PathBuf], text: &Catalogue) -> String {
     const NAMED: usize = 5;
 
@@ -4742,7 +4732,7 @@ fn some_of(files: &[PathBuf], text: &Catalogue) -> String {
         .iter()
         .map(|file| file.display().to_string())
         .collect();
-    let names = named.join(", ");
+    let names = named.join("\n");
     match files.len().checked_sub(NAMED) {
         None | Some(0) => names,
         Some(more) => text.fill("dialog.files.more", &[("names", &names), ("count", &more)]),
@@ -4821,7 +4811,10 @@ fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirm
 fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
     match paths {
         [one] => text.fill("dialog.discard.one", &[("path", &one.display())]),
-        many => text.fill("dialog.discard.many", &[("count", &many.len())]),
+        many => {
+            let lost = text.fill("dialog.discard.many", &[("count", &many.len())]);
+            format!("{lost}\n\n{}", some_of(many, text))
+        }
     }
 }
 

@@ -252,7 +252,7 @@ fn nothing_in_no_commit_is_replaced_without_a_question() {
         app.until("it asks", |app| app.app.confirming.is_some());
         let asked = app.app.app.confirming.as_ref().unwrap();
         assert!(asked.body.contains("i.log"), "{}", asked.body);
-        assert!(!asked.body.contains("u,"), "{}", asked.body);
+        assert!(!asked.body.contains("\nu\n"), "{}", asked.body);
         assert_eq!(
             repo.sh("cat i.log; git branch --show-current"),
             "mine\nmain"
@@ -265,7 +265,7 @@ fn nothing_in_no_commit_is_replaced_without_a_question() {
     app.send(ways[3](id, branch()));
     app.until("it asks", |app| app.app.confirming.is_some());
     let asked = app.app.app.confirming.as_ref().unwrap();
-    assert!(asked.body.contains("i.log, u"), "{}", asked.body);
+    assert!(asked.body.ends_with("\n\ni.log\nu"), "{}", asked.body);
     repo.sh("rm u");
 
     // And a yes goes ahead.
