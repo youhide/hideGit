@@ -475,3 +475,20 @@ impl Render for Menu {
         .priority(1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_off_for_a_reason_and_keeps_its_keys_without_one() {
+        let item = || MenuItem::new("Push", |_, _| {}).keys("Ctrl+U");
+        let on = item().off(None::<String>);
+        assert!(!on.disabled);
+        assert_eq!(on.keys.as_deref(), Some("Ctrl+U"));
+
+        let off = item().off(Some("no remote"));
+        assert!(off.disabled);
+        assert_eq!(off.keys.as_deref(), Some("no remote"));
+    }
+}
