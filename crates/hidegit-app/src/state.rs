@@ -549,6 +549,12 @@ impl GraphView {
         self.commits.is_empty()
     }
 
+    /// Whether a commit is a merge, as far as it is loaded.
+    pub fn is_merge(&self, id: ObjectId) -> bool {
+        let commit = self.commits.iter().find(|commit| commit.id == id);
+        commit.is_some_and(Commit::is_merge)
+    }
+
     /// The page to request next.
     pub fn next_page(&self) -> LogPage {
         LogPage {
@@ -1608,6 +1614,12 @@ impl App {
             summary: error.summary.clone(),
             details: error.details.clone(),
         });
+    }
+
+    /// Something worth saying about an operation that went well.
+    pub fn note(&mut self, title: &str, body: &str) {
+        let note = UiError::new(self.text.get(title), self.text.get(body));
+        self.toast(&note);
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {

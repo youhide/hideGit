@@ -173,6 +173,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
     fn status(&self) -> Result<WorktreeStatus, GitError>;
+    /// The files in no commit that Git would replace, without refusing, if it did `by`.
+    fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError>;
     fn remotes(&self) -> Result<Vec<Remote>, GitError>;
     fn stashes(&self) -> Result<Vec<StashEntry>, GitError>;
     fn submodules(&self) -> Result<Vec<Submodule>, GitError>;
@@ -452,6 +454,7 @@ pub struct WorktreeStatus {
     pub unstaged: Vec<FileChange>,
     pub untracked: Vec<PathBuf>,
     pub conflicted: Vec<Conflict>,
+    pub nested: Vec<PathBuf>, // those that are repositories of their own
     pub state: RepoState,  // Clean | Merging | Rebasing | CherryPicking | Reverting | Bisecting
 }
 

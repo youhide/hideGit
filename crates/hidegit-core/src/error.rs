@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::model::{Conflict, RepoState};
+use crate::model::{Conflict, ObjectId, RepoState};
 
 /// Anything that can go wrong reading or writing a repository.
 #[derive(Debug, Error)]
@@ -77,6 +77,11 @@ pub enum GitError {
     /// file where its folder was. Git would delete what is there without a word.
     #[error("{} is in the way, and would be deleted; nothing was changed", .0.display())]
     InTheWay(PathBuf),
+
+    /// Several commits to pick or revert, and one is a merge. Which side of it is
+    /// meant is a question for that one alone.
+    #[error("{} is a merge, and has to be picked or reverted on its own; nothing was changed", .0.short(7))]
+    MergeAmongSeveral(ObjectId),
 
     /// A stash that a terminal dropped or popped in the meantime.
     #[error("that stash is no longer there; nothing was changed")]

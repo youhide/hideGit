@@ -8,8 +8,9 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
-    MergeOpts, MergeOutcome, Patch, RebaseAction, RebasePlan, RebaseStep, SequenceControl,
-    SequenceOutcome, StartPoint, StashOp, StashOutcome, TagSpec,
+    CancelToken, MergeOpts, MergeOutcome, NoProgress, Patch, PullOpts, PullOutcome, RebaseAction,
+    RebasePlan, RebaseStep, Remarks, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    StashOutcome, TagSpec,
 };
 use hidegit_core::patch::{self, Selection};
 
@@ -560,7 +561,7 @@ fn continuing_keeps_the_lines_of_a_message_that_begin_with_a_hash() {
         );
         repo.sh("echo both > f && git add f");
         let done = repo.backend().control_sequence(SequenceControl::Continue);
-        assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+        assert_eq!(done.unwrap(), SequenceOutcome::DONE);
         assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
         assert_eq!(repo.sh("git log --format=%s -2"), "B\nA");
         assert_eq!(repo.sh("git log -1 --format=%an HEAD~2"), "A");
@@ -589,7 +590,7 @@ fn the_rest_of_a_cherry_pick_waits_after_a_commit_in_a_terminal() {
         assert_eq!(backend.repo_state().unwrap(), state);
         if state == RepoState::CherryPicking {
             let done = backend.control_sequence(SequenceControl::Continue);
-            assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+            assert_eq!(done.unwrap(), SequenceOutcome::DONE);
             assert_eq!(repo.sh("git log --format=%s -3"), "B\nA\nsettled");
         }
     }
@@ -616,7 +617,7 @@ fn changing_a_commit_in_a_rebase_keeps_its_message() {
     );
     repo.sh("echo more > more && git add more");
     let done = backend.control_sequence(SequenceControl::Continue);
-    assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+    assert_eq!(done.unwrap(), SequenceOutcome::DONE);
     assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
     assert_eq!(repo.sh("git show --format= --name-only HEAD~2"), "f\nmore");
 }
@@ -652,4 +653,266 @@ fn a_part_of_a_new_folder_can_be_discarded() {
     let backend = repo.backend();
     backend.discard(&[Path::new("new/part")]).unwrap();
     assert_eq!(repo.sh("find new -type f"), "new/y");
+}
+
+/// A sparse index has a whole folder as one entry, and no status could be read.
+#[test]
+fn a_sparse_index_is_read_like_any_other() {
+    let repo = Repo::holding(
+        "mkdir -p in out/deep && echo 1 > in/f && echo 1 > out/f && echo 1 > out/deep/f && echo 1 > top",
+    );
+    repo.sh(
+        "git sparse-checkout set --sparse-index in && git ls-files --sparse | grep -q '^out/$'",
+    );
+    repo.sh("echo 2 > in/f && echo new > in/new");
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    assert_eq!(status.unstaged.len(), 1, "{status:?}");
+    assert_eq!(status.untracked, [Path::new("in/new")]);
+    assert!(status.staged.is_empty());
+
+    backend.stage(&[Path::new("in/f")]).unwrap();
+    let diff = file(&backend, &DiffTarget::Staged, "in/f");
+    backend.stage_patch(&part(&diff, 0, true)).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), " M in/f\n?? in/new");
+    // It is still one, for Git to be fast with.
+    repo.sh("git ls-files --sparse | grep -q '^out/$'");
+
+    // Changed in the part that is not checked out.
+    repo.sh("git update-index --add --cacheinfo 100644,$(git rev-parse :top),out/more");
+    backend.invalidate();
+    let staged = backend.status().unwrap().staged;
+    let paths: Vec<_> = staged.iter().map(|change| &*change.path).collect();
+    assert_eq!(paths, [Path::new("out/more")], "{staged:?}");
+}
+
+/// A merge brought `theirs` into `main`, and `other` has neither.
+fn with_a_merge() -> Repo {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git branch other
+         git switch -q -c side && echo 1 > theirs && git add . && git commit -qm theirs
+         git switch -q main && echo 1 > ours && git add . && git commit -qm ours
+         git merge -q --no-ff -m joined side");
+    repo
+}
+
+/// Git wants to be told which parent the change is against, and refused.
+#[test]
+fn a_merge_is_reverted_and_picked_against_its_first_parent() {
+    let repo = with_a_merge();
+    let merge = ObjectId::from_hex(&repo.sh("git rev-parse HEAD")).unwrap();
+    let backend = repo.backend();
+    assert_eq!(backend.revert(&[merge]).unwrap(), SequenceOutcome::DONE);
+    assert_eq!(repo.sh("git ls-files"), "f\nours");
+    repo.sh("git switch -q other");
+    let picked = backend.cherry_pick(&[merge]).unwrap();
+    assert_eq!(picked, SequenceOutcome::DONE);
+    assert_eq!(repo.sh("git ls-files"), "f\ntheirs");
+}
+
+/// It was refused only when Git came to it, with the ones before it applied.
+#[test]
+fn several_commits_with_a_merge_among_them_are_refused_before_the_first() {
+    let repo = with_a_merge();
+    let id = |name: &str| ObjectId::from_hex(&repo.sh(&format!("git rev-parse {name}"))).unwrap();
+    let (theirs, merge) = (id("side"), id("main"));
+    repo.sh("git switch -q other");
+    let (backend, before) = (repo.backend(), id("HEAD"));
+    let ids = [theirs, merge];
+    for refused in [backend.cherry_pick(&ids), backend.revert(&ids)] {
+        assert!(
+            matches!(refused, Err(GitError::MergeAmongSeveral(which)) if which == merge),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(id("HEAD"), before);
+    assert_eq!(
+        repo.sh("git status --porcelain; ls .git | grep sequencer || true"),
+        ""
+    );
+}
+
+/// Squashing opens an editor, and what comes out of one has its comments taken
+/// away. "#42 fix" went with them.
+#[test]
+fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
+    let messages = "#1 one\n\n# Why\nit\n\n#2 two\n\n# How\nso";
+    let side = |conflict: bool| {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git switch -q -c side
+             echo 1 > a && git add a && printf '#1 one\n\n# Why\nit\n' | git commit -q -F - --cleanup=whitespace
+             echo 2 > f && git add f && printf '#2 two\n\n# How\nso\n' | git commit -q -F - --cleanup=whitespace
+             echo 3 > c && git add c && git commit -qm three && git switch -q main",
+        );
+        let other = if conflict { "f" } else { "g" };
+        repo.sh(&format!(
+            "echo main > {other} && git commit -qam main && git switch -q side"
+        ));
+        repo
+    };
+    let plan = |repo: &Repo| {
+        let ids = commits(repo, "main..side");
+        let actions = [RebaseAction::Pick, RebaseAction::Squash, RebaseAction::Pick];
+        let steps = ids.into_iter().zip(actions);
+        let steps = steps.map(|(commit, action)| RebaseStep { action, commit });
+        RebasePlan::Steps(steps.collect())
+    };
+
+    let repo = side(false);
+    let done = repo.backend().rebase("main", &plan(&repo)).unwrap();
+    assert_eq!(done, SequenceOutcome::DONE);
+    assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
+
+    // And where the second one stops on a conflict.
+    let repo = side(true);
+    let stopped = repo.backend().rebase("main", &plan(&repo)).unwrap();
+    assert!(
+        matches!(stopped, SequenceOutcome::Stopped { .. }),
+        "{stopped:?}"
+    );
+    repo.sh("echo both > f && git add f");
+    let done = repo.backend().control_sequence(SequenceControl::Continue);
+    assert_eq!(done.unwrap(), SequenceOutcome::DONE);
+    assert_eq!(repo.sh("git log -1 --format=%B HEAD~1"), messages);
+    assert_eq!(repo.sh("git log --format=%s -1"), "three");
+
+    // The same of a commit that names the one it goes into.
+    let repo = side(false);
+    repo.sh("echo 9 > a && git commit -qa --squash :/three -m '# more'");
+    let done = repo
+        .backend()
+        .rebase("main", &RebasePlan::Autosquash)
+        .unwrap();
+    assert_eq!(done, SequenceOutcome::DONE);
+    let message = repo.sh("git log -1 --format=%B");
+    assert!(
+        message.starts_with("three") && message.contains("# more"),
+        "{message}"
+    );
+    assert!(!message.contains("combination"), "{message}");
+    assert_eq!(
+        repo.sh("git log -1 --format=%B HEAD~2"),
+        "#1 one\n\n# Why\nit"
+    );
+}
+
+/// An interactive rebase stopped at it with an error, and an ordinary one left it
+/// out and said nothing.
+#[test]
+fn a_commit_that_comes_to_nothing_is_left_out_of_a_rebase_and_counted() {
+    for (ordinary, conflict) in [(true, false), (false, false), (false, true)] {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git switch -q -c side && echo 1 > f && git commit -qam same
+             echo side > g && git commit -qam g && echo 1 > n && git add n && git commit -qm n
+             git switch -q main && echo 1 > f && echo 1 > more && git add . && git commit -qm more",
+        );
+        if conflict {
+            repo.sh("echo main > g && git commit -qam 'g too'");
+        }
+        repo.sh("git switch -q side");
+        let steps = commits(&repo, "main..side").into_iter();
+        let action = RebaseAction::Pick;
+        let steps = steps.map(|commit| RebaseStep { action, commit });
+        let plan = if ordinary {
+            RebasePlan::Ordinary
+        } else {
+            RebasePlan::Steps(steps.collect())
+        };
+        let backend = repo.backend();
+        let mut outcome = backend.rebase("main", &plan).unwrap();
+        if conflict {
+            repo.sh("echo both > g && git add g");
+            outcome = backend.control_sequence(SequenceControl::Continue).unwrap();
+        }
+        let left_out = SequenceOutcome::Completed(Remarks {
+            dropped: 1,
+            ..Remarks::default()
+        });
+        assert_eq!(
+            outcome, left_out,
+            "ordinary: {ordinary}, conflict: {conflict}"
+        );
+        assert_eq!(repo.sh("git log --format=%s main..side"), "n\ng");
+    }
+}
+
+/// With `rebase.autoStash`, a rebase that ends with conflicts in the working
+/// directory is done all the same, and Git keeps what it stashed.
+#[test]
+fn a_rebase_says_when_putting_the_changes_back_left_conflicts() {
+    let repo = |edit: &str| {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git config rebase.autoStash true && git config merge.autoStash true
+             git switch -q -c side && echo 1 > n && git add n && git commit -qm n
+             git switch -q main && echo main > f && git commit -qam f && git switch -q side",
+        );
+        repo.sh(edit);
+        repo
+    };
+    let conflicting = repo("echo mine > f");
+    let backend = conflicting.backend();
+    let outcome = backend.rebase("main", &RebasePlan::Ordinary).unwrap();
+    let kept = SequenceOutcome::Completed(Remarks {
+        stash_kept: true,
+        ..Remarks::default()
+    });
+    assert_eq!(outcome, kept);
+    assert_eq!(backend.status().unwrap().conflicted.len(), 1);
+    assert_eq!(
+        conflicting.sh("git stash list --format=%s"),
+        "On side: autostash"
+    );
+
+    let clean = repo("echo mine > g");
+    let outcome = clean
+        .backend()
+        .rebase("main", &RebasePlan::Ordinary)
+        .unwrap();
+    assert_eq!(outcome, SequenceOutcome::DONE);
+    assert_eq!(clean.sh("git stash list; cat g"), "mine");
+
+    // The same of a merge, and of a pull that is either.
+    let merging = repo("git switch -q main && git switch -q -c other HEAD~1 && echo mine > f");
+    let outcome = merging.backend().merge("main", &MergeOpts::default());
+    assert!(
+        matches!(outcome, Ok(MergeOutcome::StashKept(_))),
+        "{outcome:?}"
+    );
+    for rebase in ["true", "false"] {
+        let pulling = repo(&format!(
+            "git init -q --bare .git/far.git && git remote add origin .git/far.git
+             git push -q origin main && git fetch -q && git branch -q -u origin/main
+             git config pull.rebase {rebase} && echo mine > f",
+        ));
+        let backend = pulling.backend();
+        let outcome = backend.pull(&PullOpts::default(), &NoProgress, &CancelToken::new());
+        assert!(
+            matches!(outcome, Ok(PullOutcome::StashKept(_))),
+            "{outcome:?}"
+        );
+    }
+}
+
+/// One that is in the index and not in `.gitmodules`, which `git add` of a folder
+/// leaves behind.
+#[test]
+fn a_repository_nobody_declared_is_listed_when_it_moves() {
+    let repo = Repo::holding("echo 1 > f");
+    let commit = "git -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m x";
+    repo.sh(&format!("mkdir in && cd in && git init -q . && {commit}"));
+    repo.sh("git add in 2> /dev/null && git commit -qm in");
+    let backend = repo.backend();
+    assert!(backend.status().unwrap().is_clean());
+    repo.sh(&format!("cd in && {commit}"));
+    let status = backend.status().unwrap();
+    assert_eq!(status.unstaged.len(), 1, "{status:?}");
+    assert_eq!(status.unstaged[0].path, Path::new("in"));
+    assert!(status.is_nested(Path::new("in")));
+    backend.diff(&DiffTarget::Unstaged).unwrap();
+    backend.stage(&[Path::new("in")]).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "M  in");
+    assert!(backend.status().unwrap().unstaged.is_empty());
 }

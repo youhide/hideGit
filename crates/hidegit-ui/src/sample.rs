@@ -119,6 +119,7 @@ pub fn changed() -> Hidegit {
     let repo = &mut app.app.repos[0];
     let modified = |path| change(path, ChangeStatus::Modified);
     repo.status = WorktreeStatus {
+        nested: Vec::new(),
         staged: vec![modified("README.md"), modified("src/graph.rs")],
         unstaged: vec![modified("src/graph.rs")],
         untracked: vec!["notes.txt".into()],

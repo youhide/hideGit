@@ -18,7 +18,7 @@ use crate::model::{
     Sides, Stages, StashEntry, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
-    Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
+    Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushOutcome,
     PushSpec, RebasePaused, RebasePlan, RebasePreview, ResetMode, SearchField, SearchHit,
     SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
@@ -173,6 +173,8 @@ pub struct FakeBackend {
     merge_outcome: MergeOutcome,
     /// What a cherry-pick, revert or continue should answer.
     sequence_outcome: SequenceOutcome,
+    /// What [`GitBackend::overwrites`] answers, whatever is asked about.
+    overwrites: Vec<PathBuf>,
     /// Every write asked for, in order.
     writes: Mutex<Vec<WriteCall>>,
     /// How many times [`GitBackend::invalidate`] has been called, so a test can
@@ -210,7 +212,8 @@ impl Default for FakeBackend {
             // set up per test, because a fixture that conflicts by default
             // would make every unrelated test assert its way past a conflict.
             merge_outcome: MergeOutcome::UpToDate,
-            sequence_outcome: SequenceOutcome::Completed,
+            sequence_outcome: SequenceOutcome::DONE,
+            overwrites: Vec::new(),
             writes: Mutex::new(Vec::new()),
             invalidations: AtomicUsize::new(0),
         }
@@ -220,6 +223,12 @@ impl Default for FakeBackend {
 impl FakeBackend {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Files that every operation would write over.
+    pub fn overwriting(mut self, files: Vec<PathBuf>) -> Self {
+        self.overwrites = files;
+        self
     }
 
     /// History, newest first, exactly as [`GitBackend::log`] should return it.
@@ -484,6 +493,16 @@ impl GitBackend for FakeBackend {
             id,
             bytes: Vec::new(),
         })
+    }
+
+    fn flattens(&self, _onto: &str) -> Result<usize, GitError> {
+        self.check()?;
+        Ok(self.commits.iter().filter(|c| c.is_merge()).count())
+    }
+
+    fn overwrites(&self, _by: &Incoming) -> Result<Vec<PathBuf>, GitError> {
+        self.check()?;
+        Ok(self.overwrites.clone())
     }
 
     fn status(&self) -> Result<WorktreeStatus, GitError> {
@@ -787,7 +806,7 @@ impl GitBackend for FakeBackend {
         }
         self.record(WriteCall::ControlSequence(control))?;
         match control {
-            SequenceControl::Abort => Ok(SequenceOutcome::Completed),
+            SequenceControl::Abort => Ok(SequenceOutcome::DONE),
             _ => Ok(self.sequence_outcome.clone()),
         }
     }

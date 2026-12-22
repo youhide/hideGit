@@ -205,7 +205,7 @@ fn aborting_a_conflicted_merge_restores_the_previous_state() {
         .control_sequence(SequenceControl::Abort)
         .expect("aborting succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(backend.repo_state().expect("state reads"), RepoState::Clean);
     assert_eq!(head_of(repo.path()), before, "abort moves HEAD back");
     assert_eq!(
@@ -242,7 +242,7 @@ fn continuing_a_resolved_merge_completes_it() {
         .control_sequence(SequenceControl::Continue)
         .expect("continuing succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(backend.repo_state().expect("state reads"), RepoState::Clean);
     assert_eq!(read(repo.path(), "shared.txt"), "resolved\n");
 }
@@ -529,7 +529,7 @@ fn cherry_picking_applies_the_commit_here() {
         .cherry_pick(&[id])
         .expect("the cherry-pick succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(read(repo.path(), "picked.txt"), "picked\n");
     assert_eq!(backend.repo_state().expect("state reads"), RepoState::Clean);
 }
@@ -544,7 +544,7 @@ fn cherry_picking_nothing_is_not_an_error() {
     // asked. Nothing to do is not a failure.
     assert_eq!(
         backend.cherry_pick(&[]).expect("an empty pick succeeds"),
-        SequenceOutcome::Completed
+        SequenceOutcome::DONE
     );
 }
 
@@ -600,7 +600,7 @@ fn reverting_undoes_the_commit() {
 
     let outcome = backend.revert(&[head]).expect("the revert succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(
         read(repo.path(), "file.txt"),
         "first\n",
@@ -739,7 +739,7 @@ fn a_resolution_written_back_ends_the_conflict() {
         .control_sequence(SequenceControl::Continue)
         .expect("continuing succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(backend.repo_state().expect("state reads"), RepoState::Clean);
     assert_eq!(read(repo.path(), "shared.txt"), "theirs\n");
 }
@@ -824,7 +824,7 @@ fn a_plain_rebase_replays_the_branch() {
         .rebase("main", &RebasePlan::default())
         .expect("a clean rebase succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(
         subjects(repo.path()),
         vec!["base", "theirs", "mine"],
@@ -900,7 +900,7 @@ fn an_interactive_plan_squashes_and_drops() {
         .rebase(&base.to_hex(), &plan)
         .expect("the planned rebase succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     // "squash me" folded into "keep me", and "drop me" is gone entirely.
     assert_eq!(
         subjects(repo.path()).len(),
@@ -1045,7 +1045,7 @@ fn commits_get_the_messages_the_plan_gives_them() {
 
     let outcome = reword::rebase(&backend, &base.to_hex(), &plan, &messages).expect("it runs");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(
         subjects(repo.path()),
         ["base", "say `$HOME`; \"hi\"", "second", "the third"]
@@ -1107,7 +1107,7 @@ fn a_reworded_commit_that_conflicts_gets_its_message_once_resolved() {
 
     resolve_all(&backend, repo.path(), Resolution::Theirs);
     let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
-    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(done, SequenceOutcome::DONE);
     assert_eq!(subjects(repo.path()), ["base", "renamed", "renamed too"]);
     assert_eq!(read(repo.path(), "f.txt"), "two\n");
     assert_eq!(log(repo.path(), "HEAD~1", "%an <%ae> %ad"), author);
@@ -1143,7 +1143,7 @@ fn an_edit_step_still_stops_among_reworded_ones() {
         "{outcome:?}"
     );
     let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
-    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(done, SequenceOutcome::DONE);
     assert_eq!(subjects(repo.path()), ["base", "one", "second", "three"]);
 }
 
@@ -1176,7 +1176,7 @@ fn a_message_a_hook_refuses_is_tried_again_on_continue() {
 
     std::fs::remove_file(&hook).unwrap();
     let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
-    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(done, SequenceOutcome::DONE);
     assert_eq!(subjects(repo.path()), ["base", "better", "second"]);
 }
 
@@ -1290,7 +1290,7 @@ fn a_rebase_conflicting_on_three_commits_can_be_finished_here() {
             .expect("continuing succeeds");
     }
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(
         stops, 3,
         "each of the three commits conflicts on its own, so the rebase stops three times"
@@ -1470,7 +1470,7 @@ fn the_preview_matches_what_the_plan_then_rebases() {
 
     let outcome = backend.rebase("main", &plan).expect("the rebase succeeds");
 
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     assert_eq!(
         subjects(repo.path()),
         vec!["base", "main moved", "first", "second"],
@@ -1512,7 +1512,7 @@ fn a_merge_is_counted_and_not_planned() {
     });
     let plan = RebasePlan::Steps(steps.collect());
     let outcome = backend.rebase("main", &plan).expect("the rebase succeeds");
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
     let mut after = vec!["base", "main moved"];
     after.extend(expected);
     assert_eq!(subjects(repo.path()), after);
@@ -1784,7 +1784,7 @@ fn autosquash_folds_a_fixup_into_the_commit_it_names() {
     let outcome = backend
         .rebase("main", &RebasePlan::Autosquash)
         .expect("an autosquash rebase");
-    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(outcome, SequenceOutcome::DONE);
 
     let subjects = repo.git(["log", "--format=%s", "main..HEAD"]);
     assert_eq!(

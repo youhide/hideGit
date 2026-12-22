@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use super::overwrites::Plan;
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
@@ -20,12 +22,12 @@ use crate::model::{
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
-    ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep, ResetMode,
-    SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
-    StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    ForceMode, Incoming, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome,
+    PushOutcome, PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep,
+    Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint,
+    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
-use crate::process::GitCommand;
+use crate::process::{GitCommand, GitOutput};
 
 /// A repository, opened once and shared.
 ///
@@ -44,6 +46,8 @@ pub struct HybridBackend {
     repo: RwLock<gix::ThreadSafeRepository>,
     workdir: PathBuf,
     git_dir: PathBuf,
+    /// How many commits the rebase in progress has left out so far.
+    dropped: AtomicUsize,
     /// Memoised traversals, keyed by what was walked.
     ///
     /// Computing topological order is the expensive part of drawing a graph and
@@ -239,6 +243,57 @@ impl HybridBackend {
         Ok(None)
     }
 
+    /// The commits of the rebase in progress, when it folds some of them together.
+    fn squashing(&self) -> Result<Vec<ObjectId>, GitError> {
+        let mut squashes = false;
+        let mut commits = Vec::new();
+        for name in ["rebase-merge/done", "rebase-merge/git-rebase-todo"] {
+            let steps = std::fs::read_to_string(self.git_dir.join(name)).unwrap_or_default();
+            for step in steps.lines() {
+                let mut words = step.split_whitespace();
+                let verb = words.next().unwrap_or_default();
+                squashes |= matches!(verb, "squash" | "s" | "fixup" | "f");
+                let id = words.find(|word| !word.starts_with('-'));
+                commits.extend(id.and_then(|id| self.commit_of(id).ok()));
+            }
+        }
+        Ok(if squashes { commits } else { Vec::new() })
+    }
+
+    /// A command that opens an editor on the messages of `commits`, one after the
+    /// other, with comments of Git's in between that are taken out again.
+    ///
+    /// Any line of a message that looks like a comment goes with them, and "#42 fix"
+    /// is a subject. So Git is given a mark that begins no line of theirs.
+    fn marking_comments(
+        &self,
+        commits: &[ObjectId],
+        subcommand: &'static str,
+    ) -> Result<GitCommand, GitError> {
+        Ok(match self.other_mark(commits)? {
+            Some(mark) => GitCommand::new("-c")
+                .arg(format!("core.commentChar={mark}"))
+                .arg(subcommand),
+            None => GitCommand::new(subcommand),
+        })
+    }
+
+    /// `None` when the usual mark is in nobody's way, or when each is in somebody's.
+    fn other_mark(&self, commits: &[ObjectId]) -> Result<Option<char>, GitError> {
+        let repo = self.repo();
+        let mut begins = std::collections::HashSet::new();
+        for id in commits {
+            let message = gix_read::raw_message(&repo, *id)?;
+            begins.extend(message.lines().filter_map(|line| line.chars().next()));
+        }
+        let usual = gix_read::comment_mark(&repo);
+        if !begins.iter().any(|first| usual.starts_with(*first)) {
+            return Ok(None);
+        }
+        // Those that Git itself chooses from when it is left to.
+        Ok(";@!$%^&|:#".chars().find(|mark| !begins.contains(mark)))
+    }
+
     /// Commits what was resolved, where `--continue` would spoil the message.
     ///
     /// Git takes the lines that begin with `#` out of it, and "#42 fix" is a
@@ -279,7 +334,11 @@ impl HybridBackend {
         let Ok(message) = String::from_utf8(message) else {
             return Ok(false);
         };
-        let message = without_conflicts(&message, &mark);
+        // A rebase that squashes may have been given another mark.
+        let message = match self.other_mark(&self.squashing()?)? {
+            Some(other) => without_conflicts(&message, &other.to_string()),
+            None => without_conflicts(&message, &mark),
+        };
         if !message.lines().any(|line| line.starts_with(&mark)) {
             return Ok(false);
         }
@@ -294,6 +353,46 @@ impl HybridBackend {
         Ok(true)
     }
 
+    fn newest_stash(&self) -> Result<Option<ObjectId>, GitError> {
+        let stashes = gix_read::stashes(&self.repo())?;
+        Ok(stashes.first().map(|entry| entry.id))
+    }
+
+    /// The changes Git put away for an operation and could not put back without
+    /// conflicts. It makes an ordinary stash of them only then.
+    fn stash_kept(&self, before: Option<ObjectId>) -> Result<Option<ObjectId>, GitError> {
+        Ok(self.newest_stash()?.filter(|now| Some(*now) != before))
+    }
+
+    /// The outcome of a rebase, and what was left of the changes it put away.
+    fn with_stash(
+        &self,
+        outcome: SequenceOutcome,
+        before: Option<ObjectId>,
+    ) -> Result<SequenceOutcome, GitError> {
+        let SequenceOutcome::Completed(mut remarks) = outcome else {
+            return Ok(outcome);
+        };
+        remarks.stash_kept = self.stash_kept(before)?.is_some();
+        Ok(SequenceOutcome::Completed(remarks))
+    }
+
+    /// Counts the commits that Git says it left out. It has no other way to tell
+    /// them from those that were in the plan to be dropped, and one that says it in
+    /// other words only means that nothing is said about it here.
+    fn count_dropped(&self, result: &Result<GitOutput, GitError>) {
+        let said = match result {
+            Ok(output) => &output.stderr,
+            Err(GitError::Command { stderr, .. }) => stderr,
+            Err(_) => return,
+        };
+        let is_dropped = |line: &&str| {
+            line.starts_with("dropping ") && line.ends_with(" -- patch contents already upstream")
+        };
+        let count = said.split(['\r', '\n']).filter(is_dropped).count();
+        self.dropped.fetch_add(count, Ordering::Relaxed);
+    }
+
     /// Whether a sequence that just ran is finished or stopped part-way.
     ///
     /// Both look like a successful `git` invocation — a cherry-pick that stops
@@ -301,7 +400,11 @@ impl HybridBackend {
     /// the exit status believed.
     fn sequence_state(&self) -> Result<SequenceOutcome, GitError> {
         if !self.repo_state()?.is_in_progress() {
-            return Ok(SequenceOutcome::Completed);
+            let dropped = self.dropped.swap(0, Ordering::Relaxed);
+            return Ok(SequenceOutcome::Completed(Remarks {
+                dropped,
+                ..Remarks::default()
+            }));
         }
         Ok(SequenceOutcome::Stopped {
             at: self.stopped_at()?.unwrap_or(self.head_id()?),
@@ -325,10 +428,24 @@ impl HybridBackend {
             // Git would take an empty argument list as "no commits given" and
             // fail with a usage message about the command rather than about
             // what was asked. Nothing to do is not an error.
-            return Ok(SequenceOutcome::Completed);
+            return Ok(SequenceOutcome::DONE);
         }
 
-        let result = GitCommand::new(subcommand)
+        let mut command = GitCommand::new(subcommand);
+        for id in ids {
+            if !self.is_merge_commit(*id)? {
+                continue;
+            }
+            // Git would refuse it when it comes to it, after the ones before.
+            if ids.len() > 1 {
+                return Err(GitError::MergeAmongSeveral(*id));
+            }
+            // The first parent is the branch that was merged into, so this is what
+            // the merge brought.
+            command = command.arg("--mainline=1");
+        }
+
+        let result = command
             // Without this, a multi-commit sequence opens an editor per commit.
             .env("GIT_EDITOR", "true")
             .operands(ids.iter().map(|id| id.to_hex()))
@@ -380,6 +497,7 @@ impl GitBackend for HybridBackend {
             repo: RwLock::new(repo),
             workdir,
             git_dir,
+            dropped: AtomicUsize::new(0),
             walks: Mutex::new(HashMap::new()),
         })
     }
@@ -438,6 +556,74 @@ impl GitBackend for HybridBackend {
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {
         gix_read::read_blob(&self.repo(), id)
+    }
+
+    fn flattens(&self, onto: &str) -> Result<usize, GitError> {
+        let repo = self.repo();
+        let config = repo.config_snapshot();
+        let kept = config.string("rebase.rebaseMerges");
+        if kept.is_some_and(|kept| !matches!(&**kept, b"false" | b"no" | b"off" | b"0")) {
+            return Ok(0);
+        }
+        let Some(head) = gix_read::head(&repo)?.target() else {
+            return Ok(0);
+        };
+        let own = gix_read::only_in(&repo, head, self.commit_of(onto)?)?;
+        gix_read::merges_of(&repo, &own)
+    }
+
+    fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError> {
+        let repo = self.repo();
+        let head = gix_read::head(&repo)?.target();
+        let mut plan = Plan::default();
+        match by {
+            Incoming::Checkout(target) => {
+                let start = match target {
+                    CheckoutTarget::Branch(name) => &StartPoint::Ref(format!("refs/heads/{name}")),
+                    CheckoutTarget::Commit(id) => &StartPoint::Commit(*id),
+                    CheckoutTarget::NewBranch { from, .. } => from,
+                    CheckoutTarget::TrackRemote { remote_ref, .. } => {
+                        &StartPoint::Ref(format!("refs/remotes/{remote_ref}"))
+                    }
+                };
+                plan.checkouts
+                    .push(self.commit_of(&Self::start_point(start))?);
+            }
+            Incoming::HardReset(id) => {
+                plan.checkouts.push(*id);
+                plan.hard = true;
+            }
+            Incoming::Merge(from) => plan.merge(&repo, head, self.commit_of(from)?),
+            Incoming::Rebase { onto, ordinary } => {
+                let (onto, Some(head)) = (self.commit_of(onto)?, head) else {
+                    return Ok(Vec::new());
+                };
+                let own = gix_read::only_in(&repo, head, onto)?;
+                // On top of it already, unless there is a merge to flatten.
+                let done = *ordinary
+                    && gix_read::is_ancestor(&repo, onto, head)?
+                    && gix_read::merges_of(&repo, &own)? == 0;
+                if !done {
+                    plan.checkouts.push(onto);
+                    for id in own {
+                        plan.replay(&repo, id, false)?;
+                    }
+                }
+            }
+            Incoming::CherryPick(ids) => {
+                for id in ids {
+                    plan.replay(&repo, *id, false)?;
+                }
+            }
+            Incoming::Revert(ids) => {
+                for id in ids {
+                    plan.replay(&repo, *id, true)?;
+                }
+            }
+            Incoming::Stash(id) => plan.replay(&repo, *id, false)?,
+            Incoming::Control(control) => plan.rest(&repo, *control)?,
+        }
+        plan.losses(&repo)
     }
 
     fn status(&self) -> Result<WorktreeStatus, GitError> {
@@ -891,6 +1077,37 @@ impl GitBackend for HybridBackend {
 
         let before = self.head()?.target();
 
+        // What comes is only known once it is here. Then Git is asked for the pull
+        // as a whole, so that it stays the user's own: a merge or a rebase of ours
+        // would not be the same one.
+        if !opts.overwrite {
+            let mut fetch = GitCommand::new("fetch").arg("--progress");
+            if let Some(remote) = &opts.remote {
+                fetch = fetch.operands([remote]);
+            }
+            let fetched = fetch.cwd(&self.workdir).run_streaming(progress, cancel);
+            self.invalidate();
+            fetched.map_err(|error| {
+                let remote = opts.remote.as_deref().unwrap_or("the upstream remote");
+                classify_remote_failure(remote, error)
+            })?;
+            // With no upstream there is nothing to pull, and Git says so below.
+            if let Ok(theirs) = self.commit_of("@{upstream}") {
+                let repo = self.repo();
+                let lost = Plan::pull(&repo, before, theirs)?.losses(&repo)?;
+                if !lost.is_empty() {
+                    return Ok(PullOutcome::WouldOverwrite(lost));
+                }
+                if let Some(before) = before
+                    && gix_read::is_ancestor(&repo, theirs, before)?
+                {
+                    return Ok(PullOutcome::UpToDate);
+                }
+            }
+        }
+
+        let stash = self.newest_stash()?;
+
         // No strategy flag. `pull.rebase`, `pull.ff` and `rebase.autoStash` are
         // the user's own configuration, and carrying it is half the reason writes
         // shell out — a pull that behaved differently here than in the same
@@ -920,6 +1137,9 @@ impl GitBackend for HybridBackend {
             ));
         }
 
+        if let Some(kept) = self.stash_kept(stash)? {
+            return Ok(PullOutcome::StashKept(kept));
+        }
         let after = self.head()?.target();
         match (before, after) {
             (Some(before), Some(after)) if before == after => Ok(PullOutcome::UpToDate),
@@ -1050,11 +1270,7 @@ impl GitBackend for HybridBackend {
                 message,
                 include_untracked,
             } => {
-                let newest = || -> Result<Option<ObjectId>, GitError> {
-                    let stashes = gix_read::stashes(&self.repo())?;
-                    Ok(stashes.first().map(|entry| entry.id))
-                };
-                let before = newest()?;
+                let before = self.newest_stash()?;
 
                 let mut command = GitCommand::new("stash").arg("push");
                 if *include_untracked {
@@ -1076,7 +1292,7 @@ impl GitBackend for HybridBackend {
                 // Read back rather than assumed: `git stash push` with nothing to
                 // stash succeeds and creates nothing, and claiming an entry that
                 // does not exist would leave the sidebar pointing at nothing.
-                Ok(match newest()? {
+                Ok(match self.newest_stash()? {
                     Some(id) if Some(id) != before => StashOutcome::Created(id),
                     _ => StashOutcome::Nothing,
                 })
@@ -1128,6 +1344,7 @@ impl GitBackend for HybridBackend {
 
         // On a branch with no commit yet, Git takes the other one as it is.
         let before = gix_read::head(&self.repo())?.target();
+        let stash = self.newest_stash()?;
 
         let mut command = GitCommand::new("merge");
         match opts.fast_forward {
@@ -1165,6 +1382,9 @@ impl GitBackend for HybridBackend {
         // repository rather than parsed out of `git merge`'s human summary,
         // whose wording is localised and has changed between versions.
         let after = self.head_id()?;
+        if let Some(kept) = self.stash_kept(stash)? {
+            return Ok(MergeOutcome::StashKept(kept));
+        }
         if before == Some(after) {
             return Ok(MergeOutcome::UpToDate);
         }
@@ -1178,7 +1398,16 @@ impl GitBackend for HybridBackend {
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError> {
         self.guard_index()?;
 
-        let mut command = GitCommand::new("rebase")
+        let squashed = match plan {
+            RebasePlan::Ordinary => Vec::new(),
+            RebasePlan::Autosquash => {
+                let (repo, onto) = (self.repo(), self.commit_of(onto)?);
+                gix_read::only_in(&repo, self.head_id()?, onto)?
+            }
+            RebasePlan::Steps(steps) => steps.iter().map(|step| step.commit).collect(),
+        };
+        let mut command = self
+            .marking_comments(&squashed, "rebase")?
             // Without this, a `reword` or a conflict opens an editor hideGit
             // cannot see, and the task hangs forever with no way to answer it.
             .env("GIT_EDITOR", "true");
@@ -1197,7 +1426,7 @@ impl GitBackend for HybridBackend {
             // Still a constant string literal, so ADR-0007 holds: nothing from
             // the repository reaches `sh`.
             RebasePlan::Autosquash => command
-                .args(["--interactive", "--autosquash"])
+                .args(["--interactive", "--autosquash", "--empty=drop"])
                 .env("GIT_SEQUENCE_EDITOR", "true")
                 .operands([onto]),
 
@@ -1207,8 +1436,11 @@ impl GitBackend for HybridBackend {
             // would put commit ids and actions through `sh`. Keeping the code
             // constant and the data in a variable means nothing from the plan is
             // ever parsed as shell syntax. See ADR-0007.
+            //
+            // Without `--empty` an interactive rebase stops at a commit that comes
+            // to nothing, where an ordinary one leaves it out.
             RebasePlan::Steps(steps) => command
-                .arg("--interactive")
+                .args(["--interactive", "--empty=drop"])
                 .env("HIDEGIT_REBASE_TODO", plan_to_todo(steps))
                 .env(
                     "GIT_SEQUENCE_EDITOR",
@@ -1217,8 +1449,11 @@ impl GitBackend for HybridBackend {
                 .operands([onto]),
         };
 
+        self.dropped.store(0, Ordering::Relaxed);
+        let stash = self.newest_stash()?;
         let result = command.cwd(&self.workdir).takes_locks().run();
         self.invalidate();
+        self.count_dropped(&result);
 
         if let Err(error) = result {
             let conflicts = gix_read::status(&self.repo())?.conflicted;
@@ -1233,7 +1468,7 @@ impl GitBackend for HybridBackend {
 
         // A rebase that stops on an `edit` step exits zero, so finished and
         // stopped look identical from here and the repository is asked instead.
-        self.sequence_state()
+        self.with_stash(self.sequence_state()?, stash)
     }
 
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
@@ -1313,11 +1548,14 @@ impl GitBackend for HybridBackend {
         if control == SequenceControl::Continue && self.commit_as_written(state)? {
             // That was all, unless there are more to come.
             if !self.repo_state()?.is_in_progress() {
-                return Ok(SequenceOutcome::Completed);
+                return Ok(SequenceOutcome::DONE);
             }
         }
 
-        let result = GitCommand::new(subcommand)
+        let stash = self.newest_stash()?;
+        let marked = self.squashing()?;
+        let result = self
+            .marking_comments(&marked, subcommand)?
             .arg(flag)
             // `--continue` opens an editor for the commit message unless told
             // not to, and an editor hideGit cannot see would hang the task
@@ -1328,6 +1566,9 @@ impl GitBackend for HybridBackend {
             .takes_locks()
             .run();
         self.invalidate();
+        if state == RepoState::Rebasing {
+            self.count_dropped(&result);
+        }
 
         if let Err(error) = result {
             // Continuing with conflicts still unresolved leaves the repository
@@ -1346,9 +1587,9 @@ impl GitBackend for HybridBackend {
         // An abort finishes by definition; anything else may have stopped again
         // on the next commit in the sequence.
         if control == SequenceControl::Abort {
-            return Ok(SequenceOutcome::Completed);
+            return self.with_stash(SequenceOutcome::DONE, stash);
         }
-        self.sequence_state()
+        self.with_stash(self.sequence_state()?, stash)
     }
 
     fn conflict_stages(&self, path: &Path) -> Result<Stages, GitError> {

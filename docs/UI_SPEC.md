@@ -228,6 +228,13 @@ empty, and then Git writes its own. Neither is there in a repository without a c
 conflict: Git refuses both. Choosing a stash shows it like a commit, and its menu applies it and keeps it,
 applies and removes it, or drops it, which asks first.
 
+**A stash that stays is said.** Popping one that conflicts keeps it, and so does a rebase, a merge or a pull
+whose autostash conflicts when it is put back. Git calls the last three done, and so they are: the message
+says that, that there are conflicts, and that the stash is still there to be dropped.
+
+Applying or popping one brings everything back as not staged, whatever was staged when it was made. That is
+Git's default. `--index` would bring that back too, and is refused as a whole where the index has moved on.
+
 **Every configured remote is in the list of remotes**, fetched or not, with its URL at the end of the row. One
 that no branch has come from says *never fetched*, and one that pushes somewhere else says where first.
 Choosing it asks for a new URL, with the present one filled in. Its menu fetches, which is always every remote,
@@ -265,6 +272,10 @@ checkbox above them all does the same for every file shown, which with a filter 
 - The right button opens the file's menu: stage, unstage, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
   What is staged survives a discard, so a file that is staged whole has nothing to discard.
+- A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
+  several files it is left out, and the question says so.
+- Staging a repository that is not a submodule asks first, by itself and in "commit all". Git records the commit
+  that is checked out in it and none of its files, and whoever clones this one gets nothing there.
 
 **With nothing to commit, the window says so and suggests what applies**, at most four things: publish,
 pull or push the branch, open a pull request from it, or review one that awaits you. Under them are the ways
@@ -801,6 +812,14 @@ which is enough for a small diff, and past that draws the text plain and the col
 stash drop each name what will be lost — "Discard changes to 3 files? This cannot be undone." — and
 never rely on a generic confirmation. Force push is `--force-with-lease`, and its confirmation says what the
 lease protects. No control offers a plain `--force`.
+
+**What Git would replace without a word is asked about first.** It refuses to touch an untracked file, except
+in a hard reset, and it replaces an *ignored* one in every operation: a switch, a merge, a rebase, a
+cherry-pick, a revert, a stash, a pull, and going on with or back from one that stopped. Neither is in any
+commit. So hideGit looks up what the operation brings and names up to five of the files, and how many more
+there are: in the question that a hard reset or a rebase asks anyway, and in one of its own for the others,
+which otherwise ask nothing. A file that already is what it would become is not named. A pull fetches first,
+because only then is it known what comes.
 
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by

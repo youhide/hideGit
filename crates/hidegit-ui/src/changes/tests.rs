@@ -195,6 +195,23 @@ fn amending_brings_the_last_message_back(cx: &mut TestAppContext) {
     assert_eq!(subject, "commit 0");
 }
 
+/// Git leaves what is inside as it is, so there is nothing to offer.
+#[gpui::test]
+fn a_repository_of_its_own_is_not_offered_to_be_discarded(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].status.nested = vec!["notes.txt".into()];
+    let mut bench = bench(cx, state);
+    bench.press("change-1", MouseButton::Right);
+    // The last one in the menu, which is another one here.
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    let sent = bench.sent();
+    assert!(
+        !(sent.iter()).any(|message| matches!(message, RepoMessage::DiscardRequested(_))),
+        "{sent:?}"
+    );
+}
+
 #[gpui::test]
 fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());

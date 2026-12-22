@@ -52,7 +52,7 @@ pub(crate) fn open(path: &Path) -> Result<gix::ThreadSafeRepository, GitError> {
     }
 }
 
-fn to_id(id: &gix::hash::oid) -> ObjectId {
+pub(crate) fn to_id(id: &gix::hash::oid) -> ObjectId {
     ObjectId::from_bytes(id.as_bytes()).expect("gix only produces sha-1 and sha-256 hashes")
 }
 
@@ -60,7 +60,7 @@ fn to_id(id: &gix::hash::oid) -> ObjectId {
 ///
 /// Infallible in practice: a domain [`ObjectId`] only ever holds a length Git
 /// uses, and hex round-trips exactly.
-fn to_gix_id(id: ObjectId) -> gix::ObjectId {
+pub(crate) fn to_gix_id(id: ObjectId) -> gix::ObjectId {
     gix::ObjectId::from_hex(id.to_hex().as_bytes()).expect("a domain id is always valid hex")
 }
 
@@ -972,6 +972,33 @@ pub(crate) fn is_ancestor(
     Ok(count_excluding(repo, ancestor, descendant)? == 0)
 }
 
+/// How many of `commits` are merges.
+pub(crate) fn merges_of(repo: &gix::Repository, commits: &[ObjectId]) -> Result<usize, GitError> {
+    let mut merges = 0;
+    for id in commits {
+        merges += usize::from(parent_count(repo, *id)? > 1);
+    }
+    Ok(merges)
+}
+
+/// The commits `from` reaches that `hidden` does not.
+pub(crate) fn only_in(
+    repo: &gix::Repository,
+    from: ObjectId,
+    hidden: ObjectId,
+) -> Result<Vec<ObjectId>, GitError> {
+    let walk = repo
+        .rev_walk([to_gix_id(from)])
+        .with_hidden([to_gix_id(hidden)])
+        .all()
+        .map_err(|e| GitError::gix("listing commits", e))?;
+    walk.map(|entry| match entry {
+        Ok(entry) => Ok(to_id(&entry.id)),
+        Err(e) => Err(GitError::gix("listing commits", e)),
+    })
+    .collect()
+}
+
 /// How many commits `from` reaches that `hidden` does not.
 fn count_excluding(
     repo: &gix::Repository,
@@ -1248,9 +1275,7 @@ pub(crate) fn conflict_stages(repo: &gix::Repository, path: &Path) -> Result<Sta
     use gix::index::entry::Stage as Side;
 
     let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| GitError::gix("reading the index", e))?;
+    let index = index_of(repo)?;
     let stage = |side| {
         let entry = index.entry_by_path_and_stage(name.as_ref(), side)?;
         Some(Stage {
@@ -1345,7 +1370,7 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
     Ok(Diff { files, stats })
 }
 
-fn path_from(location: &gix::bstr::BStr) -> PathBuf {
+pub(crate) fn path_from(location: &gix::bstr::BStr) -> PathBuf {
     // A name is bytes to Git, and to every system but Windows: one that is not
     // UTF-8 has to come out as it is, or nothing can be done to the file.
     gix::path::try_from_bstr(location)
@@ -1563,9 +1588,7 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
         // An unborn HEAD has no tree; everything staged reads as an addition.
         Err(_) => None,
     };
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| GitError::gix("reading the index", e))?;
+    let index = index_of(repo)?;
 
     let mut filters = (half == Half::Unstaged).then(|| Filters::new(repo));
     let mut files = Vec::with_capacity(changes.len());
@@ -1680,9 +1703,58 @@ pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
     }
 }
 
+/// The index, with every file as an entry of its own.
+///
+/// A sparse one has a folder that is not checked out as a single entry, which
+/// gitoxide reads and then refuses to compare. The files are filled in from the
+/// tree of that folder, in memory: the one on disk stays as Git wrote it.
+pub(crate) fn index_of(
+    repo: &gix::Repository,
+) -> Result<gix::worktree::IndexPersistedOrInMemory, GitError> {
+    use gix::index::{File, State, entry::Flags};
+
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| GitError::gix("reading the index", e))?;
+    if !index.is_sparse() {
+        return Ok(index.into());
+    }
+    let mut full = State::new(repo.object_hash());
+    full.set_timestamp(index.timestamp());
+    for entry in index.entries() {
+        let path = entry.path(&index);
+        if !entry.mode.is_sparse() {
+            full.dangerously_push_entry(entry.stat, entry.id, entry.flags, entry.mode, path);
+            continue;
+        }
+        let folder = repo
+            .index_from_tree(&entry.id)
+            .map_err(|e| GitError::gix("reading a folder that is not checked out", e))?;
+        for file in folder.entries() {
+            // The entry of a folder ends in a slash.
+            let path = [&**path, &**file.path(&folder)].concat();
+            let flags = Flags::SKIP_WORKTREE;
+            full.dangerously_push_entry(file.stat, file.id, flags, file.mode, path[..].into());
+        }
+    }
+    full.sort_entries();
+    Ok(File::from_state(full, repo.index_path()).into())
+}
+
+/// A message as it is stored, to the last line.
+pub(crate) fn raw_message(repo: &gix::Repository, id: ObjectId) -> Result<String, GitError> {
+    let commit = repo
+        .find_commit(to_gix_id(id))
+        .map_err(|e| GitError::gix("reading a commit", e))?;
+    let message = commit
+        .message_raw()
+        .map_err(|e| GitError::gix("reading a commit message", e))?;
+    Ok(message.to_str_lossy().into_owned())
+}
+
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
 pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
-    repo.index_or_empty().is_ok_and(|index| {
+    index_of(repo).is_ok_and(|index| {
         let named = gix::index::entry::Flags::INTENT_TO_ADD;
         index_entry(&index, path).is_some_and(|entry| entry.flags.contains(named))
     })
@@ -1690,7 +1762,7 @@ pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
 
 /// Whether the index has a submodule at `path`.
 pub(crate) fn is_submodule(repo: &gix::Repository, path: &Path) -> bool {
-    repo.index_or_empty()
+    index_of(repo)
         .is_ok_and(|index| index_entry(&index, path).is_some_and(|entry| entry.mode.is_submodule()))
 }
 
@@ -1732,7 +1804,7 @@ fn disk_side(
 /// Git for Windows turns on, a file on disk ends its lines in CRLF and the index
 /// does not, so comparing the two as they are changes every line, and staging one
 /// of them stores the CRLF.
-struct Filters<'repo> {
+pub(crate) struct Filters<'repo> {
     /// `None` when they could not be read, which is said once.
     pipeline: Option<(
         gix::filter::Pipeline<'repo>,
@@ -1741,7 +1813,7 @@ struct Filters<'repo> {
 }
 
 impl<'repo> Filters<'repo> {
-    fn new(repo: &'repo gix::Repository) -> Self {
+    pub(crate) fn new(repo: &'repo gix::Repository) -> Self {
         let pipeline = repo.filter_pipeline(None);
         if let Err(error) = &pipeline {
             tracing::warn!(%error, "files are compared as they are on disk");
@@ -1753,7 +1825,7 @@ impl<'repo> Filters<'repo> {
 
     /// `data` as it would be stored. As it is, when Git would refuse to store it
     /// or the command for it is not there: that is for staging it to say.
-    fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
         use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
 
         let Some((pipeline, index)) = &mut self.pipeline else {
@@ -1779,7 +1851,7 @@ impl<'repo> Filters<'repo> {
 }
 
 /// The largest file that is handed over whole.
-const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
+pub(crate) const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
 
 fn at_most(most: u64, bytes: u64) -> Result<(), GitError> {
     if bytes > most {
@@ -1802,10 +1874,7 @@ pub(crate) fn sides(
             .map_err(|e| GitError::gix("reading a tree", e))?;
         in_tree(repo, tree, path)
     };
-    let index = || {
-        repo.index_or_empty()
-            .map_err(|e| GitError::gix("reading the index", e))
-    };
+    let index = || index_of(repo);
     let staged = |path: &Path| -> Result<Option<Vec<u8>>, GitError> {
         let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
         let index = index()?;
@@ -1879,7 +1948,7 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
 
 /// What there is at a path in the working directory. A link is not followed: it may
 /// lead out of the repository, and what Git would add is the link itself.
-enum OnDisk {
+pub(crate) enum OnDisk {
     File(Vec<u8>),
     Link(Vec<u8>),
 }
@@ -1892,7 +1961,11 @@ impl OnDisk {
     }
 }
 
-fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<OnDisk>, GitError> {
+pub(crate) fn on_disk(
+    repo: &gix::Repository,
+    path: &Path,
+    most: u64,
+) -> Result<Option<OnDisk>, GitError> {
     let absolute = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
@@ -2127,6 +2200,7 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         // `git status` reports them, rather than listing every file beneath an
         // unopened `target/`.
         .untracked_files(gix::status::UntrackedFiles::Collapsed)
+        .index(index_of(repo)?)
         // Rename detection on both halves. Without it a rename reads as a
         // delete plus an unrelated addition, and the diff for it is the whole
         // file twice over.
@@ -2157,6 +2231,14 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         }
     }
 
+    for path in moved_repositories(repo)? {
+        status.nested.push(path.clone());
+        status.unstaged.push(FileChange {
+            path,
+            status: ChangeStatus::Modified,
+        });
+    }
+
     status.staged.sort_by(|a, b| a.path.cmp(&b.path));
     status.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
     // What a merge left of a file that one side deleted is on disk under a name
@@ -2168,6 +2250,41 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
     status.conflicted.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(status)
+}
+
+/// Repositories that are in the index without being in `.gitmodules`, as
+/// `git add` leaves them, and are at another commit now. gitoxide only looks at
+/// those that are declared.
+fn moved_repositories(repo: &gix::Repository) -> Result<Vec<PathBuf>, GitError> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(Vec::new());
+    };
+    let index = index_of(repo)?;
+    let mut entries = (index.entries().iter())
+        .filter(|entry| entry.mode.is_submodule() && entry.stage_raw() == 0)
+        .peekable();
+    if entries.peek().is_none() {
+        return Ok(Vec::new());
+    }
+    let declared: Vec<PathBuf> = match repo.submodules() {
+        Ok(Some(all)) => all
+            .filter_map(|one| Some(path_from(one.path().ok()?.as_ref())))
+            .collect(),
+        // Not readable is said where the submodules are listed.
+        _ => Vec::new(),
+    };
+    let moved = entries.filter_map(|entry| {
+        let path = path_from(entry.path(&index));
+        if declared.contains(&path) {
+            return None;
+        }
+        // Without one of its own there, this would find the repository around it.
+        let inside = workdir.join(&path);
+        inside.join(".git").exists().then_some(())?;
+        let at = gix::open(inside).ok()?.head_id().ok()?.detach();
+        (at != entry.id).then_some(path)
+    });
+    Ok(moved.collect())
 }
 
 /// A difference between `HEAD` and the index — what a commit would record.
@@ -2230,6 +2347,7 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
     match item {
         I::Modification {
             rela_path,
+            entry,
             status: entry_status,
             ..
         } => match entry_status {
@@ -2247,6 +2365,9 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
             }),
             EntryStatus::Change(Change::Modification { .. })
             | EntryStatus::Change(Change::SubmoduleModification(_)) => {
+                if entry.mode.is_submodule() {
+                    status.nested.push(path_from(rela_path.as_ref()));
+                }
                 status.unstaged.push(FileChange {
                     path: path_from(rela_path.as_ref()),
                     status: ChangeStatus::Modified,
@@ -2260,7 +2381,11 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
         },
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {
-                status.untracked.push(path_from(entry.rela_path.as_ref()));
+                let path = path_from(entry.rela_path.as_ref());
+                if entry.disk_kind == Some(gix::dir::entry::Kind::Repository) {
+                    status.nested.push(path.clone());
+                }
+                status.untracked.push(path);
             }
         }
         I::Rewrite {
