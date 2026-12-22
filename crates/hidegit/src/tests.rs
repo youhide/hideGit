@@ -169,9 +169,13 @@ fn it_opens_where_it_was_left_unless_it_is_told_where() {
         std::fs::create_dir(&path).expect("it is made");
         path
     };
-    let (last, before, told) = (here("last"), here("before"), here("told"));
+    let (plain, last, told) = (here("plain"), here("last"), here("told"));
+    let before = here("before");
+    for repository in [&last, &before] {
+        std::fs::write(repository.join(".git"), "gitdir: elsewhere").expect("a worktree");
+    }
     let session = Session {
-        recents: vec![folder.path().join("gone"), last.clone(), before],
+        recents: vec![folder.path().join("gone"), plain, last.clone(), before],
         ..Session::default()
     };
     let opening = |initial| {

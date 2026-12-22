@@ -53,6 +53,14 @@ pub(crate) fn open(path: &Path) -> Result<gix::ThreadSafeRepository, GitError> {
     }
 }
 
+/// Whether `folder` itself is a repository, without opening it. One above it does not
+/// count.
+pub fn is_repository(folder: &Path) -> bool {
+    // A worktree has a file there.
+    let git = folder.join(".git");
+    git.is_file() || gix::discover::is_git(&git).is_ok() || gix::discover::is_git(folder).is_ok()
+}
+
 pub(crate) fn to_id(id: &gix::hash::oid) -> ObjectId {
     ObjectId::from_bytes(id.as_bytes()).expect("gix only produces sha-1 and sha-256 hashes")
 }

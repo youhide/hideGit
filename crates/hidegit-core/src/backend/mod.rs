@@ -23,6 +23,7 @@ mod overwrites;
 #[cfg(any(test, feature = "fake"))]
 mod fake;
 
+pub use gix_read::is_repository;
 pub use hybrid::HybridBackend;
 
 #[cfg(any(test, feature = "fake"))]

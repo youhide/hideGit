@@ -13,7 +13,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task};
-use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, program};
+use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, is_repository, program};
 use hidegit_ui::model::Placement;
 
 use crate::config::{Config, Geometry, Paths, RecentRepository, State};
@@ -170,9 +170,10 @@ fn application(
     session: &Session,
 ) -> (Hidegit, Task<Message>) {
     // hideGit opens where it was left, unless it was told where. A folder can be
-    // gone, or on a disk that is not there today.
+    // gone, on a disk that is not there today, or no repository any more.
     let initial = if initial.is_empty() {
-        let last = session.recents.iter().find(|path| path.is_dir());
+        let mut recents = session.recents.iter();
+        let last = recents.find(|path| is_repository(path));
         last.cloned().into_iter().collect()
     } else {
         initial
