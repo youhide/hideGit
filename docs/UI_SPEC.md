@@ -830,6 +830,9 @@ there are: in the question that a hard reset or a rebase asks anyway, and in one
 which otherwise ask nothing. A file that already is what it would become is not named. A pull fetches first,
 because only then is it known what comes.
 
+What an update of a submodule would replace *inside the submodule* is not looked up. Git refuses there what it
+refuses anywhere, and replaces an ignored file without a word.
+
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by
 local changes fails with Git's own message naming the files; hideGit does not stash on the user's

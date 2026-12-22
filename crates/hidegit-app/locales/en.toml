@@ -759,6 +759,7 @@
 
 # ---- A remote that lets nobody in ----------------------------------------
 
+"auth.some-remote" = "a remote"
 "auth.no-credentials.title" = "{remote} asks for a password, and no credential helper has one"
 "auth.no-credentials.body" = "Run `{command}` once in a terminal, where Git can ask. With a credential helper set up it then remembers the answer, and hideGit can use it. For GitHub, `gh auth setup-git` sets one up."
 "auth.rejected.title" = "{remote} did not accept the user name or the password"

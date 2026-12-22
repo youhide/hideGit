@@ -1649,11 +1649,13 @@ impl App {
         // One where Git can ask. A clone has no remote yet, and no folder to be in.
         let is_url = error.remote.contains([':', '/']);
         let verb = if is_url { "ls-remote" } else { "fetch" };
-        let command = format!("git {verb} {}", error.remote);
-        let what = [
-            ("remote", &error.remote as &dyn Display),
-            ("command", &command),
-        ];
+        let (remote, command) = if error.remote.is_empty() {
+            let name = self.text.get("auth.some-remote").to_owned();
+            (name, "git fetch --all".to_owned())
+        } else {
+            (error.remote.clone(), format!("git {verb} {}", error.remote))
+        };
+        let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);
         let details = format!("{body}\n\n{}", error.details);
         (self.text.fill(title, &what), details.trim_end().to_owned())

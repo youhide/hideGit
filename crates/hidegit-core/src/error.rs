@@ -164,8 +164,8 @@ impl GitError {
 /// matches: a phrase hideGit stops recognising degrades to "here is exactly what
 /// git said", which is never wrong, rather than to a confident wrong diagnosis.
 ///
-/// `remote` may be empty, after `git fetch --all`. Which one it was is then in what
-/// Git said.
+/// `remote` may be empty, for `git fetch --all` and submodules. Which one it was is
+/// then in what Git said.
 pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError {
     use AuthProblem as P;
 
@@ -201,14 +201,17 @@ pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError
         return error;
     };
     let failed = stderr.lines().find_map(|line| {
-        let name = line.strip_prefix("error: ")?;
-        name.strip_prefix("could not fetch ")
-            .or_else(|| name.strip_prefix("Could not fetch "))
+        let of_a_submodule = line
+            .strip_prefix("fatal: clone of '")
+            .and_then(|rest| Some(rest.split_once("' into submodule path")?.0));
+        of_a_submodule
+            .or_else(|| line.strip_prefix("error: could not fetch "))
+            .or_else(|| line.strip_prefix("error: Could not fetch "))
     });
-    let remote = match (remote, failed) {
-        ("", Some(name)) => name.trim(),
-        ("", None) => "the remote",
-        (name, _) => name,
+    let remote = if remote.is_empty() {
+        failed.unwrap_or_default().trim()
+    } else {
+        remote
     };
     AuthError {
         problem: *problem,
@@ -223,7 +226,7 @@ pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError
 #[error("{}", problem.about(remote))]
 pub struct AuthError {
     pub problem: AuthProblem,
-    /// Its name, or its URL while it is cloned.
+    /// Its name, or its URL while it is cloned. Empty when Git does not say.
     pub remote: String,
     /// Everything Git and `ssh` said.
     pub said: String,
@@ -251,6 +254,11 @@ pub enum AuthProblem {
 
 impl AuthProblem {
     fn about(self, remote: &str) -> String {
+        let remote = if remote.is_empty() {
+            "the remote"
+        } else {
+            remote
+        };
         match self {
             Self::NoCredentials => {
                 format!("{remote} asks for a password, and no credential helper has one")

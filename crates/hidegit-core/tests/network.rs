@@ -14,7 +14,9 @@ use std::time::Duration;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
 use hidegit_core::error::{AuthProblem, GitError};
-use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, ForceMode, NoProgress, PushSpec};
+use hidegit_core::ops::{
+    CancelToken, FetchOpts, FetchOutcome, ForceMode, NoProgress, PushSpec, SubmoduleUpdate,
+};
 use hidegit_core::process::GitCommand;
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
@@ -422,4 +424,29 @@ fn a_push_that_a_hook_refuses_says_why_and_not_how_far_it_got() {
     assert_eq!(first, "remote: main is protected: open a pull request");
     assert!(stderr.contains("(pre-receive hook declined)"), "{stderr}");
     assert!(!stderr.contains("objects"), "{stderr}");
+}
+
+/// It has a server of its own, and that one can want a password too.
+#[test]
+fn a_submodule_that_cannot_be_reached_is_told_like_any_remote() {
+    let place = Place::new();
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "cd here && git -c protocol.file.allow=always submodule --quiet add ../far.git lib 2> /dev/null
+         git config -f .gitmodules submodule.lib.url {} && git commit -qam lib
+         git submodule --quiet deinit -f lib && rm -rf .git/modules",
+        http.url("auth")
+    ));
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let all = SubmoduleUpdate {
+        init: true,
+        recursive: true,
+    };
+    match backend.update_submodules(&[], all, &NoProgress, &CancelToken::new()) {
+        Err(GitError::Auth(error)) => {
+            assert_eq!(error.problem, AuthProblem::NoCredentials);
+            assert_eq!(error.remote, http.url("auth"));
+        }
+        other => panic!("{other:?}"),
+    }
 }

@@ -1267,7 +1267,8 @@ impl GitBackend for HybridBackend {
             .operands(paths)
             .cwd(&self.workdir)
             .takes_locks()
-            .run_streaming(progress, cancel)?;
+            .run_streaming(progress, cancel)
+            .map_err(|error| classify_remote_failure("", error))?;
 
         // `--init` writes `submodule.<name>.url` into `.git/config`, and
         // gitoxide answers from the snapshot it took when the repository was

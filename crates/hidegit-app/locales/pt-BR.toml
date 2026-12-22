@@ -740,6 +740,7 @@
 
 # ---- Um remoto que não deixa entrar --------------------------------------
 
+"auth.some-remote" = "um remoto"
 "auth.no-credentials.title" = "{remote} pede uma senha, e nenhum auxiliar de credenciais tem uma"
 "auth.no-credentials.body" = "Rode `{command}` uma vez em um terminal, onde o Git pode perguntar. Com um auxiliar de credenciais configurado, ele guarda a resposta e o hideGit passa a usá-la. Para o GitHub, `gh auth setup-git` configura um."
 "auth.rejected.title" = "{remote} não aceitou o usuário ou a senha"
