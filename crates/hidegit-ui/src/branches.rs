@@ -74,11 +74,13 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
     branches.extend(remote(repo, &send, text));
 
     let mut lists = vec![
-        list("selector.branches", "selector.branches.empty", branches).actions(vec![Action::new(
-            Icon::Plus,
-            text.get("branch.new").to_owned(),
-            send.prompt(new_branch(StartPoint::Head, text)),
-        )]),
+        list("selector.branches", "selector.branches.empty", branches)
+            .note((!repo.can_switch_branches()).then(|| text.get("selector.busy").to_owned()))
+            .actions(vec![Action::new(
+                Icon::Plus,
+                text.get("branch.new").to_owned(),
+                send.prompt(new_branch(StartPoint::Head, text)),
+            )]),
         pull_requests::list(repo, &send, app),
         list(
             "selector.tags",
@@ -352,7 +354,7 @@ fn tag(tag: &Tag, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row {
                         target,
                     ))),
                 )
-                .disabled(!free),
+                .off((!free).then(|| say("menu.why.in-progress"))),
             )
             .item(
                 MenuItem::new(

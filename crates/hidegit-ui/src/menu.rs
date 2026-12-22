@@ -112,6 +112,15 @@ impl MenuItem {
         self.disabled = disabled;
         self
     }
+
+    /// Off if there is a reason for it, which is then beside it.
+    pub fn off(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        if let Some(why) = why {
+            self.disabled = true;
+            self.keys = Some(why.into());
+        }
+        self
+    }
 }
 
 #[derive(Debug)]
@@ -346,6 +355,9 @@ impl Render for Menu {
                 .debug_selector(|| format!("menu-item-{i}"))
                 .role(Role::MenuItem)
                 .aria_label(item.label.clone())
+                .when_some(item.keys.clone().filter(|_| item.disabled), |row, why| {
+                    row.aria_description(why)
+                })
                 .off(item.disabled)
                 // A submenu that is open has the keyboard, and what is marked in it.
                 .when(self.selected == Some(i) && child.is_none(), |row| {

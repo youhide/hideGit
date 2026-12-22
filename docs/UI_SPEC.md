@@ -35,7 +35,8 @@ Layout sketches are structural, not visual design.
 2. **Git's own vocabulary.** `stash`, `rebase`, `ref`, `HEAD`. Renaming Git concepts teaches people
    something they cannot use anywhere else.
 3. **Never lie about state.** A repository mid-rebase does not offer "commit" as though nothing is
-   happening. Disabled actions explain why they are disabled.
+   happening. Disabled actions explain why they are disabled, except in the menu bar, where an entry is
+   only greyed out.
 4. **Destructive actions are distinguishable.** Discard, hard reset and force push are visually and
    textually distinct from everything else, and say exactly what will be lost.
 5. **Keyboard-complete.** Every action reachable by mouse is reachable by keyboard.
@@ -903,8 +904,9 @@ local changes fails with Git's own message naming the files; hideGit does not st
 behalf, because that moves their work somewhere they never asked for. Losing commits is always
 something the user chose.
 
-**An action that cannot work is absent, or off with the reason beside it.** Delete is not offered for the branch
-you are standing on, nor for the only branch in the repository. Checking out is off in the middle of a rebase.
+**An action that cannot work is absent, or off with the reason beside it**, at the right of an entry of a menu.
+Delete is not offered for the branch you are standing on, nor for the only branch in the repository. Checking out
+is off in the middle of a rebase, and the list of branches says so.
 
 **Long operations.** What talks to a remote shows its progress with a real unit (objects, commits, bytes) and a
 cancel button, in the third cell of the bar. Cancellation kills the subprocess and then reports honestly if the
