@@ -165,6 +165,8 @@
 "operation.submodule.update" = "Atualizando {path}"
 "operation.fetch" = "Fazendo fetch"
 "operation.pull" = "Fazendo pull"
+"operation.fetch-from" = "Fetch de {remote}"
+"operation.pull-from" = "Pull de {remote}"
 "operation.push" = "Fazendo push de {name} para {remote}"
 
 # ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
@@ -763,3 +765,21 @@
 "auth.changed-host.body" = "Isso acontece quando um servidor é reinstalado, e também quando há alguém entre você e ele. Pergunte antes a quem cuida do servidor. Se a chave nova estiver certa, remova a antiga com `ssh-keygen -R`, como dito abaixo, e rode `{command}` em um terminal para aceitá-la."
 "auth.certificate.title" = "Não dá para verificar o certificado de {remote}"
 "auth.certificate.body" = "Ninguém em quem o Git confia responde por ele. Se o servidor ou a sua rede tem uma autoridade certificadora própria, diga ao Git onde ela está: `git config --global http.sslCAInfo <arquivo>`."
+
+# ---- O que o Git e o ssh querem saber ------------------------------------
+
+"ask.user-name" = "O servidor quer um nome de usuário."
+"ask.password" = "O servidor quer uma senha. Muitos querem um token de acesso no lugar dela. O hideGit não a guarda; o auxiliar de credenciais do Git guarda, se você tiver um."
+"ask.passphrase" = "A sua chave SSH está trancada com uma senha. O hideGit não a guarda; um agente SSH guarda."
+"ask.trust" = "O ssh ainda não viu este servidor. Compare a impressão digital com a que o dono dele publica, no site ou perguntando a quem cuida do servidor. Se for outra, pode haver alguém entre você e o servidor."
+"ask.other" = "O hideGit não conhece esta pergunta. Leia o que ela diz antes de responder: ela pode vir do servidor."
+"ask.again" = "A última resposta não foi aceita."
+"ask.said" = "O que o Git ou o ssh diz"
+"ask.label.user-name" = "Nome de usuário"
+"ask.label.password" = "Senha ou token"
+"ask.label.passphrase" = "Senha da chave"
+"ask.label.fingerprint" = "Impressão digital"
+"ask.label.answer" = "Resposta"
+"ask.continue" = "Continuar"
+"ask.trust-it" = "Confiar neste servidor"
+"ask.cancel" = "Cancelar a operação"

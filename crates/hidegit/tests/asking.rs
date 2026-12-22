@@ -58,14 +58,25 @@ fn given(text: &str) -> Answer {
     Answer::Given(Secret::new(text))
 }
 
-/// Whoever runs this has an askpass of their own, and keeps it.
-fn has_own() -> bool {
+/// Whether this has been run already, without the askpass that whoever runs it has set.
+/// Some editors set one in their terminal, and it would be the one that asks.
+fn ran_without_own() -> bool {
     let names = ["SSH_ASKPASS", "GIT_ASKPASS"];
-    let own = names.iter().any(|name| std::env::var_os(name).is_some());
-    if own {
-        eprintln!("skipped: {} is set here", names.join(" or "));
+    if names.iter().all(|name| std::env::var_os(name).is_none()) {
+        return false;
     }
-    own
+    let this = std::thread::current();
+    let mut again = Command::new(std::env::current_exe().unwrap());
+    again.args(["--exact", this.name().unwrap(), "--nocapture"]);
+    for name in names {
+        again.env_remove(name);
+    }
+    let out = again.output().unwrap();
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
+    true
 }
 
 fn fetch(here: &Path, started: &Started) -> Result<(), GitError> {
@@ -85,7 +96,7 @@ fn over_ssh(place: &Place, sshd: &Sshd, key: &str) {
 #[test]
 fn a_name_and_a_password_are_asked_for_once_and_a_wrong_one_again() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -109,7 +120,7 @@ fn a_name_and_a_password_are_asked_for_once_and_a_wrong_one_again() {
     let wanted: Vec<_> = asked.iter().map(|question| &question.wanted).collect();
     assert_eq!(wanted, [&Wanted::UserName, &Wanted::Password]);
     let port = http.port;
-    let said = format!("Password for 'http://{USER}@127.0.0.1:{port}':");
+    let said = format!("Password for 'http://***@127.0.0.1:{port}':");
     assert_eq!(asked[1].said, said);
 
     let started = Started::by(|question, _| match (&question.wanted, question.again) {
@@ -136,7 +147,7 @@ fn a_name_and_a_password_are_asked_for_once_and_a_wrong_one_again() {
 #[test]
 fn what_was_right_goes_to_the_helper_and_the_helper_comes_first() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -161,7 +172,7 @@ fn what_was_right_goes_to_the_helper_and_the_helper_comes_first() {
 #[test]
 fn a_passphrase_and_a_server_nobody_knows_are_asked_about() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let Some(sshd) = Sshd::serving(&place) else {
@@ -194,7 +205,7 @@ fn a_passphrase_and_a_server_nobody_knows_are_asked_about() {
 #[test]
 fn no_answer_cancels_the_operation_and_leaves_nothing() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -213,7 +224,7 @@ fn no_answer_cancels_the_operation_and_leaves_nothing() {
 #[test]
 fn an_operation_that_is_cancelled_takes_its_question_with_it() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -242,7 +253,7 @@ fn whoever_does_not_have_the_secret_is_told_nothing() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -296,7 +307,7 @@ fn whoever_does_not_have_the_secret_is_told_nothing() {
 #[test]
 fn nobody_is_asked_for_what_nobody_started() {
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     ask::through(env!("CARGO_BIN_EXE_hidegit").into());
@@ -324,7 +335,7 @@ fn the_askpass_that_somebody_has_chosen_is_the_one_that_asks() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let place = Place::new();
-    if has_own() {
+    if ran_without_own() {
         return;
     }
     let http = Http::serving(place.path());
@@ -340,4 +351,74 @@ fn the_askpass_that_somebody_has_chosen_is_the_one_that_asks() {
     let started = Started::by(|_, _| Answer::Cancelled);
     fetch(&place.here(), &started).unwrap();
     assert_eq!(started.asked(), []);
+}
+
+/// From the button to the server and back, without the window itself.
+#[test]
+fn a_fetch_in_the_application_asks_and_goes_on() {
+    use futures::StreamExt as _;
+    use hidegit_app::task::Item;
+    use hidegit_app::{Hidegit, Message, RepoMessage, Task};
+
+    let place = Place::new();
+    if ran_without_own() {
+        return;
+    }
+    ask::through(env!("CARGO_BIN_EXE_hidegit").into());
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (sent, arrived) = std::sync::mpsc::channel();
+    let run = |task: Task<Message>| {
+        let Some(mut stream) = task.into_stream() else {
+            return;
+        };
+        let sent = sent.clone();
+        runtime.spawn(async move {
+            while let Some(item) = stream.next().await {
+                if let Item::Message(message) = item {
+                    let _ = sent.send(message);
+                }
+            }
+        });
+    };
+    let mut app = Hidegit::default();
+    run(app.update(Message::OpenRepository(place.here())));
+    let mut log = String::new();
+    let mut titles = Vec::new();
+    loop {
+        let message = arrived.recv_timeout(Duration::from_secs(20)).unwrap();
+        log += &format!("{message:?}\n");
+        let was_open = !app.app.repos.is_empty();
+        let is_over = matches!(
+            message,
+            Message::Repo(_, RepoMessage::OperationFinished(..))
+        );
+        run(app.update(message));
+        if !was_open && !app.app.repos.is_empty() {
+            run(app.update(Message::Repo(0, RepoMessage::FetchRequested)));
+        }
+        if let Some(asking) = app.app.asking.front() {
+            titles.push(asking.operation.clone());
+            let answer = match asking.question.wanted {
+                Wanted::UserName => USER,
+                _ => PASSWORD,
+            };
+            let answer = Message::Answered(asking.id, Secret::new(answer));
+            log += &format!("{answer:?}\n");
+            run(app.update(answer));
+        }
+        if is_over {
+            break;
+        }
+    }
+    assert!(app.app.toasts.is_empty(), "{:?}", app.app.toasts);
+    assert_eq!(titles.len(), 2);
+    assert_eq!(titles[0], "Fetching from origin");
+    assert!(!log.contains(PASSWORD), "{log}");
+    assert!(!place.sh("git -C here branch -r").is_empty());
 }

@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hidegit_core::ask::{Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -31,6 +32,7 @@ use futures::channel::mpsc;
 use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::asking::{self, AtTheWindow};
 use crate::i18n::Catalogue;
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
@@ -108,13 +110,38 @@ where
 /// `futures`' channel rather than tokio's, because its receiver is already the
 /// stream a `Task` wants and `unbounded_send` works from a blocking thread
 /// without an async context.
-struct ChannelSink(mpsc::UnboundedSender<ProgressUpdate>);
+struct ChannelSink<F> {
+    window: mpsc::UnboundedSender<Message>,
+    /// What a report is to the application.
+    report: F,
+    conversation: Conversation,
+}
 
-impl ProgressSink for ChannelSink {
+impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ChannelSink<F> {
+    /// For the `operation` that somebody has just started, who is then there to be
+    /// asked.
+    fn new(window: mpsc::UnboundedSender<Message>, operation: String, report: F) -> Self {
+        let person = AtTheWindow {
+            window: window.clone(),
+            operation,
+        };
+        Self {
+            window,
+            report,
+            conversation: Conversation::with(person),
+        }
+    }
+}
+
+impl<F: Fn(ProgressUpdate) -> Message + Send + Sync> ProgressSink for ChannelSink<F> {
     fn report(&self, update: ProgressUpdate) {
         // A closed receiver means the UI stopped listening. The work carries on —
         // it is cancellation that stops it, not a missing audience.
-        let _ = self.0.unbounded_send(update);
+        let _ = self.window.unbounded_send((self.report)(update));
+    }
+
+    fn conversation(&self) -> Option<&Conversation> {
+        Some(&self.conversation)
     }
 }
 
@@ -127,7 +154,13 @@ impl ProgressSink for ChannelSink {
 /// The sink is moved into the blocking closure, so the sender is dropped exactly
 /// when the work returns — which is what tells the stream to stop waiting for
 /// progress and go and collect the result.
-fn streaming<F>(index: usize, id: u64, cancel: CancelToken, f: F) -> Task<Message>
+fn streaming<F>(
+    index: usize,
+    id: u64,
+    operation: String,
+    cancel: CancelToken,
+    f: F,
+) -> Task<Message>
 where
     F: FnOnce(&dyn ProgressSink, &CancelToken) -> Result<OperationOutcome, GitError>
         + Send
@@ -142,58 +175,65 @@ where
     /// streaming operation out of reach of the test harness, which cannot call
     /// `update` from inside a runtime.
     enum Step<F> {
-        Start(F, CancelToken),
+        Start(F, String, CancelToken),
         Running(
-            mpsc::UnboundedReceiver<ProgressUpdate>,
+            mpsc::UnboundedReceiver<Message>,
             tokio::task::JoinHandle<Result<OperationOutcome, GitError>>,
         ),
     }
 
-    let stream = stream::unfold(Some(Step::Start(f, cancel)), move |state| async move {
-        let (mut receiver, worker) = match state? {
-            Step::Start(f, cancel) => {
-                let (sender, receiver) = mpsc::unbounded();
-                let worker = tokio::task::spawn_blocking(move || {
-                    let sink = ChannelSink(sender);
-                    f(&sink, &cancel)
-                });
-                (receiver, worker)
-            }
-            Step::Running(receiver, worker) => (receiver, worker),
-        };
+    let stream = stream::unfold(
+        Some(Step::Start(f, operation, cancel)),
+        move |state| async move {
+            let (mut receiver, worker) = match state? {
+                Step::Start(f, operation, cancel) => {
+                    let (sender, receiver) = mpsc::unbounded();
+                    let worker = tokio::task::spawn_blocking(move || {
+                        let sink = ChannelSink::new(sender, operation, move |update| {
+                            Message::Repo(index, RepoMessage::OperationProgress(id, update))
+                        });
+                        f(&sink, &cancel)
+                    });
+                    (receiver, worker)
+                }
+                Step::Running(receiver, worker) => (receiver, worker),
+            };
 
-        match receiver.next().await {
-            Some(update) => Some((
-                Message::Repo(index, RepoMessage::OperationProgress(id, update)),
-                Some(Step::Running(receiver, worker)),
-            )),
-            // Every sender is gone, so the work has returned.
-            None => {
-                let result = match worker.await {
-                    Ok(result) => result.map_err(UiError::from),
-                    Err(join) => Err(UiError::new(
-                        "a background Git operation panicked",
-                        join.to_string(),
-                    )),
-                };
-                Some((
-                    Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
-                    None,
-                ))
+            match receiver.next().await {
+                Some(message) => Some((message, Some(Step::Running(receiver, worker)))),
+                // Every sender is gone, so the work has returned.
+                None => {
+                    let result = match worker.await {
+                        Ok(result) => result.map_err(UiError::from),
+                        Err(join) => Err(UiError::new(
+                            "a background Git operation panicked",
+                            join.to_string(),
+                        )),
+                    };
+                    Some((
+                        Message::Repo(index, RepoMessage::OperationFinished(id, Box::new(result))),
+                        None,
+                    ))
+                }
             }
-        }
-    });
+        },
+    );
 
     Task::stream(stream)
 }
 
 /// Clones a repository, delivering its progress and then where it landed.
-fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message> {
+fn cloning_into(
+    url: String,
+    into: PathBuf,
+    operation: String,
+    cancel: CancelToken,
+) -> Task<Message> {
     // Spawned on the stream's first poll, for the reason `streaming` gives.
     let start = async move {
         let (sender, receiver) = mpsc::unbounded();
         let worker = tokio::task::spawn_blocking(move || {
-            let sink = ChannelSink(sender);
+            let sink = ChannelSink::new(sender, operation, Message::CloneProgress);
             hidegit_core::clone_repository(&url, &into, &sink, &cancel)
         });
 
@@ -205,9 +245,7 @@ fn cloning_into(url: String, into: PathBuf, cancel: CancelToken) -> Task<Message
                 Err(join) => Err(UiError::new("the clone panicked", join.to_string())),
             }))
         };
-        receiver
-            .map(Message::CloneProgress)
-            .chain(stream::once(finish))
+        receiver.chain(stream::once(finish))
     };
 
     Task::stream(stream::once(start).flatten())
@@ -950,17 +988,18 @@ impl Hidegit {
                 // chose for other reasons is how a home folder gets a `.git`.
                 let into = parent.join(repository_name(&url));
                 let cancel = CancelToken::new();
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.clone", &[("path", &into.display())]);
                 self.cloning = Some(Operation {
                     id: 0,
-                    label: self
-                        .app
-                        .text
-                        .fill("operation.clone", &[("path", &into.display())]),
+                    label: label.clone(),
                     cancel: cancel.clone(),
                     progress: None,
                 });
 
-                cloning_into(url, into, cancel)
+                cloning_into(url, into, label, cancel)
             }
 
             // A cancelled picker is not an event worth reporting.
@@ -979,16 +1018,30 @@ impl Hidegit {
                     // The reward for cloning is the repository, so it opens.
                     Ok(path) => Task::done(Message::OpenRepository(path)),
                     Err(error) => {
-                        // Cancelling is what was asked for. A partial clone is left
-                        // on disk rather than deleted: hideGit did not create the
-                        // folder the user picked and will not go removing things
-                        // inside it.
+                        // Cancelling is what was asked for, and it leaves nothing.
                         if !matches!(error.kind, ErrorKind::Cancelled { .. }) {
                             self.app.toast(&error);
                         }
                         Task::none()
                     }
                 }
+            }
+
+            Message::Asked(asking) => {
+                self.app.asking.push_back(*asking);
+                Task::none()
+            }
+
+            Message::Answered(id, answer) => self.answer(id, Answer::Given(answer)),
+            Message::Trusted(id) => self.answer(id, Answer::Given(asking::yes())),
+            Message::AnswerRefused => match self.app.asking.front().map(|asking| asking.id) {
+                Some(id) => self.answer(id, Answer::Cancelled),
+                None => Task::none(),
+            },
+
+            Message::AskedTooLong(id) => {
+                self.app.asking.retain(|asking| asking.id != id);
+                Task::none()
             }
 
             Message::CloneCancelled => {
@@ -1181,6 +1234,14 @@ impl Hidegit {
         ])
     }
 
+    /// Answers the question on screen, which makes room for the next one.
+    fn answer(&mut self, id: u64, answer: Answer) -> Task<Message> {
+        if let Some(asking) = self.app.asking.pop_front_if(|asking| asking.id == id) {
+            asking.reply(answer);
+        }
+        Task::none()
+    }
+
     /// Asks before a push that replaces what is there, and starts any other.
     fn push_chosen(&mut self, index: usize, force: ForceMode, target: PushTarget) -> Task<Message> {
         let into = target.on_remote.clone();
@@ -1222,6 +1283,24 @@ impl Hidegit {
             + Send
             + 'static,
     {
+        let asks_as = label.clone();
+        self.start_asking_as(index, label, asks_as, work)
+    }
+
+    /// The same for one whose banner does not say which remote it is about. A question
+    /// of Git's or `ssh`'s has to.
+    fn start_asking_as<F>(
+        &mut self,
+        index: usize,
+        label: String,
+        asks_as: String,
+        work: F,
+    ) -> Task<Message>
+    where
+        F: FnOnce(&dyn ProgressSink, &CancelToken) -> Result<OperationOutcome, GitError>
+            + Send
+            + 'static,
+    {
         let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
@@ -1240,7 +1319,7 @@ impl Hidegit {
             progress: None,
         });
 
-        streaming(index, id, cancel, work)
+        streaming(index, id, asks_as, cancel, work)
     }
 
     /// Loads ahead/behind for every tracking branch.
@@ -2121,9 +2200,16 @@ impl Hidegit {
                     tags: false,
                     all_remotes: true,
                 };
-                self.start_operation(
+                let asks_as = {
+                    let from = repo.remote_names();
+                    self.app
+                        .text
+                        .fill("operation.fetch-from", &[("remote", &from)])
+                };
+                self.start_asking_as(
                     index,
                     self.app.text.get("operation.fetch").to_owned(),
+                    asks_as,
                     move |progress, cancel| {
                         backend
                             .fetch("", &opts, progress, cancel)
@@ -2138,9 +2224,16 @@ impl Hidegit {
                     ..PullOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
-                self.start_operation(
+                let asks_as = {
+                    let from = repo.pulls_from();
+                    self.app
+                        .text
+                        .fill("operation.pull-from", &[("remote", &from)])
+                };
+                self.start_asking_as(
                     index,
                     self.app.text.get("operation.pull").to_owned(),
+                    asks_as,
                     move |progress, cancel| {
                         backend
                             .pull(&opts, progress, cancel)
@@ -4043,7 +4136,9 @@ impl Hidegit {
     /// confirmation raised from a sheet sits over that sheet, so `Esc` has to
     /// dismiss the confirmation rather than the thing underneath it.
     fn modal_keys(&self) -> Option<Modal> {
-        if self.app.forge.connecting.is_some() {
+        if !self.app.asking.is_empty() {
+            Some(Modal::Question)
+        } else if self.app.forge.connecting.is_some() {
             Some(Modal::DeviceCode)
         } else if self.app.confirming.is_some() {
             Some(Modal::Confirmation)
@@ -4084,6 +4179,8 @@ impl Keys {
 /// Which modal layer is on top, for deciding what a key means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    /// Git or `ssh` waits for an answer.
+    Question,
     Confirmation,
     Prompt,
     Sheet,
@@ -4438,6 +4535,9 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     use keyboard::key::{Key, Named};
 
     match (key, modal) {
+        // Enter in its field answers. Without one it would trust a server that nobody
+        // has looked at, so here it does nothing.
+        (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,
         (Key::Named(Named::Escape), Modal::Confirmation) => Message::ConfirmationDismissed,
         (Key::Named(Named::Enter), Modal::Confirmation) => Message::ConfirmationAccepted,
         (Key::Named(Named::Escape), Modal::Prompt) => Message::PromptDismissed,

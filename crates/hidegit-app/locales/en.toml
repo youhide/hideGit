@@ -184,6 +184,8 @@
 "operation.submodule.update" = "Updating {path}"
 "operation.fetch" = "Fetching"
 "operation.pull" = "Pulling"
+"operation.fetch-from" = "Fetching from {remote}"
+"operation.pull-from" = "Pulling from {remote}"
 "operation.push" = "Pushing {name} to {remote}"
 
 # ---- What can be done with a commit, or with a branch dropped on another ----
@@ -782,3 +784,21 @@
 "auth.changed-host.body" = "That happens when a server is set up again, and also when somebody is between you and it. Ask whoever runs it first. If the new key is right, remove the old one with `ssh-keygen -R`, as said below, and run `{command}` in a terminal to accept it."
 "auth.certificate.title" = "The certificate of {remote} cannot be verified"
 "auth.certificate.body" = "Nobody that Git trusts vouches for it. If the server or your network has a certificate authority of its own, tell Git where it is: `git config --global http.sslCAInfo <file>`."
+
+# ---- What Git and ssh want to know ---------------------------------------
+
+"ask.user-name" = "The server wants a user name."
+"ask.password" = "The server wants a password. Many want an access token in its place. hideGit does not keep it; Git's credential helper does, if you have one."
+"ask.passphrase" = "Your SSH key is locked with a passphrase. hideGit does not keep it; an SSH agent does."
+"ask.trust" = "ssh has not seen this server before. Compare the fingerprint with the one its owner publishes, on their website or by asking whoever runs it. If it is another one, somebody may be between you and the server."
+"ask.other" = "hideGit does not know this question. Read what it says before you answer: it can come from the server."
+"ask.again" = "The last answer was not accepted."
+"ask.said" = "What Git or ssh says"
+"ask.label.user-name" = "User name"
+"ask.label.password" = "Password or token"
+"ask.label.passphrase" = "Passphrase"
+"ask.label.fingerprint" = "Fingerprint"
+"ask.label.answer" = "Answer"
+"ask.continue" = "Continue"
+"ask.trust-it" = "Trust this server"
+"ask.cancel" = "Cancel the operation"

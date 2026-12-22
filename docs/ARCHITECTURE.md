@@ -349,6 +349,7 @@ helper wraps every invocation and enforces:
 | `git reset` is given a full object id, never a name | It means *paths follow* by `--` too, and as late as 2.43 it refuses `--end-of-options` |
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
 | `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
+| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)) |
 | `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
@@ -839,6 +840,9 @@ Stated plainly, because a reader should meet these here rather than discover the
    Nothing in it runs on Windows or reaches a hosting service, HTTPS differs from HTTP only by the
    certificate, which was checked by hand, and `AuthError` still goes by the words of Git and `ssh`.
    A helper or a proxy that never answers is waited for until Cancel, as Git itself does.
+   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. On Windows
+   hideGit asks nothing ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)), and OpenSSH before 8.4 still asks
+   in the terminal that hideGit was started from. A security key that waits to be touched does not say so.
 5. **GitHub is the only forge, and will be until 1.0.** That is
    [ADR-0003](./adr/0003-forge-github-first.md)'s decision — GitHub only *before* 1.0, behind a
    `Forge` trait from the start — not the end of the subject. A second provider is expected after

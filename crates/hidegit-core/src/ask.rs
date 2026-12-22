@@ -139,7 +139,9 @@ impl Conversation {
             tracing::info!("answered a question with no, without asking");
             return Answer::TooLate;
         };
-        let key = question.said.clone();
+        // As it came, and not as it is shown: without the user name that is in it, the
+        // password of one account would be the answer for another.
+        let key = prompt.to_owned();
         {
             let mut memory = self.memory();
             let again = memory.told.contains(&(key.clone(), process));
@@ -504,7 +506,8 @@ mod tests {
             std::sync::Arc::clone(&asked),
         );
         let conversation = Conversation::with(script);
-        let ask = |process| match conversation.answer("Password for 'h': ", process, &|| true) {
+        let password = "Password for 'https://ana@h': ";
+        let ask = |process| match conversation.answer(password, process, &|| true) {
             Answer::Given(secret) => secret.expose().to_owned(),
             other => panic!("{other:?}"),
         };
@@ -516,5 +519,23 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), [false, true, true]);
         assert!(conversation.may_run_again());
         assert!(!conversation.may_run_again());
+    }
+
+    #[test]
+    fn the_password_of_one_account_is_not_given_for_another() {
+        let asked = std::sync::Arc::default();
+        let script = Script(Mutex::new(vec!["anas", "bobs"]), asked);
+        let conversation = Conversation::with(script);
+        for (who, theirs) in [("ana", "anas"), ("bob", "bobs"), ("ana", "anas")] {
+            let prompt = format!("Password for 'https://{who}@h': ");
+            let answer = conversation.answer(&prompt, 1, &|| true);
+            let answer = match answer {
+                Answer::Given(secret) => secret.expose().to_owned(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(answer, theirs);
+            // The next is another process.
+            conversation.memory().told.clear();
+        }
     }
 }

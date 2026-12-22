@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::conflicts::Whole;
+use hidegit_core::ask::Secret;
 use hidegit_core::conflict::{ConflictFile, Resolution};
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -27,6 +28,7 @@ use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
 
+use crate::asking::Asking;
 use crate::state::{Prompt, PushTarget, Selection, StagingRow};
 
 /// A failure, in the shape the UI shows it.
@@ -356,6 +358,17 @@ pub enum Message {
     CloneDestinationPicked(String, Option<PathBuf>),
     /// Progress from the clone in flight.
     CloneProgress(ProgressUpdate),
+    /// Git or `ssh` wants to know something of whoever started an operation.
+    Asked(Box<Asking>),
+    /// The question of that number is answered. Another can have taken its place since,
+    /// and a password must not go to that one.
+    Answered(u64, Secret),
+    /// The server that the question of that number is about is the right one.
+    Trusted(u64),
+    /// No answer to the one on screen, and no operation.
+    AnswerRefused,
+    /// Nobody waits for the answer to that one any more.
+    AskedTooLong(u64),
     /// The clone ended. On success its path is opened.
     CloneFinished(Box<Result<PathBuf, UiError>>),
     /// The Cancel button on the clone banner.

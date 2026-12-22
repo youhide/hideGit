@@ -18,6 +18,7 @@ use hidegit_app::state::{
     ActionSheet, COMMAND_FIELD_ID, PROMPT_FIELD_IDS, Prompt, PromptKind, SEARCH_FIELD_ID,
 };
 use hidegit_app::{Hidegit, shortcuts};
+use hidegit_core::ask::{Secret, Wanted};
 
 use crate::components::{Button, IconButton};
 use crate::icons::Icon;
@@ -59,6 +60,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// keyboard in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layer {
+    /// Git or `ssh` waits for an answer.
+    Question,
     DeviceCode,
     Confirmation,
     Prompt,
@@ -75,6 +78,7 @@ impl Layer {
         let planning = app.active_repo().is_some_and(|repo| repo.plan.is_some());
         let searching = app.active_repo().is_some_and(|repo| repo.search.is_some());
         [
+            (!app.asking.is_empty(), Self::Question),
             (app.forge.connecting.is_some(), Self::DeviceCode),
             (app.confirming.is_some(), Self::Confirmation),
             (app.prompt.is_some(), Self::Prompt),
@@ -106,6 +110,9 @@ pub struct Layers {
     before: Option<WeakFocusHandle>,
     /// The prompt's fields, and the prompt they were made for.
     prompt: Option<(PromptKind, Vec<Field>)>,
+    /// The field for the answer to the question of that number. None for one that is
+    /// answered with a button.
+    answer: Option<(u64, Option<Field>)>,
     finder: Option<Field>,
     sheet: Option<(Entity<Menu>, Subscription)>,
     /// The message of the plan's selected commit, while that is a reword.
@@ -140,6 +147,7 @@ impl Layers {
             top: None,
             before: None,
             prompt: None,
+            answer: None,
             finder: None,
             sheet: None,
             reword: None,
@@ -192,12 +200,13 @@ impl Layers {
 
         let top = Layer::top(self.model.read(cx).state());
         self.keep_prompt(window, cx);
+        let is_next = self.keep_answer(window, cx);
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
         self.keep_plan(window, cx);
         self.keep_in_view(top, cx);
 
-        if top == self.top {
+        if top == self.top && !(is_next && top == Some(Layer::Question)) {
             return;
         }
         if self.top.is_none() {
@@ -222,6 +231,7 @@ impl Layers {
     /// What has the keyboard when a layer opens.
     fn first(&self, layer: Layer, cx: &App) -> FocusHandle {
         let field = match layer {
+            Layer::Question => self.answer.as_ref().and_then(|(_, field)| field.as_ref()),
             Layer::Prompt => self.prompt.as_ref().and_then(|(_, fields)| fields.first()),
             Layer::Search | Layer::Palette => self.finder.as_ref(),
             Layer::Sheet => {
@@ -305,6 +315,58 @@ impl Layers {
         if let Some((next, _)) = next {
             let next = next.focus_handle(cx);
             window.focus(&next, cx);
+        }
+    }
+
+    /// The field for what Git or `ssh` wants to know. Says whether it is another
+    /// question than before.
+    fn keep_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let app = &self.model.read(cx).state().app;
+        let asking = app.asking.front();
+        let id = asking.map(|asking| asking.id);
+        if id == self.answer.as_ref().map(|(id, _)| *id) {
+            return false;
+        }
+        let Some(asking) = asking else {
+            // What was typed goes with it.
+            self.answer = None;
+            return false;
+        };
+        let id = asking.id;
+        let wanted = asking.question.wanted.clone();
+        let label = asking.label(&app.text).to_owned();
+        if matches!(wanted, Wanted::Trust { .. }) {
+            self.answer = Some((id, None));
+            return true;
+        }
+        let field = cx.new(|cx| {
+            let field = TextField::new(label, window, cx);
+            // Also for what hideGit does not know: better hidden than on show.
+            if wanted == Wanted::UserName {
+                field
+            } else {
+                field.secret()
+            }
+        });
+        let listens = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+            TextFieldEvent::Edited => cx.notify(),
+            TextFieldEvent::Confirmed => this.give_answer(window, cx),
+            TextFieldEvent::Cancelled => this.send(Message::AnswerRefused, window, cx),
+            TextFieldEvent::Blurred => {}
+        });
+        self.answer = Some((id, Some((field, listens))));
+        true
+    }
+
+    /// What was typed, straight from the field: it is in no message before this one.
+    fn give_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, Some((field, _)))) = &self.answer else {
+            return;
+        };
+        let typed = field.read(cx).text();
+        if !typed.is_empty() {
+            let answer = Message::Answered(*id, Secret::new(typed));
+            self.send(answer, window, cx);
         }
     }
 
@@ -570,6 +632,115 @@ impl Layers {
         Some(self.dialog(&asked.title, body, buttons, &theme))
     }
 
+    /// What Git or `ssh` wants to know. hideGit's words are above, and theirs in a box
+    /// of its own, so that no server can speak for hideGit.
+    fn question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let app = &self.model.read(cx).state().app;
+        let asking = app.asking.front()?;
+        let question = &asking.question;
+        let say = |key: &str| app.text.get(key).to_owned();
+        let small = |words: String| div().text_xs().text_color(theme.muted).child(words);
+        let boxed = || {
+            div()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.window)
+                .font_family(MONOSPACE)
+        };
+
+        let field = self.answer.as_ref().and_then(|(_, field)| field.as_ref());
+        let is_ready = field.is_none_or(|(field, _)| !field.read(cx).text().is_empty());
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(question.again, |body| {
+                body.child(
+                    div()
+                        .debug_selector(|| "question-again".into())
+                        .text_color(theme.danger)
+                        .child(say("ask.again")),
+                )
+            })
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(asking.explained(&app.text).to_owned()),
+            );
+        if let Some((field, _)) = field {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(small(asking.label(&app.text).to_owned()))
+                    .child(field.clone()),
+            );
+        }
+        if let Wanted::Trust { fingerprint } = &question.wanted {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(small(asking.label(&app.text).to_owned()))
+                    .child(
+                        boxed()
+                            .debug_selector(|| "question-fingerprint".into())
+                            .child(fingerprint.clone()),
+                    ),
+            );
+        }
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(small(say("ask.said")))
+                .child(
+                    boxed()
+                        .id("question-said")
+                        .text_xs()
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .child(question.said.clone()),
+                ),
+        );
+
+        let trusts = matches!(question.wanted, Wanted::Trust { .. });
+        let go = Button::new(
+            "layer-confirm",
+            say(if trusts {
+                "ask.trust-it"
+            } else {
+                "ask.continue"
+            }),
+        );
+        let go = if trusts {
+            // Not the one that stands out, because it is not the one to press first.
+            go.on_click(self.sends(Message::Trusted(asking.id)))
+        } else {
+            let this = cx.weak_entity();
+            go.primary()
+                .disabled(!is_ready)
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.give_answer(window, cx));
+                })
+        };
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("layer-cancel", say("ask.cancel"))
+                    .on_click(self.sends(Message::AnswerRefused)),
+            )
+            .child(go);
+        Some(self.dialog(&asking.operation, body, buttons, &theme))
+    }
+
     fn asking(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (kind, fields) = self.prompt.as_ref()?;
@@ -728,6 +899,7 @@ impl Render for Layers {
                 let menu = self.sheet.as_ref().map(|(menu, _)| menu.clone());
                 return div().children(menu).into_any_element();
             }
+            Layer::Question => (self.question(cx), None),
             Layer::Confirmation => (self.confirmation(cx), None),
             Layer::Prompt => (self.asking(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),

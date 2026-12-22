@@ -5,11 +5,12 @@
 //! the start, because multi-repository tabs are M6 and retrofitting them into a
 //! single-repository shape would be a rewrite rather than an addition.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::asking::Asking;
 use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
@@ -1416,6 +1417,24 @@ impl OpenRepo {
         })
     }
 
+    /// Every remote, as a fetch goes to them.
+    pub fn remote_names(&self) -> String {
+        let names: Vec<&str> = self.remotes.iter().map(|r| r.name.as_str()).collect();
+        names.join(", ")
+    }
+
+    /// The remote that a pull goes to.
+    pub fn pulls_from(&self) -> String {
+        let Head::Branch { name, .. } = &self.head else {
+            return self.remote_names();
+        };
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        local
+            .and_then(|b| b.upstream.as_deref()?.strip_prefix("refs/remotes/"))
+            .and_then(|rest| self.remote_and_branch(rest))
+            .map_or_else(|| self.remote_names(), |(remote, _)| remote)
+    }
+
     /// `origin/release/1.x` as the remote and the branch on it. The name of a remote
     /// can have a slash too, so it is looked for among those there are.
     fn remote_and_branch(&self, short: &str) -> Option<(String, String)> {
@@ -1462,6 +1481,9 @@ pub struct App {
     pub toasts: Vec<Toast>,
     /// The confirmation currently on screen, if any.
     pub confirming: Option<Confirmation>,
+    /// What Git and `ssh` want to know, the first of them on screen. More than one if
+    /// two repositories have an operation at the same time.
+    pub asking: VecDeque<Asking>,
     /// The action sheet currently on screen, if any.
     /// The settings panel is open.
     ///
@@ -1577,6 +1599,7 @@ impl Default for App {
             settings_error: None,
             toasts: Vec::new(),
             confirming: None,
+            asking: VecDeque::new(),
             sheet: None,
             prompt: None,
             forge: ForgeSession::default(),

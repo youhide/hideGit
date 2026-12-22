@@ -844,6 +844,21 @@ because only then is it known what comes.
 What an update of a submodule would replace *inside the submodule* is not looked up. Git refuses there what it
 refuses anywhere, and replaces an ignored file without a word.
 
+**What Git and `ssh` would ask in a terminal is asked in a dialog**: a user name, a password or token, the
+passphrase of a key, whether to trust a server, and anything else that wants a text. Its title is the operation
+that somebody started, with the remote. hideGit's own words are above the field, and what Git or `ssh` says is
+below it, monospaced and in a box, because part of that can come from the server.
+
+- Only a user name is legible while it is typed. The other fields cannot be copied from, have no undo, and give
+  a screen reader dots.
+- After a wrong answer it asks again and says that the last one was not accepted.
+- Escape and *Cancel the operation* do that. Enter answers, but it does not trust a server: that takes the button,
+  after the fingerprint, which is shown in full.
+- A server whose key has *changed* is refused, and no button accepts it.
+- An operation that ends takes its question away. Two repositories that ask at once are asked about in turn.
+- Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
+  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
+
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by
 local changes fails with Git's own message naming the files; hideGit does not stash on the user's
