@@ -183,6 +183,27 @@ pub struct FetchOutcome {
 pub struct PullOpts {
     /// `None` uses the current branch's configured upstream remote.
     pub remote: Option<String>,
+    /// Goes ahead over ignored files, which [`PullOutcome::WouldOverwrite`] named.
+    pub overwrite: bool,
+}
+
+/// Something that writes files into the working directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incoming {
+    Checkout(CheckoutTarget),
+    HardReset(ObjectId),
+    Merge(String),
+    Rebase {
+        onto: String,
+        /// Replays the commits as they are, and so does nothing when they are on
+        /// `onto` already.
+        ordinary: bool,
+    },
+    CherryPick(Vec<ObjectId>),
+    Revert(Vec<ObjectId>),
+    /// Applying a stash, or popping it.
+    Stash(ObjectId),
+    Control(SequenceControl),
 }
 
 /// How a pull ended. Conflicts are an outcome, not an error.
@@ -193,6 +214,9 @@ pub enum PullOutcome {
     /// A merge or a rebase, depending on the user's configuration, that landed.
     Integrated(ObjectId),
     Conflicted(Vec<Conflict>),
+    /// Fetched, and stopped there: Git would write over these, which it ignores,
+    /// and not say so.
+    WouldOverwrite(Vec<PathBuf>),
 }
 
 /// What a push did, per ref.

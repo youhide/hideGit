@@ -698,6 +698,25 @@ pub enum RepoMessage {
     BlameLoaded(Box<Result<BlameLoad, UiError>>),
     BlameDismissed,
 
+    // ---- what Git would write over ----
+    /// Which files in no commit the operation in the second one would replace. It
+    /// goes ahead when there are none, and asks when there are.
+    OverwritesFound(Box<Result<Vec<PathBuf>, UiError>>, Box<RepoMessage>),
+    /// Goes ahead without looking, because it was looked up or allowed.
+    Allowed(Box<RepoMessage>),
+    /// Pulls over the ignored files that were named.
+    PullAllowed,
+    /// The same as `OverwritesFound`, for the questions that are asked anyway.
+    HardResetFound {
+        to: ObjectId,
+        files: Vec<PathBuf>,
+    },
+    RebaseFound {
+        onto: String,
+        autosquash: bool,
+        files: Vec<PathBuf>,
+    },
+
     // ---- history operations ----
     /// The `⋯` on a commit. `update` builds the sheet, because a sheet is an
     /// application-level `Message` and the detail pane speaks `RepoMessage`.

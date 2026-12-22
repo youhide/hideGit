@@ -50,6 +50,17 @@ pub fn update_and_drive(app: &mut Hidegit, message: Message) -> Vec<Message> {
     drive(task)
 }
 
+/// The same, going on with what comes back until there is a question on screen or
+/// nothing left, except for reading everything again.
+pub fn settle(app: &mut Hidegit, message: Message) {
+    let mut waiting = std::collections::VecDeque::from([message]);
+    while let Some(message) = waiting.pop_front() {
+        if !matches!(message, Message::Repo(_, RepoMessage::RepositoryChanged(_))) {
+            waiting.extend(update_and_drive(app, message));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,7 +91,7 @@ mod tests {
 
         assert!(fake.writes().is_empty(), "nothing has been asked for yet");
 
-        let _ = update_and_drive(
+        settle(
             &mut app,
             Message::Repo(0, RepoMessage::MergeRequested("feature".to_owned())),
         );

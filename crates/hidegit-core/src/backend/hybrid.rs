@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use super::overwrites::Plan;
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
@@ -20,9 +21,9 @@ use crate::model::{
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
-    ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep, ResetMode,
-    SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    ForceMode, Incoming, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome,
+    PushOutcome, PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep,
+    ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
     StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 use crate::process::GitCommand;
@@ -438,6 +439,55 @@ impl GitBackend for HybridBackend {
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {
         gix_read::read_blob(&self.repo(), id)
+    }
+
+    fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError> {
+        let repo = self.repo();
+        let head = gix_read::head(&repo)?.target();
+        let mut plan = Plan::default();
+        match by {
+            Incoming::Checkout(target) => {
+                let start = match target {
+                    CheckoutTarget::Branch(name) => &StartPoint::Ref(format!("refs/heads/{name}")),
+                    CheckoutTarget::Commit(id) => &StartPoint::Commit(*id),
+                    CheckoutTarget::NewBranch { from, .. } => from,
+                    CheckoutTarget::TrackRemote { remote_ref, .. } => {
+                        &StartPoint::Ref(format!("refs/remotes/{remote_ref}"))
+                    }
+                };
+                plan.checkouts
+                    .push(self.commit_of(&Self::start_point(start))?);
+            }
+            Incoming::HardReset(id) => {
+                plan.checkouts.push(*id);
+                plan.hard = true;
+            }
+            Incoming::Merge(from) => plan.merge(&repo, head, self.commit_of(from)?),
+            Incoming::Rebase { onto, ordinary } => {
+                let (onto, Some(head)) = (self.commit_of(onto)?, head) else {
+                    return Ok(Vec::new());
+                };
+                if !(*ordinary && gix_read::is_ancestor(&repo, onto, head)?) {
+                    plan.checkouts.push(onto);
+                    for id in gix_read::only_in(&repo, head, onto)? {
+                        plan.replay(&repo, id, false)?;
+                    }
+                }
+            }
+            Incoming::CherryPick(ids) => {
+                for id in ids {
+                    plan.replay(&repo, *id, false)?;
+                }
+            }
+            Incoming::Revert(ids) => {
+                for id in ids {
+                    plan.replay(&repo, *id, true)?;
+                }
+            }
+            Incoming::Stash(id) => plan.replay(&repo, *id, false)?,
+            Incoming::Control(control) => plan.rest(&repo, *control)?,
+        }
+        plan.losses(&repo)
     }
 
     fn status(&self) -> Result<WorktreeStatus, GitError> {
@@ -890,6 +940,35 @@ impl GitBackend for HybridBackend {
         self.guard_index()?;
 
         let before = self.head()?.target();
+
+        // What comes is only known once it is here. Then Git is asked for the pull
+        // as a whole, so that it stays the user's own: a merge or a rebase of ours
+        // would not be the same one.
+        if !opts.overwrite {
+            let mut fetch = GitCommand::new("fetch").arg("--progress");
+            if let Some(remote) = &opts.remote {
+                fetch = fetch.operands([remote]);
+            }
+            let fetched = fetch.cwd(&self.workdir).run_streaming(progress, cancel);
+            self.invalidate();
+            fetched.map_err(|error| {
+                let remote = opts.remote.as_deref().unwrap_or("the upstream remote");
+                classify_remote_failure(remote, error)
+            })?;
+            // With no upstream there is nothing to pull, and Git says so below.
+            if let Ok(theirs) = self.commit_of("@{upstream}") {
+                let repo = self.repo();
+                let lost = Plan::pull(&repo, before, theirs)?.losses(&repo)?;
+                if !lost.is_empty() {
+                    return Ok(PullOutcome::WouldOverwrite(lost));
+                }
+                if let Some(before) = before
+                    && gix_read::is_ancestor(&repo, theirs, before)?
+                {
+                    return Ok(PullOutcome::UpToDate);
+                }
+            }
+        }
 
         // No strategy flag. `pull.rebase`, `pull.ff` and `rebase.autoStash` are
         // the user's own configuration, and carrying it is half the reason writes

@@ -52,7 +52,7 @@ pub(crate) fn open(path: &Path) -> Result<gix::ThreadSafeRepository, GitError> {
     }
 }
 
-fn to_id(id: &gix::hash::oid) -> ObjectId {
+pub(crate) fn to_id(id: &gix::hash::oid) -> ObjectId {
     ObjectId::from_bytes(id.as_bytes()).expect("gix only produces sha-1 and sha-256 hashes")
 }
 
@@ -60,7 +60,7 @@ fn to_id(id: &gix::hash::oid) -> ObjectId {
 ///
 /// Infallible in practice: a domain [`ObjectId`] only ever holds a length Git
 /// uses, and hex round-trips exactly.
-fn to_gix_id(id: ObjectId) -> gix::ObjectId {
+pub(crate) fn to_gix_id(id: ObjectId) -> gix::ObjectId {
     gix::ObjectId::from_hex(id.to_hex().as_bytes()).expect("a domain id is always valid hex")
 }
 
@@ -972,6 +972,24 @@ pub(crate) fn is_ancestor(
     Ok(count_excluding(repo, ancestor, descendant)? == 0)
 }
 
+/// The commits `from` reaches that `hidden` does not.
+pub(crate) fn only_in(
+    repo: &gix::Repository,
+    from: ObjectId,
+    hidden: ObjectId,
+) -> Result<Vec<ObjectId>, GitError> {
+    let walk = repo
+        .rev_walk([to_gix_id(from)])
+        .with_hidden([to_gix_id(hidden)])
+        .all()
+        .map_err(|e| GitError::gix("listing commits", e))?;
+    walk.map(|entry| match entry {
+        Ok(entry) => Ok(to_id(&entry.id)),
+        Err(e) => Err(GitError::gix("listing commits", e)),
+    })
+    .collect()
+}
+
 /// How many commits `from` reaches that `hidden` does not.
 fn count_excluding(
     repo: &gix::Repository,
@@ -1343,7 +1361,7 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
     Ok(Diff { files, stats })
 }
 
-fn path_from(location: &gix::bstr::BStr) -> PathBuf {
+pub(crate) fn path_from(location: &gix::bstr::BStr) -> PathBuf {
     // A name is bytes to Git, and to every system but Windows: one that is not
     // UTF-8 has to come out as it is, or nothing can be done to the file.
     gix::path::try_from_bstr(location)
@@ -1766,7 +1784,7 @@ fn disk_side(
 /// Git for Windows turns on, a file on disk ends its lines in CRLF and the index
 /// does not, so comparing the two as they are changes every line, and staging one
 /// of them stores the CRLF.
-struct Filters<'repo> {
+pub(crate) struct Filters<'repo> {
     /// `None` when they could not be read, which is said once.
     pipeline: Option<(
         gix::filter::Pipeline<'repo>,
@@ -1775,7 +1793,7 @@ struct Filters<'repo> {
 }
 
 impl<'repo> Filters<'repo> {
-    fn new(repo: &'repo gix::Repository) -> Self {
+    pub(crate) fn new(repo: &'repo gix::Repository) -> Self {
         let pipeline = repo.filter_pipeline(None);
         if let Err(error) = &pipeline {
             tracing::warn!(%error, "files are compared as they are on disk");
@@ -1787,7 +1805,7 @@ impl<'repo> Filters<'repo> {
 
     /// `data` as it would be stored. As it is, when Git would refuse to store it
     /// or the command for it is not there: that is for staging it to say.
-    fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
         use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
 
         let Some((pipeline, index)) = &mut self.pipeline else {
@@ -1813,7 +1831,7 @@ impl<'repo> Filters<'repo> {
 }
 
 /// The largest file that is handed over whole.
-const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
+pub(crate) const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
 
 fn at_most(most: u64, bytes: u64) -> Result<(), GitError> {
     if bytes > most {
@@ -1910,7 +1928,7 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
 
 /// What there is at a path in the working directory. A link is not followed: it may
 /// lead out of the repository, and what Git would add is the link itself.
-enum OnDisk {
+pub(crate) enum OnDisk {
     File(Vec<u8>),
     Link(Vec<u8>),
 }
@@ -1923,7 +1941,11 @@ impl OnDisk {
     }
 }
 
-fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<OnDisk>, GitError> {
+pub(crate) fn on_disk(
+    repo: &gix::Repository,
+    path: &Path,
+    most: u64,
+) -> Result<Option<OnDisk>, GitError> {
     let absolute = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?

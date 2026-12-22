@@ -11,7 +11,8 @@ use hidegit_app::changes::ChangedFile;
 use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{Head, ObjectId, RepoState};
+use hidegit_core::ops::{CheckoutTarget, ResetMode};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -218,4 +219,81 @@ fn a_write_that_fails_half_way_shows_where_it_got_to() {
         !app.app.repos[0].status.staged.is_empty()
     });
     assert_eq!(app.repo().draft.subject, "all of it");
+}
+
+/// `i.log` is ignored here and tracked on `side`, and `u` is tracked on `side`.
+/// Every way to bring them asks first, and a no leaves them as they are.
+#[test]
+fn nothing_in_no_commit_is_replaced_without_a_question() {
+    let repo = Repo::holding("echo '*.log' > .gitignore");
+    repo.sh(
+        "git switch -q -c side && echo 1 > i.log && echo 1 > u && git add -f . && git commit -qm side
+         git switch -q main && echo mine > i.log",
+    );
+    let side = repo.sh("git rev-parse side");
+    let id = ObjectId::from_hex(&side).unwrap();
+    let branch = || CheckoutTarget::Branch("side".to_owned());
+    let ways: [fn(ObjectId, CheckoutTarget) -> RepoMessage; 5] = [
+        |_, to| RepoMessage::CheckoutRequested(to),
+        |_, _| RepoMessage::MergeRequested("side".to_owned()),
+        |id, _| RepoMessage::CherryPickRequested(id),
+        |to, _| RepoMessage::ResetRequested {
+            to,
+            mode: ResetMode::Hard,
+        },
+        |_, _| RepoMessage::RebaseRequested {
+            onto: "side".to_owned(),
+            autosquash: false,
+        },
+    ];
+    for way in ways {
+        let mut app = repo.opened();
+        app.send(way(id, branch()));
+        app.until("it asks", |app| app.app.confirming.is_some());
+        let asked = app.app.app.confirming.as_ref().unwrap();
+        assert!(asked.body.contains("i.log"), "{}", asked.body);
+        assert!(!asked.body.contains("u,"), "{}", asked.body);
+        assert_eq!(
+            repo.sh("cat i.log; git branch --show-current"),
+            "mine\nmain"
+        );
+    }
+
+    // A hard reset names the others too, which only it replaces.
+    repo.sh("echo mine > u");
+    let mut app = repo.opened();
+    app.send(ways[3](id, branch()));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    let asked = app.app.app.confirming.as_ref().unwrap();
+    assert!(asked.body.contains("i.log, u"), "{}", asked.body);
+    repo.sh("rm u");
+
+    // And a yes goes ahead.
+    let mut app = repo.opened();
+    app.send(ways[0](id, branch()));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    app.confirm();
+    app.until(
+        "it switched",
+        |app| matches!(&app.app.repos[0].head, Head::Branch { name, .. } if name.short == "side"),
+    );
+    assert_eq!(repo.sh("cat i.log"), "1");
+}
+
+#[test]
+fn a_pull_asks_before_it_replaces_an_ignored_file() {
+    let repo = Repo::holding("echo '*.log' > .gitignore");
+    repo.sh(
+        "git init -q --bare .git/far.git && git remote add origin .git/far.git
+         git push -q -u origin main && echo 1 > i.log && git add -f . && git commit -qm log
+         git push -q && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main HEAD
+         echo mine > i.log",
+    );
+    let mut app = repo.opened();
+    app.send(RepoMessage::PullRequested);
+    app.until("it asks", |app| app.app.confirming.is_some());
+    assert_eq!(repo.sh("cat i.log; git log --format=%s"), "mine\nfirst");
+    app.confirm();
+    app.until("it pulled", |app| app.app.repos[0].pending.is_none());
+    assert_eq!(repo.sh("cat i.log; git log --format=%s -1"), "1\nlog");
 }

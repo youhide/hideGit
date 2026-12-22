@@ -18,6 +18,7 @@
 
 mod gix_read;
 mod hybrid;
+mod overwrites;
 
 #[cfg(any(test, feature = "fake"))]
 mod fake;
@@ -28,7 +29,7 @@ pub use hybrid::HybridBackend;
 pub use fake::{Failure, FakeBackend, WriteCall};
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::GitError;
 use crate::model::{
@@ -37,7 +38,7 @@ use crate::model::{
     WorktreeStatus,
 };
 use crate::ops::{
-    Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
+    Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
     MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePaused,
     RebasePlan, RebasePreview, ResetMode, SearchQuery, SearchResults, SequenceControl,
     SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take,
@@ -104,6 +105,13 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
+
+    /// The files Git would write over without refusing, if it did `by` now. They are
+    /// in no commit: untracked for a hard reset, and ignored for everything else,
+    /// where Git refuses over the others itself.
+    ///
+    /// Looked at just before, and nothing holds them still in between.
+    fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError>;
 
     /// Working directory state.
     fn status(&self) -> Result<WorktreeStatus, GitError>;

@@ -170,6 +170,15 @@ fn the_plan_runs_only_when_git_would_take_it(cx: &mut TestAppContext) {
 
     // From the message too.
     bench.keys("r secondary-enter");
+    assert!(started(&mut bench));
+    // It is looked up first what the rebase would replace, and no task runs here.
+    let found = Box::new(Ok(Vec::new()));
+    let looked = RepoMessage::OverwritesFound(found, Box::new(RepoMessage::PlanStarted));
+    bench.send(Message::Repo(0, looked));
+    bench.send(Message::Repo(
+        0,
+        RepoMessage::Allowed(Box::new(RepoMessage::PlanStarted)),
+    ));
     assert!(!bench.drawn("layer"));
     assert_eq!(bench.app(|app| app.repos[0].rewords.len()), 2);
 }

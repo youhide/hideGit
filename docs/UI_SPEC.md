@@ -802,6 +802,14 @@ stash drop each name what will be lost — "Discard changes to 3 files? This can
 never rely on a generic confirmation. Force push is `--force-with-lease`, and its confirmation says what the
 lease protects. No control offers a plain `--force`.
 
+**What Git would replace without a word is asked about first.** It refuses to touch an untracked file, except
+in a hard reset, and it replaces an *ignored* one in every operation: a switch, a merge, a rebase, a
+cherry-pick, a revert, a stash, a pull, and going on with or back from one that stopped. Neither is in any
+commit. So hideGit looks up what the operation brings and names up to five of the files, and how many more
+there are: in the question that a hard reset or a rebase asks anyway, and in one of its own for the others,
+which otherwise ask nothing. A file that already is what it would become is not named. A pull fetches first,
+because only then is it known what comes.
+
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by
 local changes fails with Git's own message naming the files; hideGit does not stash on the user's
