@@ -8,6 +8,8 @@ Submodules and worktrees do not count: they belong to the repository that has th
 
 ## The overview
 
+![The overview of a workspace with five repositories, and a task in three of them on the left](../../site/assets/workspace.png)
+
 **Overview**, beside **Changes** and **History**, has a line for each repository:
 
 | Column | It says |

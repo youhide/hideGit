@@ -120,6 +120,13 @@ How to use it all is in [the guide](https://youhide.github.io/hideGit/docs/). Th
       <p><strong>The command palette</strong>, which shows each command's shortcut.</p>
     </td>
   </tr>
+  <tr>
+    <td colspan="2">
+      <img src="./site/assets/workspace.png"
+           alt="The overview of a workspace: five repositories, each with its branch, its changes and what there is to push and pull, and on the left one task in three of them.">
+      <p><strong>A workspace</strong>: several repositories as one, with a task in three of them.</p>
+    </td>
+  </tr>
 </table>
 
 ## Requirements
