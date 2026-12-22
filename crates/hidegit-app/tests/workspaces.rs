@@ -381,6 +381,7 @@ fn what_the_list_has_is_cloned_once_somebody_saw_the_addresses() {
     assert!(web.step.is_some(), "why it failed stays");
 }
 
+#[cfg(unix)]
 fn look_again(app: &mut Hidegit) {
     let task = app.update(Message::WindowFocused(true));
     settle(app, task);
