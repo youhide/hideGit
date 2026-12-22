@@ -35,6 +35,8 @@ pub fn drive(task: Task<Message>) -> Vec<Message> {
         stream
             .filter_map(|item| async move {
                 match item {
+                    // Which repository it is of is for `update` alone.
+                    Item::Message(Message::Begun(_, message)) => Some(*message),
                     Item::Message(message) => Some(message),
                     Item::Request(_) => None,
                 }

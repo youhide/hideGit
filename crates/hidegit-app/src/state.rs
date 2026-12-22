@@ -23,7 +23,7 @@ use hidegit_core::ops::{
     SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{AuthProblem, GitBackend, LogPage};
+use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
     PullRequestDetail, RepoRef, Schedule, Watcher,
@@ -523,6 +523,28 @@ impl Operation {
     }
 }
 
+/// Something that is read again whenever it may have changed. One at a time: what
+/// changes meanwhile asks for one more after it, and not for one each.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reading {
+    under_way: bool,
+    again: bool,
+}
+
+impl Reading {
+    /// Whether to begin now.
+    pub fn begin(&mut self) -> bool {
+        self.again = self.under_way;
+        !std::mem::replace(&mut self.under_way, true)
+    }
+
+    /// Whether what has just been read is out of date already.
+    pub fn end(&mut self) -> bool {
+        self.under_way = false;
+        std::mem::take(&mut self.again)
+    }
+}
+
 /// Where a push would go, and under what name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushTarget {
@@ -785,8 +807,15 @@ pub struct OpenRepo {
     /// the watcher. A branch that tracks nothing is absent, which is different
     /// from being level with a remote and has to render differently.
     pub divergence: HashMap<String, Divergence>,
+    /// Its own for as long as it is open, unlike its place in the list.
+    pub serial: u64,
+    /// Reading all of it again, and only what is not committed.
+    pub rereading: Reading,
+    pub reading_status: Reading,
     /// The network operation in flight, if any.
     pub pending: Option<Operation>,
+    /// What is being done on this machine, once it has taken long enough to say so.
+    pub working: Option<String>,
     pub graph: GraphView,
     pub selection: Option<Selection>,
     pub detail: DetailPane,
@@ -1425,6 +1454,19 @@ impl OpenRepo {
         names.join(", ")
     }
 
+    /// The branch of a remote that the one checked out follows, such as `origin/main`.
+    pub fn upstream_label(&self) -> String {
+        let Head::Branch { name, .. } = &self.head else {
+            return String::new();
+        };
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        let upstream = local
+            .and_then(|b| b.upstream.as_deref())
+            .unwrap_or_default();
+        let short = upstream.strip_prefix("refs/remotes/").unwrap_or(upstream);
+        short.to_owned()
+    }
+
     /// The remote that a pull goes to.
     pub fn pulls_from(&self) -> String {
         let Head::Branch { name, .. } = &self.head else {
@@ -1695,11 +1737,30 @@ impl App {
 
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
+        // It is what was asked for.
+        if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
+            return;
+        }
         let (summary, advice) = match error.kind {
             ErrorKind::Auth(problem) => self.what_to_do(problem, error),
+            ErrorKind::Signing(problem) => {
+                let say = |key: &str| self.text.get(key).to_owned();
+                let what = match problem {
+                    SigningProblem::Locked => "sign.locked",
+                    SigningProblem::WrongPassphrase => "sign.wrong-passphrase",
+                    SigningProblem::NoKey => "sign.no-key",
+                    SigningProblem::NoProgram => "sign.no-program",
+                    SigningProblem::Other => "sign.other",
+                };
+                (say("sign.title"), say(what))
+            }
             ErrorKind::LeaseRefused => {
                 let say = |key: &str| self.text.get(key).to_owned();
                 (say("toast.lease.title"), say("toast.lease.body"))
+            }
+            ErrorKind::Command => {
+                let what = [("command", &error.about as &dyn Display)];
+                (self.text.fill("toast.command.title", &what), String::new())
             }
             _ => (error.summary.clone(), String::new()),
         };
@@ -1733,19 +1794,19 @@ impl App {
             AuthProblem::Certificate => ("auth.certificate.title", "auth.certificate.body"),
         };
         // One where Git can ask. A clone has no remote yet, and no folder to be in.
-        let is_url = error.remote.contains([':', '/']);
+        let is_url = error.about.contains([':', '/']);
         let verb = if is_url { "ls-remote" } else { "fetch" };
         // Git LFS has a server of its own, which a fetch by hand would not ask.
         let of_lfs = error.details.contains("batch response: ");
         let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
-            (error.remote.clone(), "git lfs fetch".to_owned())
+            (error.about.clone(), "git lfs fetch".to_owned())
         } else if of_lfs {
-            (error.remote.clone(), format!("git push {}", error.remote))
-        } else if error.remote.is_empty() {
+            (error.about.clone(), format!("git push {}", error.about))
+        } else if error.about.is_empty() {
             let name = self.text.get("auth.some-remote").to_owned();
             (name, "git fetch --all".to_owned())
         } else {
-            (error.remote.clone(), format!("git {verb} {}", error.remote))
+            (error.about.clone(), format!("git {verb} {}", error.about))
         };
         let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);

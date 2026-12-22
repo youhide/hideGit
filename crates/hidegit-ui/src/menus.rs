@@ -12,7 +12,7 @@ use hidegit_app::keymap::Keymap;
 use hidegit_app::menus::{self, Line, Standard};
 use hidegit_app::shortcuts::chord_label;
 
-use crate::components::Button;
+use crate::components::{Accessible as _, Button};
 use crate::keys;
 use crate::layers;
 use crate::menu;
@@ -385,6 +385,7 @@ impl Render for Prompt {
                     .id("prompt")
                     .debug_selector(|| "prompt".into())
                     .role(Role::Dialog)
+                    .modal()
                     .track_focus(&self.focus)
                     // Escape and Enter both leave: there is one answer.
                     .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {

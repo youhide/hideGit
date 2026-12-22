@@ -10,7 +10,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hidegit_core::ask::{Answer, Conversation};
+use hidegit_core::ask::{self, Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -20,8 +20,8 @@ use hidegit_core::model::{
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushSpec,
-    RebaseAction, RebasePlan, ResetMode, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
-    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    RebaseAction, RebasePlan, Reconcile, ResetMode, SearchQuery, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use hidegit_core::patch::{self, Selection as PatchSelection};
 use hidegit_core::reword;
@@ -100,6 +100,63 @@ where
         },
         |result| result,
     )
+}
+
+/// How long something takes before the window says that it is under way.
+const NOTICED: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The same for something that somebody has just started, on this machine.
+///
+/// They are asked what the `operation` needs: the key that signs a commit can be
+/// locked, and the server of Git LFS can want a password. If it takes a while, the
+/// window says what it is doing.
+fn started<T, F>(
+    operation: String,
+    f: F,
+    done: fn(usize, Result<T, UiError>) -> Message,
+    index: usize,
+) -> Task<Message>
+where
+    F: FnOnce() -> Result<T, GitError> + Send + 'static,
+    T: Send + 'static,
+{
+    // Spawned on the stream's first poll, for the reason `streaming` gives.
+    let start = async move {
+        let (window, questions) = mpsc::unbounded();
+        let label = operation.clone();
+        let mut worker = tokio::task::spawn_blocking(move || {
+            let person = AtTheWindow { window, operation };
+            ask::during(Conversation::with(person), f)
+        });
+        let working = move |what| Message::Repo(index, RepoMessage::Working(what));
+        let finished = move |joined: Result<Result<T, GitError>, tokio::task::JoinError>| {
+            let result = match joined {
+                Ok(result) => result.map_err(UiError::from),
+                Err(join) => Err(UiError::new(
+                    "a background Git operation panicked",
+                    join.to_string(),
+                )),
+            };
+            done(index, result)
+        };
+        let progress = async move {
+            match tokio::time::timeout(NOTICED, &mut worker).await {
+                Ok(joined) => stream::iter([finished(joined)]).left_stream(),
+                Err(_) => {
+                    let ends = async move {
+                        let last = finished(worker.await);
+                        stream::iter([working(None), last])
+                    };
+                    let begins = stream::iter([working(Some(label))]);
+                    begins.chain(stream::once(ends).flatten()).right_stream()
+                }
+            }
+        };
+        // The questions first: all of them were asked before the end.
+        let first = |_: &mut ()| stream::PollNext::Left;
+        stream::select_with_strategy(questions, stream::once(progress).flatten(), first)
+    };
+    Task::stream(stream::once(start).flatten())
 }
 
 /// Feeds a [`ProgressSink`] into a channel the UI can await.
@@ -1038,10 +1095,24 @@ impl Hidegit {
                 // Read again after the files were: the one that is open may
                 // have been saved.
                 let again = matches!(message, RepoMessage::StatusLoaded(_));
+                let serial = self.app.repos.get(index).map(|repo| repo.serial);
                 let task = self.update_repo(index, message);
-                match self.preview_task(index, again) {
+                let task = match self.preview_task(index, again) {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
+                };
+                Self::begun(serial, task)
+            }
+
+            Message::Begun(serial, message) => {
+                let place = |repo: &OpenRepo| repo.serial == serial;
+                match (self.app.repos.iter().position(place), *message) {
+                    (Some(index), Message::Repo(_, message)) => {
+                        self.update(Message::Repo(index, message))
+                    }
+                    // It was closed meanwhile, and nobody waits for it.
+                    (None, Message::Repo(..)) => Task::none(),
+                    (_, message) => self.update(message),
                 }
             }
         }
@@ -1148,8 +1219,19 @@ impl Hidegit {
         Some(Message::Repo(index, message))
     }
 
+    /// Ties what comes of `task` to a repository and not to its place in the list. One
+    /// that is closed gives its place to the next, which would get what was read of it.
+    fn begun(serial: Option<u64>, task: Task<Message>) -> Task<Message> {
+        match serial {
+            Some(serial) => task.map(move |message| Message::Begun(serial, Box::new(message))),
+            None => task,
+        }
+    }
+
     fn insert_repository(&mut self, opened: OpenedRepository) -> Task<Message> {
         let index = self.app.repos.len();
+        self.next_operation_id += 1;
+        let serial = self.next_operation_id;
 
         let mut graph = GraphView {
             total: opened.total,
@@ -1184,7 +1266,11 @@ impl Hidegit {
             submodules: opened.submodules,
             worktrees: opened.worktrees,
             divergence: HashMap::new(),
+            serial,
+            rereading: Default::default(),
+            reading_status: Default::default(),
             pending: None,
+            working: None,
             graph,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
@@ -1208,13 +1294,14 @@ impl Hidegit {
         });
         self.app.active = Some(index);
 
-        Task::batch([
+        let tasks = Task::batch([
             self.checkpoint_task(index),
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
             Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
-        ])
+        ]);
+        Self::begun(Some(serial), tasks)
     }
 
     /// Answers the question on screen, which makes room for the next one.
@@ -1223,6 +1310,21 @@ impl Hidegit {
             asking.reply(answer);
         }
         Task::none()
+    }
+
+    fn pull(&mut self, index: usize, opts: PullOpts) -> Task<Message> {
+        let Some(repo) = self.app.repos.get(index) else {
+            return Task::none();
+        };
+        let backend = Arc::clone(&repo.backend);
+        let from = repo.pulls_from();
+        let text = &self.app.text;
+        let asks_as = text.fill("operation.pull-from", &[("remote", &from)]);
+        let label = text.get("operation.pull").to_owned();
+        self.start_asking_as(index, label, asks_as, move |progress, cancel| {
+            let outcome = backend.pull(&opts, progress, cancel)?;
+            Ok(OperationOutcome::Pulled(outcome, opts))
+        })
     }
 
     /// Asks before a push that replaces what is there, and starts any other.
@@ -1509,7 +1611,11 @@ impl Hidegit {
             }
         }
 
-        let polls: Vec<_> = indices.into_iter().map(|i| self.poll_task(i)).collect();
+        let mut polls = Vec::new();
+        for index in indices {
+            let poll = self.poll_task(index);
+            polls.push(Self::begun(Some(self.app.repos[index].serial), poll));
+        }
         Task::batch(polls)
     }
 
@@ -1620,6 +1726,9 @@ impl Hidegit {
                         if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
                             repo.detail = DetailPane::Loading;
                             repo.hunk = 0;
+                        }
+                        if !repo.reading_status.begin() {
+                            return Task::none();
                         }
 
                         let backend = Arc::clone(&repo.backend);
@@ -1865,6 +1974,10 @@ impl Hidegit {
                     }
                     Err(error) => repo.detail = DetailPane::Failed(error),
                 }
+                if repo.reading_status.end() {
+                    let changed = RepoMessage::RepositoryChanged(Change::Worktree);
+                    return Task::done(Message::Repo(index, changed));
+                }
                 Task::none()
             }
 
@@ -1993,7 +2106,8 @@ impl Hidegit {
                     return Task::none();
                 }
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.checkout(&target))
+                let label = self.app.text.get("operation.checkout").to_owned();
+                started(label, move || backend.checkout(&target), written, index)
             }
 
             RepoMessage::BranchCreateRequested { name, from } => {
@@ -2117,7 +2231,9 @@ impl Hidegit {
                 };
 
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.add_worktree(&into, &spec))
+                let label = self.app.text.get("operation.worktree").to_owned();
+                let work = move || backend.add_worktree(&into, &spec);
+                started(label, work, written, index)
             }
 
             // A cancelled picker is not an event worth reporting.
@@ -2201,29 +2317,8 @@ impl Hidegit {
                 )
             }
 
-            pull @ (RepoMessage::PullRequested | RepoMessage::PullAllowed) => {
-                let opts = PullOpts {
-                    overwrite: matches!(pull, RepoMessage::PullAllowed),
-                    ..PullOpts::default()
-                };
-                let backend = Arc::clone(&repo.backend);
-                let asks_as = {
-                    let from = repo.pulls_from();
-                    self.app
-                        .text
-                        .fill("operation.pull-from", &[("remote", &from)])
-                };
-                self.start_asking_as(
-                    index,
-                    self.app.text.get("operation.pull").to_owned(),
-                    asks_as,
-                    move |progress, cancel| {
-                        backend
-                            .pull(&opts, progress, cancel)
-                            .map(OperationOutcome::Pulled)
-                    },
-                )
-            }
+            RepoMessage::PullRequested => self.pull(index, PullOpts::default()),
+            RepoMessage::PullAllowed(opts) => self.pull(index, opts),
 
             // A plain push acts. A forced one asks first, and names the branch and
             // the remote rather than leaving them to be assumed.
@@ -2282,6 +2377,11 @@ impl Hidegit {
                 })
             }
 
+            RepoMessage::Working(what) => {
+                repo.working = what;
+                Task::none()
+            }
+
             RepoMessage::OperationProgress(id, update) => {
                 // Ignored unless it belongs to the operation on screen: a cancelled
                 // one's last report can arrive after its replacement has started.
@@ -2329,18 +2429,31 @@ impl Hidegit {
                                 ("toast.submodule-stuck.title", "toast.submodule-stuck.body");
                             (self.app).complain(title, body, &[("path", &path.display())]);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
+                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_), _) = &outcome {
                             self.app
                                 .note("toast.autostash.title", "toast.autostash.body", &[]);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
+                        if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files), opts) =
                             &outcome
                         {
-                            let go = Message::Repo(index, RepoMessage::PullAllowed);
+                            let go = Message::Repo(
+                                index,
+                                RepoMessage::PullAllowed(PullOpts {
+                                    overwrite: true,
+                                    ..opts.clone()
+                                }),
+                            );
                             let ask = ask_to_overwrite(files, &self.app.text, go);
                             self.app.confirming = Some(ask);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts)) =
+                        if let OperationOutcome::Pulled(PullOutcome::Diverged, opts) = &outcome {
+                            let sheet = {
+                                let repo = &self.app.repos[index];
+                                ask_how_to_pull(repo, index, opts, &self.app.text)
+                            };
+                            self.app.sheet = Some(sheet);
+                        }
+                        if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts), _) =
                             &outcome
                         {
                             // Not an error, and not silent either: the repository is
@@ -2714,8 +2827,15 @@ impl Hidegit {
 
             RepoMessage::MergeRequested(from) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.merge(&from, &MergeOpts::default()))
-                    .map(move |r| Message::Repo(index, RepoMessage::MergeFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.merge", &[("branch", &from)]);
+                started(
+                    operation,
+                    move || backend.merge(&from, &MergeOpts::default()),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::MergeFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::MergeFinished(result) => match *result {
@@ -2824,8 +2944,15 @@ impl Hidegit {
                 } else {
                     RebasePlan::Ordinary
                 };
-                blocking(move || backend.rebase(&onto, &plan))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
+                started(
+                    operation,
+                    move || backend.rebase(&onto, &plan),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::RebasePlanRequested(onto) => {
@@ -2934,8 +3061,15 @@ impl Hidegit {
                 // Kept for when it is continued after a conflict.
                 repo.rewords.clone_from(&messages);
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || reword::rebase(&*backend, &onto, &plan, &messages))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
+                started(
+                    operation,
+                    move || reword::rebase(&*backend, &onto, &plan, &messages),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::CherryPickRequested(id) if repo.graph.is_merge(id) => {
@@ -2954,14 +3088,34 @@ impl Hidegit {
 
             RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.cherry_pick(&[id]))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self
+                    .app
+                    .text
+                    .fill("operation.cherry-pick", &[("commit", &id.short(7))]);
+                started(
+                    operation,
+                    move || backend.cherry_pick(&[id]),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.revert(&[id]))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self
+                    .app
+                    .text
+                    .fill("operation.revert", &[("commit", &id.short(7))]);
+                started(
+                    operation,
+                    move || backend.revert(&[id]),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::ResetRequested { to, mode } => {
@@ -3021,7 +3175,13 @@ impl Hidegit {
 
             RepoMessage::ResetConfirmed { to, mode } => {
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.reset(&StartPoint::Commit(to), mode))
+                let commit = to.short(7);
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.reset", &[("commit", &commit)]);
+                let work = move || backend.reset(&StartPoint::Commit(to), mode);
+                started(label, work, written, index)
             }
 
             // ---- the conflict resolver ----
@@ -3227,10 +3387,17 @@ impl Hidegit {
 
                 let backend = Arc::clone(&repo.backend);
                 let messages = repo.rewords.clone();
-                blocking(move || reword::control(&*backend, control, &messages)).map(
-                    move |result| {
+                let operation = self.app.text.fill(
+                    "operation.continue",
+                    &[("operation", &operation_verb(repo.state))],
+                );
+                started(
+                    operation,
+                    move || reword::control(&*backend, control, &messages),
+                    |index, result| {
                         Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
                     },
+                    index,
                 )
             }
 
@@ -3334,7 +3501,15 @@ impl Hidegit {
             RepoMessage::TagCreateRequested { name, at, message } => {
                 let backend = Arc::clone(&repo.backend);
                 let spec = TagSpec { name, at, message };
-                write_task(index, move || backend.create_tag(&spec))
+                let operation = self.app.text.fill("operation.tag", &[("name", &spec.name)]);
+                started(
+                    operation,
+                    move || backend.create_tag(&spec),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::WriteFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::TagDeleteRequested(name) => {
@@ -3520,9 +3695,13 @@ impl Hidegit {
                 };
                 let backend = Arc::clone(&repo.backend);
 
-                blocking(move || backend.create_commit(&message, opts)).map(move |result| {
-                    Message::Repo(index, RepoMessage::Committed(Box::new(result)))
-                })
+                let operation = self.app.text.get("operation.commit").to_owned();
+                started(
+                    operation,
+                    move || backend.create_commit(&message, opts),
+                    |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
+                    index,
+                )
             }
 
             commit_all @ (RepoMessage::CommitAllRequested | RepoMessage::CommitAllConfirmed) => {
@@ -3557,12 +3736,27 @@ impl Hidegit {
                 };
                 let backend = Arc::clone(&repo.backend);
 
-                // One task, so nothing is committed when staging fails.
-                blocking(move || {
-                    backend.stage(&borrowed(&paths))?;
-                    backend.create_commit(&message, opts)
-                })
-                .map(move |result| Message::Repo(index, RepoMessage::Committed(Box::new(result))))
+                // One task, so nothing is committed when staging fails. And nothing
+                // was staged before, so nothing is after a commit that was refused.
+                let work = move || {
+                    let paths = borrowed(&paths);
+                    let made = backend
+                        .stage(&paths)
+                        .and_then(|()| backend.create_commit(&message, opts));
+                    if made.is_err()
+                        && let Err(error) = backend.unstage(&paths)
+                    {
+                        tracing::warn!(%error, "what was staged for the commit stays so");
+                    }
+                    made
+                };
+                let operation = self.app.text.get("operation.commit").to_owned();
+                started(
+                    operation,
+                    work,
+                    |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
+                    index,
+                )
             }
 
             RepoMessage::CommitAndPushRequested => {
@@ -3720,6 +3914,9 @@ impl Hidegit {
             // 100,000 commits — which is what every editor save used to pay,
             // continuously, on a large repository.
             RepoMessage::RepositoryChanged(Change::Worktree) => {
+                if !repo.reading_status.begin() {
+                    return Task::none();
+                }
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || load_status(backend.as_ref())).map(move |result| {
                     Message::Repo(index, RepoMessage::StatusLoaded(Box::new(result)))
@@ -3728,6 +3925,9 @@ impl Hidegit {
 
             RepoMessage::RepositoryChanged(Change::Repository) => {
                 repo.backend.invalidate();
+                if !repo.rereading.begin() {
+                    return Task::none();
+                }
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || reread(backend.as_ref())).map(move |result| {
                     Message::Repo(index, RepoMessage::Refreshed(Box::new(result)))
@@ -3735,11 +3935,19 @@ impl Hidegit {
             }
 
             RepoMessage::Refreshed(result) => {
+                // Shown even if it is out of date already, or a repository that never
+                // rests would not be shown at all.
+                let once_more = repo.rereading.end().then(|| {
+                    let changed = RepoMessage::RepositoryChanged(Change::Repository);
+                    Task::done(Message::Repo(index, changed))
+                });
                 let refreshed = match *result {
                     Ok(refreshed) => refreshed,
                     Err(error) => {
-                        self.app.toast(&error);
-                        return Task::none();
+                        return once_more.unwrap_or_else(|| {
+                            self.app.toast(&error);
+                            Task::none()
+                        });
                     }
                 };
 
@@ -3825,6 +4033,7 @@ impl Hidegit {
                         RepoMessage::Selected(Selection::WorkingDirectory),
                     )));
                 }
+                tasks.extend(once_more);
                 Task::batch(tasks)
             }
 
@@ -4707,12 +4916,41 @@ fn operation_verb(state: RepoState) -> &'static str {
     }
 }
 
+/// Merge or rebase, for a pull that finds commits on both sides and nothing in the
+/// configuration about what to do then.
+fn ask_how_to_pull(
+    repo: &OpenRepo,
+    index: usize,
+    opts: &PullOpts,
+    text: &Catalogue,
+) -> ActionSheet {
+    let branch = repo.head_label(text);
+    let other = repo.upstream_label();
+    let what: [(&str, &dyn Display); 2] = [("branch", &branch), ("other", &other)];
+    let pull = |how| {
+        let opts = PullOpts {
+            reconcile: Some(how),
+            ..opts.clone()
+        };
+        Message::Repo(index, RepoMessage::PullAllowed(opts))
+    };
+    ActionSheet::new(text.fill("sheet.pull.title", &what))
+        .item(text.fill("sheet.pull.merge", &what), pull(Reconcile::Merge))
+        .item(
+            text.fill("sheet.pull.rebase", &what),
+            pull(Reconcile::Rebase),
+        )
+}
+
+fn written(index: usize, result: Result<(), UiError>) -> Message {
+    Message::Repo(index, RepoMessage::WriteFinished(Box::new(result)))
+}
+
 fn write_task<F>(index: usize, f: F) -> Task<Message>
 where
     F: FnOnce() -> Result<(), GitError> + Send + 'static,
 {
-    blocking(f)
-        .map(move |result| Message::Repo(index, RepoMessage::WriteFinished(Box::new(result))))
+    blocking(f).map(move |result| written(index, result))
 }
 
 /// The path the staging view currently has open, and which list it is in.
@@ -8100,6 +8338,50 @@ mod tests {
             before,
             "a worktree change threw away the memoised walk"
         );
+    }
+
+    /// Every result came back by the place in the list, which the next one has as soon
+    /// as a repository is closed.
+    #[test]
+    fn what_was_read_of_a_closed_repository_is_not_shown_in_its_neighbour() {
+        let of = |count| Arc::new(FakeBackend::new().with_commits(commits(count)));
+        let (closed, stays) = (of(3), of(5));
+        let mut app = app_on_fake(&closed);
+        let mut other = app_on_fake(&stays);
+        let mut neighbour = other.app.repos.remove(0);
+        neighbour.graph.total = 5;
+        app.app.repos.push(OpenRepo {
+            serial: 99,
+            ..neighbour
+        });
+        let first = app.app.repos[0].serial;
+
+        let refreshed = |fake: &FakeBackend| Box::new(reread(fake).map_err(UiError::from));
+        let _ = app.update(Message::CloseRepository(0));
+        let late = Message::Repo(0, RepoMessage::Refreshed(refreshed(&closed)));
+        let _ = app.update(Message::Begun(first, Box::new(late)));
+        assert_eq!(app.app.repos[0].graph.total, 5);
+
+        // And its own finds it, though it moved.
+        let own = Message::Repo(1, RepoMessage::Refreshed(refreshed(&closed)));
+        let _ = app.update(Message::Begun(99, Box::new(own)));
+        assert_eq!(app.app.repos[0].graph.total, 3);
+    }
+
+    #[test]
+    fn changes_during_a_refresh_ask_for_one_more_and_not_for_one_each() {
+        let fake = Arc::new(FakeBackend::new().with_commits(commits(3)));
+        let mut app = app_on_fake(&fake);
+        let changed = || Message::Repo(0, RepoMessage::RepositoryChanged(Change::Repository));
+        assert!(app.update(changed()).into_stream().is_some());
+        for _ in 0..3 {
+            assert!(app.update(changed()).into_stream().is_none());
+        }
+        let result = Box::new(reread(fake.as_ref()).map_err(UiError::from));
+        let _ = app.update(Message::Repo(0, RepoMessage::Refreshed(result)));
+        // The one more, and then it rests.
+        assert!(app.update(changed()).into_stream().is_some());
+        assert!(!app.app.repos[0].rereading.end());
     }
 
     #[test]

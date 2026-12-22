@@ -34,6 +34,10 @@ toml_edit = "0.25.13"
 [build-dependencies]
 embed-resource = "3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# See `MEMORY` in main.rs.
+mimalloc = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["std"] }
 tempfile = "3"

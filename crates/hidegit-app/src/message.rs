@@ -19,11 +19,11 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
-    PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
+    PullOpts, PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
     SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
-use hidegit_core::{AuthProblem, GitBackend, GitError};
+use hidegit_core::{AuthProblem, GitBackend, GitError, SigningProblem};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
@@ -43,8 +43,8 @@ pub struct UiError {
     pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
-    /// The remote it is about, for one that did not let anybody in.
-    pub remote: String,
+    /// The remote that did not let anybody in, or the command that failed.
+    pub about: String,
 }
 
 /// What `update` has to know about a failure besides how to show it.
@@ -65,8 +65,13 @@ pub enum ErrorKind {
     FileChanged,
     /// The forge does not accept the token.
     SignedOut,
+    /// A commit or a tag had to be signed, and could not be.
+    Signing(SigningProblem),
     /// A forced push would have thrown away commits of somebody else.
     LeaseRefused,
+    /// A `git` command failed, and there is nothing to add to what it said. Which one is
+    /// said in the language of the interface.
+    Command,
     /// A remote did not let anybody in. What to do about it is said in the language
     /// of the interface, over what Git said.
     Auth(AuthProblem),
@@ -79,7 +84,7 @@ impl UiError {
             kind: ErrorKind::Other,
             summary: summary.into(),
             details: details.into(),
-            remote: String::new(),
+            about: String::new(),
         }
     }
 }
@@ -93,6 +98,8 @@ impl From<GitError> for UiError {
             GitError::FileChanged(_) => ErrorKind::FileChanged,
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
+            GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
+            GitError::Command { .. } => ErrorKind::Command,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -107,20 +114,50 @@ impl From<GitError> for UiError {
             ),
             GitError::Auth(auth) => auth.said.clone(),
             GitError::LeaseRefused { said } => said.clone(),
-            other => format!("{other:?}"),
+            GitError::Signing(signing) => signing.said.trim().to_owned(),
+            GitError::Cancelled {
+                stale_lock: Some(lock),
+            } => lock.display().to_string(),
+            other => what_is_under(other),
         };
-        let remote = match &error {
+        let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
+            GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
+        };
+        // All that Git said is in the details, and once is enough.
+        let summary = match &error {
+            GitError::Command { .. } => format!("{about} failed"),
+            other => other.to_string(),
         };
 
         Self {
             kind,
-            summary: error.to_string(),
+            summary,
             details,
-            remote,
+            about,
         }
     }
+}
+
+/// What an error was made of, the outermost first. Its own words are the title.
+fn what_is_under(error: &dyn std::error::Error) -> String {
+    let causes = std::iter::successors(error.source(), |cause| cause.source());
+    let causes: Vec<_> = causes.map(ToString::to_string).collect();
+    causes.join("\n")
+}
+
+/// The part of a command that says what it does: `rebase` in `-c a=b rebase --continue`.
+fn subcommand(argv: &[String]) -> &str {
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-c" => drop(words.next()),
+            word if word.starts_with('-') => {}
+            word => return word,
+        }
+    }
+    ""
 }
 
 /// A forge failure, in the shape the UI shows it.
@@ -147,14 +184,14 @@ impl From<ForgeError> for UiError {
             ForgeError::NotInstalled { repo, install_url } => {
                 format!("{repo}\n{install_url}")
             }
-            other => format!("{other:?}"),
+            other => what_is_under(other),
         };
 
         Self {
             kind,
             summary: error.to_string(),
             details,
-            remote: String::new(),
+            about: String::new(),
         }
     }
 }
@@ -377,6 +414,9 @@ pub enum Message {
     RepositorySelected(usize),
     CloseRepository(usize),
     Repo(usize, RepoMessage),
+    /// What came of something begun for the repository with this serial number, which
+    /// may have another place in the list by now, or none.
+    Begun(u64, Box<Message>),
     ToastDismissed(u64),
     /// Puts a failure's details on the clipboard.
     ///
@@ -700,6 +740,8 @@ pub enum RepoMessage {
     /// Tagged because a cancelled operation's last report can arrive after the one
     /// that replaced it has started, and it must not redraw that banner.
     OperationProgress(u64, ProgressUpdate),
+    /// What is being done on this machine, or that it is over.
+    Working(Option<String>),
     /// The operation ended, tagged with which one.
     OperationFinished(u64, Box<Result<OperationOutcome, UiError>>),
     /// The Cancel button on the progress banner.
@@ -751,8 +793,8 @@ pub enum RepoMessage {
     OverwritesFound(Box<Result<Vec<PathBuf>, UiError>>, Box<RepoMessage>),
     /// Goes ahead without looking, because it was looked up or allowed.
     Allowed(Box<RepoMessage>),
-    /// Pulls over the ignored files that were named.
-    PullAllowed,
+    /// Pulls again, with the answer to what came up the first time.
+    PullAllowed(PullOpts),
     /// The same as `OverwritesFound`, for the questions that are asked anyway.
     HardResetFound {
         to: ObjectId,
@@ -988,7 +1030,8 @@ pub enum RepoMessage {
 #[derive(Debug, Clone)]
 pub enum OperationOutcome {
     Fetched(FetchOutcome),
-    Pulled(PullOutcome),
+    /// And how it was asked for, to go on from a question.
+    Pulled(PullOutcome, PullOpts),
     Pushed(PushOutcome),
     /// A submodule update, and whether the submodule actually ended up where
     /// the superproject says it should be.
@@ -1092,6 +1135,26 @@ mod tests {
             status: Some(1),
             stderr: "! [rejected] cancelled -> cancelled".to_owned(),
         };
-        assert_eq!(kind(refused), ErrorKind::Other);
+        let refused = UiError::from(refused);
+        assert_eq!(refused.kind, ErrorKind::Command);
+        assert_eq!(
+            refused.summary, "git push failed",
+            "and once is enough for them"
+        );
+        assert!(refused.details.contains("cancelled -> cancelled"));
+    }
+
+    /// A folder that is no repository was shown as `NotARepository("/there")`.
+    #[test]
+    fn no_error_is_shown_in_the_words_of_the_code() {
+        let nothing = UiError::from(GitError::NotARepository("/there".into()));
+        assert_eq!(nothing.summary, "/there is not a Git repository");
+        assert_eq!(nothing.details, "");
+
+        let source = Box::new(std::io::Error::other("the disk is gone"));
+        let context = "could not read the index";
+        let under = UiError::from(GitError::Gix { context, source });
+        assert_eq!(under.summary, context);
+        assert_eq!(under.details, "the disk is gone");
     }
 }

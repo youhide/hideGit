@@ -1,8 +1,8 @@
 //! One pull request, as GitHub has it. What is done to it is done over there.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, Role, ScrollHandle, Window,
+    div, prelude::*, px,
 };
 use hidegit_app::format::relative_time;
 use hidegit_app::i18n::Catalogue;
@@ -12,7 +12,7 @@ use hidegit_forge::{
     CheckState, Lifecycle, MergeState, PullRequestDetail, Review, ReviewState, ReviewVerdict,
 };
 
-use crate::components::{Badge, Button, Tone, caption};
+use crate::components::{Badge, Button, Reads as _, Tone, caption, spoken};
 use crate::diff::changes;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -130,6 +130,12 @@ impl PullRequestView {
         };
         let branches = text.fill("pr.into", &[("head", &pr.head), ("base", &pr.base)]);
         let when = relative_time(pr.updated, text);
+        let updated = text.fill("pr.updated", &[("when", &when)]);
+        let standing_in_words = text.get(standing);
+        let about = format!(
+            "{standing_in_words}, #{number}, {}, {branches}, {updated}",
+            pr.author
+        );
         div()
             .flex()
             .items_start()
@@ -145,10 +151,13 @@ impl PullRequestView {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(pr.title.clone()),
+                            .reads("pr-title", pr.title.clone()),
                     )
                     .child(
                         div()
+                            .id("pr-about")
+                            .role(Role::Label)
+                            .aria_value(about)
                             .flex()
                             .flex_wrap()
                             .items_center()
@@ -159,7 +168,7 @@ impl PullRequestView {
                             .child(format!("#{number}"))
                             .child(pr.author.clone())
                             .child(div().font_family(MONOSPACE).child(branches))
-                            .child(text.fill("pr.updated", &[("when", &when)])),
+                            .child(updated),
                     ),
             )
             .child(
@@ -210,7 +219,7 @@ fn facts(detail: &PullRequestDetail, text: &Catalogue, theme: Theme) -> impl Int
                 .items_center()
                 .gap_2()
                 .child(icon(glyph, px(14.), ink(tone, &theme)))
-                .child(text.fill(key, &[("base", base)]))
+                .child(spoken(key, text.fill(key, &[("base", base)])))
         }))
 }
 
@@ -234,14 +243,15 @@ fn size_of(detail: &PullRequestDetail, text: &Catalogue, theme: Theme) -> impl I
         .gap_3()
         .text_xs()
         .text_color(theme.muted)
-        .child(commits)
-        .child(files)
+        .child(spoken("pr-commits", commits))
+        .child(spoken("pr-files", files))
         .child(changes(
             detail.additions as usize,
             detail.deletions as usize,
+            text,
             theme,
         ))
-        .child(comments)
+        .child(spoken("pr-comments", comments))
 }
 
 fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement> {
@@ -249,9 +259,13 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
     if reviews.is_empty() {
         return None;
     }
-    let rows = reviews.iter().map(|review| {
+    let rows = reviews.iter().enumerate().map(|(at, review)| {
         let (glyph, tone, key) = verdict(review.verdict);
+        let when = relative_time(review.submitted, text);
         div()
+            .id(("review", at))
+            .role(Role::Label)
+            .aria_value(format!("{}, {}, {when}", review.author, text.get(key)))
             .flex()
             .items_center()
             .gap_2()
@@ -262,12 +276,7 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
                     .child(review.author.clone()),
             )
             .child(text.get(key).to_owned())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted)
-                    .child(relative_time(review.submitted, text)),
-            )
+            .child(div().text_xs().text_color(theme.muted).child(when))
     });
     Some(
         div()
@@ -291,10 +300,10 @@ impl Render for PullRequestView {
         let body = detail.body.trim();
         let body = if body.is_empty() {
             let none = text.get("pr.no-description").to_owned();
-            div().text_color(theme.muted).child(none)
+            div().text_color(theme.muted).reads("pr-body", none)
         } else {
             // As it was written. The page renders the Markdown.
-            div().child(body.replace("\r\n", "\n"))
+            spoken("pr-body", body.replace("\r\n", "\n"))
         };
         let page = div()
             .id("pull-request")

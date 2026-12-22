@@ -74,7 +74,11 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
     branches.extend(remote(repo, &send, text));
 
     let mut lists = vec![
-        list("selector.branches", "selector.branches.empty", branches),
+        list("selector.branches", "selector.branches.empty", branches).actions(vec![Action::new(
+            Icon::Plus,
+            text.get("branch.new").to_owned(),
+            send.prompt(new_branch(StartPoint::Head, text)),
+        )]),
         pull_requests::list(repo, &send, app),
         list(
             "selector.tags",

@@ -16,7 +16,7 @@ use hidegit_core::model::ConflictKind;
 use hidegit_core::ops::Take;
 
 use super::{after, note};
-use crate::components::{Button, Notice, Tone};
+use crate::components::{Button, Notice, Reads as _, Tone, spoken};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::pictures::{framed, image};
@@ -154,8 +154,12 @@ impl WholeFile {
             .border_1()
             .border_color(theme.border)
             .bg(theme.sidebar)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(say(name)))
-            .child(div().text_color(theme.muted).child(what))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .reads(("side-name", at), say(name)),
+            )
+            .child(div().text_color(theme.muted).reads(("side-what", at), what))
             .children(framed)
             .when(whole.can_take(take), |side| {
                 side.child(
@@ -210,7 +214,7 @@ impl Render for WholeFile {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(whole.path.display().to_string()),
+                            .reads("whole-path", whole.path.display().to_string()),
                     ),
             )
             .child(
@@ -225,7 +229,7 @@ impl Render for WholeFile {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(say(why(whole)))
+                    .child(spoken("whole-why", say(why(whole))))
                     .children(broken.map(|broken| Notice::new(broken).tone(Tone::Danger)))
                     .children(replays.map(|key| Notice::new(say(key)).tone(Tone::Warning)))
                     .children(sides.map(|sides| {
@@ -254,7 +258,7 @@ impl Render for WholeFile {
                             .min_w_0()
                             .truncate()
                             .text_color(theme.muted)
-                            .child(after(repo, text)),
+                            .reads("whole-after", after(repo, text)),
                     )
                     .when(whole.disk == OnDisk::Parts, |row| {
                         let parts = RepoMessage::ConflictOpenRequested(whole.path.clone());

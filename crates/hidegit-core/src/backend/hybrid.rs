@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 
 use super::overwrites::Plan;
 use super::{GitBackend, gix_read};
-use crate::error::{GitError, classify_remote_failure};
+use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::model::{
     Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
     LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
@@ -24,8 +24,8 @@ use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, Incoming, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome,
     PushOutcome, PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep,
-    Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint,
-    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    Reconcile, Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 use crate::process::{GitCommand, GitOutput};
 
@@ -55,6 +55,17 @@ pub struct HybridBackend {
     /// only the visible page is hydrated into full commits. Cleared by
     /// [`GitBackend::invalidate`].
     walks: Mutex<HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>>,
+}
+
+/// Whether a signature of one of the kinds that `gpg.format` can name begins here.
+fn begins_signature(line: &str) -> bool {
+    matches!(
+        line,
+        "-----BEGIN PGP SIGNATURE-----"
+            | "-----BEGIN PGP MESSAGE-----"
+            | "-----BEGIN SIGNED MESSAGE-----"
+            | "-----BEGIN SSH SIGNATURE-----"
+    )
 }
 
 impl HybridBackend {
@@ -125,6 +136,106 @@ impl HybridBackend {
         command.run_with_stdin(Some(input))?;
         self.invalidate();
         Ok(())
+    }
+
+    /// Whether the configuration says that `name` is so.
+    fn is_set(&self, name: &str) -> bool {
+        let repo = self.repo();
+        repo.config_snapshot().boolean(name).unwrap_or_default()
+    }
+
+    /// Makes sense of a command that made no commit. If that is because it could not be
+    /// signed, what it left behind is put in order, so that it can go on from there.
+    ///
+    /// Only to be called right after `subcommand`: what is in the index then is what Git
+    /// has put there.
+    fn unsigned(&self, subcommand: &str, error: GitError) -> GitError {
+        let error = classify_signing_failure(self.is_set("commit.gpgSign"), error);
+        // An end put to it in the dialog comes to the same. One put to a pull that is
+        // still at the server does not.
+        let refused = crate::ask::present().is_some_and(|there| there.was_refused());
+        if (refused || matches!(error, GitError::Signing(_)))
+            && let Err(error) = self.clear_unsigned(subcommand)
+        {
+            tracing::warn!(%error, "what was not signed is still in the index");
+        }
+        self.invalidate();
+        error
+    }
+
+    /// Takes the changes of a commit that was not made out of the index, where Git is
+    /// going to make it again from the start, or has forgotten about it.
+    ///
+    /// - A rebase puts the commit back on its list, and then refuses to go on because
+    ///   of what is staged. What somebody has settled in one is not on the list any
+    ///   more, and has to stay.
+    /// - A revert of a single commit is not remembered at all.
+    /// - The others commit what is in the index when they go on.
+    fn clear_unsigned(&self, subcommand: &str) -> Result<(), GitError> {
+        let clears = match self.repo_state()? {
+            RepoState::Rebasing => {
+                let steps = |name: &str| {
+                    let steps = std::fs::read_to_string(self.git_dir.join(name));
+                    let steps = steps.unwrap_or_default();
+                    let steps = steps.lines().filter(|step| !step.starts_with('#'));
+                    steps.map(str::to_owned).collect::<Vec<_>>()
+                };
+                let (done, next) = (
+                    steps("rebase-merge/done"),
+                    steps("rebase-merge/git-rebase-todo"),
+                );
+                !next.is_empty() && next.first() == done.last()
+            }
+            // It does not start with anything staged, so all of that is its own.
+            RepoState::Clean => subcommand == "revert",
+            _ => false,
+        };
+        if !clears || !gix_read::status(&self.repo())?.conflicted.is_empty() {
+            return Ok(());
+        }
+        // `--merge` keeps what is changed and not staged, and gives up if it cannot.
+        self.write(GitCommand::new("reset").args(["--quiet", "--merge", "HEAD"]))
+    }
+
+    /// Makes a tag with a message, and sees to it that it is signed if it has to be.
+    ///
+    /// Git with an SSH key does not: it says what went wrong, makes the tag without a
+    /// signature and ends as if all was well. Seen in 2.43.
+    fn signed_tag(&self, name: &str, tag: &GitCommand, message: &str) -> Result<(), GitError> {
+        let signs = self.is_set("tag.gpgSign");
+        let made = tag
+            .run_with_stdin(Some(message.as_bytes()))
+            .map_err(|error| classify_signing_failure(signs, error))?;
+        if !signs {
+            return Ok(());
+        }
+        let name = format!("refs/tags/{name}");
+        let show = GitCommand::new("cat-file").args(["tag", &name]);
+        let object = show.cwd(&self.workdir).run()?.stdout;
+        // The message can hold some of its own, that somebody pasted into it.
+        let signatures = |text: &str| text.lines().filter(|line| begins_signature(line)).count();
+        if signatures(&String::from_utf8_lossy(&object)) > signatures(message) {
+            return Ok(());
+        }
+        self.write(GitCommand::new("update-ref").args(["-d", &name]))?;
+        if crate::ask::present().is_some_and(|there| there.was_refused()) {
+            return Err(GitError::Cancelled { stale_lock: None });
+        }
+        let error = GitError::Command {
+            argv: tag.argv(),
+            status: Some(0),
+            stderr: format!("{}\nerror: unable to sign the tag", made.stderr.trim_end()),
+        };
+        Err(classify_signing_failure(signs, error))
+    }
+
+    /// Whether to do again what a mistyped passphrase has stopped.
+    fn may_sign_again(error: &GitError) -> bool {
+        let mistyped = matches!(
+            error,
+            GitError::Signing(error) if error.problem == SigningProblem::WrongPassphrase
+        );
+        mistyped && crate::ask::present().is_some_and(|there| there.may_sign_again())
     }
 
     /// Applies a patch with `command`, which is `git apply` and where to.
@@ -314,7 +425,11 @@ impl HybridBackend {
     /// subject. That is meant for the names of the files in conflict, which it
     /// added itself, and there is no option to keep the rest.
     fn commit_as_written(&self, state: RepoState) -> Result<bool, GitError> {
-        if !matches!(state, RepoState::CherryPicking | RepoState::Rebasing) {
+        // One of several reverts that could not be signed. Git has it neither in
+        // `REVERT_HEAD` nor in what is left to do, and refuses to go on because of what
+        // is staged.
+        let forgotten = state == RepoState::Reverting && !self.git_dir.join("REVERT_HEAD").exists();
+        if !forgotten && !matches!(state, RepoState::CherryPicking | RepoState::Rebasing) {
             return Ok(false);
         }
         // Several messages in one, which Git divides with comments of its own.
@@ -353,7 +468,7 @@ impl HybridBackend {
             Some(other) => without_conflicts(&message, &other.to_string()),
             None => without_conflicts(&message, &mark),
         };
-        if !message.lines().any(|line| line.starts_with(&mark)) {
+        if !forgotten && !message.lines().any(|line| line.starts_with(&mark)) {
             return Ok(false);
         }
 
@@ -467,6 +582,7 @@ impl HybridBackend {
             .operands(ids.iter().map(|id| id.to_hex()))
             .cwd(&self.workdir)
             .takes_locks()
+            .may_ask()
             .run();
         self.invalidate();
 
@@ -477,6 +593,14 @@ impl HybridBackend {
                     at: self.stopped_at()?.unwrap_or(self.head_id()?),
                     conflicts,
                 });
+            }
+            let error = self.unsigned(subcommand, error);
+            if Self::may_sign_again(&error) {
+                return if self.repo_state()?.is_in_progress() {
+                    self.control_sequence(SequenceControl::Continue)
+                } else {
+                    self.sequence(subcommand, ids)
+                };
             }
             return Err(error);
         }
@@ -851,10 +975,14 @@ impl GitBackend for HybridBackend {
                 .env("GIT_AUTHOR_DATE", format!("@{}", next()));
         }
 
-        command
-            .cwd(&self.workdir)
-            .takes_locks()
-            .run_with_stdin(Some(message.as_bytes()))?;
+        let command = command.cwd(&self.workdir).takes_locks().may_ask();
+        while let Err(error) = command.run_with_stdin(Some(message.as_bytes())) {
+            // Nothing is taken out of the index: it is what somebody has staged.
+            let error = classify_signing_failure(self.is_set("commit.gpgSign"), error);
+            if !Self::may_sign_again(&error) {
+                return Err(error);
+            }
+        }
         self.invalidate();
 
         // Hooks and GPG signing are the user's `git` doing its job, which is
@@ -908,7 +1036,7 @@ impl GitBackend for HybridBackend {
         // Local changes that would be overwritten make this fail, and Git's own
         // message says which files. hideGit does not stash on the user's behalf:
         // that moves their work somewhere they never asked for.
-        self.write(command)
+        self.write(command.may_ask())
     }
 
     fn create_branch(&self, name: &str, from: &StartPoint) -> Result<(), GitError> {
@@ -950,7 +1078,7 @@ impl GitBackend for HybridBackend {
             // an identity. The message goes on stdin like a commit's, because
             // arbitrary user text must never become an argv element.
             Some(message) => {
-                GitCommand::new("tag")
+                let tag = GitCommand::new("tag")
                     .args(["--annotate", "--file", "-"])
                     // Git strips comment lines from a message read from a file.
                     // hideGit's editor is not Git's, so a line the user typed
@@ -959,7 +1087,12 @@ impl GitBackend for HybridBackend {
                     .operands([spec.name.clone(), start])
                     .cwd(&self.workdir)
                     .takes_locks()
-                    .run_with_stdin(Some(message.as_bytes()))?;
+                    .may_ask();
+                while let Err(error) = self.signed_tag(&spec.name, &tag, message) {
+                    if !Self::may_sign_again(&error) {
+                        return Err(error);
+                    }
+                }
                 self.invalidate();
                 Ok(())
             }
@@ -996,7 +1129,9 @@ impl GitBackend for HybridBackend {
         // `worktree add` takes a path and then a commit-ish, and it does accept
         // `--` before them — checked against `git` rather than assumed. Both
         // come from the user, so both belong after the separator.
-        self.write(command.operands([path.as_os_str(), Self::start_point(&spec.start).as_ref()]))
+        let start = Self::start_point(&spec.start);
+        let operands = [path.as_os_str(), start.as_ref()];
+        self.write(command.may_ask().operands(operands))
     }
 
     fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
@@ -1118,7 +1253,16 @@ impl GitBackend for HybridBackend {
             // With no upstream there is nothing to pull, and Git says so below.
             if let Ok(theirs) = self.commit_of("@{upstream}") {
                 let repo = self.repo();
-                let lost = Plan::pull(&repo, before, theirs)?.losses(&repo)?;
+                if let Some(before) = before
+                    && opts.reconcile.is_none()
+                    && !super::overwrites::says_how_to_pull(&repo)
+                    && !gix_read::is_ancestor(&repo, theirs, before)?
+                    && !gix_read::is_ancestor(&repo, before, theirs)?
+                {
+                    return Ok(PullOutcome::Diverged);
+                }
+                let plan = Plan::pull(&repo, before, theirs, opts.reconcile)?;
+                let lost = plan.losses(&repo)?;
                 if !lost.is_empty() {
                     return Ok(PullOutcome::WouldOverwrite(lost));
                 }
@@ -1132,11 +1276,17 @@ impl GitBackend for HybridBackend {
 
         let stash = self.newest_stash()?;
 
-        // No strategy flag. `pull.rebase`, `pull.ff` and `rebase.autoStash` are
-        // the user's own configuration, and carrying it is half the reason writes
+        // No strategy flag of ours. `pull.rebase`, `pull.ff` and `rebase.autoStash`
+        // are the user's own configuration, and carrying it is half the reason writes
         // shell out — a pull that behaved differently here than in the same
-        // user's terminal is the surprise this whole design avoids.
+        // user's terminal is the surprise this whole design avoids. Where it says
+        // nothing, the answer to the question does.
         let mut command = GitCommand::new("pull").arg("--progress");
+        command = match opts.reconcile {
+            Some(Reconcile::Merge) => command.arg("--no-rebase"),
+            Some(Reconcile::Rebase) => command.arg("--rebase"),
+            None => command,
+        };
         if let Some(remote) = &opts.remote {
             command = command.operands([remote]);
         }
@@ -1157,7 +1307,7 @@ impl GitBackend for HybridBackend {
             }
             return Err(classify_remote_failure(
                 opts.remote.as_deref().unwrap_or(&upstream),
-                error,
+                self.unsigned("pull", error),
             ));
         }
 
@@ -1394,6 +1544,7 @@ impl GitBackend for HybridBackend {
             .operands([from])
             .cwd(&self.workdir)
             .takes_locks()
+            .may_ask()
             .run();
         self.invalidate();
 
@@ -1405,6 +1556,11 @@ impl GitBackend for HybridBackend {
             let conflicts = gix_read::status(&self.repo())?.conflicted;
             if !conflicts.is_empty() {
                 return Ok(MergeOutcome::Conflicted(conflicts));
+            }
+            let error = self.unsigned("merge", error);
+            if Self::may_sign_again(&error) {
+                self.control_sequence(SequenceControl::Continue)?;
+                return Ok(MergeOutcome::Merged(self.head_id()?));
             }
             return Err(error);
         }
@@ -1482,7 +1638,7 @@ impl GitBackend for HybridBackend {
 
         self.dropped.store(0, Ordering::Relaxed);
         let stash = self.newest_stash()?;
-        let result = command.cwd(&self.workdir).takes_locks().run();
+        let result = command.cwd(&self.workdir).takes_locks().may_ask().run();
         self.invalidate();
         self.count_dropped(&result);
 
@@ -1493,6 +1649,10 @@ impl GitBackend for HybridBackend {
                     at: self.stopped_at()?.unwrap_or(self.head_id()?),
                     conflicts,
                 });
+            }
+            let error = self.unsigned("rebase", error);
+            if Self::may_sign_again(&error) {
+                return self.control_sequence(SequenceControl::Continue);
             }
             return Err(error);
         }
@@ -1537,6 +1697,7 @@ impl GitBackend for HybridBackend {
         // exactly that reason.
         self.write(
             GitCommand::new("reset")
+                .may_ask()
                 .arg(mode.flag())
                 .arg(id.to_hex())
                 .arg("--"),
@@ -1595,6 +1756,7 @@ impl GitBackend for HybridBackend {
             .env("GIT_EDITOR", "true")
             .cwd(&self.workdir)
             .takes_locks()
+            .may_ask()
             .run();
         self.invalidate();
         if state == RepoState::Rebasing {
@@ -1611,6 +1773,10 @@ impl GitBackend for HybridBackend {
                     at: self.stopped_at()?.unwrap_or(self.head_id()?),
                     conflicts,
                 });
+            }
+            let error = self.unsigned(subcommand, error);
+            if Self::may_sign_again(&error) {
+                return self.control_sequence(control);
             }
             return Err(error);
         }

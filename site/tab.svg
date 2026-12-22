@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="212 212 600 600">
-  <!-- The mark of icon.svg on a square with no margin and nothing transparent:
-       a browser paints whatever an icon leaves see-through, Safari in white. -->
+  <!-- The mark of icon.svg for a browser's tab, with no margin around the tile.
+       The tile is lighter than the application's on purpose: Safari puts a white
+       plate behind an icon it finds too dark for a dark tab bar. -->
   <defs>
     <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#363949"/>
-      <stop offset="1" stop-color="#1f2029"/>
+      <stop offset="0" stop-color="#44475a"/>
+      <stop offset="1" stop-color="#2c2e3b"/>
     </linearGradient>
     <linearGradient id="graph" gradientUnits="userSpaceOnUse" x1="360" y1="320" x2="600" y2="720">
       <stop offset="0" stop-color="#ffb86c"/>
       <stop offset="1" stop-color="#ff79c6"/>
     </linearGradient>
   </defs>
-  <rect x="212" y="212" width="600" height="600" fill="url(#body)"/>
+  <rect x="212" y="212" width="600" height="600" rx="134" fill="url(#body)"/>
   <g fill="none" stroke="url(#graph)" stroke-width="52" stroke-linecap="round">
     <path d="M412 360 V664"/>
     <path d="M412 664 C420 548 612 604 612 430"/>

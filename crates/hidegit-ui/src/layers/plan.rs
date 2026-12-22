@@ -13,7 +13,7 @@ use hidegit_core::model::ObjectId;
 use hidegit_core::ops::RebaseAction;
 
 use super::{Field, Layers, heading};
-use crate::components::{Button, IconButton, Segmented};
+use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented, spoken};
 use crate::icons::Icon;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE};
@@ -210,11 +210,11 @@ impl Layers {
             .border_t_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(theme.warning)
-                    .children(blocked.clone()),
+                div().flex_1().min_w_0().text_color(theme.warning).children(
+                    blocked
+                        .clone()
+                        .map(|why| spoken("plan-blocked", why).announced()),
+                ),
             )
             .child(
                 Button::new("layer-cancel", text.get("dialog.cancel").to_owned()).on_click(
@@ -251,15 +251,28 @@ impl Layers {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(heading(&text.fill("plan.title", &[("onto", &plan.onto)])))
-                    .child(div().text_color(theme.muted).child(standing))
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .reads("plan-standing", standing),
+                    )
                     .children(merges.map(|merges| {
                         div()
                             .debug_selector(|| "plan-merges".to_owned())
                             .text_color(theme.muted)
-                            .child(merges)
+                            .reads("plan-merges", merges)
                     })),
             )
-            .child(div().flex_1().min_h_0().px_2().child(list))
+            .child(
+                div()
+                    .id("plan-commits")
+                    .role(Role::ListBox)
+                    .aria_size_of_set(count)
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .child(list),
+            )
             .children(self.chosen(plan, cx))
             .child(foot);
         Some(card.into_any_element())
@@ -284,9 +297,11 @@ impl Layers {
             div()
                 .id(("plan-row", at))
                 .debug_selector(|| format!("plan-row-{at}"))
-                .role(Role::ListItem)
+                .role(Role::ListBoxOption)
                 .aria_label(SharedString::from(format!("{name} {title}")))
                 .aria_selected(selected)
+                .aria_position_in_set(at)
+                .when(selected, |row| row.aria_active_descendant())
                 // Or only the words in it could be pressed.
                 .w_full()
                 .h(px(ROW))
@@ -418,7 +433,8 @@ impl Layers {
                     div()
                         .text_color(theme.muted)
                         .font_weight(FontWeight::NORMAL)
-                        .child(text.get(what).to_owned()),
+                        .reads("plan-what", text.get(what).to_owned())
+                        .announced(),
                 )
                 .children(self.reword.as_ref().map(|reword| {
                     div()

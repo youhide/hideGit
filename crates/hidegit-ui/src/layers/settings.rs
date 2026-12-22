@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render, Role,
-    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
-    actions, div, prelude::*, px, size,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, actions, div, prelude::*, px, size,
 };
 use hidegit_app::message::{AlertToggle, Message, QuietBound};
 use hidegit_app::state::App as State;
@@ -12,7 +12,7 @@ use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 
-use crate::components::{Stepper, Toggle, caption, prose};
+use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, prose};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::theme::{ActiveTheme, Theme};
@@ -164,7 +164,7 @@ impl Settings {
                         div()
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(note.to_owned())
+                            .reads(SharedString::from(note.to_owned()), note.to_owned())
                     })),
             )
             .child(control)
@@ -301,7 +301,7 @@ impl Settings {
                 .pt_2()
                 .text_xs()
                 .text_color(theme.muted)
-                .child(line)
+                .reads(SharedString::from(line.clone()), line)
                 .into_any_element()
         };
         let title = caption(text.get("settings.tools.git").to_owned(), cx);
@@ -399,7 +399,7 @@ impl Settings {
                 let empty = div()
                     .text_xs()
                     .text_color(theme.warning)
-                    .child(text.get("settings.quiet.empty").to_owned());
+                    .reads("quiet-empty", text.get("settings.quiet.empty").to_owned());
                 all.push(empty.into_any_element());
             }
         }
@@ -445,7 +445,7 @@ impl Settings {
                 .py_2()
                 .text_xs()
                 .text_color(theme.muted)
-                .child(app.text.get("settings.muted.none").to_owned());
+                .reads("muted-none", app.text.get("settings.muted.none").to_owned());
             return vec![none.into_any_element()];
         }
         let row = |(at, name): (usize, String)| {
@@ -576,7 +576,9 @@ impl Render for Settings {
             ),
         };
         div()
+            .id("settings")
             .debug_selector(|| "settings".into())
+            .role(Role::Pane)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(|_: &Close, window, _| window.remove_window())
@@ -618,7 +620,8 @@ impl Render for Settings {
                             .border_color(theme.border)
                             .text_xs()
                             .text_color(color)
-                            .child(note),
+                            .reads("settings-saved", note)
+                            .announced(),
                     ),
             )
     }

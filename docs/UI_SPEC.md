@@ -39,7 +39,8 @@ Layout sketches are structural, not visual design.
 4. **Destructive actions are distinguishable.** Discard, hard reset and force push are visually and
    textually distinct from everything else, and say exactly what will be lost.
 5. **Keyboard-complete.** Every action reachable by mouse is reachable by keyboard.
-6. **Never block on I/O.** Anything slow shows progress and can be cancelled.
+6. **Never block on I/O.** What takes a while says that it is under way. What talks to a remote says how far it is,
+   and can be cancelled.
 
 ## Screen inventory
 
@@ -54,7 +55,7 @@ Layout sketches are structural, not visual design.
 | Conflict resolver | Ours, theirs, and the result between them |
 | Rebase plan | The commits an interactive rebase would replay |
 | Pull request | One pull request, as the forge has it |
-| Settings | A window of its own: everything that is otherwise in TOML |
+| Settings | A window of its own: what `config.toml` keeps, except the shortcuts |
 | Device-flow dialog | The code, the way to the browser, and progress |
 
 ## Application state
@@ -135,6 +136,10 @@ another. `Cmd+1` … `Cmd+9` go to an open one. Paths given on the command line 
 Publish, or adding a remote. A branch that is both ahead and behind is offered the pull, because its push
 would be refused. The arrow beside it opens the rest, force push among them. One press never rewrites
 what is on the remote.
+
+**A pull that finds commits on both sides asks which way**, merge or rebase, with both branches named. Git refuses
+such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what to do, and where one of them does,
+it is done without a question.
 
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
 42/100"*), a progress bar, and Cancel. The bar is drawn only once a total is known. One operation at a
@@ -280,6 +285,8 @@ checkbox above them all does the same for every file shown, which with a filter 
   diff goes between them. It opens on what is not staged, which is the part still to be decided.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
+- A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of
+  them.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
 - The right button opens the file's menu: stage, unstage, the ways to
@@ -402,13 +409,11 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 - Hunk headers carry a stage/unstage action; the file header carries one for the whole file
 - Clicking a changed line picks it out; the file header then offers those lines instead, because
   acting on the whole hunk would silently include what was left out
-- A chosen line is marked twice: a bar in the margin and a brighter background. The background is
-  *brightened*, not tinted toward the accent — the accent is a bright blue and the line backgrounds
-  are very dark, so blending turns a removal purple and an addition teal, trading the added/removed
-  reading away rather than adding to it
+- A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
+  text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
 - Word-level intra-line highlighting on modified lines
-- Whitespace-change toggle; large-file and binary-file placeholders rather than a hang
+- Large-file and binary-file placeholders rather than a hang. There is no way to leave out changes of whitespace
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a
   diff of the plumbing. hideGit recognises the pointer and reports the size instead: `1.0 KiB →
@@ -552,7 +557,8 @@ and nothing to dismiss, so it is not a toast — the list says so where somebody
 requests, which is where the question comes up.
 
 Notifications are native OS notifications, individually toggleable, with per-repository enable and
-quiet hours. Clicking one focuses hideGit with that PR selected.
+quiet hours. A click on one does nothing of hideGit's own: it is sent and not listened to, so the pull request
+is found in the list.
 
 Preferences live in `config.toml` under `[alerts]`, and every value has a working default, so the
 section need not exist:
@@ -651,7 +657,7 @@ command palette, or from a control on screen.
 | `PageUp` / `PageDown` | Move by twenty |
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
-| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is fifteen rows |
+| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is short |
 | `G` then `W` | Go to the working directory |
 | **Working directory** | |
 | `Space` | Stage / unstage the open file |
@@ -754,6 +760,23 @@ code 20px at 12px of type. Space between things comes from GPUI's own steps of 4
 Icons are one-colour drawings on a 16px grid, embedded and tinted where they are used, and the same on every
 system. No emoji and no icon font: each system draws those its own way, or not at all.
 
+**What is only drawn does not exist for a screen reader**, so all that somebody has to know has a role and its
+words: `spoken` and `reads` draw a text that is read too. A row says in one piece what is drawn in several: a file
+with what happened to it and whether it is staged, a commit with its branches, author and age, a line of a diff
+with its number and whether it was added or removed. A list says how many it has, and only the rows on screen are
+in it.
+
+- The keyboard is in the window, and what a reader is told has it is the selected file, commit or menu item. The
+  arrows put it there from any button. In a finder the keyboard stays in the field, and the row that is marked is
+  read out.
+- What appears by itself is read out: a toast, an operation that starts, a banner, a search that ends, the hunk
+  that `J` and `K` go to.
+- A reader costs about half a millisecond a frame while a history of 100,000 commits scrolls, of the 16.7 there are.
+
+Still missing: the text of a field is read as a whole and not by the letter under the caret, a button that is off
+is not told apart on Linux, because the toolkit's adapter calls every button enabled, and the lines of the graph
+are not described.
+
 **An `IconButton` has a label, always.** It is what a screen reader says and what the tooltip shows. Every
 control and list row carries its role and its name for assistive technology.
 
@@ -849,7 +872,8 @@ What an update of a submodule would replace *inside the submodule* is not looked
 refuses anywhere, and replaces an ignored file without a word.
 
 **What Git and `ssh` would ask in a terminal is asked in a dialog**: a user name, a password or token, the
-passphrase of a key, whether to trust a server, and anything else that wants a text. Its title is the operation
+passphrase of a key, whether to trust a server, and anything else that wants a text. That goes for a checkout too,
+when Git LFS has to fetch the files. Its title is the operation
 that somebody started, with the remote. hideGit's own words are above the field, and what Git or `ssh` says is
 below it, monospaced and in a box, because part of that can come from the server.
 
@@ -863,6 +887,13 @@ below it, monospaced and in a box, because part of that can come from the server
 - Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
   See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
 
+**What Git is set up to sign is signed, whoever makes it**: a commit, an amend, a merge, a rebase, a cherry-pick,
+a revert, a tag with a message. A locked SSH key asks for its passphrase in the same dialog, and GnuPG in a window
+of its own. When it cannot be signed, hideGit says whether the key is locked, is not there, or its program is not,
+and nothing is lost: the message stays in its box and the index as it was, there is no tag without its signature,
+and a merge or a rebase that has stopped goes on with Continue. A tag without a message is only a name for a
+commit, and has nothing to sign.
+
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by
 local changes fails with Git's own message naming the files; hideGit does not stash on the user's
@@ -872,16 +903,23 @@ something the user chose.
 **An action that cannot work is absent, or off with the reason beside it.** Delete is not offered for the branch
 you are standing on, nor for the only branch in the repository. Checking out is off in the middle of a rebase.
 
-**Long operations.** Anything that may exceed roughly 300ms shows progress with a real unit
-(objects, commits, bytes) and a cancel button. Cancellation kills the subprocess and then reports
-honestly if the repository was left mid-operation — including a stale `index.lock`, which is
-reported rather than silently removed. See
-[ADR-0005](./adr/0005-progress-and-cancellation.md).
+**Long operations.** What talks to a remote shows its progress with a real unit (objects, commits, bytes) and a
+cancel button, in the third cell of the bar. Cancellation kills the subprocess and then reports honestly if the
+repository was left mid-operation — including a stale `index.lock`, which is reported rather than silently
+removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
+
+A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
+cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
+one that is stopped half way leaves files of both sides behind.
 
 **Anything whose length nobody chose scrolls, and is capped before it does.** A commit message takes at most
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as
 much, so that a refused push cannot carry the toast's own buttons away. When something cannot be read, all Git
 said about it is shown in its place, and scrolls inside the pane.
+
+**What Git said is shown once.** The title of a toast is the command that failed, or what hideGit makes of it, and
+Git's words are under it. Toasts take the height between the bar and the bottom, the newest first, and scroll
+where there are more.
 
 **Errors.** Recoverable errors appear inline where the action was attempted, with the action that
 fixes them. Unexpected errors become a toast with a **Copy details** action containing the argument

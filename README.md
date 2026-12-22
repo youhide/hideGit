@@ -28,9 +28,13 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > [hideTerm](https://github.com/youhide/hideTerm). It is not in a release yet: 0.0.3 has the old one.
 > [The plan](./docs/GPUI_MIGRATION.md) says what is left.
 >
-> **Known problem in 0.0.3:** showing the diff of some files stops the window from answering and uses up
-> memory. A block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. It is
-> fixed in the code, and the next release has the fix.
+> **Known problems in 0.0.3**, both fixed in the code and in the next release:
+>
+> - Showing the diff of some files stops the window from answering and uses up memory. A block comment
+>   after an expression in JavaScript, as in `a = b /* c */`, is enough.
+> - On Linux it reads an open repository over and over while nothing changes. Left alone for a minute it
+>   kept half a processor core busy with 11 commits, and more than three with 100,000. Close it when you
+>   are not using it.
 
 ## Why hideGit
 

@@ -13,7 +13,7 @@ use hidegit_app::state::{App as State, CommandPalette, Search};
 use hidegit_core::ops::SearchField;
 
 use super::Layers;
-use crate::components::caption;
+use crate::components::{Accessible as _, Reads as _, caption, heard};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const ROW: f32 = 35.;
@@ -75,12 +75,18 @@ fn standing(search: &Search, text: &Catalogue) -> String {
     }
 }
 
+fn hit_heard(hit: &hidegit_core::ops::SearchHit, text: &Catalogue) -> String {
+    let (commit, when) = (&hit.commit, relative_time(hit.commit.time, text));
+    format!("{}, {}, {when}", commit.summary, commit.author.name)
+}
+
 fn nothing(said: &str, theme: &Theme) -> AnyElement {
     div()
         .p_6()
         .text_center()
         .text_color(theme.muted)
-        .child(said.to_owned())
+        .reads("nothing", said.to_owned())
+        .announced()
         .into_any_element()
 }
 
@@ -93,6 +99,7 @@ impl Layers {
         let text = &app.text;
 
         let mut list = Vec::new();
+        let mut marked = None;
         for (at, (heading, command)) in lines(app, palette).into_iter().enumerate() {
             if let Some(section) = heading {
                 let section = caption(text.get(section).to_owned(), cx);
@@ -100,6 +107,9 @@ impl Layers {
             }
             let chosen = at == palette.selected;
             let chord = app.keymap.chord_for(command).map(chord_label);
+            if chosen {
+                marked = Some(heard("command-marked", text.get(command.title).to_owned()));
+            }
             list.push(
                 div()
                     .id(("command", at))
@@ -153,7 +163,7 @@ impl Layers {
             div()
                 .id("palette-list")
                 .role(Role::ListBox)
-                .aria_label(text.get("command.shortcuts").to_owned())
+                .aria_label(text.get("bar.search").to_owned())
                 .min_h_0()
                 .max_h(px(420.))
                 .overflow_y_scroll()
@@ -167,6 +177,7 @@ impl Layers {
         };
         let card = Self::card(560., &theme)
             .child(div().p_2().child(field.clone()))
+            .children(marked)
             .child(list);
         Some(card.into_any_element())
     }
@@ -179,6 +190,8 @@ impl Layers {
         let count = search.results.hits.len();
         let standing = standing(search, text);
 
+        let marked = search.results.hits.get(search.selected);
+        let marked = marked.map(|hit| heard("hit-marked", hit_heard(hit, text)));
         let hits = (count > 0).then(|| {
             uniform_list(
                 "search-list",
@@ -207,9 +220,11 @@ impl Layers {
                             .px_1()
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(standing),
+                            .reads("search-standing", standing)
+                            .announced(),
                     ),
             )
+            .children(marked)
             .children(hits);
         Some(card.into_any_element())
     }
@@ -239,7 +254,7 @@ impl Layers {
             .id(("hit", at))
             .debug_selector(|| format!("hit-{at}"))
             .role(Role::ListBoxOption)
-            .aria_label(commit.summary.clone())
+            .aria_label(hit_heard(hit, text))
             .aria_selected(chosen)
             .h(px(ROW))
             .w_full()

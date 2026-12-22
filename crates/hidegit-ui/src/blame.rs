@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ListAlignment, ListState, Render, Subscription,
-    Task, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Entity, IntoElement, ListAlignment, ListState, Render, Role,
+    Subscription, Task, Window, div, list, prelude::*, px,
 };
 use hidegit_app::format::relative_time;
 use hidegit_app::message::{Message, RepoMessage};
@@ -17,7 +17,7 @@ use hidegit_core::model::ObjectId;
 use hidegit_core::ops::BlameLine;
 
 use crate::code::{self, Line};
-use crate::components::Button;
+use crate::components::{Button, Reads as _};
 use crate::model::Model;
 use crate::theme::{ActiveTheme, CODE_LINE, MONOSPACE, Theme};
 
@@ -141,12 +141,16 @@ impl Blame {
             };
             div()
                 .id(("blame-commit", at))
+                .role(Role::Button)
+                .aria_label(format!("{}, {name}, {when}", id.short(7)))
                 .debug_selector(|| format!("blame-commit-{at}"))
                 .size_full()
                 .px_3()
                 .flex()
                 .gap_2()
                 .cursor_pointer()
+                .tab_index(0)
+                .focus_visible(move |style| style.bg(theme.hover))
                 .hover(move |style| style.bg(theme.hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let commit = Selection::Commit(id);
@@ -192,6 +196,9 @@ impl Blame {
                     .min_w_0()
                     .pr_3()
                     .font_family(MONOSPACE)
+                    .id(("blame-line", at))
+                    .role(Role::Label)
+                    .aria_value(format!("{}: {}", line.lineno, line.text))
                     .children(self.lines.get(at).map(Line::draw)),
             )
             .into_any_element()
@@ -234,7 +241,7 @@ impl Render for Blame {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(blame.path.display().to_string()),
+                        .reads("blame-path", blame.path.display().to_string()),
                 )
                 .child(
                     div()
@@ -243,7 +250,7 @@ impl Render for Blame {
                         .truncate()
                         .text_xs()
                         .text_color(theme.muted)
-                        .child(at),
+                        .reads("blame-at", at),
                 )
                 .child(Button::new("blame-close", close).on_click(cx.listener(
                     |this, _, window, cx| this.send(RepoMessage::BlameDismissed, window, cx),

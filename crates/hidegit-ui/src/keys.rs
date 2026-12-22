@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     Action, App, Div, Entity, FocusHandle, InteractiveElement as _, KeyBinding, KeyDownEvent,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, SharedString, Styled as _,
-    Window, canvas, div,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
 };
 use hidegit_app::Message;
 use hidegit_app::keyboard::Modifiers;
@@ -123,13 +123,16 @@ pub enum Turn {
 /// `focus` is what has the keyboard when no field does. `step` moves the selection
 /// of the list on screen, and says whether it did: when not, the history moves.
 /// `turn` hears Enter and Escape when they mean nothing to the application.
+///
+/// It has a role, because what a screen reader is told has the keyboard is then the
+/// selected row in it, and else nothing.
 pub fn shell(
     model: &Entity<Model>,
     focus: &FocusHandle,
     step: impl Fn(i32, &mut Window, &mut App) -> bool + 'static,
     turn: impl Fn(Turn, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
 
     let pressed = {
@@ -146,6 +149,8 @@ pub fn shell(
     };
 
     div()
+        .id("window")
+        .role(Role::Pane)
         .size_full()
         .relative()
         .key_context(CONTEXT)
@@ -192,7 +197,14 @@ fn pressed(
         };
     }
 
+    let typing = app.is_typing(window);
     let message = app.state().keys().press(&key, modifiers);
+    let moves = matches!(message, Message::Repo(_, RepoMessage::SelectionMoved(_)));
+    if moves && !typing {
+        // The keyboard is in the list then, which is where a screen reader looks for
+        // the row that is selected.
+        window.focus(focus, cx);
+    }
     if let Message::Repo(_, RepoMessage::SelectionMoved(by)) = message
         && step(by, window, cx)
     {

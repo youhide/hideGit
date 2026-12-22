@@ -114,6 +114,7 @@ pub struct GitCommand {
     /// Read-adjacent commands set `GIT_OPTIONAL_LOCKS=0` so a background
     /// refresh never contends with something the user started.
     takes_locks: bool,
+    may_ask: bool,
     /// Variables set deliberately for this invocation, on top of the
     /// allowlist. Used for the `GIT_*` knobs a specific command needs.
     extra_env: Vec<(OsString, OsString)>,
@@ -127,6 +128,7 @@ impl GitCommand {
             args: vec![OsString::from(subcommand)],
             cwd: None,
             takes_locks: false,
+            may_ask: false,
             extra_env: Vec::new(),
         }
     }
@@ -151,6 +153,15 @@ impl GitCommand {
     /// Declares that this command writes and therefore needs the index lock.
     pub fn takes_locks(mut self) -> Self {
         self.takes_locks = true;
+        self
+    }
+
+    /// Marks a local command that can want something from somebody, if there is one:
+    /// the passphrase of the key that signs a commit or a tag, or what the server of
+    /// Git LFS asks for when files are checked out.
+    #[must_use]
+    pub fn may_ask(mut self) -> Self {
+        self.may_ask = true;
         self
     }
 
@@ -274,6 +285,27 @@ impl GitCommand {
     /// file: patches go to `git apply --cached` this way, which is what makes
     /// hunk- and line-level staging one code path.
     pub fn run_with_stdin(&self, input: Option<&[u8]>) -> Result<GitOutput, GitError> {
+        let present = self.may_ask.then(crate::ask::present).flatten();
+        let Some(conversation) = present else {
+            return self.run_to_the_end(input, Vec::new());
+        };
+        // It is not stopped half way through a write. Without its answer it ends by
+        // itself, and what it says then is not what went wrong.
+        let cancel = CancelToken::new();
+        let outcome = with_a_way_to_ask(&conversation, &cancel, |asks| {
+            self.run_to_the_end(input, asks)
+        });
+        match outcome {
+            Err(_) if conversation.was_refused() => Err(self.cancelled()),
+            outcome => outcome,
+        }
+    }
+
+    fn run_to_the_end(
+        &self,
+        input: Option<&[u8]>,
+        asks: Vec<(OsString, OsString)>,
+    ) -> Result<GitOutput, GitError> {
         use std::io::Write as _;
 
         let argv = self.argv();
@@ -285,6 +317,7 @@ impl GitCommand {
             .args(&self.args)
             .env_clear()
             .envs(self.environment(&program))
+            .envs(asks)
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -376,51 +409,15 @@ impl GitCommand {
         }
     }
 
-    #[cfg(unix)]
     fn run_asking(
         &self,
         conversation: &Conversation,
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
     ) -> Result<GitOutput, GitError> {
-        /// Also when the command panics, or the scope would wait for ever.
-        struct Closing<'a>(&'a Door);
-        impl Drop for Closing<'_> {
-            fn drop(&mut self) {
-                self.0.close();
-            }
-        }
-
-        // Somebody who has one of their own keeps it.
-        let has_own = std::env::var_os("SSH_ASKPASS").is_some();
-        let door = (!has_own).then(Door::open).transpose();
-        let door = door.unwrap_or_else(|error| {
-            tracing::warn!(%error, "nobody can be asked for a password");
-            None
-        });
-        let Some((door, asks)) = door
-            .as_ref()
-            .and_then(|door| Some((door, door.environment()?)))
-        else {
-            return self.run_once(progress, cancel, Vec::new());
-        };
-        let asks = asks.map(|(name, value)| (name.into(), value));
-        std::thread::scope(|scope| {
-            scope.spawn(|| door.serve(conversation, cancel));
-            let _closing = Closing(door);
-            self.run_once(progress, cancel, asks.into())
+        with_a_way_to_ask(conversation, cancel, |asks| {
+            self.run_once(progress, cancel, asks)
         })
-    }
-
-    /// Nobody is asked there. ADR-0013 says why.
-    #[cfg(not(unix))]
-    fn run_asking(
-        &self,
-        _: &Conversation,
-        progress: &dyn ProgressSink,
-        cancel: &CancelToken,
-    ) -> Result<GitOutput, GitError> {
-        self.run_once(progress, cancel, Vec::new())
     }
 
     fn run_once(
@@ -562,6 +559,50 @@ impl GitCommand {
 
         GitError::Cancelled { stale_lock }
     }
+}
+
+/// Runs `work` with what `git` needs in its environment to ask, and answers meanwhile.
+#[cfg(unix)]
+fn with_a_way_to_ask<T>(
+    conversation: &Conversation,
+    cancel: &CancelToken,
+    work: impl FnOnce(Vec<(OsString, OsString)>) -> T,
+) -> T {
+    /// Also when the command panics, or the scope would wait for ever.
+    struct Closing<'a>(&'a Door);
+    impl Drop for Closing<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+
+    // Somebody who has one of their own keeps it.
+    let has_own = std::env::var_os("SSH_ASKPASS").is_some();
+    let door = (!has_own).then(Door::open).transpose();
+    let door = door.unwrap_or_else(|error| {
+        tracing::warn!(%error, "nobody can be asked for a password");
+        None
+    });
+    let door = door.as_ref();
+    let Some((door, asks)) = door.and_then(|door| Some((door, door.environment()?))) else {
+        return work(Vec::new());
+    };
+    let asks = asks.map(|(name, value)| (name.into(), value));
+    std::thread::scope(|scope| {
+        scope.spawn(|| door.serve(conversation, cancel));
+        let _closing = Closing(door);
+        work(asks.into())
+    })
+}
+
+/// Nobody is asked there. ADR-0013 says why.
+#[cfg(not(unix))]
+fn with_a_way_to_ask<T>(
+    _: &Conversation,
+    _: &CancelToken,
+    work: impl FnOnce(Vec<(OsString, OsString)>) -> T,
+) -> T {
+    work(Vec::new())
 }
 
 /// How long `git` has to clean up after itself.

@@ -17,7 +17,7 @@ use hidegit_core::model::ChangeStatus;
 
 use crate::bar::sends;
 use crate::branches;
-use crate::components::{Button, Checkbox, Checked, IconButton};
+use crate::components::{Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -289,13 +289,25 @@ impl Changes {
         let (folder, name) = split(&file.path);
         let shown = file.path.display().to_string();
         let row = file.row;
+        let text = &self.model.read(cx).state().app.text;
+        let mut heard = format!("{shown}, {}", what_happened(&file.what, text));
+        if !file.is_conflicted() {
+            heard += ", ";
+            heard += text.get(match file.staged {
+                Staged::Nothing => "heard.not-staged",
+                Staged::Partly => "heard.staged-in-part",
+                Staged::Everything => "heard.staged",
+            });
+        }
 
         div()
             .id(("change", at))
             .debug_selector(|| format!("change-{at}"))
             .role(Role::ListBoxOption)
-            .aria_label(shown.clone())
+            .aria_label(heard)
             .aria_selected(open)
+            .aria_position_in_set(at)
+            .when(open, |row| row.aria_active_descendant())
             .h(px(ROW))
             .w_full()
             .px_3()
@@ -412,7 +424,7 @@ impl Changes {
                             this.toggle_all(stage, window, cx);
                         }),
                     ))
-                    .child(div().flex_1().child(label))
+                    .child(div().flex_1().reads("changes-count", label))
                     .children(stash),
             )
     }
@@ -489,7 +501,7 @@ impl Changes {
                     .px_1()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(text.get(key).to_owned())
+                    .reads("commit-blocked", text.get(key).to_owned())
             }))
             .child(
                 Button::new("commit", commit.label(text))
@@ -516,7 +528,11 @@ impl Changes {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(text.fill("commit.last", &[("subject", &subject)])),
+                            .reads(
+                                "last-commit",
+                                text.fill("commit.last", &[("subject", &subject)]),
+                            )
+                            .announced(),
                     )
                     .child(
                         Button::new("undo-commit", text.get("commit.undo").to_owned())
@@ -562,12 +578,37 @@ pub(crate) fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
     }
 }
 
+/// The same in words, for who hears it.
+pub(crate) fn what_happened(what: &What, text: &Catalogue) -> String {
+    let key = match what {
+        What::Conflicted => "heard.conflicted",
+        What::Untracked => "heard.untracked",
+        What::Changed(ChangeStatus::Added) => "heard.added",
+        What::Changed(ChangeStatus::Deleted) => "heard.deleted",
+        What::Changed(ChangeStatus::Modified) => "heard.modified",
+        What::Changed(ChangeStatus::TypeChange) => "heard.type-changed",
+        What::Changed(ChangeStatus::Renamed { from }) => {
+            return text.fill("heard.renamed", &[("from", &from.display())]);
+        }
+        What::Changed(ChangeStatus::Copied { from }) => {
+            return text.fill("heard.copied", &[("from", &from.display())]);
+        }
+    };
+    text.get(key).to_owned()
+}
+
+/// Whether this is a new folder, which is one entry with all that is in it.
+pub(crate) fn is_folder(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(std::path::is_separator)
+}
+
 /// A path as its folder, with the slash, and its name.
 pub(crate) fn split(path: &Path) -> (Option<String>, String) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
+    let name = if is_folder(path) { name + "/" } else { name };
     let folder = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -599,6 +640,14 @@ impl Render for Changes {
         });
         let nothing = nothing.to_owned();
         let count = self.files.len();
+        let listed = self
+            .model
+            .read(cx)
+            .state()
+            .app
+            .text
+            .get("view.changes")
+            .to_owned();
 
         div()
             .debug_selector(|| "changes".into())
@@ -615,10 +664,10 @@ impl Render for Changes {
                     .p_4()
                     .text_center()
                     .text_color(theme.muted)
-                    .child(nothing)
+                    .reads("changes-none", nothing)
                     .into_any_element()
             } else {
-                uniform_list(
+                let rows = uniform_list(
                     "changes-list",
                     count,
                     cx.processor(|this, range: Range<usize>, _, cx| {
@@ -626,9 +675,16 @@ impl Render for Changes {
                     }),
                 )
                 .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0()
-                .into_any_element()
+                .size_full();
+                div()
+                    .id("changed-files")
+                    .role(Role::ListBox)
+                    .aria_label(listed)
+                    .aria_size_of_set(count)
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows)
+                    .into_any_element()
             })
             .child(composer)
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))

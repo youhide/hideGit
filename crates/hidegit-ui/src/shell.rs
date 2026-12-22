@@ -14,14 +14,16 @@ use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
-use crate::components::{Button, IconButton, Segmented, caption, prose};
+use crate::components::{
+    Accessible as _, Button, IconButton, Reads as _, Segmented, caption, prose, spoken,
+};
 use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
@@ -298,7 +300,9 @@ impl Shell {
         let theme = cx.theme();
         let text = &state.text;
         let suggestions = Suggestion::of(repo);
-        let body = if suggestions.is_empty() {
+        let body = if matches!(repo.head, Head::Unborn { .. }) {
+            "suggest.body.unborn"
+        } else if suggestions.is_empty() {
             "suggest.body"
         } else {
             "suggest.body.next"
@@ -332,14 +336,14 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(card.title),
+                                    .reads(("suggestion-title", at), card.title),
                             )
                             .child(
                                 div()
                                     .truncate()
                                     .text_xs()
                                     .text_color(theme.muted)
-                                    .child(card.why),
+                                    .reads(("suggestion-why", at), card.why),
                             ),
                     )
                     // The first is the strongest, and the only one filled.
@@ -368,13 +372,13 @@ impl Shell {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(text.get("suggest.title").to_owned()),
+                            .reads("suggest-title", text.get("suggest.title").to_owned()),
                     )
                     .child(
                         div()
                             .pb_2()
                             .text_color(theme.muted)
-                            .child(text.get(body).to_owned()),
+                            .reads("suggest-body", text.get(body).to_owned()),
                     )
                     .children(cards)
                     .child(div().pt_1().flex().flex_wrap().gap_2().children(
@@ -452,7 +456,8 @@ impl Shell {
                     div()
                         .flex_none()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(text.get(branch_caption(state)).to_owned()),
+                        .reads("banner-state", text.get(branch_caption(state)).to_owned())
+                        .announced(),
                 )
                 .child(
                     div()
@@ -460,7 +465,8 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(theme.muted)
-                        .child(detail),
+                        .reads("banner-detail", detail)
+                        .announced(),
                 )
                 .children(buttons),
         )
@@ -480,7 +486,11 @@ impl Shell {
                         .max_w(px(420.))
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .reads(
+                            SharedString::from(format!("arriving-{title}")),
+                            title.clone(),
+                        )
+                        .announced(),
                 )
                 .child(
                     div()
@@ -488,7 +498,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(theme.muted)
-                        .child(detail),
+                        .reads(SharedString::from(format!("arriving-at-{title}")), detail),
                 )
         };
         let mut lines: Vec<_> = hidegit
@@ -541,6 +551,7 @@ impl Shell {
                     .debug_selector(|| format!("recent-{at}"))
                     .role(Role::Button)
                     .aria_label(name.clone())
+                    .aria_description(path.display().to_string())
                     .tab_index(0)
                     .flex()
                     .items_center()
@@ -596,7 +607,7 @@ impl Shell {
                             .child(
                                 div()
                                     .text_color(theme.muted)
-                                    .child(text.get("welcome.tagline").to_owned()),
+                                    .reads("tagline", text.get("welcome.tagline").to_owned()),
                             ),
                     )
                     .child(
@@ -676,6 +687,7 @@ impl Shell {
                 .aria_label(toast.summary.clone())
                 .occlude()
                 .w_full()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -701,7 +713,7 @@ impl Shell {
                             .on_click(move |_, window, cx| dismiss(window, cx)),
                         ),
                 )
-                // Under the title. The words of others get the whole width.
+                // Under the title, both of them.
                 .when(!toast.advice.is_empty(), |card| {
                     let advice = div().id(("toast-advice", id)).pl(px(22.));
                     card.child(
@@ -710,6 +722,8 @@ impl Shell {
                             .max_h(px(TOAST_DETAILS))
                             .overflow_y_scroll()
                             .text_color(theme.muted)
+                            .role(Role::Label)
+                            .aria_value(toast.advice.clone())
                             .child(prose(&toast.advice, cx)),
                     )
                 })
@@ -717,12 +731,13 @@ impl Shell {
                     card.child(
                         div()
                             .id(("toast-details", id))
+                            .pl(px(22.))
                             .max_h(px(TOAST_DETAILS))
                             .overflow_y_scroll()
                             .font_family(MONOSPACE)
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(toast.details.clone()),
+                            .child(spoken(("toast-words", id), toast.details.clone())),
                     )
                 })
                 .children(button.map(|button| div().flex().justify_end().child(button.quiet())))
@@ -730,14 +745,26 @@ impl Shell {
         Some(
             div()
                 .absolute()
+                .top(px(crate::bar::HEIGHT + 8.))
                 .bottom_4()
                 .right_4()
                 .w(px(400.))
                 .flex()
                 .flex_col()
-                .gap_2()
+                .justify_end()
                 .text_sm()
-                .children(state.toasts.iter().map(toast)),
+                // Under the bar at the most. The newest is first, so that it is what
+                // shows when they are more than the window holds.
+                .child(
+                    div()
+                        .id("toasts")
+                        .max_h_full()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(state.toasts.iter().rev().map(toast)),
+                ),
         )
     }
 }

@@ -13,7 +13,9 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
 };
 
-use crate::components::{Button, IconButton, Segmented, Tone, Tooltip, caption};
+use crate::components::{
+    Accessible as _, Button, IconButton, Reads as _, Segmented, Tone, Tooltip, caption, spoken,
+};
 use crate::icons::{Icon, icon};
 use crate::menu::Menu;
 use crate::text_field::{self, TextField, TextFieldEvent};
@@ -448,7 +450,8 @@ impl Picker {
             .debug_selector(|| format!("picker-row-{line}"))
             .group(group.clone())
             .role(Role::ListBoxOption)
-            .aria_label(row.label.clone())
+            .aria_label(heard(row))
+            .off(row.disabled)
             .aria_selected(row.current)
             .w_full()
             .h(px(ROW))
@@ -553,6 +556,13 @@ impl Picker {
     }
 }
 
+/// All that a row says, in one piece: its marks have no words that are drawn.
+fn heard(row: &Row) -> String {
+    let marks = row.marks.iter().flatten().map(|mark| mark.label.clone());
+    let parts = [row.label.clone()].into_iter().chain(row.detail.clone());
+    parts.chain(marks).collect::<Vec<_>>().join(", ")
+}
+
 impl Render for Picker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -561,6 +571,10 @@ impl Render for Picker {
         #[allow(clippy::cast_precision_loss)]
         let height = px(ROW * (count as f32).min(MOST_ROWS));
 
+        let marked = self.selected.and_then(|line| match self.lines.get(line)? {
+            Line::Row(row) => Some(heard(&self.rows()[*row])),
+            Line::Heading(_) => None,
+        });
         let own = self.lists.get(self.at).and_then(|l| l.actions.as_ref());
         let actions = own.unwrap_or(&self.actions);
         let nothing = self.lists.get(self.at).map(|list| {
@@ -575,6 +589,9 @@ impl Render for Picker {
             .id("picker")
             .debug_selector(|| "picker".into())
             .role(Role::Dialog)
+            .when_some(self.lists.get(self.at), |panel, list| {
+                panel.aria_label(list.name.clone())
+            })
             .capture_action(cx.listener(|this, _: &text_field::Up, _, cx| {
                 this.step(false, cx);
                 cx.stop_propagation();
@@ -597,6 +614,7 @@ impl Render for Picker {
             .text_sm()
             .text_color(theme.text)
             .child(self.filter.clone())
+            .children(marked.map(|row| crate::components::heard("picker-marked", row)))
             .when(self.lists.len() > 1, |panel| {
                 panel.child(
                     Segmented::new(
@@ -626,20 +644,26 @@ impl Render for Picker {
                             .px_2()
                             .text_xs()
                             .text_color(theme.warning)
-                            .child(note)
+                            .reads("picker-note", note)
                     }),
             )
             .when(count > 0, |panel| {
                 panel.child(
-                    uniform_list(
-                        "picker-rows",
-                        count,
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|line| this.draw_line(line, cx)).collect()
-                        }),
-                    )
-                    .track_scroll(&self.scroll)
-                    .h(height),
+                    div()
+                        .id("picker-list")
+                        .role(Role::ListBox)
+                        .aria_size_of_set(count)
+                        .child(
+                            uniform_list(
+                                "picker-rows",
+                                count,
+                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                    range.map(|line| this.draw_line(line, cx)).collect()
+                                }),
+                            )
+                            .track_scroll(&self.scroll)
+                            .h(height),
+                        ),
                 )
             })
             .when(count == 0, |panel| {
@@ -649,7 +673,7 @@ impl Render for Picker {
                         .py_4()
                         .text_color(theme.muted)
                         .text_center()
-                        .children(nothing),
+                        .children(nothing.map(|none| spoken("picker-none", none).announced())),
                 )
             })
             .when(!actions.is_empty(), |panel| {

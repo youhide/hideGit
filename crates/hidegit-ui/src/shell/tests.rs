@@ -362,3 +362,53 @@ fn tab_reaches_the_controls_and_shift_goes_back(cx: &mut TestAppContext) {
     bench.cx.simulate_keystrokes("shift-tab");
     assert!(has(&mut bench) == first);
 }
+
+// ---- what a screen reader gets ----
+
+/// Everything that is said of the window, one node to a line, and what has the keyboard.
+fn heard(bench: &mut Bench<'_>) -> (String, String) {
+    bench.cx.simulate_accessibility_activation();
+    bench.cx.update(|window, _| window.refresh());
+    bench.cx.run_until_parked();
+    let tree = bench.cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: serde_json::Value = serde_json::from_str(&tree.expect("there is a tree")).unwrap();
+    let nodes = find(&tree, "nodes").and_then(|nodes| nodes.as_object());
+    let say = |node: &serde_json::Value| {
+        let word = |key| find(node, key).and_then(|word| word.as_str());
+        let parts = [word("role"), word("label"), word("value")];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(": ")
+    };
+    let nodes = nodes.expect("it has nodes");
+    let had = |key| find(&tree, key).and_then(|focus| focus.as_str());
+    let focus = had("active_descendant_focus").or_else(|| had("gpui_focus"));
+    let focus = focus.and_then(|id| nodes.get(id)).map(say);
+    let all: Vec<_> = nodes.values().map(say).collect();
+    (all.join("\n"), focus.unwrap_or_default())
+}
+
+fn find<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    let object = value.as_object()?;
+    let deeper = || object.values().find_map(|value| find(value, key));
+    object.get(key).or_else(deeper)
+}
+
+/// It had the names of the files, and neither what happened to them nor any of the
+/// text beside them, and was told that the whole window had the keyboard.
+#[gpui::test]
+fn a_screen_reader_gets_the_files_and_the_lines_of_a_diff(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let (all, focus) = heard(&mut bench);
+    assert!(all.contains(", changed, staged"), "{all}");
+    assert!(all.contains(", added: "), "{all}");
+    assert!(all.contains(", removed: "), "{all}");
+    assert!(focus.contains(", changed, "), "{focus}");
+}
+
+#[gpui::test]
+fn a_screen_reader_follows_the_selected_commit(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::history(100_000));
+    let (all, focus) = heard(&mut bench);
+    let rows = all.lines().filter(|line| line.starts_with("ListBoxOption"));
+    assert!(rows.count() < 100, "only what is on screen");
+    assert!(focus.starts_with("ListBoxOption"), "{focus}");
+}

@@ -412,7 +412,7 @@ fn a_tag_is_made_from_the_list_of_tags(cx: &mut TestAppContext) {
             panic!("{sent:?}");
         };
         let kind = PromptKind::NewTag {
-            at: StartPoint::Head,
+            at: hidegit_core::ops::StartPoint::Head,
             annotated,
         };
         assert_eq!(prompt.kind, kind);

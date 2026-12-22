@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use hidegit_core::ask::{self, Answer, Conversation, Person, Question, Secret, Wanted};
 use hidegit_core::error::{AuthProblem, GitError};
-use hidegit_core::ops::{CancelToken, FetchOpts, ProgressSink, ProgressUpdate, PullOpts};
+use hidegit_core::ops::{
+    CancelToken, CheckoutTarget, FetchOpts, ProgressSink, ProgressUpdate, PullOpts,
+};
 use hidegit_core::{GitBackend as _, HybridBackend, clone_repository};
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
@@ -395,8 +397,9 @@ fn a_fetch_in_the_application_asks_and_goes_on() {
         log += &format!("{message:?}\n");
         let was_open = !app.app.repos.is_empty();
         let is_over = matches!(
-            message,
-            Message::Repo(_, RepoMessage::OperationFinished(..))
+            &message,
+            Message::Begun(_, message)
+                if matches!(**message, Message::Repo(_, RepoMessage::OperationFinished(..)))
         );
         run(app.update(message));
         if !was_open && !app.app.repos.is_empty() {
@@ -421,4 +424,218 @@ fn a_fetch_in_the_application_asks_and_goes_on() {
     assert_eq!(titles[0], "Fetching from origin");
     assert!(!log.contains(PASSWORD), "{log}");
     assert!(!place.sh("git -C here branch -r").is_empty());
+}
+
+/// Everything here is signed with a key that has a passphrase, and somebody types it.
+fn signing(place: &Place) {
+    place.sh(&format!(
+        "ssh-keygen -q -t ed25519 -N '{PASSPHRASE}' -f signs
+         cd here && git switch -qc side
+         for at in 1 2 3; do echo $at > $at && git add . && git commit -qm side$at; done
+         git switch -q main && echo m > m && git add . && git commit -qm mine
+         git config gpg.format ssh && git config user.signingKey \"$PWD/../signs\"
+         git config gpg.ssh.program ssh-keygen
+         git config commit.gpgSign true && git config tag.gpgSign true"
+    ));
+}
+
+/// Answers `wrong` times with something else, and then with the passphrase.
+fn typing(wrong: usize) -> Started {
+    let left = Mutex::new(wrong);
+    Started::by(move |question, _| {
+        assert_eq!(question.wanted, Wanted::Passphrase);
+        let mut left = left.lock().unwrap();
+        if *left == 0 {
+            return given(PASSPHRASE);
+        }
+        *left -= 1;
+        given("not it")
+    })
+}
+
+#[test]
+fn a_locked_key_signs_everything_that_makes_a_commit() {
+    use hidegit_core::ops::{CommitOpts, MergeOpts, RebasePlan, StartPoint, TagSpec};
+
+    if ran_without_own() {
+        return;
+    }
+    type Does = fn(&HybridBackend) -> Result<(), GitError>;
+    let does: [(&str, usize, Does); 6] = [
+        ("commit", 1, |backend| {
+            let opts = CommitOpts {
+                allow_empty: true,
+                ..CommitOpts::default()
+            };
+            backend.create_commit("signed", opts).map(drop)
+        }),
+        ("amend", 1, |backend| {
+            let opts = CommitOpts {
+                amend: true,
+                ..CommitOpts::default()
+            };
+            backend.create_commit("signed", opts).map(drop)
+        }),
+        ("merge", 1, |backend| {
+            backend.merge("side", &MergeOpts::default()).map(drop)
+        }),
+        ("rebase", 3, |backend| {
+            let side = hidegit_core::ops::CheckoutTarget::Branch("side".to_owned());
+            backend.checkout(&side)?;
+            backend.rebase("main", &RebasePlan::Ordinary).map(drop)
+        }),
+        ("cherry-pick", 3, |backend| {
+            let side = |back: usize| {
+                let log = backend.log(
+                    &hidegit_core::model::RevSpec::All,
+                    hidegit_core::LogPage::first(20),
+                );
+                let summary = format!("side{back}");
+                let found = log.unwrap().into_iter().find(|c| c.summary == summary);
+                found.unwrap().id
+            };
+            backend.cherry_pick(&[side(1), side(2), side(3)]).map(drop)
+        }),
+        ("revert", 1, |backend| {
+            let head = backend.head()?.target().unwrap();
+            backend.revert(&[head]).map(drop)
+        }),
+    ];
+    for (name, commits, does) in does {
+        for wrong in [0, 2] {
+            let place = Place::new();
+            signing(&place);
+            let backend = HybridBackend::open(&place.here()).unwrap();
+            let Started(conversation, asked) = typing(wrong);
+            let done = ask::during(conversation, || does(&backend));
+            assert!(done.is_ok(), "{name}, {wrong} wrong: {done:?}");
+            let asked = asked.lock().unwrap();
+            assert_eq!(asked.len(), wrong + 1, "{name}: {asked:?}");
+            assert!(asked.iter().skip(1).all(|question| question.again));
+            for at in 0..commits {
+                let commit = place.sh(&format!("git -C here cat-file commit HEAD~{at}"));
+                assert!(commit.contains("gpgsig "), "{name}: HEAD~{at}");
+            }
+            assert_eq!(place.sh("git -C here status --porcelain"), "", "{name}");
+        }
+    }
+
+    let place = Place::new();
+    signing(&place);
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let tag = TagSpec {
+        name: "v1".to_owned(),
+        at: StartPoint::Head,
+        message: Some("the first".to_owned()),
+    };
+    let Started(conversation, asked) = typing(1);
+    ask::during(conversation, || backend.create_tag(&tag)).unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert!(
+        place
+            .sh("git -C here cat-file tag v1")
+            .contains("SIGNATURE")
+    );
+}
+
+#[test]
+fn no_passphrase_is_no_commit_and_no_tag_and_no_change() {
+    use hidegit_core::ops::{CommitOpts, MergeOpts, StartPoint, TagSpec};
+
+    if ran_without_own() {
+        return;
+    }
+    let place = Place::new();
+    signing(&place);
+    place.sh("cd here && echo x > f && git add f && echo y > f");
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let state = || place.sh("cd here && git status --porcelain && git log --all --format=%H");
+    let before = state();
+    let refuse = |work: &dyn Fn() -> Result<(), GitError>| {
+        let Started(conversation, asked) = Started::by(|_, _| Answer::Cancelled);
+        let outcome = ask::during(conversation, work);
+        assert!(
+            matches!(outcome, Err(GitError::Cancelled { .. })),
+            "{outcome:?}"
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    };
+    refuse(&|| {
+        let commit = backend.create_commit("mine", CommitOpts::default());
+        commit.map(drop)
+    });
+    refuse(&|| {
+        backend.create_tag(&TagSpec {
+            name: "v1".to_owned(),
+            at: StartPoint::Head,
+            message: Some("the first".to_owned()),
+        })
+    });
+    assert_eq!(state(), before);
+    assert_eq!(place.sh("git -C here tag --list"), "");
+
+    // A merge has stopped, and is still there to go on with.
+    place.sh("git -C here reset -q --hard");
+    refuse(&|| backend.merge("side", &MergeOpts::default()).map(drop));
+    let state = backend.repo_state().unwrap();
+    assert_eq!(state, hidegit_core::model::RepoState::Merging);
+
+    // Nobody there: it is said that the key is locked.
+    place.sh("cd here && git merge --abort && echo x > f && git add f");
+    match backend.create_commit("mine", CommitOpts::default()) {
+        Err(GitError::Signing(error)) => {
+            assert_eq!(error.problem, hidegit_core::SigningProblem::Locked);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Git LFS fetches what is checked out, from a server of its own, and that can want a
+/// password. The filter here asks the way that Git LFS does.
+#[test]
+fn a_checkout_asks_what_a_filter_needs() {
+    if ran_without_own() {
+        return;
+    }
+    let place = Place::new();
+    let work = place.path().join("filtered");
+    std::fs::create_dir(&work).unwrap();
+    let sh = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-ec", script])
+            .current_dir(&work)
+            .output();
+        let out = out.unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    sh(
+        "git init -q -b main . && git config user.name T && git config user.email t@example.invalid
+        git commit -q --allow-empty -m first && git switch -q -c other
+        echo '* filter=far' > .gitattributes && echo pointer > f && git add . && git commit -qm f
+        git switch -q main && git config credential.helper '' && git config filter.far.required true
+        cat > .git/fetch <<'END'
+cat > /dev/null
+said=$(printf 'protocol=https\nhost=far.invalid\nusername=u\n\n' | git credential fill) || exit 1
+echo \"$said\" | sed -n s/^password=//p
+END
+        git config filter.far.smudge 'sh .git/fetch'",
+    );
+    let backend = HybridBackend::open(&work).unwrap();
+    let other = CheckoutTarget::Branch("other".to_owned());
+
+    let nobody = Started::by(|_, _| Answer::Cancelled);
+    let refused = ask::during(nobody.0, || backend.checkout(&other)).unwrap_err();
+    assert!(matches!(refused, GitError::Cancelled { .. }), "{refused:?}");
+    sh("git reset -q --hard main && git switch -q main");
+
+    let somebody = Started::by(|_, _| given("the content"));
+    ask::during(somebody.0, || backend.checkout(&other)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.join("f")).unwrap(),
+        "the content\n"
+    );
 }

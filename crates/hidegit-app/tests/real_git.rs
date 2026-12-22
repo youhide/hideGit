@@ -44,6 +44,14 @@ impl Repo {
         String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
     }
 
+    /// Whether the configuration of this machine, which hideGit reads too, sets `key`.
+    fn machine_says(&self, key: &str) -> bool {
+        let mut git = Command::new("git");
+        git.args(["config", "--get", key])
+            .current_dir(self.dir.path());
+        git.output().unwrap().status.success()
+    }
+
     /// Opened, with the working directory on screen.
     fn opened(&self) -> Driver {
         // Not `Hidegit::new`, which also reads the keychain, and that can ask.
@@ -221,15 +229,15 @@ fn a_write_that_fails_half_way_shows_where_it_got_to() {
     });
     assert_eq!(app.app.app.toasts.len(), 1);
 
-    // The files are staged first, and stay so when the commit is refused.
-    repo.sh("git merge --abort && echo 2 > f");
+    // Nothing was staged before, and a commit that is refused does not change that.
+    repo.sh("git merge --abort && echo 2 > f && echo new > new");
     repo.sh("mv .git/hooks/pre-merge-commit .git/hooks/pre-commit");
+    let before = repo.sh("git status --porcelain");
     let mut app = repo.opened();
     app.write("all of it");
     app.send(RepoMessage::CommitAllRequested);
-    app.until("it is staged on screen", |app| {
-        !app.app.repos[0].status.staged.is_empty()
-    });
+    app.until("it is refused", |app| !app.app.toasts.is_empty());
+    assert_eq!(repo.sh("git status --porcelain"), before);
     assert_eq!(app.repo().draft.subject, "all of it");
 }
 
@@ -525,4 +533,78 @@ fn a_remote_with_a_slash_in_its_name_is_pushed_to() {
         repo.sh("git -C .git/fork rev-parse main"),
         repo.sh("git rev-parse HEAD")
     );
+}
+
+#[test]
+fn a_commit_that_cannot_be_signed_keeps_its_message_and_says_what_is_wrong() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git config gpg.format ssh && git config gpg.ssh.program ssh-keygen
+             git config user.signingKey /nowhere/key && git config commit.gpgSign true
+             echo 2 > f && git add f",
+    );
+    let before = repo.sh("git status --porcelain");
+    let mut app = repo.opened();
+    app.write("mine");
+    app.send(RepoMessage::CommitRequested);
+    app.until("it is said", |app| !app.app.toasts.is_empty());
+    let toast = &app.app.app.toasts[0];
+    assert_eq!(toast.summary, "It could not be signed");
+    assert!(toast.details.contains("/nowhere/key"), "{}", toast.details);
+    assert_eq!(app.repo().draft.subject, "mine");
+    assert_eq!(repo.sh("git status --porcelain"), before);
+}
+
+/// The ordinary day: a commit here, and one of somebody else there. Git refuses to pull
+/// until it has been told once what to do with that.
+#[test]
+fn a_pull_with_commits_on_both_sides_asks_which_way() {
+    for (choice, parents) in [(0, 2), (1, 1)] {
+        let repo = Repo::holding("echo 1 > f");
+        // Git for Windows is installed with an answer, and then there is no question.
+        if repo.machine_says("pull.rebase") || repo.machine_says("pull.ff") {
+            eprintln!("skipped: this machine's Git configuration says how to pull");
+            return;
+        }
+        repo.sh(
+            "git init -q --bare -b main .git/up && git remote add origin .git/up
+                 git push -q -u origin main && git clone -q .git/up .git/other
+                 cd .git/other && echo 2 > theirs && git add . && git config user.name O
+                 git config user.email o@example.invalid && git commit -qm theirs
+                 git push -q && cd ../.. && echo 3 > mine && git add . && git commit -qm mine",
+        );
+        let mut app = repo.opened();
+        app.send(RepoMessage::PullRequested);
+        app.until("it asks", |app| app.app.sheet.is_some());
+        let sheet = app.app.app.sheet.take().unwrap();
+        assert!(sheet.title.contains("origin/main"), "{}", sheet.title);
+        let Message::Repo(0, go) = sheet.items[choice].message.clone() else {
+            panic!("{:?}", sheet.items);
+        };
+        app.send(go);
+        app.until("it is there", |app| app.app.repos[0].pending.is_none());
+        assert!(app.app.app.toasts.is_empty(), "{:?}", app.app.app.toasts);
+        assert_eq!(repo.sh("ls"), "f\nmine\ntheirs");
+        let line = repo.sh("git rev-list --parents -1 HEAD");
+        assert_eq!(line.split(' ').count() - 1, parents);
+    }
+}
+
+/// Checking out or merging in a big repository takes a while, and nothing on screen
+/// said that anything was going on.
+#[test]
+fn what_takes_a_while_on_this_machine_says_so() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git branch other; printf '#!/bin/sh\nsleep 1\n' > .git/hooks/post-checkout
+             chmod +x .git/hooks/post-checkout",
+    );
+    let mut app = repo.opened();
+    let other = CheckoutTarget::Branch("other".to_owned());
+    app.send(RepoMessage::CheckoutRequested(other));
+    app.until("it says so", |app| app.app.repos[0].working.is_some());
+    app.until("it is over", |app| app.app.repos[0].working.is_none());
+    app.until("it is there", |app| {
+        app.app.repos[0].head_label(&app.app.text) == "other"
+    });
 }

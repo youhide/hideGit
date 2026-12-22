@@ -26,7 +26,7 @@ use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
 use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
-use hidegit_core::{AuthError, AuthProblem, GitError};
+use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
 use hidegit_forge::DeviceCode;
 use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
@@ -262,6 +262,33 @@ fn not_let_in() -> Hidegit {
     state
 }
 
+/// The key that signs is locked, and is asked about like that of a server.
+fn signing_key() -> Message {
+    let question = Question {
+        wanted: Wanted::Passphrase,
+        said: "Enter passphrase for \"/home/ana/.ssh/signing\":".to_owned(),
+        again: false,
+    };
+    Message::Asked(Box::new(
+        Asking::new(1, "Committing".to_owned(), question).0,
+    ))
+}
+
+/// A commit whose message is still in its box, because it could not be signed.
+fn not_signed() -> Hidegit {
+    let mut state = sample::changed();
+    state.app.repos[0].draft.subject = "Reserve a lane for a branch".to_owned();
+    state
+        .app
+        .toast(&UiError::from(GitError::Signing(SigningError {
+            problem: SigningProblem::NoKey,
+            said: "error: Load key \"/home/ana/.ssh/signing\": No such file or directory\n\
+               fatal: failed to write commit object"
+                .to_owned(),
+        })));
+    state
+}
+
 fn signing_in() -> Message {
     Message::DeviceCodeIssued(Box::new(DeviceCode {
         user_code: "WDJB-MJHT".to_owned(),
@@ -299,6 +326,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             total: Some(10),
         }),
     });
+    let mut under_way = sample::repository();
+    under_way.app.repos[0].working = Some("Rebasing onto main".to_owned());
     let mut history = sample::history(2_000);
     let repo = &mut history.app.repos[0];
     repo.selection = Some(Selection::Commit(repo.graph.commits[3].id));
@@ -380,6 +409,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("password", over(password), |_, _, _| {}),
         ("new-server", over(new_server()), |_, _, _| {}),
         ("not-let-in", not_let_in(), |_, _, _| {}),
+        ("signing-key", over(signing_key()), |_, _, _| {}),
+        ("not-signed", not_signed(), |_, _, _| {}),
+        ("rebasing-now", under_way, |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),
         ("palette", over(palette()), |_, _, _| {}),
         ("searching", over(searching()), |_, _, _| {}),

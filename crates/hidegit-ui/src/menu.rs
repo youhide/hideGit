@@ -11,7 +11,7 @@ use gpui::{
     actions, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::components::caption;
+use crate::components::{Accessible as _, caption};
 use crate::icons::{Icon, icon};
 use crate::theme::ActiveTheme;
 
@@ -346,6 +346,11 @@ impl Render for Menu {
                 .debug_selector(|| format!("menu-item-{i}"))
                 .role(Role::MenuItem)
                 .aria_label(item.label.clone())
+                .off(item.disabled)
+                // A submenu that is open has the keyboard, and what is marked in it.
+                .when(self.selected == Some(i) && child.is_none(), |row| {
+                    row.aria_active_descendant()
+                })
                 .flex()
                 .items_center()
                 .gap_2()

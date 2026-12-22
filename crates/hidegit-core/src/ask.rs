@@ -5,7 +5,9 @@
 //! [`Conversation`] puts it to the person. Why it is built like this, and what was
 //! rejected, is in `docs/adr/0013-ask-what-git-would-ask.md`.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use zeroize::Zeroizing;
@@ -93,10 +95,40 @@ struct Memory {
     /// How often the command has run, and whether it asked anything this time.
     runs: u32,
     asked: bool,
+    /// Whether the person wants no more of it.
+    refused: bool,
 }
 
 /// As often as `ssh` asks.
 const MOST_RUNS: u32 = 3;
+
+thread_local! {
+    static PRESENT: RefCell<Option<Rc<Conversation>>> = const { RefCell::new(None) };
+}
+
+/// Does `work` with somebody there to be asked, on this thread and only until it is
+/// done.
+///
+/// For what makes a commit or a tag, whose key can be locked. That can be any command
+/// of a rebase, so it is not handed through every one of them the way that an
+/// operation on a remote hands its [`crate::ops::ProgressSink`] through.
+pub fn during<T>(conversation: Conversation, work: impl FnOnce() -> T) -> T {
+    /// Also when the work panics, or the next on this thread would ask too.
+    struct Leaving(Option<Rc<Conversation>>);
+    impl Drop for Leaving {
+        fn drop(&mut self) {
+            PRESENT.set(self.0.take());
+        }
+    }
+
+    let _leaving = Leaving(PRESENT.replace(Some(Rc::new(conversation))));
+    work()
+}
+
+/// Whoever is there now.
+pub(crate) fn present() -> Option<Rc<Conversation>> {
+    PRESENT.with_borrow(Clone::clone)
+}
 
 impl std::fmt::Debug for Conversation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -132,6 +164,17 @@ impl Conversation {
         again
     }
 
+    /// The same for a signature whose passphrase was wrong. Of what was typed only that
+    /// can have been it.
+    pub(crate) fn may_sign_again(&self) -> bool {
+        self.memory().asked && self.may_run_again()
+    }
+
+    /// Whether the last question was answered with an end to all of it.
+    pub(crate) fn was_refused(&self) -> bool {
+        self.memory().refused
+    }
+
     /// The answer to what `process` asks.
     #[cfg_attr(not(unix), allow(dead_code, reason = "nothing listens there"))]
     fn answer(&self, prompt: &str, process: u32, waited_for: &dyn Fn() -> bool) -> Answer {
@@ -155,6 +198,7 @@ impl Conversation {
             memory.asked = true;
         }
         let answer = self.person.ask(&question, waited_for);
+        self.memory().refused = answer == Answer::Cancelled;
         if let Answer::Given(given) = &answer {
             let mut memory = self.memory();
             memory.answers.retain(|(said, _)| *said != key);
@@ -184,7 +228,7 @@ fn read(prompt: &str) -> Option<Question> {
         Wanted::Trust { fingerprint }
     } else if starts("Username for ") {
         Wanted::UserName
-    } else if starts("Enter passphrase for ") {
+    } else if starts("Enter passphrase") {
         Wanted::Passphrase
     } else if starts("Password for ") || said.trim_end().ends_with("'s password:") {
         Wanted::Password
@@ -226,8 +270,17 @@ static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// Names the program that Git and `ssh` start to ask, which calls [`answer_git`]. Until
 /// then nobody is asked anything.
+///
+/// Also takes away what a hideGit that was killed in the middle of a question left.
 pub fn through(program: PathBuf) {
-    let _ = PROGRAM.set(program);
+    let is_first = PROGRAM.set(program).is_ok();
+    #[cfg(unix)]
+    if is_first {
+        // Not waited for: a folder for temporary files can have a great many.
+        std::thread::spawn(|| socket::sweep(&socket::parent()));
+    }
+    #[cfg(not(unix))]
+    let _ = is_first;
 }
 
 #[cfg(unix)]
@@ -250,6 +303,41 @@ mod socket {
     const SOON: Duration = Duration::from_secs(5);
     const LOOK: Duration = Duration::from_millis(20);
 
+    const PREFIX: &str = "hidegit-";
+
+    /// Where the folders for questions are made.
+    pub(super) fn parent() -> PathBuf {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        runtime
+            .filter(|dir| dir.is_absolute() && dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
+    /// Takes away the folders in `parent` that nobody answers in any more.
+    ///
+    /// They are this user's, because nobody else gets into them. One without a socket
+    /// is left: another hideGit may be about to put it there.
+    pub(super) fn sweep(parent: &Path) {
+        for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let digits = name.to_str().and_then(|name| name.strip_prefix(PREFIX));
+            let is_ours = digits.is_some_and(|digits| {
+                digits.len() == 16 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            });
+            if !is_ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let socket = entry.path().join("ask");
+            let gone = UnixStream::connect(&socket)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+            if gone {
+                // Nothing else is ever in it, and if something is, it stays.
+                let _ = std::fs::remove_file(&socket);
+                let _ = std::fs::remove_dir(entry.path());
+            }
+        }
+    }
+
     /// Where the questions of one command arrive. The folder goes with it.
     pub(crate) struct Door {
         folder: PathBuf,
@@ -260,12 +348,8 @@ mod socket {
 
     impl Door {
         pub(crate) fn open() -> std::io::Result<Self> {
-            let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-            let parent = runtime
-                .filter(|dir| dir.is_absolute() && dir.is_dir())
-                .unwrap_or_else(std::env::temp_dir);
             let name = random(8)?;
-            let folder = parent.join(format!("hidegit-{}", name.as_str()));
+            let folder = parent().join(format!("{PREFIX}{}", name.as_str()));
             let secret = random(32)?;
             // Fails if anything is there, so it is this user's and nobody else's.
             std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
@@ -452,6 +536,8 @@ mod tests {
             ("Password for 'https://ana@h': ", Wanted::Password),
             ("ana@h's password: ", Wanted::Password),
             ("Enter passphrase for key '/k': ", Wanted::Passphrase),
+            // To sign with, and it does not say which key.
+            ("Enter passphrase: ", Wanted::Passphrase),
             ("(ana@h) Verification code: ", Wanted::Other),
         ] {
             assert_eq!(wanted(prompt), Some(expected), "{prompt}");
@@ -459,6 +545,29 @@ mod tests {
         let fingerprint = "SHA256:abc/def+123".to_owned();
         let trust = Wanted::Trust { fingerprint };
         assert_eq!(wanted(&format!("{HOST}{YES}")), Some(trust));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_killed_hidegit_left_is_taken_away_and_nothing_else() {
+        use std::os::unix::net::UnixListener;
+        let parent = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = parent.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        };
+        let killed = folder("hidegit-0123456789abcdef");
+        drop(UnixListener::bind(killed.join("ask")).unwrap());
+        let alive = folder("hidegit-0123456789abcde0");
+        let _answers = UnixListener::bind(alive.join("ask")).unwrap();
+        let begun = folder("hidegit-0123456789abcde1");
+        let theirs = folder("hidegit-notes");
+        drop(UnixListener::bind(theirs.join("ask")).unwrap());
+
+        socket::sweep(parent.path());
+        assert!(!killed.exists());
+        assert!(alive.join("ask").exists() && begun.exists() && theirs.join("ask").exists());
     }
 
     #[test]
