@@ -186,20 +186,22 @@ cost the arithmetic scroll mapping, which is what keeps scrolling a 100,000-comm
 The GPUI window meets it on a Mac, in a release build: 600 frames of scrolling through 100,000 commits
 with `cargo run --release -p hidegit-gpui --features fixtures --example scroll`.
 
-| Form | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
-|---|---|---|---|
-| Column | 16.67 ms | 2.67 / 3.79 / 4.97 ms | 0 |
-| Whole window | 16.67 ms | 10.55 / 15.70 / 27.43 ms | 5 |
+| Form | Summaries | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
+|---|---|---|---|---|
+| Column | eight, repeated | 16.67 ms | 2.10 / 3.08 / 3.63 ms | 0 |
+| Whole window | eight, repeated | 16.67 ms | 2.76 / 3.57 / 4.86 ms | 0 |
+| Column | none alike | 16.67 ms | 2.91 / 4.78 / 5.47 ms | 0 |
+| Whole window | none alike | 16.67 ms | 4.37 / 6.45 / 9.81 ms | 0 |
 
-The whole-window form has little room left: a slower machine would drop frames there first.
+"None alike" is `distinct` after the count, and is what a real history looks like. Taken on an Intel Mac
+with other work on it. In a run a few minutes earlier, with the machine busier, the medians were within
+0.2 ms of these except the column with none alike, at 4.57 ms, and the whole window, at 2.06 ms; five
+frames out of 4,800 went over 25 ms, all with none alike, the longest of them 126 ms.
 
-**Those are from before the columns were painted together, and have to be taken again.** What the
-whole-window form did more of was shape text: GPUI keeps a string it has shaped while the string is on
-screen, and in a history that scrolls every hash and date is new. They are painted now out of letters
-that are shaped once, and the author's name out of names that are. On Linux, software rendering, that
-took the work in a frame from 3.90 to 2.65 ms, beside 2.4 to 2.7 ms for the column. With `distinct`
-after the count no two summaries are alike either, as in a real history: 5.35 to 4.09 ms, and what is
-left there is the summaries.
+What costs is shaping text: GPUI keeps a string it has shaped while the string is on screen, and in a
+history that scrolls every hash and date is new. The whole-window form paints them out of letters that
+are shaped once, and the author's name out of names that are. Before it did, its work was 10.55 / 15.70 /
+27.43 ms on the same Mac. What is left is the summaries.
 
 Measured, not assumed. `cargo bench -p hidegit-core` builds a 100,000-commit repository with
 `git fast-import` and times the layout against it. On an Apple M4 Max, macOS 15, release build:
