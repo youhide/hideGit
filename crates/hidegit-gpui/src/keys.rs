@@ -208,3 +208,32 @@ fn say(model: &Entity<Model>, message: LayoutMessage, window: &mut Window, cx: &
         model.send(Message::Layout(message), window, cx);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Keystroke, OperatingSystem};
+
+    use super::*;
+
+    #[test]
+    fn gpui_understands_every_chord_that_ships() {
+        for chord in shortcuts::built_in_chords() {
+            let ways = keystrokes(chord);
+            assert!(!ways.is_empty(), "{chord} is bound to nothing");
+            for way in ways {
+                let understood = Keystroke::parse_with_os(&way, OperatingSystem::Mac).is_ok();
+                assert!(understood, "{chord} became {way}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_is_spelled_the_ways_a_keyboard_reports_it() {
+        assert_eq!(keystrokes("Cmd+Shift+E"), ["secondary-shift-e"]);
+        assert_eq!(keystrokes("J"), ["j", "shift-j"]);
+        assert_eq!(
+            keystrokes("Cmd+Shift+."),
+            ["secondary-shift-.", "secondary-."]
+        );
+    }
+}
