@@ -738,7 +738,10 @@ Some of these deserve emphasis:
 - **`Cancelled`** is what was asked for, so the UI reports it silently — unless `stale_lock` is set,
   which names an `index.lock` the killed `git` left behind. hideGit never deletes one.
 - **`Auth`** is produced by classifying a failed network command's stderr, which is how a missing
-  credential becomes an actionable message instead of a wall of text. Matching on Git's wording is a
+  credential becomes an actionable message instead of a wall of text. It tells seven things apart: no
+  password to give, a wrong one, a refused SSH key, one whose passphrase nobody can ask for, a server `ssh`
+  does not know, one whose key changed, and a certificate nobody vouches for. The interface says what to
+  do about each, with the command to run where Git can ask, and shows Git's own words below. Matching on Git's wording is a
   real maintenance cost, and anything unrecognised falls back to the verbatim `Command` error: a
   phrase we stop recognising degrades to "here is exactly what git said" rather than to a confident
   wrong diagnosis.

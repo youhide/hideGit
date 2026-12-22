@@ -22,7 +22,7 @@ use hidegit_core::ops::{
     SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
-use hidegit_core::{GitBackend, GitError};
+use hidegit_core::{AuthProblem, GitBackend, GitError};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
@@ -41,6 +41,8 @@ pub struct UiError {
     pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
+    /// The remote it is about, for one that did not let anybody in.
+    pub remote: String,
 }
 
 /// What `update` has to know about a failure besides how to show it.
@@ -59,6 +61,9 @@ pub enum ErrorKind {
     NoKeychain,
     /// A file changed on disk since it was read, and was not written over.
     FileChanged,
+    /// A remote did not let anybody in. What to do about it is said in the language
+    /// of the interface, over what Git said.
+    Auth(AuthProblem),
 }
 
 impl UiError {
@@ -68,6 +73,7 @@ impl UiError {
             kind: ErrorKind::Other,
             summary: summary.into(),
             details: details.into(),
+            remote: String::new(),
         }
     }
 }
@@ -79,6 +85,7 @@ impl From<GitError> for UiError {
                 left_a_lock: stale_lock.is_some(),
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
+            GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -91,13 +98,19 @@ impl From<GitError> for UiError {
                 argv.join(" "),
                 status.map_or_else(|| "killed by a signal".to_owned(), |s| s.to_string()),
             ),
+            GitError::Auth(auth) => auth.said.clone(),
             other => format!("{other:?}"),
+        };
+        let remote = match &error {
+            GitError::Auth(auth) => auth.remote.clone(),
+            _ => String::new(),
         };
 
         Self {
             kind,
             summary: error.to_string(),
             details,
+            remote,
         }
     }
 }
@@ -132,6 +145,7 @@ impl From<ForgeError> for UiError {
             kind,
             summary: error.to_string(),
             details,
+            remote: String::new(),
         }
     }
 }

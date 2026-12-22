@@ -28,7 +28,7 @@ pub mod fixture;
 
 pub use backend::{GitBackend, HybridBackend};
 pub use clone::clone_repository;
-pub use error::{AuthError, GitError, Version};
+pub use error::{AuthError, AuthProblem, GitError, Version};
 pub use model::*;
 pub use process::MINIMUM_GIT_VERSION;
 pub use program::choose_git;

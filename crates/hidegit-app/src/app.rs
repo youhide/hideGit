@@ -9282,6 +9282,38 @@ mod tests {
         );
     }
 
+    /// Git would have asked. Here it is said what to run where it can.
+    #[test]
+    fn a_remote_that_lets_nobody_in_says_what_to_do_in_the_language_of_the_window() {
+        use hidegit_core::{AuthError, AuthProblem};
+
+        let refused = |remote: &str| {
+            let mut app = app_with(1);
+            app.app.text = crate::i18n::Catalogue::for_locale("pt-BR");
+            app.app.toast(&UiError::from(GitError::Auth(AuthError {
+                problem: AuthProblem::UnknownHost,
+                remote: remote.to_owned(),
+                said: "Host key verification failed.\r\n".to_owned(),
+            })));
+            app.app.toasts.remove(0)
+        };
+        let toast = refused("work");
+        assert_eq!(toast.summary, "O ssh ainda não conhece o servidor de work");
+        assert!(
+            toast.details.contains("`git fetch work`"),
+            "{}",
+            toast.details
+        );
+        assert!(toast.details.ends_with("Host key verification failed."));
+        // There is no remote yet while it is cloned.
+        let toast = refused("git@h.example:a/b.git");
+        assert!(
+            toast
+                .details
+                .contains("`git ls-remote git@h.example:a/b.git`")
+        );
+    }
+
     #[test]
     fn a_cancelled_operation_is_silent_because_it_is_what_was_asked_for() {
         let mut app = app_with(1);

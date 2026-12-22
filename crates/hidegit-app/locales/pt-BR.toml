@@ -737,3 +737,20 @@
 "time.months.other" = "{count} meses"
 "time.years.one" = "{count} ano"
 "time.years.other" = "{count} anos"
+
+# ---- Um remoto que não deixa entrar --------------------------------------
+
+"auth.no-credentials.title" = "{remote} pede uma senha, e nenhum auxiliar de credenciais tem uma"
+"auth.no-credentials.body" = "Rode `{command}` uma vez em um terminal, onde o Git pode perguntar. Com um auxiliar de credenciais configurado, ele guarda a resposta e o hideGit passa a usá-la. Para o GitHub, `gh auth setup-git` configura um."
+"auth.rejected.title" = "{remote} não aceitou o usuário ou a senha"
+"auth.rejected.body" = "O Git avisou o auxiliar de credenciais para esquecê-los. Rode `{command}` em um terminal para informar novos. Muitos servidores querem um token de acesso no lugar da senha. Se eles estão na URL do remoto, troque-os lá."
+"auth.key-refused.title" = "{remote} não aceitou nenhuma das suas chaves SSH"
+"auth.key-refused.body" = "Adicione a sua chave pública à sua conta nesse servidor. Se a chave tem senha, carregue-a antes com `ssh-add`: ela pode nem ter sido oferecida."
+"auth.key-locked.title" = "A chave SSH de {remote} precisa da senha dela"
+"auth.key-locked.body" = "O hideGit não tem um terminal onde o ssh possa perguntar. Carregue a chave no agente com `ssh-add` e tente de novo, ou defina SSH_ASKPASS com um programa que pergunte em uma janela."
+"auth.unknown-host.title" = "O ssh ainda não conhece o servidor de {remote}"
+"auth.unknown-host.body" = "Ele quer saber se pode confiar. Rode `{command}` uma vez em um terminal, compare a impressão digital com a que o servidor publica e responda lá."
+"auth.changed-host.title" = "O servidor de {remote} tem outra chave, diferente da que o ssh conhece"
+"auth.changed-host.body" = "Isso acontece quando um servidor é reinstalado, e também quando há alguém entre você e ele. Pergunte antes a quem cuida do servidor. Se a chave nova estiver certa, remova a antiga com `ssh-keygen -R`, como dito abaixo, e rode `{command}` em um terminal para aceitá-la."
+"auth.certificate.title" = "Não dá para verificar o certificado de {remote}"
+"auth.certificate.body" = "Ninguém em quem o Git confia responde por ele. Se o servidor ou a sua rede tem uma autoridade certificadora própria, diga ao Git onde ela está: `git config --global http.sslCAInfo <arquivo>`."

@@ -1078,6 +1078,8 @@ impl GitBackend for HybridBackend {
         self.guard_index()?;
 
         let before = self.head()?.target();
+        // For what to say when it cannot be reached.
+        let upstream = gix_read::upstream_remote(&self.repo());
 
         // What comes is only known once it is here. Then Git is asked for the pull
         // as a whole, so that it stays the user's own: a merge or a rebase of ours
@@ -1090,7 +1092,7 @@ impl GitBackend for HybridBackend {
             let fetched = fetch.cwd(&self.workdir).run_streaming(progress, cancel);
             self.invalidate();
             fetched.map_err(|error| {
-                let remote = opts.remote.as_deref().unwrap_or("the upstream remote");
+                let remote = opts.remote.as_deref().unwrap_or(&upstream);
                 classify_remote_failure(remote, error)
             })?;
             // With no upstream there is nothing to pull, and Git says so below.
@@ -1134,7 +1136,7 @@ impl GitBackend for HybridBackend {
                 return Ok(PullOutcome::Conflicted(conflicts));
             }
             return Err(classify_remote_failure(
-                opts.remote.as_deref().unwrap_or("the upstream remote"),
+                opts.remote.as_deref().unwrap_or(&upstream),
                 error,
             ));
         }

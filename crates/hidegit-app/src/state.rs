@@ -6,6 +6,7 @@
 //! single-repository shape would be a rewrite rather than an addition.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,14 +22,14 @@ use hidegit_core::ops::{
     SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{GitBackend, LogPage};
+use hidegit_core::{AuthProblem, GitBackend, LogPage};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
     PullRequestDetail, RepoRef, Schedule, Watcher,
 };
 
 use crate::i18n::Catalogue;
-use crate::message::{Message, UiError};
+use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 
 /// How many commits one background load fetches.
@@ -1609,11 +1610,40 @@ impl App {
     pub fn toast(&mut self, error: &UiError) {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
+        let (summary, details) = match error.kind {
+            ErrorKind::Auth(problem) => self.what_to_do(problem, error),
+            _ => (error.summary.clone(), error.details.clone()),
+        };
         self.toasts.push(Toast {
             id,
-            summary: error.summary.clone(),
-            details: error.details.clone(),
+            summary,
+            details,
         });
+    }
+
+    /// What happened at a remote that let nobody in, and what to do about it, over
+    /// what Git said.
+    fn what_to_do(&self, problem: AuthProblem, error: &UiError) -> (String, String) {
+        let (title, body) = match problem {
+            AuthProblem::NoCredentials => ("auth.no-credentials.title", "auth.no-credentials.body"),
+            AuthProblem::Rejected => ("auth.rejected.title", "auth.rejected.body"),
+            AuthProblem::KeyRefused => ("auth.key-refused.title", "auth.key-refused.body"),
+            AuthProblem::KeyLocked => ("auth.key-locked.title", "auth.key-locked.body"),
+            AuthProblem::UnknownHost => ("auth.unknown-host.title", "auth.unknown-host.body"),
+            AuthProblem::ChangedHost => ("auth.changed-host.title", "auth.changed-host.body"),
+            AuthProblem::Certificate => ("auth.certificate.title", "auth.certificate.body"),
+        };
+        // One where Git can ask. A clone has no remote yet, and no folder to be in.
+        let is_url = error.remote.contains([':', '/']);
+        let verb = if is_url { "ls-remote" } else { "fetch" };
+        let command = format!("git {verb} {}", error.remote);
+        let what = [
+            ("remote", &error.remote as &dyn Display),
+            ("command", &command),
+        ];
+        let body = self.text.fill(body, &what);
+        let details = format!("{body}\n\n{}", error.details);
+        (self.text.fill(title, &what), details.trim_end().to_owned())
     }
 
     /// Something worth saying about an operation that went well.

@@ -1752,6 +1752,19 @@ pub(crate) fn raw_message(repo: &gix::Repository, id: ObjectId) -> Result<String
     Ok(message.to_str_lossy().into_owned())
 }
 
+/// The remote that a pull into the branch checked out comes from.
+pub(crate) fn upstream_remote(repo: &gix::Repository) -> String {
+    let branch = repo.head_name().ok().flatten();
+    let set = branch.and_then(|branch| {
+        let key = format!("branch.{}.remote", branch.shorten());
+        repo.config_snapshot().string(key.as_str())
+    });
+    set.map_or_else(
+        || "origin".to_owned(),
+        |name| name.to_str_lossy().into_owned(),
+    )
+}
+
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
 pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
     index_of(repo).is_ok_and(|index| {

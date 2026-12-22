@@ -756,3 +756,20 @@
 "time.months.other" = "{count}mo"
 "time.years.one" = "{count}y"
 "time.years.other" = "{count}y"
+
+# ---- A remote that lets nobody in ----------------------------------------
+
+"auth.no-credentials.title" = "{remote} asks for a password, and no credential helper has one"
+"auth.no-credentials.body" = "Run `{command}` once in a terminal, where Git can ask. With a credential helper set up it then remembers the answer, and hideGit can use it. For GitHub, `gh auth setup-git` sets one up."
+"auth.rejected.title" = "{remote} did not accept the user name or the password"
+"auth.rejected.body" = "Git has told the credential helper to forget them. Run `{command}` in a terminal to enter new ones. Many servers want an access token in place of the password. If they are in the URL of the remote, change them there."
+"auth.key-refused.title" = "{remote} accepted none of your SSH keys"
+"auth.key-refused.body" = "Add your public key to your account on that server. If the key has a passphrase, load it first with `ssh-add`: it may not have been offered."
+"auth.key-locked.title" = "The SSH key for {remote} needs its passphrase"
+"auth.key-locked.body" = "hideGit has no terminal for ssh to ask in. Load the key into the agent with `ssh-add` and try again, or set SSH_ASKPASS to a program that asks in a window."
+"auth.unknown-host.title" = "ssh does not know the server of {remote} yet"
+"auth.unknown-host.body" = "It wants to know whether to trust it. Run `{command}` once in a terminal, compare the fingerprint with the one the server publishes, and answer there."
+"auth.changed-host.title" = "The server of {remote} has another key than the one ssh knows"
+"auth.changed-host.body" = "That happens when a server is set up again, and also when somebody is between you and it. Ask whoever runs it first. If the new key is right, remove the old one with `ssh-keygen -R`, as said below, and run `{command}` in a terminal to accept it."
+"auth.certificate.title" = "The certificate of {remote} cannot be verified"
+"auth.certificate.body" = "Nobody that Git trusts vouches for it. If the server or your network has a certificate authority of its own, tell Git where it is: `git config --global http.sslCAInfo <file>`."

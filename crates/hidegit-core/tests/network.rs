@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
-use hidegit_core::error::GitError;
+use hidegit_core::error::{AuthProblem, GitError};
 use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, NoProgress};
 use hidegit_core::process::GitCommand;
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
@@ -302,4 +302,95 @@ fn a_password_in_a_url_is_in_no_message() {
     }
     let logged = GitCommand::new("clone").operands([format!("{at}/far.git")]);
     assert!(!format!("{:?}", logged.argv()).contains("not-it-9"));
+}
+
+fn problem(outcome: Result<FetchOutcome, GitError>) -> AuthProblem {
+    match outcome {
+        Err(GitError::Auth(error)) => {
+            assert_eq!(error.remote, "origin");
+            error.problem
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The words are those of the `ssh` that is here, and not what a test made up.
+#[test]
+fn each_way_ssh_refuses_is_recognised() {
+    let place = Place::new();
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    let from_here = || fetch(&place.here(), CancelToken::new());
+    over_ssh(&place, &sshd, "plain");
+    from_here().unwrap();
+    over_ssh(&place, &sshd, "stranger");
+    assert_eq!(problem(from_here()), AuthProblem::KeyRefused);
+
+    // Only without the program that OpenSSH looks for when none is set.
+    if !Path::new("/usr/bin/ssh-askpass").exists() && cfg!(target_os = "linux") {
+        over_ssh(&place, &sshd, "locked");
+        let said = elsewhere(&place.here(), &[], false).unwrap();
+        assert!(said.contains("needs its passphrase"), "{said}");
+        over_ssh(&place, &sshd, "plain");
+        sshd.knows("");
+        let said = elsewhere(&place.here(), &[], false).unwrap();
+        assert!(said.contains("ssh does not know the server"), "{said}");
+    }
+    over_ssh(&place, &sshd, "plain");
+    sshd.knows("other-host");
+    assert_eq!(problem(from_here()), AuthProblem::ChangedHost);
+}
+
+#[test]
+fn a_password_comes_from_the_helper_and_is_forgotten_when_it_is_wrong() {
+    let place = Place::new();
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    let from_here = || fetch(&place.here(), CancelToken::new());
+    assert_eq!(problem(from_here()), AuthProblem::NoCredentials);
+
+    let store = place.path().join("store");
+    place.sh(&format!(
+        "git -C here config --add credential.helper 'store --file {}'",
+        store.display()
+    ));
+    assert_eq!(problem(from_here()), AuthProblem::NoCredentials);
+    let write = |password: &str| {
+        let line = format!("http://{USER}:{password}@127.0.0.1%3a{}\n", http.port);
+        std::fs::write(&store, line).unwrap();
+    };
+    write("not-it");
+    assert_eq!(problem(from_here()), AuthProblem::Rejected);
+    assert_eq!(std::fs::read_to_string(&store).unwrap(), "");
+    write(PASSWORD);
+    from_here().unwrap();
+    assert!(std::fs::read_to_string(&store).unwrap().contains(PASSWORD));
+    assert!(
+        http.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.signed)
+    );
+
+    // Fetching them all, and told from the one that works.
+    place.sh(&format!(
+        "cd here && git config --unset-all credential.helper && git config credential.helper ''
+         git remote rename origin work && git remote add free {}",
+        http.url("open")
+    ));
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let all = FetchOpts {
+        all_remotes: true,
+        ..FetchOpts::default()
+    };
+    match backend.fetch("", &all, &NoProgress, &CancelToken::new()) {
+        Err(GitError::Auth(error)) => assert_eq!(error.remote, "work"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!place.sh("git -C here branch -r --list 'free/*'").is_empty());
 }
