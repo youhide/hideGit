@@ -20,6 +20,7 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
+use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
 use hidegit_forge::DeviceCode;
 use hidegit_gpui::bar::Bar;
@@ -66,6 +67,14 @@ fn resolved() -> Hidegit {
     ] {
         let _ = state.update(Message::Repo(0, message));
     }
+    state
+}
+
+/// A plan Git would refuse.
+fn refused() -> Hidegit {
+    let mut state = sample::planning();
+    let squash = RepoMessage::PlanActionChosen(0, RebaseAction::Squash);
+    let _ = state.update(Message::Repo(0, squash));
     state
 }
 
@@ -168,6 +177,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("binary", binary, |_, _, _| {}),
         ("picked", picked, |_, _, _| {}),
         ("blame", sample::blamed(), |_, _, _| {}),
+        ("planning", sample::planning(), |_, _, _| {}),
+        ("planning-first", refused(), |_, _, _| {}),
         ("resolving", sample::conflicted(), |_, _, _| {}),
         ("resolving-decided", resolved(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),

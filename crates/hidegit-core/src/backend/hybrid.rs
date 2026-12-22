@@ -20,9 +20,9 @@ use crate::model::{
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebaseAction, RebasePlan, RebaseStep, ResetMode, SearchQuery, SearchResults,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec,
-    WorktreeSpec,
+    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebaseStep, ResetMode, SearchQuery,
+    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
+    SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use crate::process::GitCommand;
 
@@ -508,6 +508,22 @@ impl GitBackend for HybridBackend {
         // reads from a file. hideGit's editor is not Git's, so a line the user
         // typed starting with `#` is theirs to keep.
         command = command.arg("--cleanup=whitespace");
+
+        if let Some(id) = opts.author_of {
+            let author = GitCommand::new("show")
+                .args(["--no-patch", "--date=raw", "--format=%an%x00%ae%x00%ad"])
+                .arg(id.to_hex())
+                .cwd(&self.workdir)
+                .run()?;
+            let author = author.trimmed_stdout();
+            let mut fields = author.splitn(3, '\0');
+            let mut next = || fields.next().unwrap_or_default();
+            command = command
+                .env("GIT_AUTHOR_NAME", next())
+                .env("GIT_AUTHOR_EMAIL", next())
+                // Without the `@` Git reads a small number as a calendar date.
+                .env("GIT_AUTHOR_DATE", format!("@{}", next()));
+        }
 
         command
             .cwd(&self.workdir)
@@ -1188,6 +1204,17 @@ impl GitBackend for HybridBackend {
             return Ok(SequenceOutcome::Completed);
         }
         self.sequence_state()
+    }
+
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {
+        if self.repo_state()? != RepoState::Rebasing {
+            return Ok(None);
+        }
+        // Git leaves this file only where it stopped for the commit to be
+        // changed. It holds what `HEAD` was then, which `--continue` checks.
+        let applied = self.git_dir.join("rebase-merge").join("amend").exists();
+        let at = self.stopped_at()?;
+        Ok(at.map(|at| RebasePaused { at, applied }))
     }
 
     fn reflog(&self, ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {

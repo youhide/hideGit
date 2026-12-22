@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change, commits};
+use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{
     BlameView, DetailPane, GraphView, PrState, Resolver, Section, Selection, StagingRow,
 };
@@ -14,6 +15,7 @@ use hidegit_core::model::{
     RepoState, StashEntry, Tag, WorktreeStatus,
 };
 use hidegit_core::ops::BlameLine;
+use hidegit_core::ops::RebaseAction;
 use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
 use time::OffsetDateTime;
 
@@ -377,6 +379,29 @@ const COLORS: usize = 8; // As many as the theme has, so that no two lanes side 
         });
     }
     repo.resolver = Some(Resolver::new("src/lanes.rs".into(), file));
+    app
+}
+
+/// A rebase of eight commits being planned: one to reword, one folded into it,
+/// and one left out.
+pub fn planning() -> Hidegit {
+    let mut app = history(200);
+    let commits = &app.app.repos[0].graph.commits;
+    let mut commits: Vec<_> = commits.iter().filter(|c| !c.is_merge()).take(8).collect();
+    commits.reverse();
+    let loaded = Ok((
+        "origin/main".to_owned(),
+        commits.into_iter().cloned().collect(),
+    ));
+    let loaded = RepoMessage::RebasePlanLoaded(Box::new(loaded));
+    let _ = app.update(Message::Repo(0, loaded));
+    for (at, action) in [
+        (5, RebaseAction::Drop),
+        (3, RebaseAction::Fixup),
+        (2, RebaseAction::Reword),
+    ] {
+        let _ = app.update(Message::Repo(0, RepoMessage::PlanActionChosen(at, action)));
+    }
     app
 }
 

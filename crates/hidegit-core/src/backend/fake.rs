@@ -20,9 +20,9 @@ use crate::model::{
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery, SearchResults,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec,
-    WorktreeSpec,
+    PushSpec, RebasePaused, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery,
+    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
+    SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 
 /// An error the fake should return instead of data.
@@ -767,6 +767,19 @@ impl GitBackend for FakeBackend {
             SequenceControl::Abort => Ok(SequenceOutcome::Completed),
             _ => Ok(self.sequence_outcome.clone()),
         }
+    }
+
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {
+        self.check()?;
+        Ok(match self.sequence_outcome {
+            SequenceOutcome::Stopped { at, ref conflicts } if self.state == RepoState::Rebasing => {
+                Some(RebasePaused {
+                    at,
+                    applied: conflicts.is_empty(),
+                })
+            }
+            _ => None,
+        })
     }
 
     fn reflog(&self, _ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {

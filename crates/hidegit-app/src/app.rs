@@ -16,10 +16,12 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
-    ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebasePlan, ResetMode, SearchQuery,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebaseAction, RebasePlan, ResetMode,
+    SearchQuery, SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec,
+    WorktreeSpec,
 };
 use hidegit_core::patch::{self, Selection as PatchSelection};
+use hidegit_core::reword;
 use hidegit_core::watch::Change;
 use hidegit_core::{GitBackend, GitError, HybridBackend};
 
@@ -1127,6 +1129,7 @@ impl Hidegit {
             resolver: None,
             parked: Vec::new(),
             plan: None,
+            rewords: Default::default(),
             blame: None,
             search: None,
             file_filter: String::new(),
@@ -2625,6 +2628,13 @@ impl Hidegit {
                 Task::none()
             }
 
+            RepoMessage::PlanMessageChanged(at, message) => {
+                if let Some(plan) = &mut repo.plan {
+                    plan.set_message(at, message);
+                }
+                Task::none()
+            }
+
             RepoMessage::PlanRowDragStarted(at) => {
                 if let Some(plan) = &mut repo.plan {
                     // Armed, not moved. A press that never leaves its row is a
@@ -2680,9 +2690,12 @@ impl Hidegit {
 
                 let onto = editor.onto.clone();
                 let plan = editor.plan();
+                let messages = editor.messages();
                 repo.plan = None;
+                // Kept for when it is continued after a conflict.
+                repo.rewords.clone_from(&messages);
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.rebase(&onto, &plan))
+                blocking(move || reword::rebase(&*backend, &onto, &plan, &messages))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
@@ -2915,14 +2928,18 @@ impl Hidegit {
                 }
 
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.control_sequence(control)).map(move |result| {
-                    Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
-                })
+                let messages = repo.rewords.clone();
+                blocking(move || reword::control(&*backend, control, &messages)).map(
+                    move |result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                )
             }
 
             RepoMessage::SequenceAbortConfirmed => {
                 repo.resolver = None;
                 repo.parked.clear();
+                repo.rewords.clear();
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.control_sequence(SequenceControl::Abort)).map(
                     move |result| {
@@ -2939,8 +2956,9 @@ impl Hidegit {
                         // Stopping again is ordinary: a rebase hits conflicts on
                         // one commit after another, and each stop is a new file
                         // to resolve rather than a failure to report.
-                        if let SequenceOutcome::Stopped { .. } = outcome {
-                            repo.resolver = None;
+                        match outcome {
+                            SequenceOutcome::Stopped { .. } => repo.resolver = None,
+                            SequenceOutcome::Completed => repo.rewords.clear(),
                         }
                         Task::done(Message::Repo(
                             index,
@@ -3153,6 +3171,7 @@ impl Hidegit {
                     amend: repo.draft.amend,
                     sign_off: repo.draft.sign_off,
                     allow_empty: false,
+                    ..CommitOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
 
@@ -3182,6 +3201,7 @@ impl Hidegit {
                     amend: false,
                     sign_off: repo.draft.sign_off,
                     allow_empty: false,
+                    ..CommitOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
 
@@ -3589,6 +3609,14 @@ impl Hidegit {
                 shortcuts_open: self.app.shortcuts_open,
                 palette_open: self.app.palette.is_some(),
                 chord: self.app.chord,
+                planning: self.app.active.and_then(|index| {
+                    let plan = self.app.active_repo()?.plan.as_ref()?;
+                    Some(Planning {
+                        index,
+                        selected: plan.selected,
+                        last: plan.steps.len().saturating_sub(1),
+                    })
+                }),
                 searching: self
                     .app
                     .active
@@ -3715,8 +3743,51 @@ pub struct KeyContext {
     pub chord: Option<char>,
     /// The repository whose search panel is open, if one is.
     pub searching: Option<usize>,
+    /// The rebase plan being written, if one is.
+    pub planning: Option<Planning>,
     /// How many tabs there are, so `Cmd+<n>` past the last does nothing.
     pub open_repos: usize,
+}
+
+/// The rebase plan the keys act on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Planning {
+    /// The repository it is for.
+    pub index: usize,
+    pub selected: usize,
+    /// The last row there is.
+    pub last: usize,
+}
+
+impl Planning {
+    fn press(self, key: &keyboard::Key, command: bool) -> Option<RepoMessage> {
+        use keyboard::key::{Key, Named};
+
+        let row = self.selected;
+        Some(match key {
+            Key::Named(Named::Enter) if command => RepoMessage::PlanStarted,
+            Key::Named(Named::ArrowUp) if command => RepoMessage::PlanRowMoved(-1),
+            Key::Named(Named::ArrowDown) if command => RepoMessage::PlanRowMoved(1),
+            _ if command => return None,
+            Key::Named(Named::Escape) => RepoMessage::PlanDismissed,
+            Key::Named(Named::ArrowUp) => RepoMessage::PlanRowSelected(row.saturating_sub(1)),
+            Key::Named(Named::ArrowDown) => RepoMessage::PlanRowSelected((row + 1).min(self.last)),
+            // The letters Git's own todo list takes.
+            Key::Character(letter) => {
+                let action = match letter.to_lowercase().as_str() {
+                    "p" => RebaseAction::Pick,
+                    "r" => RebaseAction::Reword,
+                    "e" => RebaseAction::Edit,
+                    "s" => RebaseAction::Squash,
+                    "f" => RebaseAction::Fixup,
+                    "d" => RebaseAction::Drop,
+                    _ => return None,
+                };
+                RepoMessage::PlanActionChosen(row, action)
+            }
+            _ => return None,
+        })
+    }
 }
 
 impl KeyContext {
@@ -3724,6 +3795,7 @@ impl KeyContext {
     /// bindings must therefore stay out of the way.
     fn owns_the_keyboard(&self) -> bool {
         self.searching.is_some()
+            || self.planning.is_some()
             || self.settings_open
             || self.shortcuts_open
             || self.palette_open
@@ -3782,12 +3854,20 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         palette_open,
         chord,
         searching,
+        planning,
         open_repos,
     } = cx;
     use keyboard::key::{Key, Named};
 
     let nothing = Message::ToastDismissed(u64::MAX);
     let command = modifiers.command();
+
+    // The plan owns the keyboard while it is up: a key that reached the screen
+    // behind it would stage a file nobody can see.
+    if let Some(planning) = planning {
+        let message = planning.press(key, command);
+        return message.map_or(nothing, |message| Message::Repo(planning.index, message));
+    }
 
     // The search owns the keyboard while it is up. Everything unmodified goes
     // to the box being typed into; the arrows and Enter drive the list, which
@@ -4954,6 +5034,60 @@ mod tests {
         let after: Vec<_> = plan_of(&app).steps.iter().map(|s| s.commit.id).collect();
         assert_eq!(before, after);
         assert_eq!(plan_of(&app).selected, 0);
+    }
+
+    #[test]
+    fn a_message_typed_in_the_plan_is_only_given_by_a_reword() {
+        let mut app = app_planning();
+        let id = plan_of(&app).steps[1].commit.id;
+        for message in [
+            RepoMessage::PlanActionChosen(1, RebaseAction::Reword),
+            RepoMessage::PlanMessageChanged(1, "better".to_owned()),
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        assert_eq!(
+            plan_of(&app).messages(),
+            HashMap::from([(id, "better".to_owned())])
+        );
+
+        // Moved, the step takes its message along.
+        let _ = app.update(Message::Repo(0, RepoMessage::PlanRowMoved(-1)));
+        assert_eq!(plan_of(&app).steps[0].message.as_deref(), Some("better"));
+
+        let choose = |action| Message::Repo(0, RepoMessage::PlanActionChosen(0, action));
+        let _ = app.update(choose(RebaseAction::Pick));
+        assert!(plan_of(&app).messages().is_empty());
+        let _ = app.update(choose(RebaseAction::Reword));
+        assert_eq!(plan_of(&app).messages().len(), 1, "it was kept");
+
+        let blank = RepoMessage::PlanMessageChanged(0, " \n".to_owned());
+        let _ = app.update(Message::Repo(0, blank));
+        assert_eq!(plan_of(&app).blocked(), Some("plan.blocked.no-message"));
+    }
+
+    #[test]
+    fn a_rebase_keeps_its_messages_until_it_is_over() {
+        let mut app = app_planning();
+        for message in [
+            RepoMessage::PlanActionChosen(1, RebaseAction::Reword),
+            RepoMessage::PlanMessageChanged(1, "better".to_owned()),
+            RepoMessage::PlanStarted,
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        let finished = |outcome| {
+            let result = Box::new(Ok(outcome));
+            Message::Repo(0, RepoMessage::SequenceFinished(result))
+        };
+        let at = app.app.repos[0].graph.commits[0].id;
+        let _ = app.update(finished(SequenceOutcome::Stopped {
+            at,
+            conflicts: Vec::new(),
+        }));
+        assert_eq!(app.app.repos[0].rewords.len(), 1);
+        let _ = app.update(finished(SequenceOutcome::Completed));
+        assert!(app.app.repos[0].rewords.is_empty());
     }
 
     #[test]
@@ -6761,6 +6895,17 @@ mod tests {
             ..KeyContext::default()
         };
         assert_eq!(bound_in(palette), listed_in(Context::Command));
+
+        let planning = KeyContext {
+            active: Some(0),
+            planning: Some(Planning {
+                index: 0,
+                selected: 1,
+                last: 2,
+            }),
+            ..KeyContext::default()
+        };
+        assert_eq!(bound_in(planning), listed_in(Context::Plan));
 
         let chord = KeyContext {
             active: Some(0),

@@ -417,6 +417,14 @@ pub struct Commit {
 }
 
 impl Commit {
+    /// The whole message, as Git stores it.
+    pub fn message(&self) -> String {
+        match &self.body {
+            Some(body) => format!("{}\n\n{body}", self.summary),
+            None => self.summary.clone(),
+        }
+    }
+
     /// A commit with more than one parent.
     pub fn is_merge(&self) -> bool {
         self.parents.len() > 1

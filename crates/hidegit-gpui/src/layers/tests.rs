@@ -14,6 +14,8 @@ use super::*;
 use crate::shell::Shell;
 use crate::{keys, sample};
 
+mod plan;
+
 struct Bench<'a> {
     model: Entity<Model>,
     cx: &'a mut VisualTestContext,
