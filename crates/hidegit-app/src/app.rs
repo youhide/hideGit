@@ -1806,13 +1806,14 @@ impl Hidegit {
                 };
                 // Which verb it means is read from the row's section, exactly as
                 // the row's own button does — one rule, two ways to reach it.
-                Task::done(Message::Repo(
-                    index,
-                    match section {
-                        Section::Staged => RepoMessage::UnstageRequested(vec![path]),
-                        _ => RepoMessage::StageRequested(vec![path]),
-                    },
-                ))
+                let paths = vec![path];
+                let message = match section {
+                    Section::Staged => RepoMessage::UnstageRequested(paths),
+                    Section::Unstaged | Section::Untracked => RepoMessage::StageRequested(paths),
+                    // Staging one tells Git it is resolved, markers and all.
+                    Section::Conflicted => return Task::none(),
+                };
+                Task::done(Message::Repo(index, message))
             }
 
             RepoMessage::StageRequested(paths) => {
@@ -7752,6 +7753,23 @@ mod tests {
             fake.writes().is_empty(),
             "a focused field owns the key, so nothing is staged"
         );
+    }
+
+    #[test]
+    fn space_does_not_mark_a_conflict_resolved() {
+        // Staging one tells Git it is settled, with its markers still in it.
+        let (mut app, sent) = (app_staging(), RepoMessage::StageToggleResolved(true));
+        let row = |section| crate::state::StagingRow { section, index: 0 };
+        let stages = |app: &mut Hidegit, section| {
+            if let DetailPane::WorkingDirectory { selected, .. } = &mut app.app.repos[0].detail {
+                *selected = Some(row(section));
+            }
+            let sent = tests::drive::update_and_drive(app, Message::Repo(0, sent.clone()));
+            sent.iter()
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::StageRequested(_))))
+        };
+        assert!(stages(&mut app, Section::Unstaged));
+        assert!(!stages(&mut app, Section::Conflicted));
     }
 
     #[test]

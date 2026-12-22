@@ -780,7 +780,17 @@ impl Render for Shell {
         let state = &self.model.read(cx).state().app;
         let active = state.active.zip(state.active_repo());
 
-        keys::shell(&self.model, &self.focus, cx)
+        // The arrows move whichever list the column shows.
+        let changes = (!self.past).then(|| self.changes.clone());
+        let step = move |by, window: &mut Window, cx: &mut App| {
+            let Some(changes) = &changes else {
+                return false;
+            };
+            changes.update(cx, |changes, cx| changes.step(by, window, cx));
+            true
+        };
+
+        keys::shell(&self.model, &self.focus, step, cx)
             .debug_selector(|| "shell".into())
             .flex()
             .flex_col()

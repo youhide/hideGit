@@ -780,7 +780,12 @@ border that appears takes a pixel from the pane it is on, and text that reflows 
 worse than no ring. The ring clears the 3:1 WCAG bar for non-text against both pane backgrounds,
 asserted by test.
 
-`↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
+**The GPUI window has no panes to cycle.** `Tab` and `Shift+Tab` go through its controls, in the order
+they are drawn, and the one with the keyboard has an accent edge. `↑` and `↓` move whichever list the
+column shows, the files or the commits. `Space` does nothing on a file in conflict, because staging it
+tells Git it is resolved.
+
+In the iced window, `↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
 staging view they move the file row — the row `Space` stages, which before this could only be moved
 with the mouse. With nothing selected the first press enters the list rather than stepping into its
 second row. The sidebar has no row model, so focusing it shows the ring and nothing else; its

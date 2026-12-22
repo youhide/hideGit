@@ -17,7 +17,7 @@ use hidegit_app::Message;
 use hidegit_app::keyboard::Modifiers;
 use hidegit_app::keyboard::key::{Key, Named};
 use hidegit_app::keymap::Keymap;
-use hidegit_app::message::LayoutMessage;
+use hidegit_app::message::{LayoutMessage, RepoMessage};
 use hidegit_app::running::Running;
 use hidegit_app::shortcuts;
 
@@ -107,14 +107,20 @@ fn keystrokes(chord: &str) -> Vec<String> {
 
 /// The outermost element of the window: everything else goes inside it.
 ///
-/// `focus` is what has the keyboard when no field does.
-pub fn shell(model: &Entity<Model>, focus: &FocusHandle, cx: &App) -> Div {
+/// `focus` is what has the keyboard when no field does. `step` moves the selection
+/// of the list on screen, and says whether it did: when not, the history moves.
+pub fn shell(
+    model: &Entity<Model>,
+    focus: &FocusHandle,
+    step: impl Fn(i32, &mut Window, &mut App) -> bool + 'static,
+    cx: &App,
+) -> Div {
     let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
 
     let pressed = {
         let (model, focus) = (model.clone(), focus.clone());
         move |press: &Press, window: &mut Window, cx: &mut App| {
-            pressed(&model, &focus, &press.0, window, cx);
+            pressed(&model, &focus, &step, &press.0, window, cx);
         }
     };
     let unbound = {
@@ -137,6 +143,7 @@ pub fn shell(model: &Entity<Model>, focus: &FocusHandle, cx: &App) -> Div {
 fn pressed(
     model: &Entity<Model>,
     focus: &FocusHandle,
+    step: &dyn Fn(i32, &mut Window, &mut App) -> bool,
     chord: &str,
     window: &mut Window,
     cx: &mut App,
@@ -160,7 +167,22 @@ fn pressed(
         return cx.propagate();
     }
 
+    // Every control can be reached, in the order they are drawn. `update` would
+    // move between the panes of a window that has none.
+    if key == Key::Named(Named::Tab) && !modifiers.command() && app.state().app.chord.is_none() {
+        return if modifiers.shift() {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        };
+    }
+
     let message = app.state().keys().press(&key, modifiers);
+    if let Message::Repo(_, RepoMessage::SelectionMoved(by)) = message
+        && step(by, window, cx)
+    {
+        return;
+    }
     if message.is_nothing() {
         // Not hideGit's after all, so whatever has focus may want it.
         return cx.propagate();
