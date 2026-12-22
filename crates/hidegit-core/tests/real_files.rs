@@ -392,3 +392,16 @@ fn a_file_edited_after_it_was_staged_leaves_a_first_commit() {
     backend.unstage(&[Path::new("f")]).unwrap();
     assert_eq!(repo.sh("git status --porcelain && cat f"), "?? f\n2");
 }
+
+/// Git says some things on stdout and leaves stderr empty. The error had no
+/// reason in it.
+#[test]
+fn a_refusal_git_prints_on_stdout_is_shown() {
+    let repo = Repo::holding("echo 1 > f");
+    let backend = repo.backend();
+    let Err(GitError::Command { stderr, .. }) = backend.create_commit("x", Default::default())
+    else {
+        panic!("there was nothing to commit");
+    };
+    assert!(stderr.contains("nothing to commit"), "{stderr:?}");
+}

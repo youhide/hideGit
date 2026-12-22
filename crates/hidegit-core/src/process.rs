@@ -280,7 +280,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: output.status.code(),
-                stderr,
+                stderr: reason(stderr, &output.stdout),
             });
         }
 
@@ -427,7 +427,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: status.code(),
-                stderr,
+                stderr: reason(stderr, &stdout),
             });
         }
 
@@ -446,6 +446,16 @@ impl GitCommand {
             .and_then(index_lock);
 
         GitError::Cancelled { stale_lock }
+    }
+}
+
+/// What Git said about a failure. Some of it goes to stdout, "nothing to commit"
+/// for one, and then stderr is empty.
+fn reason(stderr: String, stdout: &[u8]) -> String {
+    if stderr.trim().is_empty() {
+        String::from_utf8_lossy(stdout).into_owned()
+    } else {
+        stderr
     }
 }
 
