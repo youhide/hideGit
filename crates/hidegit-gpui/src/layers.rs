@@ -245,6 +245,8 @@ impl Layers {
             let field = TextField::new(asked.placeholder.clone(), window, cx);
             let mut field = if several_lines {
                 field.multiline()
+            } else if matches!(prompt.kind, PromptKind::PersonalAccessToken) {
+                field.secret()
             } else {
                 field
             };

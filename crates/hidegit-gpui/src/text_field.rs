@@ -142,16 +142,24 @@ struct Snapshot {
     selection: Range<usize>,
 }
 
+/// What stands for each byte of a text that is not shown. By the byte and not by
+/// the character, so that a place in one is a multiple of a place in the other;
+/// a token is ASCII, where they are the same.
+const DOT: &str = "•";
+
 /// Where the last frame drew the text, for the mouse and the input method.
 struct Drawn {
     lines: Vec<WrappedLine>,
     line_height: Pixels,
     bounds: Bounds<Pixels>,
+    /// How many bytes were drawn for each byte of the text.
+    scale: usize,
 }
 
 impl Drawn {
     /// Where `offset` is, from the top left of the text.
     fn position(&self, offset: usize) -> Point<Pixels> {
+        let offset = offset * self.scale;
         let (mut start, mut top) = (0, px(0.));
         for line in &self.lines {
             if offset <= start + line.len() {
@@ -179,12 +187,12 @@ impl Drawn {
                 let index = match line.closest_index_for_position(within, self.line_height) {
                     Ok(index) | Err(index) => index,
                 };
-                return start + index.min(line.len());
+                return (start + index.min(line.len())) / self.scale;
             }
             start += line.len() + 1;
             top += height;
         }
-        start.saturating_sub(1)
+        start.saturating_sub(1) / self.scale
     }
 
     fn height(&self) -> Pixels {
@@ -212,6 +220,7 @@ pub struct TextField {
     /// Text an input method is still composing.
     marked: Option<Range<usize>>,
     multiline: bool,
+    secret: bool,
     disabled: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -229,7 +238,7 @@ pub struct TextField {
 impl std::fmt::Debug for TextField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TextField")
-            .field("text", &self.text)
+            .field("text", &self.shown())
             .field("selection", &self.selection)
             .field("multiline", &self.multiline)
             .finish_non_exhaustive()
@@ -266,6 +275,7 @@ impl TextField {
             reversed: false,
             marked: None,
             multiline: false,
+            secret: false,
             disabled: false,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -284,6 +294,23 @@ impl TextField {
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
         self
+    }
+
+    /// Draws dots in place of the text, and gives it to nobody: not to the
+    /// clipboard, a screen reader or an input method.
+    #[must_use]
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// The text as it may be seen.
+    fn shown(&self) -> SharedString {
+        if self.secret {
+            DOT.repeat(self.text.len()).into()
+        } else {
+            self.text.clone().into()
+        }
     }
 
     pub fn text(&self) -> &str {
@@ -389,6 +416,10 @@ impl TextField {
     }
 
     fn previous_word(&self, offset: usize) -> usize {
+        // Where the words of a secret end is part of the secret.
+        if self.secret {
+            return 0;
+        }
         self.text[..offset]
             .unicode_word_indices()
             .next_back()
@@ -396,6 +427,9 @@ impl TextField {
     }
 
     fn next_word(&self, offset: usize) -> usize {
+        if self.secret {
+            return self.text.len();
+        }
         self.text[offset..]
             .unicode_word_indices()
             .next()
@@ -553,7 +587,7 @@ impl TextField {
     }
 
     fn copy(&self, cx: &mut App) {
-        if !self.selection.is_empty() {
+        if !self.selection.is_empty() && !self.secret {
             let text = self.text[self.selection.clone()].to_owned();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
@@ -591,6 +625,9 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.secret {
+            return None;
+        }
         let range = self.utf8_range(&range);
         actual.replace(self.utf16_range(&range));
         Some(self.text[range].to_owned())
@@ -752,8 +789,9 @@ impl Element for TextElement {
         let text: SharedString = if empty {
             field.placeholder.clone()
         } else {
-            field.text.clone().into()
+            field.shown()
         };
+        let scale = if field.secret && !empty { DOT.len() } else { 1 };
         let run = |len, underline| TextRun {
             len,
             font: style.font(),
@@ -764,16 +802,16 @@ impl Element for TextElement {
         };
         let runs = match &field.marked {
             Some(marked) if !empty => vec![
-                run(marked.start, None),
+                run(marked.start * scale, None),
                 run(
-                    marked.len(),
+                    marked.len() * scale,
                     Some(UnderlineStyle {
                         color: Some(style.color),
                         thickness: px(1.),
                         wavy: false,
                     }),
                 ),
-                run(text.len() - marked.end, None),
+                run(text.len() - marked.end * scale, None),
             ],
             _ => vec![run(text.len(), None)],
         };
@@ -791,6 +829,7 @@ impl Element for TextElement {
                 .into_vec(),
             line_height: window.line_height(),
             bounds,
+            scale,
         };
 
         let caret_width = px(1.5);
@@ -919,7 +958,7 @@ impl Render for TextField {
             .id("text-field")
             .role(role)
             .aria_label(self.placeholder.clone())
-            .aria_value(self.text.clone())
+            .aria_value(self.shown())
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Backspace, _, cx| {
