@@ -106,6 +106,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
 
+    /// How many merges an ordinary rebase onto `onto` would flatten: what they brought
+    /// is replayed, and they are not. None when `rebase.rebaseMerges` keeps them.
+    fn flattens(&self, onto: &str) -> Result<usize, GitError>;
+
     /// The files Git would write over without refusing, if it did `by` now. They are
     /// in no commit: untracked for a hard reset, and ignored for everything else,
     /// where Git refuses over the others itself.

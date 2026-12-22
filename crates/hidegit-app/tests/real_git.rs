@@ -355,3 +355,34 @@ fn a_stash_that_was_kept_is_said() {
     assert_eq!(said(&app).len(), 1);
     assert!(said(&app)[0].contains("left conflicts"), "{:?}", said(&app));
 }
+
+/// The plan of an interactive rebase says it, and this question did not.
+#[test]
+fn a_rebase_that_flattens_merges_says_how_many() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git switch -q -c other && echo 1 > a && git add a && git commit -qm a
+         git switch -q -c side main && echo 1 > b && git add b && git commit -qm b
+         git merge -q --no-ff -m joined other && git switch -q main
+         echo 2 > f && git commit -qam f",
+    );
+    let asked = |onto: &str| {
+        let mut app = repo.opened();
+        app.send(RepoMessage::RebaseRequested {
+            onto: onto.to_owned(),
+            autosquash: false,
+        });
+        app.until("it asks", |app| app.app.confirming.is_some());
+        app.app.app.confirming.unwrap().body
+    };
+    assert!(!asked("other").contains("left out"), "there are none");
+    repo.sh("git switch -q side");
+    assert!(
+        asked("main").contains("1 merge is left out"),
+        "{}",
+        asked("main")
+    );
+    // With this set, Git makes them again.
+    repo.sh("git config rebase.rebaseMerges true");
+    assert!(!asked("main").contains("left out"), "{}", asked("main"));
+}

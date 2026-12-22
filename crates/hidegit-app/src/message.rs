@@ -717,6 +717,8 @@ pub enum RepoMessage {
         onto: String,
         autosquash: bool,
         files: Vec<PathBuf>,
+        /// How many merges come out flat.
+        merges: usize,
     },
 
     // ---- history operations ----

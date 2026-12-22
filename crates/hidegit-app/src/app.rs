@@ -2634,17 +2634,26 @@ impl Hidegit {
             },
 
             RepoMessage::RebaseRequested { onto, autosquash } => {
-                let backend = Arc::clone(&repo.backend);
                 let by = Incoming::Rebase {
                     onto: onto.clone(),
                     ordinary: !autosquash,
                 };
-                Task::perform(looked(backend, by), move |files| {
-                    let (onto, files) = (onto.clone(), files);
+                let files = looked(Arc::clone(&repo.backend), by);
+                let backend = Arc::clone(&repo.backend);
+                let to = onto.clone();
+                let found = async move {
+                    let merges = tokio::task::spawn_blocking(move || backend.flattens(&to));
+                    // Not known is not said. A branch that is not there is refused
+                    // by the rebase, in Git's words.
+                    let merges = merges.await.ok().and_then(Result::ok).unwrap_or_default();
+                    (files.await, merges)
+                };
+                Task::perform(found, move |(files, merges)| {
                     let found = RepoMessage::RebaseFound {
                         onto,
                         autosquash,
                         files,
+                        merges,
                     };
                     Message::Repo(index, found)
                 })
@@ -2654,8 +2663,15 @@ impl Hidegit {
                 onto,
                 autosquash,
                 files,
+                merges,
             } => {
-                let rewritten = self.app.text.fill("dialog.rebase.body", &[("onto", &onto)]);
+                let mut rewritten = self.app.text.fill("dialog.rebase.body", &[("onto", &onto)]);
+                if merges > 0 {
+                    let say = &self.app.text;
+                    let flat = say.plural(merges, "plan.merges.one", "plan.merges.other");
+                    let flat = flat.replace("{count}", &merges.to_string());
+                    rewritten = format!("{rewritten} {flat}");
+                }
                 self.app.confirming = Some(Confirmation {
                     title: if autosquash {
                         self.app

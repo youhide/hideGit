@@ -495,6 +495,11 @@ impl GitBackend for FakeBackend {
         })
     }
 
+    fn flattens(&self, _onto: &str) -> Result<usize, GitError> {
+        self.check()?;
+        Ok(self.commits.iter().filter(|c| c.is_merge()).count())
+    }
+
     fn overwrites(&self, _by: &Incoming) -> Result<Vec<PathBuf>, GitError> {
         self.check()?;
         Ok(self.overwrites.clone())

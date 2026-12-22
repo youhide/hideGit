@@ -558,6 +558,20 @@ impl GitBackend for HybridBackend {
         gix_read::read_blob(&self.repo(), id)
     }
 
+    fn flattens(&self, onto: &str) -> Result<usize, GitError> {
+        let repo = self.repo();
+        let config = repo.config_snapshot();
+        let kept = config.string("rebase.rebaseMerges");
+        if kept.is_some_and(|kept| !matches!(&**kept, b"false" | b"no" | b"off" | b"0")) {
+            return Ok(0);
+        }
+        let Some(head) = gix_read::head(&repo)?.target() else {
+            return Ok(0);
+        };
+        let own = gix_read::only_in(&repo, head, self.commit_of(onto)?)?;
+        gix_read::merges_of(&repo, &own)
+    }
+
     fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError> {
         let repo = self.repo();
         let head = gix_read::head(&repo)?.target();
