@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
-use hidegit_app::conflicts::{OnDisk, Version, Whole};
+use hidegit_app::conflicts::{self, OnDisk, Whole};
 use hidegit_app::fixtures::{app_with_branches, change, commits};
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::{self, Content, Preview};
@@ -455,7 +455,12 @@ const COLORS: usize = 8; // As many as the theme has, so that no two lanes side 
 }
 
 /// A merge stopped by a path that is settled as a whole.
-pub fn whole(path: &str, kind: ConflictKind, sides: [Option<Version>; 2], disk: OnDisk) -> Hidegit {
+pub fn whole(
+    path: &str,
+    kind: ConflictKind,
+    sides: [Option<conflicts::Version>; 2],
+    disk: OnDisk,
+) -> Hidegit {
     let mut app = conflicted();
     let repo = &mut app.app.repos[0];
     repo.resolver = None;

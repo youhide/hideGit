@@ -345,8 +345,17 @@ mod tests {
         let Ok(Opened::Whole(b)) = open(&backend, dir.path(), path, kind, true) else {
             panic!("it was asked for whole");
         };
-        assert_eq!((&b.ours, &b.theirs), (&Some(Version::Marked), &None));
-        assert!(!b.can_take(Take::Ours) && b.can_take(Take::Neither));
+        // Only on disk before Git 2.34, and then the side is as it was.
+        let marked = b.ours == Some(Version::Marked);
+        let stage = std::process::Command::new("git")
+            .args(["show", ":2:b"])
+            .current_dir(dir.path())
+            .output();
+        let stage = String::from_utf8(stage.expect("git runs").stdout).unwrap();
+        assert!(stage.starts_with("1\n"));
+        assert_eq!(marked, stage.contains("<<<<<<<"));
+        assert_eq!(b.can_take(Take::Ours), !marked);
+        assert!(b.theirs.is_none() && b.can_take(Take::Neither));
 
         let gone = whole(dir.path(), "a");
         assert_eq!(gone.disk, OnDisk::Nothing);
