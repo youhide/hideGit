@@ -138,7 +138,7 @@ states.
 | `notify-rust` | 4 | Native desktop notifications | M4 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
-| `two-face` | 0.4 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
+| `two-face` | 0.5 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
 in one place. Crates whose milestone has not arrived carry no version here — recording a number
@@ -297,6 +297,11 @@ window runs or awaits the work: the syntax highlighter and the picture decoders.
 `hidegit_app::contained`, which catches the panic after the hook has written its report. A diff is then shown
 without colours, and a picture as one that cannot be shown. A picture of more than 64 million pixels, its
 frames together, is refused before it is decoded, because a file of a few bytes can ask for any size.
+
+Catching does nothing against a parser that never returns, and the highlighter cannot be interrupted within a
+line. With `two-face` 0.4, `a = b /* c */` in a JavaScript file was enough: some grammars go round for ever in
+the regex engine used here. 0.5.3 has none of those but `Command Help`, which `highlight.rs` refuses by name.
+A new version of `two-face`, `syntect` or `fancy-regex` needs every grammar tried again.
 
 **Topological order is computed by hideGit, not by gitoxide.** `gix` offers breadth-first and
 date-ordered traversal but not `--topo-order`, so the date-ordered walk is corrected afterwards by
