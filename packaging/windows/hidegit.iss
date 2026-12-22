@@ -65,3 +65,11 @@ Name: "{autodesktop}\hideGit"; Filename: "{app}\hidegit.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\hidegit.exe"; Description: "{cm:LaunchProgram,hideGit}"; Flags: nowait postinstall skipifsilent
+; hideGit runs this to update itself, and says whether to open it again.
+Filename: "{app}\hidegit.exe"; Flags: nowait; Check: Reopens
+
+[Code]
+function Reopens: Boolean;
+begin
+  Result := ExpandConstant('{param:reopen|no}') = 'yes';
+end;

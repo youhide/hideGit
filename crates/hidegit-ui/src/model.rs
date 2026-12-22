@@ -22,6 +22,7 @@ use gpui::{
 use hidegit_app::running::Running;
 use hidegit_app::state::App;
 use hidegit_app::task::{Item, UiRequest};
+use hidegit_app::updates::UpdateMessage;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task, watcher};
 use tokio::task::AbortHandle;
 
@@ -178,10 +179,15 @@ impl Model {
         // The two ways out: the application quits, or its window closes.
         cx.on_app_quit(|model, _| {
             model.settle();
+            model.state.on_the_way_out();
             std::future::ready(())
         })
         .detach();
-        cx.on_release(|model, _| model.settle()).detach();
+        cx.on_release(|model, _| {
+            model.settle();
+            model.state.on_the_way_out();
+        })
+        .detach();
 
         let mut model = Self {
             state,
@@ -289,6 +295,18 @@ impl Model {
                 // moved on.
                 let _ = reply.send(self.is_typing(window));
             }
+            UiRequest::Leave {
+                opens,
+                repositories,
+            } => match opens {
+                Some(program) => {
+                    let repositories = repositories.into_iter().map(Into::into).collect();
+                    cx.set_restart_path(program);
+                    cx.set_restart_arguments(repositories);
+                    cx.restart();
+                }
+                None => cx.quit(),
+            },
             UiRequest::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             UiRequest::PickFolder { title, reply } => {
                 let picking = cx.prompt_for_paths(PathPromptOptions {
@@ -391,6 +409,13 @@ impl Live {
                     }
                 }))
             }
+            Running::Updates => Some(self.runtime.spawn(async move {
+                // What the window needs to show itself goes first.
+                tokio::time::sleep(SETTLED).await;
+                while say(UpdateMessage::Look { asked: false }.into()) {
+                    tokio::time::sleep(hidegit_forge::update::INTERVAL).await;
+                }
+            })),
             // The window's to report, not a job: see `keys::shell`.
             Running::Pointer => None,
         }

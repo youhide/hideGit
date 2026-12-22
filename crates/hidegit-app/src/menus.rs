@@ -91,6 +91,7 @@ const BAR: &[(&str, &[Entry])] = &[
         "menu.app",
         &[
             Entry::Standard(Standard::About),
+            Asks("updates"),
             Separator,
             Asks("settings"),
             Separator,

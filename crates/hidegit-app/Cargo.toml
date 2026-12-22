@@ -25,17 +25,20 @@ serde = { version = "1", features = ["derive"] }
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "local-offset", "macros"] }
 tokio = { version = "1", features = ["rt", "time"] }
+tempfile.workspace = true
 toml = "0.9"
 tracing.workspace = true
 # syntect, with the grammars it does not ship — TOML and TypeScript among them.
 # Its regex engine is the pure-Rust one, so nothing here needs a C compiler.
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-default-fancy"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 hidegit-core = { workspace = true, features = ["fake", "fixture"] }
 hidegit-forge = { workspace = true, features = ["fake"] }
-tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [lints]

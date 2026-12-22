@@ -70,7 +70,7 @@ Dependencies point downward only. `hidegit-core` depends on neither GPUI nor `hi
 | Crate | Responsibility | Must not depend on |
 |---|---|---|
 | `hidegit-core` | Git domain types, `GitBackend` and its hybrid implementation, commit graph layout, diff model | Any GUI toolkit, `hidegit-forge`, any HTTP client |
-| `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling, the update check | Any GUI toolkit |
+| `hidegit-forge` | `Forge` trait, GitHub implementation, OAuth device flow, token storage, PR polling, finding and downloading a newer hideGit | Any GUI toolkit |
 | `hidegit-app` | State, messages, `update`, key bindings, the command and shortcut tables, theme colours, syntax highlighting, translations | Any GUI toolkit, even optionally |
 | `hidegit-ui` | The window: the views, controls, menus and commit graph that draw all that with GPUI | — |
 | `hidegit` | Binary: CLI arguments, configuration and state files, logging, panic reports, choosing a `git` | — |
@@ -259,11 +259,14 @@ is safe Rust so neither can be left structurally invalid, and the worst a recove
 stale — which is what `invalidate` already exists to clear. The GitHub client handle in
 `hidegit-forge` is recovered the same way and for the same reason.
 
-**The update check is not a forge feature.** It lives in `hidegit-forge` because that is where the
+**Updating hideGit is not a forge feature.** Finding and downloading a release lives in `hidegit-forge` because that is where the
 HTTP client is, but it reads one fixed public repository, unauthenticated, and has nothing to do with
-whether anybody is signed in. It goes through octocrab's generic `get` with hideGit's own three-field
+whether anybody is signed in. It goes through octocrab's generic `get` with hideGit's own
 release type rather than octocrab's `Release`, which carries three dozen fields this does not read
 and every one of which would have to be faked in a test.
+
+Putting it in place is `hidegit-app::updates::install`, which knows the kinds of copy there are and runs the
+system's own tools. [ADR-0015](./adr/0015-hidegit-replaces-itself.md) has the design.
 
 **User-facing text is keys in the code and strings in a catalogue.** `hidegit-app::i18n` loads
 `locales/<tag>.toml` from beside `config.toml`, falling back per key to the English catalogue
@@ -790,7 +793,7 @@ defaults plus a warning, never a failure to start.
 
 **Nothing but the window's place waits for a quiet moment, and nothing waits only for the exit.** A kill or a
 panic never gets to one. The recents list is written when it changes, a divider when its drag ends, a setting as
-it is made, and the day of the update check when it answers. Where the window is arrives per frame while it is
+it is made. Where the window is arrives per frame while it is
 dragged, so it is written half a second after it stops, and on the way out if that has not passed. Every write
 stages to a sibling file and `rename`s over the target, because a write that happens while the application runs
 is a write that can be interrupted part-way.

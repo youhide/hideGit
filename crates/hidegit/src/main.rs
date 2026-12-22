@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
-use hidegit_app::{Hidegit, Message, Task, update_check};
+use hidegit_app::{Hidegit, Message, Task};
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, program};
 use hidegit_ui::model::Placement;
 
@@ -93,6 +93,9 @@ fn main() {
         }
     }
 
+    // What an update left behind. It can be large, and nothing waits for it.
+    std::thread::spawn(hidegit_app::updates::install::clean);
+
     let state: State = paths
         .as_ref()
         .map(|p| config::load(&p.state))
@@ -131,18 +134,12 @@ fn main() {
         announced_panic: state.announced_panic,
         unannounced_panic: unannounced,
         announced_update: state.announced_update,
-        last_update_check: state.last_update_check,
         panes: state.panes,
     };
 
     let (app, task) = application(initial, paths.as_ref(), &config, &session);
     let keeper = Keeper::new(paths, config, session);
     hidegit_ui::run(app, task, place, Box::new(keeper));
-}
-
-/// The wall clock in seconds, for the once-a-day rule.
-fn now_seconds() -> i64 {
-    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
 /// What the last session left behind, read from `state.toml` before the window
@@ -161,7 +158,6 @@ struct Session {
     /// A newer one, which they have not been told about yet.
     unannounced_panic: Option<String>,
     announced_update: Option<String>,
-    last_update_check: Option<i64>,
     /// Where the dividers between the panes were left.
     panes: config::Panes,
 }
@@ -229,12 +225,7 @@ fn application(
         ui.app.complain(title, body, &[("path", path)]);
     }
 
-    let check = update_check::check(
-        config.diagnostics.check_for_updates,
-        session.last_update_check,
-        now_seconds(),
-    );
-    (ui, Task::batch([task, check]))
+    (ui, task)
 }
 
 /// What outlives the session, written down as it changes.
@@ -250,8 +241,6 @@ struct Keeper {
     /// The last panic report the user was told about, written back out so the
     /// notice does not repeat on every start.
     announced_panic: Option<String>,
-    /// When the update check last ran.
-    last_update_check: Option<i64>,
     /// What the message being acted on touches.
     settings: bool,
     state: bool,
@@ -266,7 +255,6 @@ impl Keeper {
             // The one just announced, or the one from before if there was
             // nothing new to say.
             announced_panic: session.unannounced_panic.or(session.announced_panic),
-            last_update_check: session.last_update_check,
             settings: false,
             state: false,
         }
@@ -295,12 +283,8 @@ impl Keeper {
         // because there are ordinary ways to quit that never reach an exit
         // handler: a kill or a panic reaches nothing at all.
         self.state |= matches!(message, Message::RepositoryOpened(_));
-        // Whatever the answer was: a check that found nothing still asked today.
-        // At once, or one lost to a kill would run again on the next start.
-        if matches!(message, Message::UpdateChecked(_)) {
-            self.last_update_check = Some(now_seconds());
-            self.state = true;
-        }
+        // The one way to say that a newer hideGit is of no interest.
+        self.state |= matches!(message, Message::ToastDismissed(id) if *id != u64::MAX);
         // Written when a drag ends rather than while it runs: the same
         // reason the window's own geometry is not written per frame, and
         // here it is one file write instead of one per pointer movement.
@@ -383,7 +367,7 @@ impl Keeper {
             announced_panic: self.announced_panic.clone(),
             panes: app.layout.into(),
             announced_update: app.announced_update.clone(),
-            last_update_check: self.last_update_check,
+            last_update_check: None,
         };
 
         config::save(&paths.state, &state);

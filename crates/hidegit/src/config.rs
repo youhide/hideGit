@@ -117,7 +117,7 @@ impl Default for WindowConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiagnosticsConfig {
-    /// Ask GitHub, at most once a day, whether there is a newer hideGit.
+    /// Ask GitHub, at the start and every hour, whether there is a newer hideGit.
     ///
     /// On, unlike `panic_reports`, and for a reason specific to this project:
     /// hideGit ships from GitHub Releases and no operating system will ever
@@ -153,17 +153,12 @@ pub struct State {
     pub window: Geometry,
     #[serde(rename = "recent")]
     pub recents: Vec<RecentRepository>,
-    /// The release hideGit last said was available, as its tag.
-    ///
-    /// Same reason as the panic report below: without it the notice repeats on
-    /// every start until the update is installed, which teaches people to
-    /// dismiss it without reading.
+    /// The newer hideGit the user closed the notice of, as its tag, so that it does
+    /// not come back.
     pub announced_update: Option<String>,
-    /// When the update check last ran, as a Unix timestamp.
-    ///
-    /// Held as a number rather than a date because it is only ever compared
-    /// against another instant, and a wrong-looking date in a hand-edited file
-    /// should not be able to break parsing.
+    /// Read and not used. Versions up to 0.0.3 asked once a day and wrote down when,
+    /// and a key that is not known loses the whole file.
+    #[serde(skip_serializing)]
     pub last_update_check: Option<i64>,
     /// The last panic report hideGit told the user about.
     ///
@@ -679,7 +674,7 @@ pub struct Settings {
     pub remember_geometry: bool,
     /// Write a report to disk when hideGit panics.
     pub panic_reports: bool,
-    /// Ask GitHub, at most once a day, whether there is a newer hideGit.
+    /// Ask GitHub, at the start and every hour, whether there is a newer hideGit.
     pub check_for_updates: bool,
     /// What to open a repository with, as [`ToolsConfig`] holds it.
     pub editor: String,

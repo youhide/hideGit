@@ -13,7 +13,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
-use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
+use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
@@ -668,18 +668,24 @@ impl Shell {
             } else {
                 (Icon::Warning, theme.danger)
             };
-            let button = if let Some(link) = &toast.link {
-                let open = self.sends(Message::OpenUrl(link.clone()));
-                let label = text.get("toast.update.open").to_owned();
-                let button = Button::new(("toast-open", id), label).icon(Icon::External);
-                Some(button.on_click(move |_, window, cx| open(window, cx)))
-            } else if toast.is_note || (toast.advice.is_empty() && toast.details.is_empty()) {
-                None
-            } else {
+            let mut buttons: Vec<Button> = Vec::new();
+            for (at, offer) in toast.offers.iter().enumerate() {
+                let does = self.sends(offer.message());
+                let label = text.get(offer.label()).to_owned();
+                let button = Button::new(("toast-offer", id * 10 + at), label)
+                    .on_click(move |_, window, cx| does(window, cx));
+                buttons.push(match offer {
+                    Offer::Page(_) => button.icon(Icon::External).quiet(),
+                    Offer::Cancel => button.quiet(),
+                    Offer::Install | Offer::Restart => button.primary(),
+                });
+            }
+            if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
-                Some(button.on_click(move |_, window, cx| copy(window, cx)))
-            };
+                let button = button.on_click(move |_, window, cx| copy(window, cx));
+                buttons.push(button.quiet());
+            }
             div()
                 .id(("toast", id))
                 .debug_selector(|| format!("toast-{id}"))
@@ -740,7 +746,9 @@ impl Shell {
                             .child(spoken(("toast-words", id), toast.details.clone())),
                     )
                 })
-                .children(button.map(|button| div().flex().justify_end().child(button.quiet())))
+                .when(!buttons.is_empty(), |card| {
+                    card.child(div().flex().justify_end().gap_2().children(buttons))
+                })
         };
         Some(
             div()

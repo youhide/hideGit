@@ -53,8 +53,9 @@ gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] 
 notify-debouncer-full = "0.6"
 # Overwrites a password when it is dropped.
 zeroize = "1"
-# Stops a whole group of processes, which the standard library cannot.
+# Stops a whole group of processes and exchanges the names of two folders, which the standard library cannot.
 rustix = { version = "1", features = ["process"] }
+tempfile = "3"
 thiserror = "2"
 time = "0.3"
 tracing = "0.1"

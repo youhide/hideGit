@@ -23,6 +23,9 @@ pub enum Running {
     /// The interval is part of what makes it *this* timer, so a failure or a
     /// thin budget replaces the timer rather than waiting for its next tick.
     Poll { index: usize, every: Duration },
+    /// Look for a newer hideGit now, and again every
+    /// [`INTERVAL`](hidegit_forge::update::INTERVAL).
+    Updates,
     /// Report where the pointer is, and when it is let go, for the divider being
     /// dragged.
     ///

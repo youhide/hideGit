@@ -56,12 +56,20 @@ scripts/package-macos.sh "$version"
 if [[ $(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null) == true ]]; then
     gh release delete "$tag" --yes
 fi
+# What is new first, when it is written, and then the downloads.
+notes=$(mktemp)
+if [[ -f docs/releases/$version.md ]]; then
+    cat "docs/releases/$version.md" >"$notes"
+    printf '\n## Downloads\n\n' >>"$notes"
+fi
+cat packaging/release-notes.md >>"$notes"
 gh release create "$tag" "dist/hideGit-$version-macos-universal.dmg" \
-    --draft --prerelease \
+    --draft \
     --title "hideGit $version" \
-    --notes-file packaging/release-notes.md \
+    --notes-file "$notes" \
     --generate-notes \
     --target "$(git rev-parse HEAD)"
+rm -f "$notes"
 
 git tag "$tag"
 git push origin "refs/tags/$tag"

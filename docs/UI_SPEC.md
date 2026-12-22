@@ -396,8 +396,20 @@ for each other. **Copy details** takes all of it.
 
 A **note** is a toast for what nothing else on screen would tell when nothing failed: a stash that was kept, commits
 a rebase left out, a missing `git-lfs`, a newer hideGit, a sign-in that ran out. It has the accent and not the
-danger colour, reads as a sentence and not as output, and has no **Copy details**. That of a newer hideGit has a
-button to its page.
+danger colour, reads as a sentence and not as output, and has no **Copy details**. That of a newer hideGit has
+buttons, and goes through these:
+
+| Stage | Says | Buttons |
+|---|---|---|
+| Found | The version, and the one that is running | **What is new**, **Install** |
+| Found, and this copy is a package manager's | That it is updated the way it was installed | **What is new** |
+| Downloading | How much of how much | **Cancel** |
+| Ready | That it takes the place of this one on a restart or on quitting | **Restart** |
+| Failed | What the system or the network said, and that nothing changed | **What is new**, **Copy details** |
+
+**Restart** opens the repositories that were open, and waits for Git to finish first. Closing the first one means
+no more of that version until a newer one is out. **Check for updates…**, in the application's menu and in the
+palette, always answers, also when there is nothing newer.
 
 A question that names files puts each on a line of its own, five at most and then how many more.
 

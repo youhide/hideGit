@@ -37,7 +37,7 @@ pub mod state;
 pub mod task;
 pub mod theme;
 pub mod tools;
-pub mod update_check;
+pub mod updates;
 pub mod watcher;
 
 pub use app::Hidegit;

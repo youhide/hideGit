@@ -72,6 +72,18 @@ a server. `git` and `ssh` start the `hidegit` binary for it, which reaches the o
 What it does not do is protect from another program that runs as the same user, or from a hook, which Git
 starts with the same environment and which could ask a question of its own.
 
+### hideGit replaces itself
+
+After its user presses Install, and never before. [ADR-0015](./docs/adr/0015-hidegit-replaces-itself.md) has the
+design. What it promises:
+
+- The file comes over HTTPS from the releases of this repository, and has the size and SHA-256 GitHub gives for it.
+- On macOS the new application is signed with the same identifier by the same Developer ID team as the one that is
+  running, and that is checked again when it is put in place.
+
+On Linux and Windows the packages are not signed, so whoever can publish a release in this repository can replace
+hideGit there. That is the same trust a download by hand asks for.
+
 ### Shelling out to `git`
 
 hideGit runs `git` for push, merge and rebase: the installed one, or on macOS and Windows the one that
