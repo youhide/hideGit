@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change};
-use hidegit_app::state::{DetailPane, PrState, Section, Selection, StagingRow};
+use hidegit_app::state::{BlameView, DetailPane, PrState, Section, Selection, StagingRow};
 use hidegit_core::model::{
     Branch, ChangeStatus, CommitDetail, Diff, DiffLine, DiffStats, Divergence, FileDiff,
     FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote, StashEntry, Tag,
     WorktreeStatus,
 };
+use hidegit_core::ops::BlameLine;
 use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
 use time::OffsetDateTime;
 
@@ -172,6 +173,55 @@ pub fn commit() -> Hidegit {
     };
     app
 }
+
+/// The same commit with the blame of its first file open: three commits, one of
+/// which comes back further down.
+pub fn blamed() -> Hidegit {
+    let mut app = commit();
+    let repo = &mut app.app.repos[0];
+    let ids: Vec<_> = repo.graph.commits.iter().map(|c| c.id).collect();
+    let touched = |line: usize| match line {
+        0..=2 => 1,
+        3..=4 => 0,
+        5..=8 => 1,
+        _ => 2,
+    };
+    let lines = BLAMED.lines().enumerate().map(|(at, text)| BlameLine {
+        commit: ids[touched(at) % ids.len()],
+        lineno: at as u32 + 1,
+        text: text.to_owned(),
+    });
+    repo.blame = Some(BlameView {
+        path: "src/graph.rs".into(),
+        at: ids[0],
+        lines: lines.collect(),
+        commits: repo
+            .graph
+            .commits
+            .iter()
+            .map(|commit| (commit.id, commit.clone()))
+            .collect(),
+    });
+    app
+}
+
+const BLAMED: &str = "\
+impl Lanes {
+    /// The lane a commit is drawn in.
+    pub fn place(&mut self, commit: &Commit) -> usize {
+        let lane = self.reserved(commit.id).unwrap_or_else(|| self.next());
+        for parent in &commit.parents {
+            self.edges.push(Edge { from: lane, to: *parent });
+        }
+        lane
+    }
+
+    fn close(&mut self, lane: usize) {
+        self.open.remove(&lane);
+        self.count = self.open.len();
+    }
+}
+";
 
 const README: &str = "\
 @@ -1,4 +1,5 @@

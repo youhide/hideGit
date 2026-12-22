@@ -369,7 +369,12 @@ impl DiffView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let half = div().flex_1().min_w_0().min_h(px(LINE)).flex();
+        let half = div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(LINE))
+            .flex()
+            .font_family(MONOSPACE);
         let line = place.and_then(|place| Some((place, self.line(place)?)));
         let Some((place, line)) = line else {
             return half.bg(theme.sidebar).into_any_element();
@@ -514,7 +519,8 @@ impl DiffView {
             .items_center()
             .gap_2()
             .bg(theme.card)
-            .border_y_1()
+            .border_b_1()
+            .when(at > 0, |row| row.border_t_1())
             .border_color(theme.border)
             .when(here, |row| {
                 row.child(
@@ -532,6 +538,7 @@ impl DiffView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .font_family(MONOSPACE)
                     .text_color(theme.muted)
                     .child(hunk.header.trim_end().to_owned()),
             )
@@ -761,7 +768,6 @@ impl Render for DiffView {
                 None => div()
                     .flex_1()
                     .min_h_0()
-                    .font_family(MONOSPACE)
                     .text_size(px(12.))
                     .line_height(px(LINE))
                     .on_mouse_up(
