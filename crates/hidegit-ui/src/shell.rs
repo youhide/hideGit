@@ -21,7 +21,9 @@ use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
-use crate::components::{Button, IconButton, Segmented, caption, prose, spoken};
+use crate::components::{
+    Accessible as _, Button, IconButton, Reads as _, Segmented, caption, prose, spoken,
+};
 use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
@@ -334,14 +336,14 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(card.title),
+                                    .reads(("suggestion-title", at), card.title),
                             )
                             .child(
                                 div()
                                     .truncate()
                                     .text_xs()
                                     .text_color(theme.muted)
-                                    .child(card.why),
+                                    .reads(("suggestion-why", at), card.why),
                             ),
                     )
                     // The first is the strongest, and the only one filled.
@@ -370,13 +372,13 @@ impl Shell {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(text.get("suggest.title").to_owned()),
+                            .reads("suggest-title", text.get("suggest.title").to_owned()),
                     )
                     .child(
                         div()
                             .pb_2()
                             .text_color(theme.muted)
-                            .child(text.get(body).to_owned()),
+                            .reads("suggest-body", text.get(body).to_owned()),
                     )
                     .children(cards)
                     .child(div().pt_1().flex().flex_wrap().gap_2().children(
@@ -454,7 +456,8 @@ impl Shell {
                     div()
                         .flex_none()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(text.get(branch_caption(state)).to_owned()),
+                        .reads("banner-state", text.get(branch_caption(state)).to_owned())
+                        .announced(),
                 )
                 .child(
                     div()
@@ -462,7 +465,8 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(theme.muted)
-                        .child(detail),
+                        .reads("banner-detail", detail)
+                        .announced(),
                 )
                 .children(buttons),
         )
@@ -482,7 +486,11 @@ impl Shell {
                         .max_w(px(420.))
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .reads(
+                            SharedString::from(format!("arriving-{title}")),
+                            title.clone(),
+                        )
+                        .announced(),
                 )
                 .child(
                     div()
@@ -490,7 +498,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(theme.muted)
-                        .child(detail),
+                        .reads(SharedString::from(format!("arriving-at-{title}")), detail),
                 )
         };
         let mut lines: Vec<_> = hidegit
@@ -543,6 +551,7 @@ impl Shell {
                     .debug_selector(|| format!("recent-{at}"))
                     .role(Role::Button)
                     .aria_label(name.clone())
+                    .aria_description(path.display().to_string())
                     .tab_index(0)
                     .flex()
                     .items_center()
@@ -598,7 +607,7 @@ impl Shell {
                             .child(
                                 div()
                                     .text_color(theme.muted)
-                                    .child(text.get("welcome.tagline").to_owned()),
+                                    .reads("tagline", text.get("welcome.tagline").to_owned()),
                             ),
                     )
                     .child(

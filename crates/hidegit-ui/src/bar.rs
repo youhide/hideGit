@@ -17,7 +17,7 @@ use hidegit_forge::PrRole;
 
 use crate::branches;
 use crate::chrome::{self, TRAFFIC_LIGHTS};
-use crate::components::{Badge, IconButton};
+use crate::components::{Accessible as _, Badge, IconButton};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
@@ -380,11 +380,18 @@ fn then_push(ahead: usize) -> &'static str {
 
 /// Two lines beside an icon, the whole height of the bar.
 /// What the third cell says instead of the next step.
-fn under_way(how_far: String, what: String, theme: Theme) -> Div {
+fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
+    let heard = how_far.clone();
     let how_far = div().truncate().text_xs().child(how_far);
     let what_it_is = div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD);
     div()
+        .id("bar-running")
         .debug_selector(|| "bar-running".into())
+        // Its beginning is read out, and not every step of it.
+        .role(Role::Status)
+        .aria_label(what.clone())
+        .aria_description(heard)
+        .announced()
         .relative()
         .h_full()
         .px_3()

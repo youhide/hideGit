@@ -760,8 +760,22 @@ code 20px at 12px of type. Space between things comes from GPUI's own steps of 4
 Icons are one-colour drawings on a 16px grid, embedded and tinted where they are used, and the same on every
 system. No emoji and no icon font: each system draws those its own way, or not at all.
 
-**What a dialog or a toast says is there for a screen reader too**, and not only its buttons: `spoken` draws
-text that is. Drawn text alone does not exist for one, and nobody should have to trust a server unheard.
+**What is only drawn does not exist for a screen reader**, so all that somebody has to know has a role and its
+words: `spoken` and `reads` draw a text that is read too. A row says in one piece what is drawn in several: a file
+with what happened to it and whether it is staged, a commit with its branches, author and age, a line of a diff
+with its number and whether it was added or removed. A list says how many it has, and only the rows on screen are
+in it.
+
+- The keyboard is in the window, and what a reader is told has it is the selected file, commit or menu item. The
+  arrows put it there from any button. In a finder the keyboard stays in the field, and the row that is marked is
+  read out.
+- What appears by itself is read out: a toast, an operation that starts, a banner, a search that ends, the hunk
+  that `J` and `K` go to.
+- A reader costs about half a millisecond a frame while a history of 100,000 commits scrolls, of the 16.7 there are.
+
+Still missing: the text of a field is read as a whole and not by the letter under the caret, a button that is off
+is not told apart on Linux, because the toolkit's adapter calls every button enabled, and the lines of the graph
+are not described.
 
 **An `IconButton` has a label, always.** It is what a screen reader says and what the tooltip shows. Every
 control and list row carries its role and its name for assistive technology.

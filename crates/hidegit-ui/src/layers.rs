@@ -20,7 +20,7 @@ use hidegit_app::state::{
 use hidegit_app::{Hidegit, shortcuts};
 use hidegit_core::ask::{Secret, Wanted};
 
-use crate::components::{Button, IconButton, spoken};
+use crate::components::{Accessible as _, Button, IconButton, spoken};
 use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
@@ -606,7 +606,10 @@ impl Layers {
             .gap_3()
             .id("dialog")
             .role(Role::Dialog)
+            .modal()
             .aria_label(title.to_owned())
+            // Until a control in it has the keyboard, it is what the title says.
+            .aria_active_descendant()
             .child(heading(title))
             .child(body)
             .child(div().flex().justify_end().gap_2().child(buttons))
@@ -916,7 +919,10 @@ impl Render for Layers {
 
         deferred(
             div()
+                .id("layer")
                 .debug_selector(|| "layer".into())
+                .role(Role::Pane)
+                .modal()
                 .absolute()
                 .top_0()
                 .left_0()

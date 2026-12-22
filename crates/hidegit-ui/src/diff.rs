@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, Focusable as _, Hsla,
-    Image, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task, Window, div, list,
-    prelude::*, px,
+    AccessibleAction, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity,
+    Focusable as _, Hsla, Image, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task,
+    Window, div, list, prelude::*, px,
 };
 use hidegit_app::changes::halves;
 use hidegit_app::diff::{self, Place, Row};
@@ -23,7 +23,7 @@ use hidegit_core::model::{
 
 use crate::changes::{is_folder, split};
 use crate::code::{self, Line};
-use crate::components::{Button, IconButton, Segmented};
+use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -449,8 +449,31 @@ impl DiffView {
                             this.start_picking(at, side, window, cx);
                         }),
                     )
+                    // From a screen reader, which has no pointer to press.
+                    .on_a11y_action(AccessibleAction::Click, {
+                        let this = cx.entity();
+                        move |_, window, cx| {
+                            this.update(cx, |this, cx| {
+                                this.start_picking(at, side, window, cx);
+                                this.drag = None;
+                            });
+                        }
+                    })
             });
 
+        let number = line.new_lineno.or(line.old_lineno).unwrap_or_default();
+        let words = &self.model.read(cx).state().app.text;
+        let heard = match line.kind {
+            LineKind::Added => {
+                format!("{number}, {}: {}", words.get("heard.line.added"), line.text)
+            }
+            LineKind::Removed => format!(
+                "{number}, {}: {}",
+                words.get("heard.line.removed"),
+                line.text
+            ),
+            LineKind::Context => format!("{number}: {}", line.text),
+        };
         let code = self.lines.get(place.0).and_then(|lines| lines.get(place.1));
         let ending = line.no_newline.then(|| {
             let text = &self.model.read(cx).state().app.text;
@@ -471,6 +494,12 @@ impl DiffView {
             )
             .child(
                 div()
+                    .id(match side {
+                        Some(Side::New) => ("diff-line-new", at),
+                        _ => ("diff-line", at),
+                    })
+                    .role(Role::Label)
+                    .aria_value(heard)
                     .flex_1()
                     .min_w_0()
                     .pr_3()
@@ -548,6 +577,17 @@ impl DiffView {
                     .truncate()
                     .font_family(MONOSPACE)
                     .text_color(theme.muted)
+                    .map(|header| {
+                        let count = self.hunks().len();
+                        let counts: [(&str, &dyn std::fmt::Display); 2] =
+                            [("at", &(at + 1)), ("count", &count)];
+                        let lines = hunk.header.trim_end();
+                        let heard = format!("{}, {lines}", text.fill("heard.hunk", &counts));
+                        let header = header.id(("hunk-header", at)).role(Role::Heading);
+                        // J and K leave the keyboard where it is.
+                        let header = header.aria_label(heard);
+                        if here { header.announced() } else { header }
+                    })
                     .child(hunk.header.trim_end().to_owned()),
             )
             .children(actions)
@@ -574,6 +614,7 @@ impl DiffView {
         let (folder, name) = split(path);
         // One piece of text, or the two would be cut and wrapped each by itself.
         let before = from.unwrap_or_default() + &folder.unwrap_or_default();
+        let whole_path = format!("{before}{name}");
 
         let halves = match repo.selection {
             Some(Selection::WorkingDirectory) => halves(path, &repo.status),
@@ -648,10 +689,13 @@ impl DiffView {
                                     .text_color(theme.muted)
                                     .child(before),
                             )
-                            .child(div().flex_none().max_w_full().truncate().child(name)),
+                            .child(div().flex_none().max_w_full().truncate().child(name))
+                            .id("diff-path")
+                            .role(Role::Heading)
+                            .aria_label(whole_path),
                     )
                     .when(added + removed > 0, |line| {
-                        line.child(changes(added, removed, theme))
+                        line.child(changes(added, removed, text, theme))
                     }),
             )
             .children(switch)
@@ -846,8 +890,16 @@ fn compared(both: &[Option<Arc<Image>>; 2], text: &Catalogue, theme: Theme) -> i
                         .flex()
                         .gap_2()
                         .text_xs()
-                        .child(div().text_color(tone).child(text.get(key).to_owned()))
-                        .child(div().text_color(theme.muted).child(size)),
+                        .child(
+                            div()
+                                .text_color(tone)
+                                .reads(("picture", at), text.get(key).to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_color(theme.muted)
+                                .reads(("picture-size", at), size),
+                        ),
                 )
                 .child(framed(picture, at, text, theme));
             Some(version)
@@ -855,8 +907,17 @@ fn compared(both: &[Option<Arc<Image>>; 2], text: &Catalogue, theme: Theme) -> i
 }
 
 /// `+12 −3`.
-pub fn changes(added: usize, removed: usize, theme: Theme) -> impl IntoElement {
+pub fn changes(
+    added: usize,
+    removed: usize,
+    text: &Catalogue,
+    theme: Theme,
+) -> impl IntoElement + use<> {
+    let counts: [(&str, &dyn std::fmt::Display); 2] = [("added", &added), ("removed", &removed)];
     div()
+        .id("line-counts")
+        .role(Role::Label)
+        .aria_value(text.fill("heard.counts", &counts))
         .flex_none()
         .flex()
         .gap_1p5()
@@ -875,7 +936,7 @@ pub fn said(what: String, theme: Theme) -> impl IntoElement {
         .p_6()
         .text_center()
         .text_color(theme.muted)
-        .child(div().max_w(px(420.)).child(what))
+        .child(div().max_w(px(420.)).reads("said", what))
 }
 
 fn tick(picked: bool, theme: Theme) -> impl IntoElement {

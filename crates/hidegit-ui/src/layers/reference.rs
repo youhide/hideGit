@@ -1,6 +1,6 @@
 //! The shortcut reference: every key, by what it does.
 
-use gpui::{AnyElement, App, div, prelude::*, px};
+use gpui::{AnyElement, App, Role, div, prelude::*, px};
 use hidegit_app::message::Message;
 use hidegit_app::shortcuts::{REFERENCE, chord_label};
 
@@ -20,7 +20,11 @@ impl Layers {
                 // What the file moved is shown where it went.
                 let moved = app.keymap.shown_instead_of(binding.shown);
                 let keys = chord_label(moved.unwrap_or(binding.shown));
+                let what = text.get(binding.what);
                 div()
+                    .id(binding.what)
+                    .role(Role::Label)
+                    .aria_value(format!("{keys}: {what}"))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -32,12 +36,7 @@ impl Layers {
                             .flex()
                             .child(KeyChip::new(keys)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(text.get(binding.what).to_owned()),
-                    )
+                    .child(div().flex_1().min_w_0().child(what.to_owned()))
             });
             div()
                 .flex()

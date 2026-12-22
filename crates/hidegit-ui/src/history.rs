@@ -201,13 +201,24 @@ impl History {
         let commit = &repo.graph.commits[at];
         let id = commit.id;
         let open = selected(repo) == Some(id);
+        // Only who listens needs it in one piece.
+        let text = &self.model.read(cx).state().app.text;
+        let mut heard = commit.summary.clone();
+        for name in &commit.refs {
+            heard += ", ";
+            heard += &name.short;
+        }
+        let when = relative_time(commit.time, text);
+        heard += &format!(", {}, {when}", commit.author.name);
 
         div()
             .id(("commit", at))
             .debug_selector(|| format!("commit-{at}"))
             .role(Role::ListBoxOption)
-            .aria_label(commit.summary.clone())
+            .aria_label(heard)
             .aria_selected(open)
+            .aria_position_in_set(at)
+            .when(open, |row| row.aria_active_descendant())
             .absolute()
             .top(px(top))
             .left_0()
@@ -734,6 +745,7 @@ impl Render for History {
                     .id("history-list")
                     .debug_selector(|| "history-list".into())
                     .role(Role::ListBox)
+                    .aria_size_of_set(repo.graph.commits.len())
                     .aria_label(text.get("view.history").to_owned())
                     .relative()
                     .flex_1()

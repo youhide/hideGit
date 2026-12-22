@@ -18,7 +18,7 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
 
 use crate::code::{self, Line};
-use crate::components::{Badge, Button, IconButton, Notice, Tone};
+use crate::components::{Accessible as _, Badge, Button, IconButton, Notice, Reads as _, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::scroll;
@@ -223,7 +223,7 @@ impl Resolver {
             div()
                 .px_3()
                 .text_color(theme.muted)
-                .child(text.get("resolver.deleted").to_owned())
+                .reads("side-deleted", text.get("resolver.deleted").to_owned())
                 .into_any_element()
         } else {
             let longest = (0..lines.len()).max_by_key(|&at| lines[at].text.len());
@@ -233,10 +233,14 @@ impl Resolver {
                 cx.processor(move |this, rows: std::ops::Range<usize>, _, _| {
                     let lines = &this.sides[which].lines;
                     rows.filter_map(|at| {
-                        let line = lines.get(at)?.draw();
+                        let line = lines.get(at)?;
+                        let (said, line) = (line.text.clone(), line.draw());
                         Some(
                             div()
+                                .id((selector, at))
                                 .debug_selector(|| format!("{selector}-{at}"))
+                                .role(Role::Label)
+                                .aria_value(said)
                                 .h(px(CODE_LINE))
                                 .px_3()
                                 .whitespace_nowrap()
@@ -256,7 +260,9 @@ impl Resolver {
             .into_any_element()
         };
         let handle = self.sides[which].scroll.0.borrow().base_handle.clone();
-        scroll::reachable(pane(selector, heading, body), handle, theme).into_any_element()
+        let name = format!("{}, {label}", text.get(key));
+        let pane = pane(selector, heading, body).aria_label(name);
+        scroll::reachable(pane, handle, theme).into_any_element()
     }
 
     /// What will be written, and where it can be typed.
@@ -286,6 +292,10 @@ impl Resolver {
             .children(standing.map(|(key, tone)| {
                 div()
                     .debug_selector(move || key.into())
+                    .id("result-standing")
+                    .role(Role::Label)
+                    .aria_value(text.get(key).to_owned())
+                    .announced()
                     .child(Badge::new(text.get(key).to_owned()).tone(tone))
             }));
         let field = div()
@@ -294,7 +304,9 @@ impl Resolver {
             .px_2()
             .pb_2()
             .child(self.result.clone());
-        pane("result", heading, field.into_any_element()).into_any_element()
+        let pane = pane("result", heading, field.into_any_element());
+        let name = text.get("resolver.result").to_owned();
+        pane.aria_label(name).into_any_element()
     }
 
     /// Where among the conflicts this is, and the answers that need no typing.
@@ -348,7 +360,11 @@ impl Resolver {
                 div()
                     .flex_none()
                     .mr_2()
-                    .child(text.fill("resolver.at", &[("at", &(at + 1)), ("count", &count)])),
+                    .reads(
+                        "conflict-at",
+                        text.fill("resolver.at", &[("at", &(at + 1)), ("count", &count)]),
+                    )
+                    .announced(),
             )
             .child(take("take-ours", "resolver.take.ours", Resolution::Ours))
             .child(take(
@@ -391,7 +407,7 @@ impl Resolver {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.muted)
-                    .child(after),
+                    .reads("resolver-after", after),
             )
             // A lock file is not read line by line.
             .child(
@@ -536,9 +552,14 @@ impl Render for Resolver {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(open.path.display().to_string()),
+                            .reads("resolver-path", open.path.display().to_string()),
                     )
-                    .child(div().flex_none().text_color(tone).child(standing)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(tone)
+                            .reads("conflicts-left", standing),
+                    ),
             )
             .children(open.changed.then(|| {
                 let again = Button::new("read-again", text.get("resolver.read-again").to_owned())

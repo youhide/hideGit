@@ -18,8 +18,8 @@ use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Sel
 use hidegit_core::model::{ChangeStatus, CommitDetail};
 
 use crate::blame::Blame;
-use crate::changes::{mark, split};
-use crate::components::{Badge, IconButton, Tone, Tooltip};
+use crate::changes::{mark, split, what_happened};
+use crate::components::{Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, spoken};
 use crate::diff::{DiffView, changes, said};
 use crate::icons::Icon;
 use crate::model::Model;
@@ -157,10 +157,10 @@ impl Detail {
             .clone();
         let stashed = stash.map(|stash| {
             let on = stash.branch.as_ref().map(|branch| {
-                div()
-                    .text_xs()
-                    .text_color(theme.muted)
-                    .child(text.fill("detail.stashed-on", &[("branch", branch)]))
+                div().text_xs().text_color(theme.muted).reads(
+                    "stashed-on",
+                    text.fill("detail.stashed-on", &[("branch", branch)]),
+                )
             });
             div()
                 .flex()
@@ -175,7 +175,7 @@ impl Detail {
             .id("commit-hash")
             .debug_selector(|| "commit-hash".into())
             .role(Role::Button)
-            .aria_label(copy.clone())
+            .aria_label(format!("{}, {copy}", id.short(8)))
             .px_1()
             .rounded_sm()
             .font_family(MONOSPACE)
@@ -202,7 +202,10 @@ impl Detail {
             let parents: Vec<_> = commit.parents.iter().map(|id| id.short(8)).collect();
             text.fill("detail.merge", &[("parents", &parents.join(", "))])
         });
-        let small = |line: String| div().text_xs().text_color(theme.muted).child(line);
+        let small = |id: &'static str, line: String| {
+            let line = div().text_xs().text_color(theme.muted).reads(id, line);
+            line.into_any_element()
+        };
         let body = commit.body.as_deref().map(str::trim).unwrap_or_default();
         let stats = detail.stats;
         let open = self.model.read(cx).state().app.sheet.is_some();
@@ -238,7 +241,7 @@ impl Detail {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
+                            .reads("commit-title", title),
                     )
                     .child(
                         div()
@@ -248,13 +251,13 @@ impl Detail {
                             .gap_2()
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(author.name.clone())
-                            .child(timestamp(commit.time))
+                            .child(spoken("commit-author", author.name.clone()))
+                            .child(spoken("commit-time", timestamp(commit.time)))
                             .child(hash)
-                            .child(changes(stats.insertions, stats.deletions, theme)),
+                            .child(changes(stats.insertions, stats.deletions, text, theme)),
                     )
-                    .children(applied.map(small))
-                    .children(merge.map(small))
+                    .children(applied.map(|line| small("commit-applied", line)))
+                    .children(merge.map(|line| small("commit-merge", line)))
                     .when(!body.is_empty(), |message| {
                         message.child(
                             div()
@@ -263,7 +266,7 @@ impl Detail {
                                 .mt_1()
                                 .max_h(px(MESSAGE))
                                 .overflow_y_scroll()
-                                .child(body.to_owned()),
+                                .child(spoken("commit-body-text", body.to_owned())),
                         )
                     }),
             )
@@ -295,13 +298,18 @@ impl Detail {
             _ => change.path.display().to_string(),
         };
         let hint = SharedString::from(label);
+        let what = hidegit_app::changes::What::Changed(change.status.clone());
+        let text = &self.model.read(cx).state().app.text;
+        let path = change.path.display();
+        let heard = format!("{path}, {}", what_happened(&what, text));
 
         div()
             .id(("commit-file", at))
             .debug_selector(|| format!("commit-file-{at}"))
             .role(Role::ListBoxOption)
-            .aria_label(hint.clone())
+            .aria_label(heard)
             .aria_selected(open)
+            .aria_position_in_set(row)
             .h(px(ROW))
             .w_full()
             .px_3()
@@ -371,12 +379,12 @@ impl Detail {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(counted),
+                    .reads("commit-files-count", counted),
             )
             .child(if shown == 0 {
                 said(text.get("empty.no-file-matches").to_owned(), theme).into_any_element()
             } else {
-                uniform_list(
+                let rows = uniform_list(
                     "commit-files",
                     shown,
                     cx.processor(|this, range: Range<usize>, _, cx| {
@@ -384,9 +392,15 @@ impl Detail {
                     }),
                 )
                 .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0()
-                .into_any_element()
+                .size_full();
+                div()
+                    .id("commit-files-list")
+                    .role(Role::ListBox)
+                    .aria_size_of_set(shown)
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows)
+                    .into_any_element()
             })
     }
 
@@ -497,7 +511,8 @@ fn failure(error: &UiError, theme: Theme) -> impl IntoElement + use<> {
                 .max_w(px(600.))
                 .text_center()
                 .text_color(theme.danger)
-                .child(error.summary.clone()),
+                .reads("failure", error.summary.clone())
+                .announced(),
         )
         .when(!error.details.is_empty(), |pane| {
             pane.child(
@@ -510,7 +525,7 @@ fn failure(error: &UiError, theme: Theme) -> impl IntoElement + use<> {
                     .font_family(MONOSPACE)
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(error.details.clone()),
+                    .child(spoken("failure-said", error.details.clone())),
             )
         })
 }

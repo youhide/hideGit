@@ -12,6 +12,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui::accesskit::Live;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Role,
     SharedString, Stateful, StyledText, Toggled, Window, div, prelude::*, px,
@@ -169,6 +170,7 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .when(filled, |button| button.font_weight(FontWeight::SEMIBOLD))
             .when(self.full_width, |button| button.w_full())
+            .off(self.disabled)
             .when(self.disabled, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)
@@ -255,6 +257,7 @@ impl RenderOnce for IconButton {
             .when(!self.open, |button| {
                 button.tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
             })
+            .off(self.disabled)
             .when(self.disabled, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)
@@ -708,26 +711,75 @@ impl RenderOnce for Notice {
             .bg(color.opacity(0.14))
             .text_sm()
             .text_color(theme.text)
-            .child(div().flex_1().min_w_0().child(self.text))
+            .child(div().flex_1().min_w_0().reads("notice", self.text))
             .children(self.action)
     }
 }
 
 /// The small heading above a group of rows.
-pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let text = text.into();
     div()
+        .id(text.clone())
+        .role(Role::Heading)
+        .aria_label(text.clone())
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted)
-        .child(text.into())
+        .child(text)
 }
 
 /// Text that a screen reader reads too. What is only drawn does not exist for it, so
 /// this is for all that somebody has to know before they press a button.
 pub fn spoken(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    let said = div().id(id).role(Role::Label).aria_value(text.clone());
-    said.child(text)
+    div().reads(id, text)
+}
+
+/// The same, for an element that has its looks already.
+pub trait Reads {
+    fn reads(self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div>;
+}
+
+impl Reads for Div {
+    fn reads(self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+        let text = text.into();
+        let said = self.id(id).role(Role::Label).aria_value(text.clone());
+        said.child(text)
+    }
+}
+
+/// What the toolkit has no method for.
+pub trait Accessible {
+    /// Is read out when it appears or changes, wherever the keyboard is.
+    fn announced(self) -> Self;
+    /// Nothing behind it can be used while it is there.
+    fn modal(self) -> Self;
+    /// Is there and cannot be used. Fading it says so only to who sees it.
+    fn off(self, off: bool) -> Self;
+}
+
+impl Accessible for Stateful<Div> {
+    fn announced(self) -> Self {
+        self.a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite))
+    }
+
+    fn modal(self) -> Self {
+        self.a11y_synthetic_children(|node| node.parent_node().set_modal())
+    }
+
+    fn off(self, off: bool) -> Self {
+        if !off {
+            return self;
+        }
+        self.a11y_synthetic_children(|node| node.parent_node().set_disabled())
+    }
+}
+
+/// Is only read out, and not drawn: what a list has selected while the keyboard is in
+/// the field above it.
+pub fn heard(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let said = div().absolute().id(id).role(Role::Label);
+    said.aria_value(text).announced()
 }
 
 /// A sentence of the catalogue, with what it has between backticks drawn as code.
