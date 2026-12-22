@@ -662,6 +662,7 @@
 "whole.added-by-them" = "Only their side has a file by this name. Ours renamed or deleted it. Keep it or delete it. If there is another name, it is a conflict of its own."
 "whole.both-deleted" = "Neither side has a file by this name any more. Deleting it settles the old name. If they renamed it, the new names are conflicts of their own."
 "whole.broken" = "The conflict markers in the file do not add up: {why}. Fix them in an editor and select the file again, or take one side."
+"whole.encoded" = "The file has conflict markers and is not in UTF-8, so its lines cannot be chosen here. Settle it in an editor and select the file again, or take one side."
 "whole.nothing" = "There is no such file on this side."
 "whole.marked" = "Git put the conflict markers into this side too, so there is no clean version of it."
 "whole.marked.parts" = "Git put the conflict markers into this side too, so there is no clean version of it. To keep the file, choose by conflict."

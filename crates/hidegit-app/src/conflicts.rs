@@ -57,6 +57,9 @@ pub enum OnDisk {
     Parts,
     /// Conflict markers that do not add up, and why.
     Broken(String),
+    /// Conflict markers in text that is not UTF-8. A choice between lines would
+    /// write other bytes back.
+    Encoded,
     /// Something with no markers in it, which can be staged as it is.
     Ready,
 }
@@ -87,6 +90,7 @@ pub fn open(
         Look::Text(Ok(file)) if !whole => return Ok(Opened::Parts(file)),
         Look::Text(Ok(_)) => OnDisk::Parts,
         Look::Text(Err(why)) => OnDisk::Broken(why.to_string()),
+        Look::Encoded => OnDisk::Encoded,
         Look::Other => OnDisk::Ready,
         Look::Nothing => OnDisk::Nothing,
     };
@@ -121,7 +125,7 @@ fn version(backend: &dyn GitBackend, path: &Path, stage: Stage) -> Result<Versio
                     bytes: stage.bytes,
                     picture: Some(Arc::new(content)),
                 }
-            } else if matches!(text(content), Some(text) if marked(&text)) {
+            } else if marked(&content) {
                 Version::Marked
             } else {
                 plain
@@ -130,14 +134,18 @@ fn version(backend: &dyn GitBackend, path: &Path, stage: Stage) -> Result<Versio
     })
 }
 
-/// Whether it has markers of a conflict, or something too close to them.
-fn marked(text: &str) -> bool {
-    conflict::parse(text).map_or(true, |file| file.conflict_count() > 0)
+/// Whether it has markers of a conflict, or something too close to them. They are
+/// the same in any encoding that Git takes for text.
+fn marked(content: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(content);
+    !text.contains('\0') && conflict::parse(&text).map_or(true, |file| file.conflict_count() > 0)
 }
 
 enum Look {
     Nothing,
     Text(Result<ConflictFile, ConflictParseError>),
+    /// Markers in text of another encoding.
+    Encoded,
     /// Not text, or not even a file.
     Other,
 }
@@ -153,16 +161,13 @@ fn look(full: &Path) -> Result<Look, GitError> {
     if !found.is_file() {
         return Ok(Look::Other);
     }
-    Ok(match text(std::fs::read(full)?) {
-        Some(text) => Look::Text(conflict::parse(&text)),
-        None => Look::Other,
+    let content = std::fs::read(full)?;
+    Ok(match str::from_utf8(&content) {
+        // A zero byte is what Git tells the others by.
+        Ok(text) if !text.contains('\0') => Look::Text(conflict::parse(text)),
+        Err(_) if marked(&content) => Look::Encoded,
+        _ => Look::Other,
     })
-}
-
-/// The content as text. A zero byte is what Git tells the others by.
-fn text(content: Vec<u8>) -> Option<String> {
-    let text = String::from_utf8(content).ok()?;
-    (!text.contains('\0')).then_some(text)
 }
 
 /// Writes `contents` over the file `read` was read from, and stages it, which is
@@ -319,6 +324,19 @@ mod tests {
         assert_eq!(whole(dir.path(), "f.txt").disk, OnDisk::Ready);
         std::fs::remove_file(dir.path().join("f.txt")).unwrap();
         assert_eq!(whole(dir.path(), "f.txt").disk, OnDisk::Nothing);
+    }
+
+    /// It cannot be shown line by line, and "use the file as it is" was offered:
+    /// that would have committed the markers.
+    #[test]
+    fn markers_in_a_file_that_is_not_utf_8_are_still_markers() {
+        let dir = merging("f.txt", b"caf\xe9 theirs\n", b"caf\xe9 ours\n");
+        let latin = whole(dir.path(), "f.txt");
+        assert_eq!(latin.disk, OnDisk::Encoded);
+        assert!(latin.can_take(Take::Ours) && latin.can_take(Take::Theirs));
+
+        std::fs::write(dir.path().join("f.txt"), b"caf\xe9 of both\n").unwrap();
+        assert_eq!(whole(dir.path(), "f.txt").disk, OnDisk::Ready);
     }
 
     #[test]

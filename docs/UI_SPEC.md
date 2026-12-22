@@ -447,7 +447,8 @@ Rules:
 submodule, and a file that one side deleted or renamed show what each side has, a picture as a
 picture, and offer to take ours, take theirs, or delete the file. What an editor or another program
 left on disk can be used as it is, unless it still has conflict markers. A text file gets there with
-**Whole file…**, which is how a lock file is settled.
+**Whole file…**, which is how a lock file is settled. One that is not UTF-8 is always settled here,
+because choosing between its lines would write other bytes back.
 
 A side is not offered when Git filled it with conflict markers, as it does with a file both sides
 renamed: taking it would commit them. Before Git 2.34, a file whose name became a directory on the
