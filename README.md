@@ -16,25 +16,18 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-pre--alpha-yellow)
 
-<img src="./site/assets/window.png" width="860" alt="hideGit's new window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
-
-<sub>The new interface, which the next release brings. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
+<img src="./site/assets/window.png" width="860" alt="hideGit's window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
 
 </div>
 
 > [!NOTE]
-> hideGit is pre-alpha, and already does ordinary work every day. The code here has a new interface, on
+> hideGit is pre-alpha, and already does ordinary work every day. VERSION has a new interface, on
 > [GPUI](https://gpui.rs) and with the look it shares with its sibling
-> [hideTerm](https://github.com/youhide/hideTerm). It is not in a release yet: 0.0.3 has the old one.
-> [The plan](./docs/GPUI_MIGRATION.md) says what is left.
+> [hideTerm](https://github.com/youhide/hideTerm).
 >
-> **Known problems in 0.0.3**, both fixed in the code and in the next release:
->
-> - Showing the diff of some files stops the window from answering and uses up memory. A block comment
->   after an expression in JavaScript, as in `a = b /* c */`, is enough.
-> - On Linux it reads an open repository over and over while nothing changes. Left alone for a minute it
->   kept half a processor core busy with 11 commits, and more than three with 100,000. Close it when you
->   are not using it.
+> **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
+> up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it
+> also keeps the processor busy while nothing changes.
 
 ## Why hideGit
 
@@ -50,8 +43,10 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 ## What it does
 
 **Everyday work**
-- Clone, fetch, pull and push, with progress you can watch and cancel
-- Stage, unstage and discard by file, by hunk or by line; commit and amend
+- Clone, fetch, pull and push, over HTTPS and SSH, with progress you can watch and cancel
+- Asked in a dialog for what Git would ask in a terminal: a password, a passphrase, whether to trust a server
+- Stage, unstage and discard by file, by hunk or by line; commit, amend, and undo the last commit
+- Commits and tags signed with your SSH or GPG key, where your Git is set up to
 - Branches, tags, stashes, remotes, worktrees and submodules
 - Several repositories open at once
 
@@ -59,7 +54,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - A commit graph with one colour per branch line, benchmarked on 100,000 commits
 - Search by message, author or hash, and blame any file at any revision
 - Syntax-highlighted diffs, unified or side by side
-- Merge, rebase, cherry-pick, revert and reset, with the reflog for when it was a mistake
+- Merge, rebase, cherry-pick, revert and reset
 - Interactive rebase with a plan: reorder, squash, fixup, edit and drop, and nothing runs until you
   start it
 - A three-pane conflict resolver, so a rebase that stops three times is finished without a terminal
@@ -69,47 +64,48 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - Desktop notifications for a review request, a CI failure or a new conflict
 
 **The rest**
-- Dark and light themes, and your own; a command palette; shortcuts you can remap
-- Git LFS files shown as sizes instead of pointers
-- In English, with the settings in Brazilian Portuguese too; the rest of the translation is
-  [on the way](./docs/GPUI_MIGRATION.md#what-is-new-in-the-release)
+- Dark and light themes that follow your system, and your own; a command palette; shortcuts you can remap
+- Opens a repository or a file in your editor, your terminal or the file manager
+- Pictures in a diff, before and after; Git LFS files shown as sizes instead of pointers
+- In English and in Brazilian Portuguese, after your system's language
+- Every screen has names and text for a screen reader
 
 ### What it does not do yet
 
-- **Pushing over SSH with a passphrase, or over HTTPS with a credential helper, is not verified.** It
-  should work, because your own `git` does it, but every remote in the test suite is a local path.
-- **Pull requests are GitHub only.**
-- **Screen readers cannot read it.** The current toolkit has no support for them.
-- **The Windows build is not signed**, and has no installer.
+- **Pull requests are GitHub only.** Any other server works for fetching and pushing.
+- **On Windows hideGit asks for no passphrase.** Git Credential Manager has a window of its own for passwords; an
+  SSH key with a passphrase needs an agent there.
+- **What a screen reader gets is not complete.** A text field is read as a whole and not letter by letter, the
+  lines of the graph are not described, and on Linux a button that is off sounds like one that is on.
+- **There is no list of the reflog, and no way to leave changes of whitespace out of a diff.**
+- **The Windows build is not signed.**
 
 The [roadmap](./docs/ROADMAP.md) has the detail, milestone by milestone.
 
-## What it looks like today
-
-These are the current release, opened on hideGit's own repository.
+## What it looks like
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./docs/screenshots/graph.png"
-           alt="hideGit showing a repository's commit graph, with coloured lanes for each line of development, the selected commit's message and file list below it, and a syntax-highlighted diff on the right.">
-      <p><strong>The commit graph</strong>, with the selected commit and its diff.</p>
+      <img src="./site/assets/history.png"
+           alt="The history in hideGit's column: a coloured line for each line of development, with the selected commit's message, its files and the diff of one of them on the right.">
+      <p><strong>The history</strong>, with the selected commit and its diff.</p>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/staging.png"
-           alt="The working directory with nothing to commit: the graph above, and below it the commit form with a summary, a description, and the amend and sign-off boxes.">
-      <p><strong>The working directory</strong>, with everything committed.</p>
+      <img src="./site/assets/branches.png"
+           alt="The branch panel open over the window, with a search field and tabs for branches, tags, stashes and remotes.">
+      <p><strong>The branches</strong>, with tags, stashes, remotes and worktrees beside them.</p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="./docs/screenshots/light-theme.png"
-           alt="The same commit graph and diff in hideGit's light theme.">
+      <img src="./site/assets/window-light.png"
+           alt="The changes in hideGit's light theme.">
       <p><strong>The light theme</strong>, designed rather than inverted.</p>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/command-palette.png"
-           alt="The command palette open over the working directory, listing commands grouped under Repositories, Remotes, Working directory and History, each with its keyboard shortcut on the right.">
+      <img src="./site/assets/palette.png"
+           alt="The command palette, listing the commands in groups, each with its keyboard shortcut on the right.">
       <p><strong>The command palette</strong>, which shows each command's shortcut.</p>
     </td>
   </tr>
@@ -122,7 +118,7 @@ hideGit reads repositories with gitoxide and runs `git` for everything that writ
 your credential helpers, hooks, submodules, Git LFS and SSH agent configuration exactly as you have
 them configured. The reasoning is in [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
-From the next release, the macOS and Windows packages carry a Git too, for a machine that has none or
+The macOS and Windows packages carry a Git too, for a machine that has none or
 one older than 2.39 ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)). On Linux, and
 in a build from source, Git has to be installed.
 
@@ -140,18 +136,17 @@ Download the archive for your platform from
 | Platform | File |
 |---|---|
 | macOS 11+, Intel and Apple Silicon | `hideGit-<version>-macos-universal.dmg` |
-| Windows 10+ | `hidegit-<version>-windows-x86_64.zip` |
+| Windows 10+ | `hideGit-<version>-windows-x86_64-setup.exe`, or `hidegit-<version>-windows-x86_64.zip` |
 | Debian 12, Ubuntu 22.04 and newer | `hidegit_<version>_amd64.deb` |
 | Fedora | `hidegit-<version>-1.x86_64.rpm` |
 | Other Linux, glibc 2.35 or newer | `hideGit-<version>-x86_64.AppImage`, or `hidegit-<version>-linux-x86_64.tar.gz` |
 
 - **macOS** — open the disk image and drag hideGit to Applications. It is signed and notarized.
-  Releases up to 0.0.3 were neither, and came as a `.zip`: for those, allow the first launch under
-  System Settings → Privacy & Security → **Open Anyway**.
-- **Windows** — unzip and run `hidegit.exe`. It is not signed, so SmartScreen says "Windows protected
-  your PC"; choose **More info** → **Run anyway**.
+- **Windows** — run the installer, which installs for you alone and asks for no administrator rights, or unzip
+  the archive and run `hidegit.exe`. Neither is signed, so SmartScreen says "Windows protected your PC"; choose
+  **More info** → **Run anyway**.
 - **Linux** — install the `.deb` or the `.rpm` with your package manager, which brings what hideGit needs.
-  Releases up to 0.0.3 have neither. Or `chmod +x` the AppImage and run it, with nothing to unpack. Or
+  Or `chmod +x` the AppImage and run it, with nothing to unpack. Or
   take the tarball, run `./hidegit`, and `PREFIX=~/.local ./install.sh` for a launcher entry and icons.
 
   The AppImage carries the keyboard library, and the tarball does not: it needs libxkbcommon with its X11
@@ -160,8 +155,10 @@ Download the archive for your platform from
   virtual machines, hideGit draws with OpenGL and needs EGL: `libegl1` on Debian and Ubuntu,
   `mesa-libEGL` on Fedora.
 
-Every release carries a `SHA256SUMS.txt` to check a download against. There is no
-Windows installer yet, and no Flatpak: a sandbox cannot see the credential helpers, hooks and LFS
+  With the AppImage or the tarball, choosing a folder in hideGit needs `xdg-desktop-portal` and a backend for your
+  desktop, which GNOME and KDE usually have already. Without them, open a repository with `hidegit /path/to/it`.
+
+Every release carries a `SHA256SUMS.txt` to check a download against. There is no Flatpak: a sandbox cannot see the credential helpers, hooks and LFS
 setup that hideGit deliberately borrows from your own `git`. See
 [RELEASING.md](./docs/RELEASING.md#why-there-is-no-flatpak).
 
@@ -174,8 +171,8 @@ cargo run --release                      # opens the welcome screen
 cargo run --release -- /path/to/a/repo   # opens a repository straight away
 ```
 
-No C toolchain is needed — a consequence of choosing gitoxide over libgit2. On Linux you will also
-need the development packages that [ci.yml](./.github/workflows/ci.yml) installs, or your
+On macOS and Windows no C is compiled, a consequence of choosing gitoxide over libgit2. On Linux one
+small library is, with the C compiler that Rust links with, and you will also need the development packages that [ci.yml](./.github/workflows/ci.yml) installs, or your
 distribution's equivalents.
 
 ### Installing locally
@@ -233,7 +230,7 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 | [COMMIT_GRAPH](./docs/COMMIT_GRAPH.md) | Lane assignment algorithm and rendering |
 | [RELEASING](./docs/RELEASING.md) | How a release is cut, signed and published |
 | [ADRs](./docs/adr/README.md) | Why each major technical decision was made |
-| [screenshots](./docs/screenshots/README.md) | How the images above are taken, and how to retake them |
+| [pictures.sh](./scripts/pictures.sh) | Draws the images above from the application itself. Run it again when a change alters what they show |
 
 ## Contributing
 

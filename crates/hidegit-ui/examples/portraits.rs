@@ -241,6 +241,8 @@ fn draw(from: &Path, to: &Path) -> Result<(), Failure> {
     portrait.send(Message::Layout(LayoutMessage::HistoryWidened(false)))?;
     portrait.bar(|bar, window, cx| bar.open_branches(0, window, cx))?;
     save(&portrait.picture()?, &to.join("branches.png"))?;
+    portrait.send(Message::PaletteRequested)?;
+    save(&portrait.picture()?, &to.join("palette.png"))?;
 
     let mut portrait = Portrait::open(from.join("conflict/hideGit"), DARK, &Palette::DRACULA)?;
     portrait.until("the conflict", |repo| !repo.status.conflicted.is_empty())?;
