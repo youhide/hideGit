@@ -168,11 +168,26 @@ impl Gathering {
         Some(folder.join(name.as_str()))
     }
 
+    /// What is needed before it can go ahead, by the key of what says so.
+    pub fn lacks(&self) -> Option<&'static str> {
+        let is_new = self.into.is_none();
+        let has_some = !self.members.is_empty() || !self.url.trim().is_empty();
+        if is_new && self.name.trim().is_empty() {
+            Some("making.lacks.name")
+        } else if is_new && self.folder.is_none() {
+            Some("making.lacks.folder")
+        } else if is_new && self.root().is_none() {
+            Some("making.lacks.good-name")
+        } else if !has_some {
+            Some("making.lacks.repository")
+        } else {
+            None
+        }
+    }
+
     /// Whether there is enough to go ahead with.
     pub fn is_ready(&self) -> bool {
-        let is_somewhere = self.into.is_some() || self.root().is_some();
-        let has_some = !self.members.is_empty() || !self.url.trim().is_empty();
-        is_somewhere && has_some && !self.is_busy
+        self.lacks().is_none() && !self.is_busy
     }
 
     /// Takes in one that is called `name`, or `name-2` where that is taken.

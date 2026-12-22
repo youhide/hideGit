@@ -513,6 +513,18 @@ impl Hidegit {
 
     /// Takes in what was found, keeps what was read before, and reads it again.
     fn join(&mut self, found: hidegit_core::Workspace) -> Task<Message> {
+        let mut found = found;
+        // Git makes the folder first, and nothing in it can be read before the clone is
+        // over. Until then it is a row of its own.
+        let known = self
+            .app
+            .workspaces
+            .iter()
+            .find(|one| one.root.path == found.root);
+        let coming = known.into_iter().flat_map(|one| &one.coming);
+        let unfinished = coming.filter(|one| one.is_under_way());
+        let unfinished: Vec<_> = unfinished.map(|one| one.place.below(&found.root)).collect();
+        found.members.retain(|path| !unfinished.contains(path));
         let mut now = Workspace::new(found.root, found.members);
         let mut known = self.app.workspaces.iter();
         let before = known.position(|one| one.root.path == now.root.path);

@@ -224,7 +224,7 @@ Pull all moves a branch forwards and does nothing else, whatever `pull.rebase` s
 One that has changes, commits of its own, no upstream or an operation that is not finished is left as it was, and its
 row says which it is. So is one where the pull would write over a file that Git ignores. A failure says in its row what
 Git said, without a toast, and holds nothing else up. What came of it stays until it is dismissed or the next one
-begins.
+begins. What was cancelled is counted as that, and not as failed.
 
 A member that is open shows the operation in its bar too, and can be cancelled there alone. One where something else is
 under way is left out.
@@ -235,6 +235,8 @@ There is no push for all and no commit to all.
 and a folder, which is the one of the repository that was worked on last unless another is chosen, and the repositories:
 an address each, or one that is on this machine. hideGit makes the outer repository, with a line for each in
 `.gitignore` and a short README, and opens it. The repositories are rows of the overview from then on, and arrive there.
+One that is still being cloned is no member: Git makes its folder first, and nothing in it can be read before the end.
+While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the same.
 The first commit is for the person to make, and a line above the table says so.
 
 One that is on this machine is **cloned anew from where it comes from, and its folder stays as it is**. The dialog says

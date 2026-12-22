@@ -252,6 +252,7 @@ fn outcome(
         (text.get(done), tally.done),
         (left, tally.left),
         (text.get("workspace.failed"), tally.failed),
+        (text.get("workspace.cancelled-count"), tally.cancelled),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)

@@ -393,3 +393,25 @@ fn the_pull_requests_of_a_task_say_where_each_is(cx: &mut TestAppContext) {
     press_keys(away.cx, "escape");
     assert!(format!("{:?}", away.last()).contains("Dismissed"));
 }
+
+/// The node of what is called `label`, as a screen reader gets it.
+fn node(bench: &mut Bench<'_>, label: &str) -> String {
+    let heard = bench.heard();
+    let at = heard.find(&format!("\"label\": \"{label}\"")).expect(label);
+    let start = heard[..at].rfind('{').unwrap();
+    let end = heard[at..].find('}').unwrap();
+    heard[start..at + end].to_owned()
+}
+
+#[gpui::test]
+fn a_button_that_is_off_cannot_be_pressed_and_what_is_missing_is_said(cx: &mut TestAppContext) {
+    let mut off = bench(cx, sample::gathering_nothing());
+    let create = node(&mut off, "Create");
+    // GPUI prints what can be done with it, and not that it is marked as off.
+    assert!(!create.contains("Click"), "{create}");
+    assert!(off.heard().contains("Add at least one repository."));
+    let mut on = bench(cx, sample::gathering());
+    let create = node(&mut on, "Create");
+    assert!(create.contains("Click"), "{create}");
+    assert!(!on.draws("dialog-lacks"));
+}

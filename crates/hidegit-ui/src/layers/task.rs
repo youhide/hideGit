@@ -12,7 +12,9 @@ use hidegit_core::ops::ToCommit;
 use super::{Field, Layers};
 use crate::bar::sends;
 use crate::choice::Choice;
-use crate::components::{Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken,
+};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
@@ -94,7 +96,6 @@ impl Layers {
         let branch = starting.branch().unwrap_or_default();
         let rows = starting.rows.iter().zip(&fields.bases).enumerate();
         let rows = rows.map(|(at, (row, base))| self.start(at, row, branch, base, app, theme));
-        let is_wrong = starting.branch().is_none() && !starting.name.trim().is_empty();
         let body = div()
             .min_h_0()
             .flex_shrink(1.)
@@ -108,15 +109,7 @@ impl Layers {
                     .flex_col()
                     .gap_1()
                     .child(small(say("task.name")))
-                    .child(fields.name.0.clone())
-                    .when(is_wrong, |name| {
-                        name.child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.danger)
-                                .reads("task-name-wrong", say("task.name.wrong")),
-                        )
-                    }),
+                    .child(fields.name.0.clone()),
             )
             .child(small(say("task.which")).flex_none())
             .child(listed("task-rows", theme).children(rows));
@@ -126,6 +119,7 @@ impl Layers {
             Button::new("layer-confirm", say("task.begin")).disabled(!starting.is_ready()),
             TaskMessage::StartAccepted,
         );
+        let buttons = with_why(starting.lacks().map(say), buttons, theme);
         let title = say("command.start-task");
         Some(self.dialog(560., &title, body, buttons, &theme))
     }
@@ -415,6 +409,9 @@ impl Layers {
                     .disabled(!is_signed_in || !proposal.is_ready())
                     .on_click(self.sends(PullsMessage::Accepted.into())),
             );
+        let lacks_title = proposal.title.trim().is_empty() && proposal.count() > 0;
+        let why = lacks_title.then(|| say("pulls.lacks.title"));
+        let buttons = with_why(why, buttons, theme);
         let title = say("pulls.title");
         Some(self.dialog(560., &title, body, buttons, &theme))
     }
@@ -530,6 +527,20 @@ impl Layers {
             )
             .children(page.map(|page| div().flex_none().child(page)))
     }
+}
+
+/// What is still missing, beside a button that is off for it.
+pub(super) fn with_why(
+    why: Option<String>,
+    buttons: impl IntoElement,
+    theme: Theme,
+) -> impl IntoElement {
+    let why = why.map(|why| {
+        let said = div().min_w_0().text_xs().text_color(theme.muted);
+        said.reads("dialog-lacks", why).announced()
+    });
+    let line = div().min_w_0().flex().items_center().gap_3();
+    line.children(why).child(buttons)
 }
 
 /// A box of rows that scrolls, and gives way in a low window.

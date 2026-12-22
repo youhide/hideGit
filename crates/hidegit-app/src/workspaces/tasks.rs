@@ -96,12 +96,24 @@ impl Starting {
         hidegit_core::is_branch_name(name).then_some(name)
     }
 
-    pub fn is_ready(&self) -> bool {
+    /// What is needed before it can begin, by the key of what says so.
+    pub fn lacks(&self) -> Option<&'static str> {
+        if self.name.trim().is_empty() {
+            return Some("task.lacks.name");
+        }
         let Some(branch) = self.branch() else {
-            return false;
+            return Some("task.name.wrong");
         };
         let mut chosen = self.rows.iter().filter(|row| row.is_chosen).peekable();
-        chosen.peek().is_some() && chosen.all(|row| row.can_go_to(branch))
+        if chosen.peek().is_none() {
+            return Some("task.lacks.repository");
+        }
+        let is_somewhere = chosen.all(|row| row.can_go_to(branch));
+        (!is_somewhere).then_some("task.from.nothing")
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.lacks().is_none()
     }
 }
 

@@ -129,6 +129,7 @@ fn all_are_pulled_and_what_is_not_simple_is_left_with_the_reason() {
         done: 1,
         left: 1,
         failed: 0,
+        ..Tally::default()
     };
     assert_eq!(workspace.tally(), wanted);
     assert_eq!(count(&app, Need::Pull), 1, "read again, open or not");
@@ -169,10 +170,9 @@ fn one_that_is_busy_or_fails_or_waits_does_not_hold_the_others_up() {
     let _ = app.update(WorkspaceMessage::Stopped.into());
     settle(&mut app, task);
     let workspace = &app.app.workspaces[0];
-    assert_eq!(
-        (workspace.tally().failed, workspace.is_under_way()),
-        (3, false)
-    );
+    let tally = workspace.tally();
+    assert_eq!((tally.cancelled, tally.failed), (3, 0));
+    assert!(!workspace.is_under_way());
 }
 
 fn say(app: &mut Hidegit, message: MakingMessage) {
@@ -585,4 +585,57 @@ fn a_task_is_only_begun_with_a_name_and_a_place_to_start_from() {
     }
     tell(&mut app, TaskMessage::StartAccepted);
     assert!(app.app.starting.is_some(), "nothing began");
+}
+
+/// Git makes the folder of a clone first, with a `HEAD` that nobody can read.
+#[cfg(unix)]
+#[test]
+fn what_is_being_cloned_is_no_member_before_it_is_over() {
+    let far = servers::Place::new();
+    let http = servers::Http::serving(far.path());
+    let repo = followed();
+    let mut app = Hidegit::default();
+    open_for_real(&mut app, repo.path().to_path_buf());
+    say(&mut app, MakingMessage::Asked { is_new: false });
+    say(&mut app, MakingMessage::Typed(http.url("hangs")));
+    let bring = app.update(MakingMessage::Accepted.into());
+
+    // As far as the server lets it, which is not far.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut messages = bring.into_stream().unwrap();
+    let git = repo.path().join("far/.git/HEAD");
+    let long = std::time::Duration::from_secs(20);
+    let began = std::time::Instant::now();
+    while !git.exists() {
+        assert!(began.elapsed() < long, "the clone does not begin");
+        let short = std::time::Duration::from_millis(50);
+        let next = async { tokio::time::timeout(short, messages.next()).await };
+        if let Ok(Some(Item::Message(message))) = runtime.block_on(next) {
+            // What follows from these is not needed.
+            let _ = app.update(message);
+        }
+    }
+    look_again(&mut app);
+    let workspace = &app.app.workspaces[0];
+    let names = workspace
+        .members
+        .iter()
+        .map(|one| workspace.name_of(&one.path));
+    assert_eq!(names.collect::<Vec<_>>(), ["api", "app", "docs"]);
+    assert_eq!(workspace.coming.len(), 1);
+    assert!(workspace.is_under_way());
+
+    let stop = app.update(WorkspaceMessage::Stopped.into());
+    settle(&mut app, stop);
+    while let Some(item) = runtime.block_on(messages.next()) {
+        if let Item::Message(message) = item {
+            let task = app.update(message);
+            settle(&mut app, task);
+        }
+    }
+    let workspace = &app.app.workspaces[0];
+    let tally = workspace.tally();
+    assert_eq!((tally.cancelled, tally.failed), (1, 0), "nothing failed");
+    assert_eq!((workspace.members.len(), workspace.coming.len()), (3, 1));
+    assert!(!repo.path().join("far").exists());
 }

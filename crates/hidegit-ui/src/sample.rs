@@ -803,6 +803,16 @@ pub fn area_history(is_reading: bool) -> Hidegit {
     app
 }
 
+/// The same dialog, before anything is in it.
+pub fn gathering_nothing() -> Hidegit {
+    let mut app = gathering();
+    if let Some(gathering) = &mut app.app.gathering {
+        gathering.members.clear();
+        gathering.url.clear();
+    }
+    app
+}
+
 /// The dialog for a new workspace, with one to clone and two from this machine.
 pub fn gathering() -> Hidegit {
     use hidegit_app::workspaces::making::{From, Gathering, Wanted};

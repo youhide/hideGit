@@ -171,6 +171,7 @@ impl Layers {
                     .disabled(!gathering.is_ready())
                     .on_click(self.sends(MakingMessage::Accepted.into())),
             );
+        let buttons = super::task::with_why(gathering.lacks().map(say), buttons, theme);
         Some(self.dialog(560., &title, body, buttons, &theme))
     }
 

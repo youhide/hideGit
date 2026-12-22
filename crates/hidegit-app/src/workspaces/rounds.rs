@@ -19,7 +19,7 @@ use super::making::{Pick, Source};
 use super::{AT_ONCE, Member, Workspace, WorkspaceMessage};
 use crate::Hidegit;
 use crate::asking::AtTheWindow;
-use crate::message::{Message, RepoMessage, UiError};
+use crate::message::{ErrorKind, Message, RepoMessage, UiError};
 use crate::state::Operation;
 use crate::task::Task;
 
@@ -77,6 +77,8 @@ pub struct Tally {
     pub done: usize,
     pub left: usize,
     pub failed: usize,
+    /// Somebody did not want it any more.
+    pub cancelled: usize,
 }
 
 impl Workspace {
@@ -87,7 +89,10 @@ impl Workspace {
             tally.over += usize::from(step.is_over());
             match step {
                 Step::Busy | Step::Ended(Ok(Done::Left(_))) => tally.left += 1,
-                Step::Ended(Err(_)) => tally.failed += 1,
+                Step::Ended(Err(error)) => match error.kind {
+                    ErrorKind::Cancelled { left_a_lock: false } => tally.cancelled += 1,
+                    _ => tally.failed += 1,
+                },
                 Step::Ended(Ok(Done::UpToDate)) | Step::Waiting | Step::UnderWay(_) => {}
                 Step::Ended(Ok(_)) => tally.done += 1,
             }

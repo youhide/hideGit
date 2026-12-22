@@ -501,6 +501,11 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("areas-history", sample::area_history(true), |_, _, _| {}),
         ("gathering", sample::gathering(), |_, _, _| {}),
         (
+            "gathering-nothing",
+            in_portuguese(sample::gathering_nothing()),
+            |_, _, _| {},
+        ),
+        (
             "gathering-pt",
             in_portuguese(sample::gathering()),
             |_, _, _| {},
