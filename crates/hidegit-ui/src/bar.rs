@@ -19,6 +19,7 @@ use crate::branches;
 use crate::chrome::{self, TRAFFIC_LIGHTS};
 use crate::components::{Accessible as _, Badge, IconButton};
 use crate::icons::{Icon, icon};
+use crate::layers;
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
@@ -75,6 +76,11 @@ impl Bar {
         let Some((open, _)) = &self.open else {
             return;
         };
+        // The menus of macOS reach the search and the like from here too.
+        if layers::covers(self.model.read(cx).state()) {
+            self.open = None;
+            return;
+        }
         let (picker, lists) = match open {
             Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
             Open::Branches(picker) => (picker.clone(), self.branches(cx)),
