@@ -24,8 +24,8 @@ use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, Incoming, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome,
     PushOutcome, PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep,
-    Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint,
-    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    Reconcile, Remarks, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 use crate::process::{GitCommand, GitOutput};
 
@@ -1238,7 +1238,16 @@ impl GitBackend for HybridBackend {
             // With no upstream there is nothing to pull, and Git says so below.
             if let Ok(theirs) = self.commit_of("@{upstream}") {
                 let repo = self.repo();
-                let lost = Plan::pull(&repo, before, theirs)?.losses(&repo)?;
+                if let Some(before) = before
+                    && opts.reconcile.is_none()
+                    && !super::overwrites::says_how_to_pull(&repo)
+                    && !gix_read::is_ancestor(&repo, theirs, before)?
+                    && !gix_read::is_ancestor(&repo, before, theirs)?
+                {
+                    return Ok(PullOutcome::Diverged);
+                }
+                let plan = Plan::pull(&repo, before, theirs, opts.reconcile)?;
+                let lost = plan.losses(&repo)?;
                 if !lost.is_empty() {
                     return Ok(PullOutcome::WouldOverwrite(lost));
                 }
@@ -1252,11 +1261,17 @@ impl GitBackend for HybridBackend {
 
         let stash = self.newest_stash()?;
 
-        // No strategy flag. `pull.rebase`, `pull.ff` and `rebase.autoStash` are
-        // the user's own configuration, and carrying it is half the reason writes
+        // No strategy flag of ours. `pull.rebase`, `pull.ff` and `rebase.autoStash`
+        // are the user's own configuration, and carrying it is half the reason writes
         // shell out — a pull that behaved differently here than in the same
-        // user's terminal is the surprise this whole design avoids.
+        // user's terminal is the surprise this whole design avoids. Where it says
+        // nothing, the answer to the question does.
         let mut command = GitCommand::new("pull").arg("--progress");
+        command = match opts.reconcile {
+            Some(Reconcile::Merge) => command.arg("--no-rebase"),
+            Some(Reconcile::Rebase) => command.arg("--rebase"),
+            None => command,
+        };
         if let Some(remote) = &opts.remote {
             command = command.operands([remote]);
         }

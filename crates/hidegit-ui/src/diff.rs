@@ -21,6 +21,7 @@ use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
+use crate::changes::is_folder;
 use crate::code::{self, Line};
 use crate::components::{Button, IconButton, Segmented};
 use crate::icons::{Icon, icon};
@@ -750,7 +751,16 @@ impl Render for DiffView {
                     Some(path) => (
                         path.clone(),
                         None,
-                        Some(text.get("diff.untracked").to_owned()),
+                        Some(
+                            text.get(if repo.status.is_nested(path) {
+                                "diff.untracked.repository"
+                            } else if is_folder(path) {
+                                "diff.untracked.folder"
+                            } else {
+                                "diff.untracked"
+                            })
+                            .to_owned(),
+                        ),
                     ),
                     None => return base,
                 },

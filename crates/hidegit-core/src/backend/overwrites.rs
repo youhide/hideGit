@@ -18,7 +18,7 @@ use gix::index::entry::Mode;
 use super::gix_read::{self, Filters, OnDisk};
 use crate::error::GitError;
 use crate::model::ObjectId;
-use crate::ops::SequenceControl;
+use crate::ops::{Reconcile, SequenceControl};
 
 /// What is written, before it is looked up in the working directory.
 #[derive(Debug, Default)]
@@ -72,11 +72,13 @@ impl Plan {
         repo: &gix::Repository,
         head: Option<ObjectId>,
         theirs: ObjectId,
+        reconcile: Option<Reconcile>,
     ) -> Result<Self, GitError> {
         let mut plan = Self::default();
         plan.merge(repo, head, theirs);
+        let rebases = reconcile.map_or_else(|| rebases(repo), |how| how == Reconcile::Rebase);
         if let Some(head) = head
-            && rebases(repo)
+            && rebases
             && !gix_read::is_ancestor(repo, theirs, head)?
         {
             plan.checkouts.push(theirs);
@@ -177,14 +179,25 @@ impl Plan {
 
 /// Whether a pull into the branch checked out is a rebase.
 fn rebases(repo: &gix::Repository) -> bool {
+    set_to_rebase(repo)
+        .is_some_and(|how| !matches!(&*how.to_ascii_lowercase(), b"false" | b"no" | b"off" | b"0"))
+}
+
+/// What `branch.<name>.rebase` or `pull.rebase` say, if either is there.
+fn set_to_rebase(repo: &gix::Repository) -> Option<Vec<u8>> {
     let config = repo.config_snapshot();
     let branch = repo.head_name().ok().flatten();
     let own = branch.and_then(|branch| {
         let key = format!("branch.{}.rebase", branch.shorten());
         config.string(key.as_str())
     });
-    let set = own.or_else(|| config.string("pull.rebase"));
-    set.is_some_and(|how| !matches!(&*how.to_ascii_lowercase(), b"false" | b"no" | b"off" | b"0"))
+    let set = own.or_else(|| config.string("pull.rebase"))?;
+    Some(set.to_vec())
+}
+
+/// Whether the configuration says what a pull does with two sides, to refuse included.
+pub(crate) fn says_how_to_pull(repo: &gix::Repository) -> bool {
+    set_to_rebase(repo).is_some() || repo.config_snapshot().string("pull.ff").is_some()
 }
 
 fn tree_of(repo: &gix::Repository, commit: ObjectId) -> Result<gix::Tree<'_>, GitError> {

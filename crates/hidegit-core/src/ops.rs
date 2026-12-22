@@ -188,6 +188,16 @@ pub struct PullOpts {
     pub remote: Option<String>,
     /// Goes ahead over ignored files, which [`PullOutcome::WouldOverwrite`] named.
     pub overwrite: bool,
+    /// How to bring both sides together, where the configuration does not say. Without
+    /// it [`PullOutcome::Diverged`] comes back.
+    pub reconcile: Option<Reconcile>,
+}
+
+/// What a pull does when both sides have commits of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconcile {
+    Merge,
+    Rebase,
 }
 
 /// Something that writes files into the working directory.
@@ -220,6 +230,9 @@ pub enum PullOutcome {
     /// Fetched, and stopped there: Git would write over these, which it ignores,
     /// and not say so.
     WouldOverwrite(Vec<PathBuf>),
+    /// Fetched, and stopped there: both sides have commits of their own, and nothing
+    /// says whether to merge or to rebase. Git refuses then.
+    Diverged,
     /// As [`MergeOutcome::StashKept`], for a merge or a rebase.
     StashKept(ObjectId),
 }

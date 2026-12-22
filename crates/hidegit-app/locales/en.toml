@@ -197,6 +197,9 @@
 
 # ---- What can be done with a commit, or with a branch dropped on another ----
 
+"sheet.pull.title" = "{branch} and {other} both have new commits"
+"sheet.pull.merge" = "Merge {other} into {branch}"
+"sheet.pull.rebase" = "Rebase {branch} onto {other}"
 "sheet.push.title" = "{branch} follows {other}. Where should it go?"
 "sheet.push.own" = "Publish it as {own}"
 "sheet.push.other" = "Push into {other}"
@@ -224,6 +227,7 @@
 "toast.lfs.body" = "Large files are checked out as pointer text rather than as their contents. Installing git-lfs and running `git lfs pull` replaces them."
 "toast.lease.title" = "Not pushed: the remote has commits you do not"
 "toast.lease.body" = "Somebody else's commits are there, and this push would have thrown them away. Pull to keep them, or look at them first. To replace them all the same, run `git push --force` in a terminal."
+"toast.command.title" = "{command} failed"
 "toast.signed-out.title" = "GitHub does not accept your sign-in any more"
 "toast.signed-out.body" = "Pull requests are not checked, and there are no alerts, until you sign in again. The list of pull requests has the button for it."
 "toast.push-refused.title" = "The remote refused {refused}"
@@ -634,6 +638,8 @@
 "diff.lfs.removed" = "No longer stored with Git LFS. It was {size}."
 "diff.lfs.not-fetched" = "The content was not fetched. Run git lfs pull to get it."
 "diff.none" = "Select a file to see what changed."
+"diff.untracked.folder" = "This folder is new to Git. Staging it stages every file in it."
+"diff.untracked.repository" = "This is a repository of its own. Git would record the commit it is at, and none of its files."
 "diff.untracked" = "This file is new to Git, and there is nothing to show of it."
 "diff.conflict" = "Both sides changed this file."
 "diff.unstaged" = "Not staged"

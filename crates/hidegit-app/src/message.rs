@@ -19,7 +19,7 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
-    PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
+    PullOpts, PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
     SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
@@ -43,8 +43,8 @@ pub struct UiError {
     pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
-    /// The remote it is about, for one that did not let anybody in.
-    pub remote: String,
+    /// The remote that did not let anybody in, or the command that failed.
+    pub about: String,
 }
 
 /// What `update` has to know about a failure besides how to show it.
@@ -69,6 +69,9 @@ pub enum ErrorKind {
     Signing(SigningProblem),
     /// A forced push would have thrown away commits of somebody else.
     LeaseRefused,
+    /// A `git` command failed, and there is nothing to add to what it said. Which one is
+    /// said in the language of the interface.
+    Command,
     /// A remote did not let anybody in. What to do about it is said in the language
     /// of the interface, over what Git said.
     Auth(AuthProblem),
@@ -81,7 +84,7 @@ impl UiError {
             kind: ErrorKind::Other,
             summary: summary.into(),
             details: details.into(),
-            remote: String::new(),
+            about: String::new(),
         }
     }
 }
@@ -96,6 +99,7 @@ impl From<GitError> for UiError {
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
+            GitError::Command { .. } => ErrorKind::Command,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -113,18 +117,37 @@ impl From<GitError> for UiError {
             GitError::Signing(signing) => signing.said.trim().to_owned(),
             other => format!("{other:?}"),
         };
-        let remote = match &error {
+        let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
+            GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
+        };
+        // All that Git said is in the details, and once is enough.
+        let summary = match &error {
+            GitError::Command { .. } => format!("{about} failed"),
+            other => other.to_string(),
         };
 
         Self {
             kind,
-            summary: error.to_string(),
+            summary,
             details,
-            remote,
+            about,
         }
     }
+}
+
+/// The part of a command that says what it does: `rebase` in `-c a=b rebase --continue`.
+fn subcommand(argv: &[String]) -> &str {
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-c" => drop(words.next()),
+            word if word.starts_with('-') => {}
+            word => return word,
+        }
+    }
+    ""
 }
 
 /// A forge failure, in the shape the UI shows it.
@@ -158,7 +181,7 @@ impl From<ForgeError> for UiError {
             kind,
             summary: error.to_string(),
             details,
-            remote: String::new(),
+            about: String::new(),
         }
     }
 }
@@ -755,8 +778,8 @@ pub enum RepoMessage {
     OverwritesFound(Box<Result<Vec<PathBuf>, UiError>>, Box<RepoMessage>),
     /// Goes ahead without looking, because it was looked up or allowed.
     Allowed(Box<RepoMessage>),
-    /// Pulls over the ignored files that were named.
-    PullAllowed,
+    /// Pulls again, with the answer to what came up the first time.
+    PullAllowed(PullOpts),
     /// The same as `OverwritesFound`, for the questions that are asked anyway.
     HardResetFound {
         to: ObjectId,
@@ -992,7 +1015,8 @@ pub enum RepoMessage {
 #[derive(Debug, Clone)]
 pub enum OperationOutcome {
     Fetched(FetchOutcome),
-    Pulled(PullOutcome),
+    /// And how it was asked for, to go on from a question.
+    Pulled(PullOutcome, PullOpts),
     Pushed(PushOutcome),
     /// A submodule update, and whether the submodule actually ended up where
     /// the superproject says it should be.
@@ -1096,6 +1120,12 @@ mod tests {
             status: Some(1),
             stderr: "! [rejected] cancelled -> cancelled".to_owned(),
         };
-        assert_eq!(kind(refused), ErrorKind::Other);
+        let refused = UiError::from(refused);
+        assert_eq!(refused.kind, ErrorKind::Command);
+        assert_eq!(
+            refused.summary, "git push failed",
+            "and once is enough for them"
+        );
+        assert!(refused.details.contains("cancelled -> cancelled"));
     }
 }

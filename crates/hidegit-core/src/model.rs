@@ -564,6 +564,7 @@ impl RepoState {
 pub struct WorktreeStatus {
     pub staged: Vec<FileChange>,
     pub unstaged: Vec<FileChange>,
+    /// A folder with nothing but new files is one entry, and ends in a slash.
     pub untracked: Vec<PathBuf>,
     pub conflicted: Vec<Conflict>,
     /// Which of the unstaged and untracked entries are repositories of their own: a

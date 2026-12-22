@@ -178,6 +178,9 @@
 
 # ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
 
+"sheet.pull.title" = "{branch} e {other} têm commits novos"
+"sheet.pull.merge" = "Fazer merge de {other} em {branch}"
+"sheet.pull.rebase" = "Fazer rebase de {branch} sobre {other}"
 "sheet.push.title" = "{branch} segue {other}. Para onde ele vai?"
 "sheet.push.own" = "Publicar como {own}"
 "sheet.push.other" = "Fazer push para {other}"
@@ -205,6 +208,7 @@
 "toast.lfs.body" = "Os arquivos grandes aparecem como ponteiros de texto, sem o conteúdo. Para trazê-lo, instale o git-lfs e rode `git lfs pull`."
 "toast.lease.title" = "Push não feito: o remoto tem commits que você não tem"
 "toast.lease.body" = "Há commits de outra pessoa lá, e este push os jogaria fora. Faça um pull para mantê-los, ou veja-os antes. Para substituí-los mesmo assim, rode `git push --force` em um terminal."
+"toast.command.title" = "{command} falhou"
 "toast.signed-out.title" = "O GitHub não aceita mais o seu acesso"
 "toast.signed-out.body" = "Os pull requests não são verificados, e não há alertas, até você entrar de novo. O botão está na lista de pull requests."
 "toast.push-refused.title" = "O remote recusou {refused}"
@@ -388,8 +392,8 @@
 "sync.more" = "Outras formas de sincronizar"
 "sync.cancel" = "Cancelar"
 "sync.only-here" = "Só nesta máquina"
-"sync.then-push.one" = "Depois, push de {count} commit"
-"sync.then-push.other" = "Depois, push de {count} commits"
+"sync.then-push.one" = "Depois, push de {count}"
+"sync.then-push.other" = "Depois, push de {count}"
 "bar.repository" = "Repositório"
 "bar.repository.none" = "Abrir um repositório"
 "bar.branch" = "Branch atual"
@@ -615,6 +619,8 @@
 "diff.lfs.removed" = "Não fica mais no Git LFS. Tinha {size}."
 "diff.lfs.not-fetched" = "O conteúdo não foi baixado. Rode git lfs pull para baixá-lo."
 "diff.none" = "Selecione um arquivo para ver o que mudou."
+"diff.untracked.folder" = "Esta pasta é nova para o Git. Colocá-la no stage leva todos os arquivos dela."
+"diff.untracked.repository" = "Isto é um repositório à parte. O Git registraria o commit em que ele está, e nenhum dos arquivos."
 "diff.untracked" = "Arquivo novo para o Git, sem nada para mostrar."
 "diff.conflict" = "Os dois lados alteraram este arquivo."
 "diff.unstaged" = "Fora do stage"

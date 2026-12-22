@@ -2412,8 +2412,14 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
                 let path = path_from(entry.rela_path.as_ref());
                 if entry.disk_kind == Some(gix::dir::entry::Kind::Repository) {
                     status.nested.push(path.clone());
+                    status.untracked.push(path);
+                } else if entry.disk_kind == Some(gix::dir::entry::Kind::Directory) {
+                    // As Git writes it. The two are the same path to Rust and to Git,
+                    // and only this one says that there is more than a file.
+                    status.untracked.push(path.join(""));
+                } else {
+                    status.untracked.push(path);
                 }
-                status.untracked.push(path);
             }
         }
         I::Rewrite {

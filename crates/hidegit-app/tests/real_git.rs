@@ -546,3 +546,33 @@ fn a_commit_that_cannot_be_signed_keeps_its_message_and_says_what_is_wrong() {
     assert_eq!(app.repo().draft.subject, "mine");
     assert_eq!(repo.sh("git status --porcelain"), before);
 }
+
+/// The ordinary day: a commit here, and one of somebody else there. Git refuses to pull
+/// until it has been told once what to do with that.
+#[test]
+fn a_pull_with_commits_on_both_sides_asks_which_way() {
+    for (choice, parents) in [(0, 2), (1, 1)] {
+        let repo = Repo::holding("echo 1 > f");
+        repo.sh(
+            "git init -q --bare -b main .git/up && git remote add origin .git/up
+                 git push -q -u origin main && git clone -q .git/up .git/other
+                 cd .git/other && echo 2 > theirs && git add . && git config user.name O
+                 git config user.email o@example.invalid && git commit -qm theirs
+                 git push -q && cd ../.. && echo 3 > mine && git add . && git commit -qm mine",
+        );
+        let mut app = repo.opened();
+        app.send(RepoMessage::PullRequested);
+        app.until("it asks", |app| app.app.sheet.is_some());
+        let sheet = app.app.app.sheet.take().unwrap();
+        assert!(sheet.title.contains("origin/main"), "{}", sheet.title);
+        let Message::Repo(0, go) = sheet.items[choice].message.clone() else {
+            panic!("{:?}", sheet.items);
+        };
+        app.send(go);
+        app.until("it is there", |app| app.app.repos[0].pending.is_none());
+        assert!(app.app.app.toasts.is_empty(), "{:?}", app.app.app.toasts);
+        assert_eq!(repo.sh("ls"), "f\nmine\ntheirs");
+        let line = repo.sh("git rev-list --parents -1 HEAD");
+        assert_eq!(line.split(' ').count() - 1, parents);
+    }
+}

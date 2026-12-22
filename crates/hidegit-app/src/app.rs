@@ -20,8 +20,8 @@ use hidegit_core::model::{
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushSpec,
-    RebaseAction, RebasePlan, ResetMode, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
-    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    RebaseAction, RebasePlan, Reconcile, ResetMode, SearchQuery, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use hidegit_core::patch::{self, Selection as PatchSelection};
 use hidegit_core::reword;
@@ -1260,6 +1260,21 @@ impl Hidegit {
         Task::none()
     }
 
+    fn pull(&mut self, index: usize, opts: PullOpts) -> Task<Message> {
+        let Some(repo) = self.app.repos.get(index) else {
+            return Task::none();
+        };
+        let backend = Arc::clone(&repo.backend);
+        let from = repo.pulls_from();
+        let text = &self.app.text;
+        let asks_as = text.fill("operation.pull-from", &[("remote", &from)]);
+        let label = text.get("operation.pull").to_owned();
+        self.start_asking_as(index, label, asks_as, move |progress, cancel| {
+            let outcome = backend.pull(&opts, progress, cancel)?;
+            Ok(OperationOutcome::Pulled(outcome, opts))
+        })
+    }
+
     /// Asks before a push that replaces what is there, and starts any other.
     fn push_chosen(&mut self, index: usize, force: ForceMode, target: PushTarget) -> Task<Message> {
         let into = target.on_remote.clone();
@@ -2236,29 +2251,8 @@ impl Hidegit {
                 )
             }
 
-            pull @ (RepoMessage::PullRequested | RepoMessage::PullAllowed) => {
-                let opts = PullOpts {
-                    overwrite: matches!(pull, RepoMessage::PullAllowed),
-                    ..PullOpts::default()
-                };
-                let backend = Arc::clone(&repo.backend);
-                let asks_as = {
-                    let from = repo.pulls_from();
-                    self.app
-                        .text
-                        .fill("operation.pull-from", &[("remote", &from)])
-                };
-                self.start_asking_as(
-                    index,
-                    self.app.text.get("operation.pull").to_owned(),
-                    asks_as,
-                    move |progress, cancel| {
-                        backend
-                            .pull(&opts, progress, cancel)
-                            .map(OperationOutcome::Pulled)
-                    },
-                )
-            }
+            RepoMessage::PullRequested => self.pull(index, PullOpts::default()),
+            RepoMessage::PullAllowed(opts) => self.pull(index, opts),
 
             // A plain push acts. A forced one asks first, and names the branch and
             // the remote rather than leaving them to be assumed.
@@ -2364,18 +2358,31 @@ impl Hidegit {
                                 ("toast.submodule-stuck.title", "toast.submodule-stuck.body");
                             (self.app).complain(title, body, &[("path", &path.display())]);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
+                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_), _) = &outcome {
                             self.app
                                 .note("toast.autostash.title", "toast.autostash.body", &[]);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
+                        if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files), opts) =
                             &outcome
                         {
-                            let go = Message::Repo(index, RepoMessage::PullAllowed);
+                            let go = Message::Repo(
+                                index,
+                                RepoMessage::PullAllowed(PullOpts {
+                                    overwrite: true,
+                                    ..opts.clone()
+                                }),
+                            );
                             let ask = ask_to_overwrite(files, &self.app.text, go);
                             self.app.confirming = Some(ask);
                         }
-                        if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts)) =
+                        if let OperationOutcome::Pulled(PullOutcome::Diverged, opts) = &outcome {
+                            let sheet = {
+                                let repo = &self.app.repos[index];
+                                ask_how_to_pull(repo, index, opts, &self.app.text)
+                            };
+                            self.app.sheet = Some(sheet);
+                        }
+                        if let OperationOutcome::Pulled(PullOutcome::Conflicted(conflicts), _) =
                             &outcome
                         {
                             // Not an error, and not silent either: the repository is
@@ -4815,6 +4822,32 @@ fn operation_verb(state: RepoState) -> &'static str {
         RepoState::Bisecting => "bisect",
         RepoState::Clean => "operation",
     }
+}
+
+/// Merge or rebase, for a pull that finds commits on both sides and nothing in the
+/// configuration about what to do then.
+fn ask_how_to_pull(
+    repo: &OpenRepo,
+    index: usize,
+    opts: &PullOpts,
+    text: &Catalogue,
+) -> ActionSheet {
+    let branch = repo.head_label(text);
+    let other = repo.upstream_label();
+    let what: [(&str, &dyn Display); 2] = [("branch", &branch), ("other", &other)];
+    let pull = |how| {
+        let opts = PullOpts {
+            reconcile: Some(how),
+            ..opts.clone()
+        };
+        Message::Repo(index, RepoMessage::PullAllowed(opts))
+    };
+    ActionSheet::new(text.fill("sheet.pull.title", &what))
+        .item(text.fill("sheet.pull.merge", &what), pull(Reconcile::Merge))
+        .item(
+            text.fill("sheet.pull.rebase", &what),
+            pull(Reconcile::Rebase),
+        )
 }
 
 fn write_task<F>(index: usize, f: F) -> Task<Message>

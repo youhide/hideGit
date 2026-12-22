@@ -1425,6 +1425,19 @@ impl OpenRepo {
         names.join(", ")
     }
 
+    /// The branch of a remote that the one checked out follows, such as `origin/main`.
+    pub fn upstream_label(&self) -> String {
+        let Head::Branch { name, .. } = &self.head else {
+            return String::new();
+        };
+        let local = self.refs.locals.iter().find(|b| b.name.full == name.full);
+        let upstream = local
+            .and_then(|b| b.upstream.as_deref())
+            .unwrap_or_default();
+        let short = upstream.strip_prefix("refs/remotes/").unwrap_or(upstream);
+        short.to_owned()
+    }
+
     /// The remote that a pull goes to.
     pub fn pulls_from(&self) -> String {
         let Head::Branch { name, .. } = &self.head else {
@@ -1716,6 +1729,10 @@ impl App {
                 let say = |key: &str| self.text.get(key).to_owned();
                 (say("toast.lease.title"), say("toast.lease.body"))
             }
+            ErrorKind::Command => {
+                let what = [("command", &error.about as &dyn Display)];
+                (self.text.fill("toast.command.title", &what), String::new())
+            }
             _ => (error.summary.clone(), String::new()),
         };
         let details = error.details.trim_end().to_owned();
@@ -1748,19 +1765,19 @@ impl App {
             AuthProblem::Certificate => ("auth.certificate.title", "auth.certificate.body"),
         };
         // One where Git can ask. A clone has no remote yet, and no folder to be in.
-        let is_url = error.remote.contains([':', '/']);
+        let is_url = error.about.contains([':', '/']);
         let verb = if is_url { "ls-remote" } else { "fetch" };
         // Git LFS has a server of its own, which a fetch by hand would not ask.
         let of_lfs = error.details.contains("batch response: ");
         let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
-            (error.remote.clone(), "git lfs fetch".to_owned())
+            (error.about.clone(), "git lfs fetch".to_owned())
         } else if of_lfs {
-            (error.remote.clone(), format!("git push {}", error.remote))
-        } else if error.remote.is_empty() {
+            (error.about.clone(), format!("git push {}", error.about))
+        } else if error.about.is_empty() {
             let name = self.text.get("auth.some-remote").to_owned();
             (name, "git fetch --all".to_owned())
         } else {
-            (error.remote.clone(), format!("git {verb} {}", error.remote))
+            (error.about.clone(), format!("git {verb} {}", error.about))
         };
         let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);

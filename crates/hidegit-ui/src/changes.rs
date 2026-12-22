@@ -562,12 +562,18 @@ pub(crate) fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
     }
 }
 
+/// Whether this is a new folder, which is one entry with all that is in it.
+pub(crate) fn is_folder(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(std::path::is_separator)
+}
+
 /// A path as its folder, with the slash, and its name.
 pub(crate) fn split(path: &Path) -> (Option<String>, String) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
+    let name = if is_folder(path) { name + "/" } else { name };
     let folder = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

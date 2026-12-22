@@ -136,6 +136,10 @@ Publish, or adding a remote. A branch that is both ahead and behind is offered t
 would be refused. The arrow beside it opens the rest, force push among them. One press never rewrites
 what is on the remote.
 
+**A pull that finds commits on both sides asks which way**, merge or rebase, with both branches named. Git refuses
+such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what to do, and where one of them does,
+it is done without a question.
+
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
 42/100"*), a progress bar, and Cancel. The bar is drawn only once a total is known. One operation at a
 time per repository.
@@ -280,6 +284,8 @@ checkbox above them all does the same for every file shown, which with a filter 
   diff goes between them. It opens on what is not staged, which is the part still to be decided.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
+- A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of
+  them.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
 - The right button opens the file's menu: stage, unstage, the ways to
@@ -889,6 +895,9 @@ reported rather than silently removed. See
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as
 much, so that a refused push cannot carry the toast's own buttons away. When something cannot be read, all Git
 said about it is shown in its place, and scrolls inside the pane.
+
+**What Git said is shown once.** The title of a toast is the command that failed, or what hideGit makes of it, and
+Git's words are under it.
 
 **Errors.** Recoverable errors appear inline where the action was attempted, with the action that
 fixes them. Unexpected errors become a toast with a **Copy details** action containing the argument
