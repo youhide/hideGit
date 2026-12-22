@@ -46,7 +46,26 @@ fn with_no_display_it_says_so_and_fails() {
 
 #[test]
 fn with_no_git_it_says_so_and_fails() {
-    let (code, said) = started("en_US.UTF-8", "/nonexistent");
+    for (language, words) in [
+        ("en_US.UTF-8", "hideGit needs git"),
+        ("pt_BR.UTF-8", "O hideGit precisa do git"),
+    ] {
+        let (code, said) = started(language, "/nonexistent");
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(words), "{said}");
+        assert!(said.contains("2.30"), "{said}");
+    }
+}
+
+#[test]
+fn with_an_old_git_it_says_which_and_fails() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let old = tempfile::tempdir().unwrap();
+    let git = old.path().join("git");
+    std::fs::write(&git, "#!/bin/sh\necho git version 2.11.0\n").unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, said) = started("pt_BR.UTF-8", old.path().to_str().unwrap());
     assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("hideGit needs git"), "{said}");
+    assert!(said.contains("Foi encontrado o git 2.11.0"), "{said}");
 }

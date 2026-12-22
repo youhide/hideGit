@@ -6,8 +6,10 @@
 mod config;
 mod crash;
 
+use std::fmt::Display;
 use std::path::PathBuf;
 
+use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task, update_check};
@@ -68,7 +70,7 @@ fn main() {
     match choose_git(git.preference, git.reserve.as_deref()) {
         Ok(found) => git.used = Some(found),
         Err(error) => {
-            report_missing_git(&error);
+            report_missing_git(&error, &catalogue(paths.as_ref()));
             std::process::exit(1);
         }
     }
@@ -160,20 +162,7 @@ fn application(
         None => hidegit_app::theme::Custom::default(),
     };
 
-    // From the environment, the way every other application on the machine
-    // decides: `LC_ALL`, `LC_MESSAGES`, `LANG`. There is no setting for it —
-    // an application that disagrees with the system about its own language is
-    // a bug report nobody can reproduce.
-    let text = match paths {
-        Some(paths) => hidegit_app::i18n::Catalogue::load(
-            &paths.locales,
-            &hidegit_app::i18n::from_environment(),
-        ),
-        // No config directory means nowhere to *put* a translation, not that
-        // the machine's language stopped mattering: the ones hideGit ships are
-        // compiled in and need no directory at all.
-        None => hidegit_app::i18n::Catalogue::for_locale(&hidegit_app::i18n::from_environment()),
-    };
+    let text = catalogue(paths);
 
     let keymap = hidegit_app::keymap::Keymap::parse(
         config
@@ -434,29 +423,37 @@ fn parse_arguments(given: impl Iterator<Item = String>) -> Arguments {
     Arguments::Run(paths)
 }
 
+/// What to say things with, in the language of the machine.
+///
+/// From the environment, the way every other application on it decides: `LC_ALL`,
+/// `LC_MESSAGES`, `LANG`. There is no setting for it — an application that
+/// disagrees with the system about its own language is a bug report nobody can
+/// reproduce.
+fn catalogue(paths: Option<&Paths>) -> Catalogue {
+    let language = hidegit_app::i18n::from_environment();
+    match paths {
+        Some(paths) => Catalogue::load(&paths.locales, &language),
+        // No config directory means nowhere to *put* a translation, not that the
+        // machine's language stopped mattering: the ones hideGit ships are compiled
+        // in and need no directory at all.
+        None => Catalogue::for_locale(&language),
+    }
+}
+
 /// Says what is wrong and what to do about it, on the terminal and in a dialog.
 ///
 /// A GUI launched from a desktop icon has no terminal to print to, so the
 /// message has to reach the user somewhere they will see it.
-fn report_missing_git(error: &GitError) {
+fn report_missing_git(error: &GitError, text: &Catalogue) {
+    let needed: (&str, &dyn Display) = ("needed", &MINIMUM_GIT_VERSION);
     let (title, body) = match error {
         GitError::GitTooOld { found, .. } => (
-            "hideGit needs a newer git",
-            format!(
-                "Found git {found}, but hideGit needs {MINIMUM_GIT_VERSION} or newer.\n\n\
-                 It reads repositories with gitoxide, but pushing, merging and rebasing run git, \
-                 and the machine-readable formats hideGit parses are only stable from \
-                 {MINIMUM_GIT_VERSION}."
-            ),
+            text.get("start.old-git.title"),
+            text.fill("start.old-git.body", &[needed, ("found", found)]),
         ),
         _ => (
-            "hideGit needs git",
-            format!(
-                "No git was found on your PATH.\n\n\
-                 hideGit reads repositories with gitoxide, but pushing, merging and rebasing run \
-                 git, which also brings your credential helpers, hooks and configuration.\n\n\
-                 Install git {MINIMUM_GIT_VERSION} or newer and start hideGit again."
-            ),
+            text.get("start.no-git.title"),
+            text.fill("start.no-git.body", &[needed]),
         ),
     };
 

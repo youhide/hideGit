@@ -407,6 +407,10 @@
 "window.close" = "Close"
 "window.quit" = "Quit hideGit"
 "start.no-window.linux" = "hideGit found no Vulkan or OpenGL driver to draw its window with: install the one for your graphics card, or Mesa's (mesa-vulkan-drivers and libegl1 on Debian and Ubuntu, mesa-vulkan-drivers and mesa-libEGL on Fedora)."
+"start.no-git.title" = "hideGit needs git"
+"start.no-git.body" = "No git was found on your PATH.\n\nhideGit reads repositories by itself, but pushing, merging and rebasing run git, which also brings your credential helpers, hooks and configuration.\n\nInstall git {needed} or newer and start hideGit again."
+"start.old-git.title" = "hideGit needs a newer git"
+"start.old-git.body" = "Found git {found}, but hideGit needs {needed} or newer.\n\nIt reads repositories by itself, but pushing, merging and rebasing run git, and what it reads from git is only stable from {needed}."
 "start.no-display" = "hideGit found no display to open its window on: start it from a graphical session (neither WAYLAND_DISPLAY nor DISPLAY is set)."
 "start.no-window.other" = "hideGit could not open its window: update the driver of your graphics card and try again."
 
