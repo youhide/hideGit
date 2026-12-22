@@ -122,7 +122,7 @@ impl Blame {
         let text = &self.model.read(cx).state().app.text;
         let who = first.then(|| {
             let (name, when) = match blame.commits.get(&id) {
-                Some(commit) => (commit.author.name.clone(), relative_time(commit.time)),
+                Some(commit) => (commit.author.name.clone(), relative_time(commit.time, text)),
                 None => (text.get("blame.unread").to_owned(), String::new()),
             };
             div()

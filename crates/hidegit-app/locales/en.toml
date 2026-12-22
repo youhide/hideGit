@@ -701,3 +701,14 @@
 "menu.bring-to-front" = "Bring All to Front"
 "menu.page" = "hideGit on GitHub"
 "menu.open" = "Menu"
+
+# ---- How long ago: short, because it ends a line ----
+
+"time.now" = "now"
+"time.minutes" = "{count}m"
+"time.hours" = "{count}h"
+"time.days" = "{count}d"
+"time.months.one" = "{count}mo"
+"time.months.other" = "{count}mo"
+"time.years.one" = "{count}y"
+"time.years.other" = "{count}y"

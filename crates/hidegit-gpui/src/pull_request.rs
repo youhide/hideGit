@@ -129,7 +129,7 @@ impl PullRequestView {
             Lifecycle::Closed => ("pr.closed", Tone::Danger),
         };
         let branches = text.fill("pr.into", &[("head", &pr.head), ("base", &pr.base)]);
-        let when = relative_time(pr.updated);
+        let when = relative_time(pr.updated, text);
         div()
             .flex()
             .items_start()
@@ -266,7 +266,7 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
                 div()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(relative_time(review.submitted)),
+                    .child(relative_time(review.submitted, text)),
             )
     });
     Some(
