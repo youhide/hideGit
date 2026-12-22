@@ -29,6 +29,7 @@ use crate::icons::{Icon, icon};
 use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
+use crate::resolver::Resolver;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
@@ -42,6 +43,7 @@ pub struct Shell {
     history: Entity<History>,
     detail: Entity<Detail>,
     layers: Entity<Layers>,
+    resolver: Entity<Resolver>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -93,6 +95,7 @@ impl Shell {
             history: cx.new(|cx| History::new(model.clone(), cx)),
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
             layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
+            resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -241,6 +244,9 @@ impl Shell {
 
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        if repo.resolving().is_some() {
+            return self.resolver.clone().into_any_element();
+        }
         let clean = repo.status.is_clean() && !repo.state.is_in_progress();
         if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
             return self.what_next(state, index, repo, cx).into_any_element();

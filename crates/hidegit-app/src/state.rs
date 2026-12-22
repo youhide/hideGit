@@ -819,6 +819,8 @@ pub struct OpenRepo {
     pub prs: PrPanel,
     /// The conflicted file open in the resolver, if one is.
     pub resolver: Option<Resolver>,
+    /// Files with decisions already made that something else was opened over.
+    pub parked: Vec<Resolver>,
     /// The interactive rebase being planned, if one is.
     pub plan: Option<RebaseEditor>,
     /// The file open in the blame view, if one is.
@@ -1210,6 +1212,37 @@ impl OpenRepo {
             Head::Detached { target } => {
                 text.fill("head.detached", &[("commit", &target.short(7))])
             }
+        }
+    }
+
+    /// The conflicted file to show, while the working directory is what is
+    /// selected. A file settled in a terminal meanwhile is not one any more.
+    pub fn resolving(&self) -> Option<&Resolver> {
+        let here = matches!(self.selection, Some(Selection::WorkingDirectory) | None);
+        self.resolver.as_ref().filter(|resolver| {
+            let mut conflicted = self.status.conflicted.iter();
+            here && conflicted.any(|entry| entry.path == resolver.path)
+        })
+    }
+
+    /// Closes the resolver and keeps what was decided in it.
+    pub fn park_resolver(&mut self) {
+        let Some(resolver) = self.resolver.take() else {
+            return;
+        };
+        self.parked.retain(|parked| parked.path != resolver.path);
+        if resolver.resolutions.iter().any(Resolution::is_resolved) {
+            self.parked.push(resolver);
+        }
+    }
+
+    /// The resolver for a file, with what was decided in it before. A file that
+    /// has changed since starts again: the decisions were about other text.
+    pub fn unpark_resolver(&mut self, path: PathBuf, file: ConflictFile) -> Resolver {
+        let parked = self.parked.iter().position(|parked| parked.path == path);
+        match parked.map(|at| self.parked.swap_remove(at)) {
+            Some(parked) if parked.file == file => parked,
+            _ => Resolver::new(path, file),
         }
     }
 
