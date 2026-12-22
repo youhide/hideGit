@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Div, ElementId, Hsla, IntoElement, Pixels, SpringAnimation,
+    Animation, AnimationExt as _, App, Div, ElementId, Hsla, IntoElement, Pixels, SpringAnimation,
     SpringConfig, Styled, Svg, TimedTransformation, Transformation, div, ease_out_quint,
     prelude::*, px, relative,
 };
@@ -109,14 +109,19 @@ where
     element.with_spring(id, SpringAnimation::new(SPRING).to(to as f32), place)
 }
 
+/// Moves nothing where the settings or the system ask for that.
+pub(crate) fn follow(is_unwanted: bool, cx: &mut App) {
+    cx.set_reduce_motion(is_unwanted || unwanted());
+}
+
 /// Whether the system asks for less motion. Only macOS is asked.
 #[cfg(target_os = "macos")]
-pub(crate) fn unwanted() -> bool {
+fn unwanted() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn unwanted() -> bool {
+fn unwanted() -> bool {
     false
 }
 

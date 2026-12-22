@@ -1,9 +1,9 @@
 //! The button that narrows a view to one area of a repository, and the list it opens.
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, DismissEvent, Entity, Focusable as _, IntoElement,
-    MouseButton, Pixels, Render, Role, SharedString, Subscription, Window, anchored, canvas,
-    deferred, div, point, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, Focusable as _, FontWeight,
+    IntoElement, MouseButton, Pixels, Render, Role, SharedString, Subscription, Window, anchored,
+    canvas, deferred, div, point, prelude::*, px,
 };
 use hidegit_app::areas::{area_of, shown};
 use hidegit_app::changes::ChangedFile;
@@ -11,10 +11,11 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::OpenRepo;
 
 use crate::bar::sends;
+use crate::components::Reads as _;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::picker::{List, Picker, Row};
-use crate::theme::ActiveTheme;
+use crate::theme::{ActiveTheme, Theme};
 
 /// Which view it narrows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +183,39 @@ impl Render for Areas {
             )
             .children(list)
     }
+}
+
+/// What is above the files of one area. As high as a file, because a list of them has
+/// one height for all.
+pub(crate) fn heading(
+    id: (&'static str, usize),
+    before: Option<AnyElement>,
+    name: String,
+    count: usize,
+    theme: Theme,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(|| format!("{}-{}", id.0, id.1))
+        .h(px(28.))
+        .w_full()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .text_color(theme.muted)
+        .bg(theme.card)
+        .children(before)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .reads("area-name", name),
+        )
+        .child(count.to_string())
 }
 
 #[cfg(test)]

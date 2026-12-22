@@ -620,6 +620,11 @@ impl Hidegit {
 
             Message::Layout(message) => self.update_layout(message),
 
+            Message::ReduceMotionToggled => {
+                self.app.reduce_motion = !self.app.reduce_motion;
+                Task::none()
+            }
+
             Message::RememberGeometryToggled => {
                 // Nothing in this crate acts on it; the shell reads it back out
                 // and decides what to write. Kept here because the panel that
@@ -1988,9 +1993,9 @@ impl Hidegit {
                         };
                         if still_selected {
                             repo.detail = DetailPane::Commit {
+                                file: repo.first_file_of(&load.detail),
                                 detail: Box::new(load.detail),
                                 diff: Box::new(load.diff),
-                                file: 0,
                             };
                         }
                     }

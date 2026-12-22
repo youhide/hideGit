@@ -487,6 +487,7 @@ pub enum Message {
     UpdateCheckToggled,
     /// The window should — or should no longer — reopen where it was left.
     RememberGeometryToggled,
+    ReduceMotionToggled,
     /// The editors and terminals that are installed here.
     ToolsFound(crate::tools::Installed),
     /// Which one to open things with, by its name in `config.toml`.

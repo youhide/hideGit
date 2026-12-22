@@ -4,16 +4,17 @@
 //! The history is read in stretches, and each is shown when it arrives. It is a list
 //! and not a graph: two commits that follow each other in it have others between them.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hidegit_core::model::{RevSpec, Stretch};
+use hidegit_core::model::{CommitDetail, FileChange, RevSpec, Stretch};
 
 use crate::Hidegit;
 use crate::app::blocking;
 use crate::changes::{ChangedFile, Commit};
 use crate::message::{Message, RepoMessage, UiError};
-use crate::state::{GraphView, OpenRepo};
+use crate::state::{DetailPane, GraphView, OpenRepo, Selection};
 use crate::task::Task;
 
 /// The area that `path` is in. The innermost, for one inside another.
@@ -37,6 +38,8 @@ pub struct Below {
     /// A stretch that was asked for by another one is not taken in.
     id: u64,
     pub view: GraphView,
+    /// Nothing that is on screen is in it yet, so the first one there is gets selected.
+    is_new: bool,
     /// How far history was read for it, and how far it goes.
     pub read: usize,
     pub total: usize,
@@ -103,6 +106,37 @@ impl OpenRepo {
         of.any(|of| of == Some(area)).then_some(area)
     }
 
+    /// The one of a commit's files to open: the first in the area whose history is
+    /// shown, and otherwise the first.
+    pub fn first_file_of(&self, commit: &CommitDetail) -> usize {
+        let Some(below) = &self.below else {
+            return 0;
+        };
+        let is_in =
+            |file: &FileChange| area_of(&self.areas, &file.path) == Some(below.area.as_path());
+        commit.changes.iter().position(is_in).unwrap_or(0)
+    }
+
+    /// The files of a commit at these places, below headings while the history of one
+    /// area is shown, whose own come first.
+    pub fn sorted(&self, files: Vec<usize>, commit: &CommitDetail) -> Vec<Line> {
+        let Some(below) = &self.below else {
+            return files.into_iter().map(Line::File).collect();
+        };
+        let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        for file in files {
+            let path = commit.changes.get(file).map(|change| &change.path);
+            let area = path.and_then(|path| area_of(&self.areas, path));
+            let order = (area != Some(&below.area), area.is_none(), area);
+            groups.entry(order).or_default().push(file);
+        }
+        let headed = groups.into_iter().flat_map(|((_, _, area), files)| {
+            let heading = Line::Area(area.map(Path::to_path_buf));
+            std::iter::once(heading).chain(files.into_iter().map(Line::File))
+        });
+        headed.collect()
+    }
+
     /// The areas that the next commit touches, by path.
     pub fn touched(&self) -> Vec<&Path> {
         if self.areas.is_empty() {
@@ -150,6 +184,7 @@ impl Hidegit {
                 area,
                 id,
                 view,
+                is_new: true,
                 read: 0,
                 total: repo.graph.total,
             }
@@ -195,9 +230,10 @@ impl Hidegit {
         id: u64,
         read: Result<Stretch, UiError>,
     ) -> Task<Message> {
-        let below = self.app.repos.get_mut(index);
-        let below = below.and_then(|repo| repo.below.as_mut());
-        let Some(below) = below.filter(|below| below.id == id) else {
+        let Some(repo) = self.app.repos.get_mut(index) else {
+            return Task::none();
+        };
+        let Some(below) = repo.below.as_mut().filter(|below| below.id == id) else {
             return Task::none();
         };
         let stretch = match read {
@@ -224,7 +260,33 @@ impl Hidegit {
             view.restore_anchor(anchor);
         }
         view.clamp_scroll();
-        self.read_on(index)
+
+        // What is selected has to be in the list. Of a list with nothing in it there is
+        // nothing to show.
+        let is_over = !view.loading_more;
+        let first = view.commits.first().map(|commit| commit.id);
+        let mut select = Task::none();
+        if below.is_new && (first.is_some() || is_over) {
+            below.is_new = false;
+            let shown = match repo.selection {
+                Some(Selection::Commit(id)) => Some(id),
+                _ => None,
+            };
+            let place = |id| below.view.commits.iter().position(|one| one.id == id);
+            match (shown.and_then(place), first) {
+                _ if shown.is_none() && repo.selection.is_some() => {}
+                (Some(place), _) => below.view.selected = place,
+                (None, Some(first)) => {
+                    let first = RepoMessage::Selected(Selection::Commit(first));
+                    select = Task::done(Message::Repo(index, first));
+                }
+                (None, None) => {
+                    repo.selection = None;
+                    repo.detail = DetailPane::Empty;
+                }
+            }
+        }
+        Task::batch([select, self.read_on(index)])
     }
 }
 

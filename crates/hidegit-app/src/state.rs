@@ -1673,6 +1673,8 @@ pub struct App {
     /// itself belongs to the shell — `hidegit-app` never reads it, and nothing
     /// in this crate behaves differently either way.
     pub remember_geometry: bool,
+    /// Nothing moves by itself, whatever the system asks for.
+    pub reduce_motion: bool,
     /// The editors and terminals found when hideGit started.
     pub installed: crate::tools::Installed,
     /// Which of them to use.
@@ -1715,6 +1717,7 @@ impl Default for App {
             alerts: AlertPrefs::default(),
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
+            reduce_motion: false,
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
             git: crate::git::Choice::default(),

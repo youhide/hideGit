@@ -56,6 +56,8 @@
 "settings.section.alerts" = "Pull request alerts"
 "settings.section.muted" = "Muted repositories"
 
+"settings.appearance.motion" = "Reduce motion"
+"settings.appearance.motion.note" = "Menus, marks and the turning ring are where they end up at once. On macOS also when the system asks for it."
 "settings.window.remember" = "Reopen at the last size and position"
 # Says what "off" means, which is otherwise a guess: not "wherever the window
 # manager feels like", but a fixed default.

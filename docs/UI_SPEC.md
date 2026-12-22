@@ -1015,8 +1015,9 @@ one that is stopped half way leaves files of both sides behind.
 pulled, pushed or read. The mark of a row of choices and the knob of a switch glide to the new place. A menu, a
 dialog and a toast fade in over 180 ms and come the last 4 to 8 pixels. What appears can be used from its first
 frame, and what closes is gone at once. All of it is made in `hidegit-ui/src/motion.rs`, and nothing else moves by
-itself. With *Reduce motion* on in macOS everything is where it ends up at once, and the ring stands still beside its
-words. Windows and Linux are not asked for that setting yet.
+itself. With *Reduce motion* everything is where it ends up at once, and the ring stands still beside its words. That
+is a switch in the settings, `window.reduce_motion` in `config.toml`, off by default. On macOS the system's own setting
+of that name does the same. Windows and Linux are not asked for theirs.
 
 **Anything whose length nobody chose scrolls, and is capped before it does.** A commit message takes at most
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as

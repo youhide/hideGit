@@ -48,6 +48,8 @@
 "settings.section.alerts" = "Avisos"
 "settings.section.muted" = "Repositórios silenciados"
 
+"settings.appearance.motion" = "Reduzir movimento"
+"settings.appearance.motion.note" = "Menus, marcas e o anel que gira já aparecem no lugar final. No macOS, também quando o sistema pede."
 "settings.window.remember" = "Reabrir no último tamanho e posição"
 "settings.window.remember.off" = "Desligado, o hideGit abre no tamanho padrão, no centro da tela."
 

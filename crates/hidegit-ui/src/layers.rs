@@ -125,6 +125,8 @@ pub struct Layers {
     hits: UniformListScrollHandle,
     settings: Option<WindowHandle<Settings>>,
     theme: SharedString,
+    /// Whether the settings ask for less motion.
+    is_still: bool,
     _model: Subscription,
 }
 
@@ -142,6 +144,7 @@ impl Layers {
             this.refresh(window, cx);
         });
         let theme = model.read(cx).state().app.theme_name().to_owned().into();
+        let is_still = model.read(cx).state().app.reduce_motion;
         let mut this = Self {
             model,
             focus: cx.focus_handle(),
@@ -157,6 +160,7 @@ impl Layers {
             hits: UniformListScrollHandle::new(),
             settings: None,
             theme,
+            is_still,
             _model: changed,
         };
         this.refresh(window, cx);
@@ -191,6 +195,13 @@ impl Layers {
             self.theme = theme.to_owned().into();
             let theme = Theme::chosen(app, window.appearance());
             cx.set_global(theme);
+            cx.refresh_windows();
+        }
+
+        let is_still = self.model.read(cx).state().app.reduce_motion;
+        if self.is_still != is_still {
+            self.is_still = is_still;
+            crate::motion::follow(is_still, cx);
             cx.refresh_windows();
         }
 

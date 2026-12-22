@@ -5,9 +5,9 @@ use std::ops::Range;
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Entity, Focusable as _, FontWeight, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of, by_area};
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
@@ -16,7 +16,7 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
-use crate::areas::{Areas, Of};
+use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
 use crate::branches;
 use crate::components::{Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _};
@@ -336,36 +336,22 @@ impl Changes {
         let name = area.map_or_else(|| text.get("areas.none").to_owned(), areas::shown);
         let count = files.len();
         let tick = text.fill("areas.stage", &[("area", &name)]);
-        div()
-            .id(("change-area", line))
-            .debug_selector(|| format!("change-area-{line}"))
-            .h(px(ROW))
-            .w_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(theme.muted)
-            .bg(theme.card)
-            .child(Checkbox::new(
-                ("area-staged", line),
-                tick,
-                checked(staged_of(files)),
-                cx.processor(move |this, stage: bool, window, cx| {
-                    this.toggle(this.files_of(line), stage, window, cx);
-                }),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .reads(("change-area-name", line), name),
-            )
-            .child(count.to_string())
-            .into_any_element()
+        let staged = Checkbox::new(
+            ("area-staged", line),
+            tick,
+            checked(staged_of(files)),
+            cx.processor(move |this, stage: bool, window, cx| {
+                this.toggle(this.files_of(line), stage, window, cx);
+            }),
+        );
+        heading(
+            ("change-area", line),
+            Some(staged.into_any_element()),
+            name,
+            count,
+            theme,
+        )
+        .into_any_element()
     }
 
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {

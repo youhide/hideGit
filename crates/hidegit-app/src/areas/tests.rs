@@ -2,9 +2,12 @@
 
 use hidegit_core::model::{ChangeStatus, WorktreeStatus};
 
+use futures::StreamExt as _;
+
 use super::*;
 use crate::fixtures::{app_with, change, commits, conflicted};
 use crate::state::Selection;
+use crate::task::Item;
 
 fn areas(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
@@ -205,4 +208,93 @@ fn it_is_read_again_in_place_and_left_when_the_area_is_gone() {
     app.app.repos[0].areas = areas(&["app", "docs"]);
     let _ = app.read_area_again(0);
     assert!(app.app.repos[0].below.is_none());
+}
+
+#[test]
+fn what_is_selected_is_in_the_narrowed_list() {
+    let all = commits(100);
+    let narrowed = |selected: usize| {
+        let mut app = app_with(100);
+        app.app.repos[0].areas = areas(&["api", "app"]);
+        let select = Selection::Commit(all[selected].id);
+        say(&mut app, RepoMessage::Selected(select));
+        say(&mut app, RepoMessage::HistoryNarrowed(Some("api".into())));
+        let read = id(&app);
+        (app, read)
+    };
+
+    let (mut app, read) = narrowed(0);
+    let arrived = RepoMessage::AreaRead(read, stretch(40..60, 100, 100));
+    let task = app.update(Message::Repo(0, arrived));
+    let messages = task.into_stream().expect("the first of them is selected");
+    let messages: Vec<_> = futures::executor::block_on(messages.collect());
+    for message in messages {
+        if let Item::Message(message) = message {
+            let _ = app.update(message);
+        }
+    }
+    let first = Selection::Commit(all[40].id);
+    assert_eq!(app.app.repos[0].selection, Some(first));
+
+    let (mut app, read) = narrowed(45);
+    say(
+        &mut app,
+        RepoMessage::AreaRead(read, stretch(40..60, 100, 100)),
+    );
+    let repo = &app.app.repos[0];
+    assert_eq!(
+        repo.selection,
+        Some(Selection::Commit(all[45].id)),
+        "it stays"
+    );
+    assert_eq!(repo.listed().selected, 5);
+
+    let (mut app, read) = narrowed(0);
+    say(
+        &mut app,
+        RepoMessage::AreaRead(read, stretch(0..0, 100, 100)),
+    );
+    let repo = &app.app.repos[0];
+    assert!(repo.selection.is_none() && matches!(repo.detail, DetailPane::Empty));
+}
+
+#[test]
+fn the_files_of_a_commit_begin_with_the_area_that_is_looked_at() {
+    let mut app = app_with(10);
+    app.app.repos[0].areas = areas(&["api", "app"]);
+    let commit = commits(1).remove(0);
+    let changed = |path| change(path, ChangeStatus::Modified);
+    let detail = CommitDetail {
+        commit,
+        changes: ["README.md", "api/a.rs", "app/b.rs", "app/c.rs"]
+            .map(changed)
+            .to_vec(),
+        stats: Default::default(),
+    };
+    let repo = &app.app.repos[0];
+    let files = |range: std::ops::Range<usize>| range.map(Line::File).collect::<Vec<_>>();
+    assert_eq!(
+        repo.sorted((0..4).collect(), &detail),
+        files(0..4),
+        "as they were"
+    );
+    assert_eq!(repo.first_file_of(&detail), 0);
+
+    say(&mut app, RepoMessage::HistoryNarrowed(Some("app".into())));
+    let repo = &app.app.repos[0];
+    let area = |name: &str| Line::Area(Some(name.into()));
+    let wanted = [
+        vec![area("app")],
+        files(2..4),
+        vec![area("api")],
+        files(1..2),
+        vec![Line::Area(None)],
+        files(0..1),
+    ];
+    assert_eq!(repo.sorted((0..4).collect(), &detail), wanted.concat());
+    assert_eq!(
+        repo.first_file_of(&detail),
+        2,
+        "the first of the area opens"
+    );
 }
