@@ -544,6 +544,16 @@ impl Hidegit {
                 Task::none()
             }
 
+            Message::GitChosen(preference) => {
+                self.app.git.preference = preference;
+                crate::git::choose(&self.app.git)
+            }
+
+            Message::GitFound(found) => {
+                self.app.git.used = found.or(self.app.git.used.take());
+                Task::none()
+            }
+
             Message::RepositoryMuteToggled(repository) => {
                 let muted = &mut self.app.alerts.muted;
                 match muted.iter().position(|m| *m == repository) {

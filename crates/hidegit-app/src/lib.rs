@@ -18,6 +18,7 @@ pub mod diff;
 pub mod fixtures;
 pub mod forge;
 pub mod format;
+pub mod git;
 pub mod highlight;
 pub mod i18n;
 pub mod keyboard;

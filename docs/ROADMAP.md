@@ -562,5 +562,7 @@ Saying no in advance is cheaper than saying it later:
 - **An account system.** hideGit is fully usable with no account. Authentication exists only for
   forge features, and only for the forge you choose.
 - **Telemetry.** No usage analytics, opt-in or otherwise.
-- **A bundled Git.** The system `git` is the point — it carries your configuration, your credential
+- **A bundled Git that replaces yours.** One comes with the macOS and Windows packages for a machine
+  that has none ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)), and yours goes first. The
+  system `git` is the point — it carries your configuration, your credential
   helpers and your hooks.

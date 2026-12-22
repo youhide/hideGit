@@ -17,7 +17,7 @@ target=${CARGO_TARGET_DIR:-target}
 dmg=dist/hideGit-$version-macos-universal.dmg
 mkdir -p dist target/release
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage" "$stage.programs"' EXIT
 
 # `bundle-macos` reads target/release/hidegit, so the fused binary goes where a
 # plain `cargo build --release` would have put it.
@@ -27,6 +27,8 @@ lipo -create -output target/release/hidegit \
 cargo run --locked -p xtask -- bundle-macos
 app=$stage/hideGit.app
 ditto target/release/bundle/hideGit.app "$app"
+# The Git that steps in on a Mac that has none, or only an old one.
+scripts/fetch-git.sh macos "$app/Contents/Resources/git"
 plutil -lint "$app/Contents/Info.plist"
 
 identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
@@ -38,10 +40,21 @@ notarize() {
 
 if [[ -n $identity ]]; then
     echo "Signing with the Developer ID certificate"
-    # The hardened runtime is what notarization asks for.
+    # The hardened runtime is what notarization asks for, of every program in
+    # there. The credential manager is .NET, which compiles as it runs.
+    find "$app/Contents/Resources/git" -type f -print0 \
+        | xargs -0 file --no-pad --separator '|' \
+        | sed -n 's/^\(.*\)|.*Mach-O.*/\1/p' | grep -v ' (for architecture ' > "$stage.programs"
+    managed='/git-credential-manager$'
+    grep -v "$managed" "$stage.programs" | tr '\n' '\0' | xargs -0 -n 20 -P 4 \
+        codesign --force --options runtime --timestamp --sign "$identity"
+    grep "$managed" "$stage.programs" | tr '\n' '\0' | xargs -0 \
+        codesign --force --options runtime --timestamp --sign "$identity" \
+        --entitlements packaging/macos/dotnet.entitlements
     codesign --force --options runtime --timestamp --sign "$identity" "$app"
 else
-    echo "No Developer ID certificate: keeping the ad-hoc signature"
+    echo "No Developer ID certificate: an ad-hoc signature"
+    codesign --force --sign - --timestamp=none "$app"
 fi
 codesign --verify --strict --verbose=2 "$app"
 
@@ -58,7 +71,7 @@ if [[ -n $identity && -n ${NOTARY_KEY:-} && -n ${NOTARY_KEY_ID:-} && -n ${NOTARY
 fi
 
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname hideGit -srcfolder "$stage" -ov -format UDZO "$dmg"
+hdiutil create -volname hideGit -srcfolder "$stage" -ov -format ULMO "$dmg"
 
 if [[ -n $identity ]]; then
     codesign --force --timestamp --sign "$identity" "$dmg"

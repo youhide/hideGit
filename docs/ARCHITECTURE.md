@@ -692,7 +692,7 @@ it" from "report this".
 ```rust
 pub enum GitError {
     NotARepository(PathBuf),
-    GitNotFound,                                   // no `git` on PATH — actionable, not a crash
+    GitNotFound,                                   // no `git` to run — actionable, not a crash
     GitTooOld { found: Version, required: Version },
     RefNotFound(String),
     Conflict(Vec<Conflict>),                       // expected outcome, not a failure
@@ -791,10 +791,13 @@ reads as a description of the history it exercises.
 
 Stated plainly, because a reader should meet these here rather than discover them mid-task.
 
-1. **`git` must be on `PATH`.** gitoxide does not implement `push`, and merge/rebase have plumbing
-   without a complete workflow layer. hideGit therefore requires the system `git` binary for those
-   operations. Checked at startup with an actionable message.
-   ([ADR-0002](./adr/0002-git-backend-hybrid.md))
+1. **A `git` binary is needed.** gitoxide does not implement `push`, and merge/rebase have plumbing
+   without a complete workflow layer. The installed one is used, and on macOS and Windows one that comes
+   with hideGit steps in when there is none or it is older than 2.39 (`hidegit_core::program`).
+   Everywhere else 2.30 is the minimum, checked at startup with an actionable message. Before 2.35 a
+   stash made on `feat/graph` says it was made on `graph`, and 2.30 does not report a worktree whose
+   folder is gone.
+   ([ADR-0002](./adr/0002-git-backend-hybrid.md), [ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md))
 2. **Subprocess output is a parsing surface.** Mitigated by preferring machine-readable formats and
    pinning a minimum Git version, but it remains a real maintenance cost, and Git's porcelain formats
    do occasionally gain fields. Three places read *human* output deliberately: `--progress` on

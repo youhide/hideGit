@@ -93,6 +93,9 @@ impl Default for ThemeConfig {
 pub struct ToolsConfig {
     pub editor: String,
     pub terminal: String,
+    /// `installed` or `bundled`, to always use that one. Empty for the installed
+    /// one when it is recent, and otherwise the one that comes with hideGit.
+    pub git: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -578,10 +581,13 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
 
     // Written once there is a choice to keep, and not before: an empty name
     // means nothing to somebody reading the file.
-    if !(settings.editor.is_empty() && settings.terminal.is_empty()) || doc.contains_key("tools") {
+    if !(settings.editor.is_empty() && settings.terminal.is_empty() && settings.git.is_empty())
+        || doc.contains_key("tools")
+    {
         let tools = doc["tools"].or_insert(Item::Table(toml_edit::Table::new()));
         tools["editor"] = value(settings.editor.clone());
         tools["terminal"] = value(settings.terminal.clone());
+        tools["git"] = value(settings.git.clone());
     }
 
     let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
@@ -662,6 +668,7 @@ pub struct Settings {
     /// What to open a repository with, as [`ToolsConfig`] holds it.
     pub editor: String,
     pub terminal: String,
+    pub git: String,
 }
 
 #[cfg(test)]
@@ -677,6 +684,7 @@ mod settings_tests {
             check_for_updates: true,
             editor: String::new(),
             terminal: String::new(),
+            git: String::new(),
         }
     }
 
@@ -691,9 +699,11 @@ mod settings_tests {
 
         let mut chosen = settings("system");
         chosen.editor = "zed".to_owned();
+        chosen.git = "bundled".to_owned();
         save_settings(&path, &chosen).expect("a writable file saves");
         let config: Config = load(&path);
         assert_eq!(config.tools.editor, "zed");
+        assert_eq!(config.tools.git, "bundled");
         assert_eq!(config.tools.terminal, "");
 
         // Back to the first one found, which has to replace what is there.
@@ -812,6 +822,7 @@ mod settings_tests {
                 check_for_updates: true,
                 editor: String::new(),
                 terminal: String::new(),
+                git: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -854,6 +865,7 @@ mod settings_tests {
                 check_for_updates: true,
                 editor: String::new(),
                 terminal: String::new(),
+                git: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -959,6 +971,7 @@ mod settings_tests {
                 check_for_updates: true,
                 editor: String::new(),
                 terminal: String::new(),
+                git: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -989,6 +1002,7 @@ mod settings_tests {
                 check_for_updates: true,
                 editor: String::new(),
                 terminal: String::new(),
+                git: String::new(),
             },
         )
         .expect("a writable file saves");

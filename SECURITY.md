@@ -56,7 +56,9 @@ to the system `git` binary. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md
 
 ### Shelling out to `git`
 
-hideGit invokes the system `git` binary for push, merge and rebase. This is the most
+hideGit runs `git` for push, merge and rebase: the installed one, or on macOS and Windows the one that
+comes with hideGit when there is none or it is old. That one is downloaded at a fixed version and
+checked against a hash when a release is packaged, and never by hideGit itself. This is the most
 security-sensitive boundary in the application, so it is constrained:
 
 - **Arguments are passed as a vector, never as a shell string.** No shell is spawned, so shell

@@ -392,6 +392,10 @@ pub enum Message {
     ToolsFound(crate::tools::Installed),
     /// Which one to open things with, by its name in `config.toml`.
     ToolChosen(crate::tools::Kind, String),
+    GitChosen(hidegit_core::program::Preference),
+    /// The `git` in use from now on, or `None` when none would do and the one
+    /// before it stays.
+    GitFound(Option<hidegit_core::program::Git>),
     RepositoryMuteToggled(String),
 
     /// A divider between two panes was grabbed, dragged or released.

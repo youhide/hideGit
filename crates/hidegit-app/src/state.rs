@@ -1533,6 +1533,7 @@ pub struct App {
     pub installed: crate::tools::Installed,
     /// Which of them to use.
     pub tools: crate::tools::Chosen,
+    pub git: crate::git::Choice,
     next_toast_id: u64,
 }
 
@@ -1570,6 +1571,7 @@ impl Default for App {
             remember_geometry: true,
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
+            git: crate::git::Choice::default(),
             panic_reports: false,
             check_for_updates: true,
             next_toast_id: 0,
