@@ -632,11 +632,10 @@ with no Secret Service), forge features are disabled rather than falling back to
 a `SecretString`, which redacts in both `Debug` and `Display`, so the promise survives somebody
 adding a `#[derive(Debug)]` later.
 
-**On macOS the entry has to belong to the hideGit that reads it.** An entry stays with the program that made it, and
-a rewrite does not change that, so one from an unsigned build made the signed hideGit ask for the keychain's password.
-The entry is therefore called `hideGit` there, is made anew each time it is written, and takes over what is under the
-older name, `com.youhide.hidegit`, which the system may ask about once. It is removed without being read. A debug build
-has an entry of its own, `hideGit (development)`.
+**On macOS an entry belongs to the program that made it**, known by its signature, and another one has to ask for the
+keychain's password to read it. Up to 0.1.0 the entry was called `com.youhide.hidegit`, and could be from an unsigned
+build, which the signed hideGit was then asked about at every start and could not remove. It is now `hideGit`, and a
+debug build has its own, `hideGit (development)`. The older one is left alone, so one signs in again after 0.1.0.
 
 ### hideGit is registered as a GitHub App
 

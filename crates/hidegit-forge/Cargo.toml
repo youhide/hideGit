@@ -35,11 +35,6 @@ http-body-util = "0.1"
 sha2 = "0.10"
 notify-rust = "4.17.0"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# To remove a keychain entry without reading it, which macOS would ask about. The
-# version `keyring` brings already.
-security-framework = "3"
-
 [dev-dependencies]
 # HTTP is mocked. No test touches the network or needs a real token.
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
