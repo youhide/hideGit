@@ -123,7 +123,7 @@ impl Installed {
             Self::Bundle(_) => {
                 fs::create_dir(&beside)?;
                 run(Command::new("/usr/bin/hdiutil")
-                    .args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"])
+                    .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
                     .arg(&beside)
                     .arg(file))?;
                 let copied = run(Command::new("/usr/bin/ditto")
