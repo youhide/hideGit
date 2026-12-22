@@ -26,6 +26,9 @@ pub enum Context {
     Chord,
     /// Bound only while a panel — settings, or this one — is up.
     Panel,
+    /// The window's own: which control comes next is known only where they are
+    /// drawn.
+    Window,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,7 +98,12 @@ pub const REFERENCE: &[Group] = &[
                 &["PageUp", "PageDown"],
                 "shortcut.page",
             ),
-            Binding::one("Tab / Shift+Tab", &["Tab", "Shift+Tab"], "shortcut.panes"),
+            Binding::one(
+                "Tab / Shift+Tab",
+                &["Tab", "Shift+Tab"],
+                "shortcut.controls",
+            )
+            .in_context(Context::Window),
             Binding::one("Cmd+F", &["Cmd+F"], "shortcut.search"),
             Binding::one("G", &["G"], "shortcut.chord"),
         ],

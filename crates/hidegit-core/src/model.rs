@@ -192,19 +192,6 @@ pub struct Remote {
     pub push_url: Option<String>,
 }
 
-impl Remote {
-    /// The remote in one line, for a heading.
-    ///
-    /// Names both URLs when they differ, because "why did my push go somewhere
-    /// else" is exactly the question a separate `pushurl` answers.
-    pub fn url_summary(&self) -> String {
-        match &self.push_url {
-            Some(push) => format!("{} → {} (push {push})", self.name, self.fetch_url),
-            None => format!("{} → {}", self.name, self.fetch_url),
-        }
-    }
-}
-
 /// One checkout of this repository, as `git worktree list` shows it.
 ///
 /// Worktrees exist to have two branches checked out at once, which is also
@@ -773,11 +760,6 @@ pub struct Blob {
 }
 
 impl Blob {
-    /// The Git LFS pointer this blob is, when it is one.
-    pub fn as_lfs_pointer(&self) -> Option<LfsPointer> {
-        LfsPointer::parse(&self.bytes)
-    }
-
     /// Whether Git would treat this content as binary.
     ///
     /// The same heuristic Git uses: a NUL byte in the first 8000 bytes.

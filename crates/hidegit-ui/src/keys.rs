@@ -201,8 +201,7 @@ fn pressed(
         return cx.propagate();
     }
 
-    // Every control can be reached, in the order they are drawn. `update` would
-    // move between the panes of a window that has none.
+    // Every control can be reached, in the order they are drawn.
     if key == Key::Named(Named::Tab) && !modifiers.command() && app.state().app.chord.is_none() {
         return if modifiers.shift() {
             window.focus_prev(cx);
@@ -252,8 +251,8 @@ fn pointer(model: Entity<Model>) -> impl gpui::IntoElement {
             let model = model.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase.capture() {
-                    let (x, y) = (event.position.x.into(), event.position.y.into());
-                    say(&model, LayoutMessage::Dragged(x, y), window, cx);
+                    let x = event.position.x.into();
+                    say(&model, LayoutMessage::Dragged(x), window, cx);
                 }
             }
         });

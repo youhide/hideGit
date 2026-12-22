@@ -244,7 +244,7 @@
 "shortcut.palette" = "Paleta de comandos"
 "shortcut.move" = "Mover a seleção"
 "shortcut.page" = "Mover 20 linhas"
-"shortcut.panes" = "Próximo controle / controle anterior"
+"shortcut.controls" = "Próximo controle / controle anterior"
 "shortcut.search" = "Buscar commits"
 "shortcut.chord" = "Começar uma sequência: a próxima tecla a completa"
 "shortcut.working-directory" = "Ir para o diretório de trabalho"

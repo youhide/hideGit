@@ -429,7 +429,7 @@ fn a_held_divider_follows_the_pointer_until_it_is_let_go(cx: &mut TestAppContext
     assert!(
         matches!(
             after.as_slice(),
-            [LayoutMessage::Dragged(260.0, 50.0), LayoutMessage::Released]
+            [LayoutMessage::Dragged(260.0), LayoutMessage::Released]
         ),
         "got {after:?}"
     );
