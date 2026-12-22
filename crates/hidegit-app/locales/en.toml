@@ -759,7 +759,7 @@
 "menu.window" = "Window"
 "menu.help" = "Help"
 "menu.about" = "About hideGit"
-"menu.about.detail" = "Version {version}. A desktop Git client, free software under the GPL-3.0."
+"menu.about.detail" = "Version {version}. A desktop Git client, free software under MIT or Apache-2.0."
 "menu.about.close" = "Close"
 "menu.services" = "Services"
 "menu.hide" = "Hide hideGit"

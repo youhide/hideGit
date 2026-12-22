@@ -11,7 +11,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 **[Website](https://youhide.github.io/hideGit/)** · **[Download](https://github.com/youhide/hideGit/releases)** · **[Documentation](https://youhide.github.io/hideGit/docs/)** · **[Roadmap](./docs/ROADMAP.md)**
 
 [![CI](https://github.com/youhide/hideGit/actions/workflows/ci.yml/badge.svg)](https://github.com/youhide/hideGit/actions/workflows/ci.yml)
-[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![Rust stable](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-pre--alpha-yellow)
@@ -239,7 +239,12 @@ Security issues: please follow [SECURITY.md](./SECURITY.md) rather than opening 
 
 ## License
 
-[GPL-3.0](./LICENSE) © hideGit contributors.
+Licensed under either of [Apache License, Version 2.0](./LICENSE-APACHE) or
+[MIT license](./LICENSE-MIT), at your option. Versions up to 0.0.3 were released under GPL-3.0, and those copies
+stay under it.
+
+The macOS and Windows packages also carry Git, a separate program under GPL-2.0, with its licence beside it.
+Every package has a `LICENSES.txt` (`copyright` on Linux) with the licences of the libraries hideGit is made with.
 
 The Linux build carries DejaVu Sans and DejaVu Sans Mono, for a machine with no fonts, under
 [their own licence](./assets/fonts/LICENSE-DejaVu.txt).

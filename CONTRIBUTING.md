@@ -201,7 +201,8 @@ For pull requests:
 
 ## Licensing of contributions
 
-hideGit is [GPL-3.0](./LICENSE). By submitting a contribution you agree it is licensed under
-GPL-3.0. Do not paste code from a proprietary product or from a project under an incompatible
-license — including code produced by an AI assistant that you have reason to believe reproduces
+hideGit is licensed under [MIT](./LICENSE-MIT) or [Apache-2.0](./LICENSE-APACHE), at the user's option. By
+submitting a contribution you agree it is licensed under both, without further terms. Do not paste code from a
+proprietary product, from a GPL project (Zed is one, and it uses the same toolkit) or from a project under
+another incompatible license — including code produced by an AI assistant that you have reason to believe reproduces
 such a source.

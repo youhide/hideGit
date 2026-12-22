@@ -22,7 +22,7 @@ behaviour someone can check, not a feeling of completeness.
 
 **Status: complete.** Documentation and licensing, before any code.
 
-- README, LICENSE (GPL-3.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY
+- README, LICENSE (GPL-3.0 then, [MIT OR Apache-2.0](./adr/0014-mit-or-apache-license.md) since), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY
 - [ARCHITECTURE](./ARCHITECTURE.md), this roadmap, [UI_SPEC](./UI_SPEC.md),
   [COMMIT_GRAPH](./COMMIT_GRAPH.md)
 - [ADRs 0001–0004](./adr/README.md): GUI toolkit, Git backend, forge strategy, license

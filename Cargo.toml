@@ -25,7 +25,7 @@ edition = "2024"
 # Set by GPUI, which uses `str::trim_prefix`. Close enough to the current stable
 # that CI, which builds with stable, has no separate job for it. See ADR-0010.
 rust-version = "1.100"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/youhide/hideGit"
 authors = ["The hideGit contributors"]
 

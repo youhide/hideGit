@@ -4,10 +4,11 @@
 #
 # It is https://github.com/desktop/dugite-native at one version, checked against
 # the hashes below. To move to another one, change the version, the build and the
-# three hashes, which come from the .sha256 files of its release.
+# three hashes, which come from the .sha256 files of its release, and packaging/git,
+# which has the licences of what is in it and where its source is.
 #
 # Usage: scripts/fetch-git.sh macos|windows FOLDER
-#   macos    FOLDER/aarch64 and FOLDER/x86_64
+#   macos    FOLDER/aarch64, FOLDER/x86_64 and FOLDER/licences
 #   windows  FOLDER, for x86_64
 set -euo pipefail
 
@@ -16,6 +17,7 @@ build=v2.56.1-43cd244
 
 platform=${1:?usage: fetch-git.sh macos|windows FOLDER}
 folder=${2:?usage: fetch-git.sh macos|windows FOLDER}
+licences=$(cd "$(dirname "$0")/../packaging/git" && pwd)
 if [[ -e $folder ]]; then
     echo "$folder is already there" >&2
     exit 1
@@ -66,6 +68,9 @@ case $platform in
         first=$!
         macos x86_64 x64 4522e2bdcc52c8f205f5fe561d337a24fa0a16d190ac47eb85fcc09a5fdb9da4
         wait "$first"
+        # The Windows package brings its own. The macOS one has none.
+        mkdir "$folder/licences"
+        cp "$licences"/* "$folder/licences/"
         ;;
     windows)
         fetch windows-x64 1f5d4b9bea63233fdf76edd66b5b9555da12e5ca6769fc5bed2937a7d9bd4725 "$folder"
