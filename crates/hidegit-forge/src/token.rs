@@ -18,10 +18,25 @@ use time::OffsetDateTime;
 use crate::error::ForgeError;
 use crate::secret::SecretString;
 
-/// The keychain service name. Matches the `ProjectDirs` qualifier and the macOS
-/// bundle identifier, so a user auditing their keychain sees one recognisable
-/// entry rather than a bare "hidegit".
-const SERVICE: &str = "com.youhide.hidegit";
+/// The keychain service name, for a person who looks through their keychain.
+///
+/// macOS ties an entry to the program that made it, and a rewrite leaves it with that
+/// one. Those named [`BEFORE`] are often from a hideGit that nobody had signed, and the
+/// signed one would be asked about at every start, so it makes its own. A build of one's
+/// own has another name, for the same reason.
+const SERVICE: &str = if !cfg!(target_os = "macos") {
+    BEFORE
+} else if cfg!(debug_assertions) {
+    "hideGit (development)"
+} else {
+    "hideGit"
+};
+
+/// The name up to 0.1.0, which is that of the bundle.
+const BEFORE: &str = "com.youhide.hidegit";
+
+/// Whether what is under the old name is taken over.
+const MOVES: bool = cfg!(target_os = "macos") && !cfg!(debug_assertions);
 
 /// How close to expiry a token is refreshed.
 ///
@@ -185,13 +200,61 @@ pub fn disabled_by_environment() -> bool {
 #[derive(Debug, Default)]
 pub struct Keychain;
 
-impl Keychain {
-    fn entry(account: &str) -> Result<keyring::Entry, ForgeError> {
-        keyring::Entry::new(SERVICE, account).map_err(classify)
+impl TokenStore for Keychain {
+    fn load(&self, account: &str) -> Result<Option<StoredToken>, ForgeError> {
+        if !MOVES {
+            return Named(SERVICE).load(account);
+        }
+        load_or_move(&Named(SERVICE), &Named(BEFORE), account)
+    }
+
+    fn save(&self, account: &str, token: &StoredToken) -> Result<(), ForgeError> {
+        Named(SERVICE).save(account, token)
+    }
+
+    fn clear(&self, account: &str) -> Result<(), ForgeError> {
+        // Both, or the older one would sign in again at the next start.
+        if MOVES {
+            Named(BEFORE).clear(account)?;
+        }
+        Named(SERVICE).clear(account)
     }
 }
 
-impl TokenStore for Keychain {
+/// What is in `own`, or else in `before`, from where it is moved. Reading that one is
+/// what the system may ask about, and it is not there a second time.
+fn load_or_move(
+    own: &dyn TokenStore,
+    before: &dyn TokenStore,
+    account: &str,
+) -> Result<Option<StoredToken>, ForgeError> {
+    if let Some(token) = own.load(account)? {
+        return Ok(Some(token));
+    }
+    let Some(token) = before.load(account)? else {
+        return Ok(None);
+    };
+    if let Err(error) = own
+        .save(account, &token)
+        .and_then(|()| before.clear(account))
+    {
+        // It is signed in all the same, and the next start tries again.
+        tracing::warn!(%error, account, "the stored token could not be moved");
+    }
+    Ok(Some(token))
+}
+
+/// The entries of one service name.
+#[derive(Debug)]
+struct Named(&'static str);
+
+impl Named {
+    fn entry(&self, account: &str) -> Result<keyring::Entry, ForgeError> {
+        keyring::Entry::new(self.0, account).map_err(classify)
+    }
+}
+
+impl TokenStore for Named {
     fn load(&self, account: &str) -> Result<Option<StoredToken>, ForgeError> {
         // Checked here rather than at construction so the variable governs every
         // route to the keychain, including one added later by someone who never
@@ -199,7 +262,7 @@ impl TokenStore for Keychain {
         if disabled_by_environment() {
             return Err(ForgeError::NoKeychain);
         }
-        match Self::entry(account)?.get_password() {
+        match self.entry(account)?.get_password() {
             Ok(json) => match serde_json::from_str(&json) {
                 Ok(token) => Ok(Some(token)),
                 // A keychain entry hideGit cannot read is treated as absent
@@ -224,14 +287,35 @@ impl TokenStore for Keychain {
             host: account.to_owned(),
             detail: error.to_string(),
         })?;
-        Self::entry(account)?.set_password(&json).map_err(classify)
+        // A new one, which belongs to this hideGit.
+        #[cfg(target_os = "macos")]
+        self.clear(account)?;
+        self.entry(account)?.set_password(&json).map_err(classify)
     }
 
+    /// The library reads an entry before it removes it, and macOS asks about that.
+    #[cfg(target_os = "macos")]
+    fn clear(&self, account: &str) -> Result<(), ForgeError> {
+        /// `errSecItemNotFound`.
+        const NOT_FOUND: i32 = -25300;
+        if disabled_by_environment() {
+            return Err(ForgeError::NoKeychain);
+        }
+        match security_framework::passwords::delete_generic_password(self.0, account) {
+            Err(error) if error.code() != NOT_FOUND => Err(ForgeError::Malformed {
+                host: "the OS keychain".to_owned(),
+                detail: error.to_string(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn clear(&self, account: &str) -> Result<(), ForgeError> {
         if disabled_by_environment() {
             return Err(ForgeError::NoKeychain);
         }
-        match Self::entry(account)?.delete_credential() {
+        match self.entry(account)?.delete_credential() {
             // Signing out of an account that was never signed in is what the
             // caller asked for, not a failure.
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -371,6 +455,24 @@ mod tests {
 
         store.clear("github.com").unwrap();
         assert_eq!(store.load("github.com").unwrap(), None);
+    }
+
+    #[test]
+    fn a_token_of_an_older_hidegit_is_moved_once() {
+        let (own, before) = (MemoryStore::default(), MemoryStore::default());
+        let load = || load_or_move(&own, &before, "github.com").unwrap();
+        let access = |token: Option<StoredToken>| token.map(|token| token.login);
+        assert_eq!(access(load()), None);
+
+        let token = |login: &str| StoredToken::permanent(login, SecretString::new("secret"));
+        before.save("github.com", &token("older")).unwrap();
+        assert_eq!(access(load()).as_deref(), Some("older"));
+        assert_eq!(access(before.load("github.com").unwrap()), None);
+        assert_eq!(access(load()).as_deref(), Some("older"), "from its own");
+
+        // One that comes back, from an older hideGit that is still used, is left alone.
+        before.save("github.com", &token("other")).unwrap();
+        assert_eq!(access(load()).as_deref(), Some("older"));
     }
 
     #[test]
