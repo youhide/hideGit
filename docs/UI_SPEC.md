@@ -12,7 +12,6 @@ Layout sketches are structural, not visual design.
 - [Screen inventory](#screen-inventory)
 - [Application state](#application-state)
 - [Main window](#main-window)
-- [Workspaces](#workspaces)
 - [Changes](#changes)
 - [History](#history)
 - [Commit composer](#commit-composer)
@@ -211,7 +210,7 @@ something to push and how many something to pull. A branch the remote does not k
 - The rows are read again when the window gets the focus, and that of a member after a fetch, a pull or a push. A
   member that is open is shown as it is open.
 
-## Branch selector
+### Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
 worktrees and submodules of a repository that has any. The keyboard stays in the field: `↑` and `↓` move
