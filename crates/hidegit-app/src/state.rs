@@ -1758,6 +1758,14 @@ impl App {
                 let say = |key: &str| self.text.get(key).to_owned();
                 (say("toast.lease.title"), say("toast.lease.body"))
             }
+            ErrorKind::NoFolderPicker => {
+                let say = |key: &str| self.text.get(key).to_owned();
+                let what = match cfg!(target_os = "linux") {
+                    true => say("picker.none.body"),
+                    false => String::new(),
+                };
+                (say("picker.none.title"), what)
+            }
             ErrorKind::Command => {
                 let what = [("command", &error.about as &dyn Display)];
                 (self.text.fill("toast.command.title", &what), String::new())

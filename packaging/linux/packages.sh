@@ -47,8 +47,8 @@ package_version=$(printf %s "$version" | tr - '~')
 # and 2.30 is the oldest version hideGit accepts.
 #
 # Recommended rather than required: GitHub's certificate is checked against
-# ca-certificates, libegl1 draws where there is no GPU, xdg-utils opens links and
-# folders, and the fonts are fuller than the ones hideGit carries.
+# ca-certificates, libegl1 draws where there is no GPU, the portal asks for a folder,
+# xdg-utils opens links and folders, and the fonts are fuller than the ones hideGit carries.
 deb=$stage/deb
 mkdir -p "$deb/DEBIAN"
 cp -R "$files/usr" "$deb/"
@@ -60,7 +60,7 @@ Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: git (>= 1:2.30), libc6 (>= 2.35), libgcc-s1, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: ca-certificates, fonts-dejavu-core, libegl1, xdg-utils
+Recommends: ca-certificates, fonts-dejavu-core, libegl1, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, xdg-utils
 Maintainer: hideGit contributors <noreply@github.com>
 Homepage: $homepage
 Description: $summary
@@ -95,6 +95,7 @@ Recommends: ca-certificates
 Recommends: libEGL.so.1()(64bit)
 Recommends: dejavu-sans-fonts
 Recommends: dejavu-sans-mono-fonts
+Recommends: xdg-desktop-portal
 Recommends: xdg-utils
 
 %description

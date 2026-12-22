@@ -99,6 +99,8 @@
 "picker.open" = "Open a repository"
 "picker.clone" = "Clone into…"
 "picker.worktree" = "Check out into…"
+"picker.none.title" = "The folder picker did not open"
+"picker.none.body" = "Install xdg-desktop-portal with a backend for your desktop, such as xdg-desktop-portal-gtk. A repository can be opened from a terminal meanwhile: hidegit /path/to/it."
 
 # ---- Connecting to GitHub ----
 

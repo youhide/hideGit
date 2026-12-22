@@ -484,6 +484,18 @@ mod new_worktree {
     }
 
     #[test]
+    fn a_picker_that_never_opened_is_said_and_a_cancelled_one_is_not() {
+        let (mut app, _) = app_with_fake();
+        let _ = app.update(Message::CloneDestinationPicked("a".to_owned(), None));
+        assert!(app.app.toasts.is_empty());
+
+        let _ = app.update(Message::FolderPickerFailed("no portal".to_owned()));
+        let toast = app.app.toasts.first().expect("it is said");
+        assert_eq!(toast.details, "no portal");
+        assert_eq!(!toast.advice.is_empty(), cfg!(target_os = "linux"));
+    }
+
+    #[test]
     fn a_cancelled_picker_creates_nothing() {
         let (mut app, fake) = app_with_fake();
 

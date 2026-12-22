@@ -297,11 +297,16 @@ impl Model {
                     multiple: false,
                     prompt: Some(title.into()),
                 });
+                let items = self.live.as_ref().map(|live| live.items.clone());
                 cx.background_spawn(async move {
                     let picked = match picking.await {
                         Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
                         Ok(Err(error)) => {
                             tracing::warn!(%error, "the folder picker could not be opened");
+                            let failed = Message::FolderPickerFailed(format!("{error:#}"));
+                            if let Some(items) = items {
+                                let _ = items.unbounded_send(Item::Message(failed));
+                            }
                             None
                         }
                         // The platform dropped the question.
