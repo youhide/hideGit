@@ -15,7 +15,7 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
     Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
-    Sides, Stages, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Sides, Stages, StashEntry, Stretch, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -454,6 +454,24 @@ impl GitBackend for FakeBackend {
     fn commit_count(&self, _spec: &RevSpec) -> Result<usize, GitError> {
         self.check()?;
         Ok(self.commits.len())
+    }
+
+    fn areas(&self) -> Result<Vec<PathBuf>, GitError> {
+        self.check()?;
+        Ok(Vec::new())
+    }
+
+    /// Every other commit, whatever the folder.
+    fn log_below(&self, _: &RevSpec, _: &Path, from: usize) -> Result<Stretch, GitError> {
+        self.check()?;
+        let total = self.commits.len();
+        let read = total.min(from + 100);
+        let commits = self.commits[from.min(read)..read].iter();
+        Ok(Stretch {
+            commits: commits.step_by(2).cloned().collect(),
+            read,
+            total,
+        })
     }
 
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {

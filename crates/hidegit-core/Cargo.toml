@@ -14,9 +14,11 @@ authors.workspace = true
 [dependencies]
 gix.workspace = true
 notify-debouncer-full.workspace = true
+serde_json = "1"
 tempfile = { version = "3", optional = true }
 thiserror.workspace = true
 time.workspace = true
+toml = "0.9"
 tracing.workspace = true
 zeroize.workspace = true
 

@@ -13,12 +13,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::overwrites::Plan;
-use super::{GitBackend, gix_read};
+use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::model::{
     Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
     LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
-    StashEntry, Submodule, Worktree, WorktreeStatus, both_names,
+    StashEntry, Stretch, Submodule, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -676,6 +676,18 @@ impl GitBackend for HybridBackend {
 
     fn commit_count(&self, spec: &RevSpec) -> Result<usize, GitError> {
         Ok(self.walk(spec)?.len())
+    }
+
+    fn areas(&self) -> Result<Vec<PathBuf>, GitError> {
+        areas::find(&self.repo())
+    }
+
+    fn log_below(&self, spec: &RevSpec, folder: &Path, from: usize) -> Result<Stretch, GitError> {
+        let entries = self.walk(spec)?;
+        // Not under the lock: a write that has to open the repository again would wait
+        // for all of it.
+        let repo = self.repo().into_sync();
+        areas::below(&repo, &entries, folder, from)
     }
 
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {

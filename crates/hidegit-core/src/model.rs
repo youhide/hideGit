@@ -882,6 +882,16 @@ pub enum RevSpec {
     Commit(ObjectId),
 }
 
+/// What one stretch of history has of a folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stretch {
+    /// Those that changed something in it, newest first.
+    pub commits: Vec<Commit>,
+    /// How many commits were read up to here, from the newest on.
+    pub read: usize,
+    pub total: usize,
+}
+
 /// Which slice of history to return.
 ///
 /// History is paged rather than loaded whole: the graph only lays out the

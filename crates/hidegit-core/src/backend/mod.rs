@@ -16,6 +16,7 @@
 //!
 //! See `docs/ARCHITECTURE.md#the-gitbackend-seam`.
 
+mod areas;
 mod gix_read;
 mod hybrid;
 mod members;
@@ -37,8 +38,8 @@ use std::path::{Path, PathBuf};
 use crate::error::GitError;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Submodule, Worktree,
-    WorktreeStatus,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
+    Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -93,6 +94,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// How many commits `spec` reaches, for sizing the scrollbar.
     fn commit_count(&self, spec: &RevSpec) -> Result<usize, GitError>;
+
+    /// The folders of the packages of a repository that has several, by path. Empty
+    /// for one that has fewer than two.
+    fn areas(&self) -> Result<Vec<PathBuf>, GitError>;
+
+    /// The commits of `spec` that changed something below `folder`.
+    ///
+    /// Reads one stretch of history from the commit at `from` on, and says how far it
+    /// got: on a large repository all of it takes a second or more.
+    fn log_below(&self, spec: &RevSpec, folder: &Path, from: usize) -> Result<Stretch, GitError>;
 
     /// One commit with the file list the detail pane shows.
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
