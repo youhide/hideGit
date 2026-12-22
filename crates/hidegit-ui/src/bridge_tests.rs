@@ -511,6 +511,7 @@ fn a_window_closed_while_it_moves_is_written_down_too(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quitting_while_the_window_moves_writes_it_down(cx: &mut TestAppContext) {
     let ((_view, cx), places) = moved_window(cx);
-    cx.cx.quit();
+    // Quitting frees `cx`, which is what GPUI calls it through. A clone outlives it.
+    cx.cx.clone().quit();
     assert_eq!(widths(&places), [1100.]);
 }

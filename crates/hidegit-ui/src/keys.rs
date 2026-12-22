@@ -47,29 +47,11 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
 
 /// Binds a chord to an action, in every way a keyboard may report it.
 pub(crate) fn listen(chord: &str, action: &dyn Action, cx: &mut App) {
-    bind_ways(chord, keystrokes(chord), action, cx);
-}
-
-/// The same for an entry of a menu. GPUI gives macOS the name of a key it has no
-/// character for, and the menu would say `enter` where others show ↩.
-pub(crate) fn listen_in_menu(chord: &str, action: &dyn Action, cx: &mut App) {
-    let mut ways = keystrokes(chord);
-    if cfg!(target_os = "macos") {
-        for way in &mut ways {
-            if let Some(held) = way.strip_suffix("enter") {
-                *way = format!("{held}\r");
-            }
-        }
-    }
-    bind_ways(chord, ways, action, cx);
-}
-
-fn bind_ways(chord: &str, ways: Vec<String>, action: &dyn Action, cx: &mut App) {
     let context = gpui::KeyBindingContextPredicate::parse(CONTEXT)
         .map(Rc::new)
         .expect("the context is a plain identifier");
     let mut bindings = Vec::new();
-    for keystroke in ways {
+    for keystroke in keystrokes(chord) {
         let (action, context) = (action.boxed_clone(), Some(context.clone()));
         match KeyBinding::load(&keystroke, action, context, false, None, cx) {
             Ok(binding) => bindings.push(binding),

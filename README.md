@@ -18,15 +18,15 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 <img src="./site/assets/window.png" width="860" alt="The design of hideGit's new window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
 
-<sub>The design of the new interface, which is being built now. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
+<sub>The design of the new interface, which the next release brings. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
 
 </div>
 
 > [!NOTE]
-> hideGit is pre-alpha, and already does ordinary work every day. The interface is moving to
-> [GPUI](https://gpui.rs) and to the look it shares with its sibling
-> [hideTerm](https://github.com/youhide/hideTerm). [The plan](./docs/GPUI_MIGRATION.md) says what
-> changes and in which order.
+> hideGit is pre-alpha, and already does ordinary work every day. The code here has a new interface, on
+> [GPUI](https://gpui.rs) and with the look it shares with its sibling
+> [hideTerm](https://github.com/youhide/hideTerm). It is not in a release yet: 0.0.3 has the old one.
+> [The plan](./docs/GPUI_MIGRATION.md) says what is left.
 
 ## Why hideGit
 
@@ -163,8 +163,8 @@ cargo run --release -- /path/to/a/repo   # opens a repository straight away
 ```
 
 No C toolchain is needed — a consequence of choosing gitoxide over libgit2. On Linux you will also
-need the usual windowing and font development packages (`libxkbcommon-dev`, `libwayland-dev`,
-`libfontconfig1-dev`, or your distribution's equivalents).
+need the development packages that [ci.yml](./.github/workflows/ci.yml) installs, or your
+distribution's equivalents.
 
 ### Installing locally
 
@@ -202,8 +202,7 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 
 | | |
 |---|---|
-| [iced](https://iced.rs) `0.14` | The interface today, drawn on the GPU |
-| [GPUI](https://gpui.rs) | The interface being built — see [ADR-0010](./docs/adr/0010-gpui-for-the-ui.md) |
+| [GPUI](https://gpui.rs) `0.3` | The interface, drawn on the GPU — see [ADR-0010](./docs/adr/0010-gpui-for-the-ui.md) |
 | [gitoxide (`gix`)](https://github.com/GitoxideLabs/gitoxide) `0.86` | Git read operations, in pure Rust |
 | `git` | Push, merge, rebase — see [ADR-0002](./docs/adr/0002-git-backend-hybrid.md) |
 | [dugite-native](https://github.com/desktop/dugite-native) `2.56.1` | The Git in reserve on macOS and Windows |
