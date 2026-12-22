@@ -18,6 +18,7 @@ pub mod model;
 pub mod ops;
 pub mod patch;
 pub mod process;
+pub mod program;
 pub mod reword;
 pub mod watch;
 
@@ -28,7 +29,8 @@ pub use backend::{GitBackend, HybridBackend};
 pub use clone::clone_repository;
 pub use error::{AuthError, GitError, Version};
 pub use model::*;
-pub use process::{MINIMUM_GIT_VERSION, git_preflight};
+pub use process::MINIMUM_GIT_VERSION;
+pub use program::choose_git;
 
 #[cfg(any(test, feature = "fake"))]
 pub use backend::{FakeBackend, WriteCall};

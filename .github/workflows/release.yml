@@ -69,12 +69,19 @@ jobs:
 
       - run: cargo build --release --locked -p hidegit
 
+      # The Git that steps in on a machine that has none, or only an old one.
+      - name: Git in reserve
+        shell: bash
+        run: |
+          scripts/fetch-git.sh windows target/release/git
+          target/release/git/cmd/git.exe --version
+
       - name: Archive
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive `
-            -Path target/release/hidegit.exe, LICENSE, README.md `
+            -Path target/release/hidegit.exe, target/release/git, LICENSE, README.md `
             -DestinationPath "dist/hidegit-$env:VERSION-windows-x86_64.zip"
 
       # Fetched at one version and checked against its hash, because the runner's
@@ -104,6 +111,8 @@ jobs:
           Start-Process $setup -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
           $app = "$env:LOCALAPPDATA\Programs\hideGit"
           if (-not (Test-Path "$app\hidegit.exe")) { throw "nothing was installed in $app" }
+          & "$app\git\cmd\git.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "the Git in reserve does not run" }
           $installed = (Get-Item "$app\hidegit.exe").VersionInfo.ProductVersion
           if ($installed -notlike "$env:VERSION*") { throw "installed $installed, not $env:VERSION" }
           Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"

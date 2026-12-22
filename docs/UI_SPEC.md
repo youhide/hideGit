@@ -544,7 +544,7 @@ In the GPUI window, a repository or a file opens in the editor, the terminal or 
 the file's menu, the command palette or the suggestions for a clean working directory.
 
 - hideGit looks for the editors and terminals it knows and offers the ones installed. Settings, under
-  **Open in**, chooses between them, and `config.toml` keeps the choice:
+  **Programs**, chooses between them, and `config.toml` keeps the choice:
 
   ```toml
   [tools]
@@ -553,6 +553,10 @@ the file's menu, the command palette or the suggestions for a clean working dire
   ```
 
   An empty or missing value takes the first one found.
+- Where hideGit comes with a Git of its own, the same section chooses between it and the installed one,
+  and says which is in use and its version. `git = "installed"` or `"bundled"` keeps one of them; without
+  it, the installed one is used when it is 2.39 or newer. A change applies to the next command
+  ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)).
 - Each program is started directly, with the absolute path as one argument. No shell reads it.
 - hideTerm is offered from the version after 0.1.17, the first that can be told where to start.
 

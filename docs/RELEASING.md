@@ -31,6 +31,8 @@ NOTARY_ISSUER=00000000-0000-0000-0000-000000000000
 ```
 
 - `jq` and the `gh` command line, signed in.
+- A network connection, for the Git that travels in the application: `scripts/fetch-git.sh` downloads it
+  at a fixed version and checks it against a hash.
 - A terminal of the logged-in user. Over SSH, or from a tool's own background shell, macOS keeps the
   keychain locked even after it was unlocked elsewhere, and `codesign` fails with
   `errSecInternalComponent`.
@@ -56,9 +58,9 @@ release, and the API endpoint behind it answers 404. That is why the README poin
 
 | Platform | Archive | Contents |
 |---|---|---|
-| macOS 11+ | `hideGit-<version>-macos-universal.dmg` | `hideGit.app`, signed and notarized, universal — one download for Intel and Apple Silicon |
-| Windows 10+ | `hideGit-<version>-windows-x86_64-setup.exe` | an installer for the current user, in English and Brazilian Portuguese |
-| Windows 10+ | `hidegit-<version>-windows-x86_64.zip` | `hidegit.exe`, statically linked against the MSVC runtime |
+| macOS 11+ | `hideGit-<version>-macos-universal.dmg` | `hideGit.app`, signed and notarized, universal — one download for Intel and Apple Silicon — with a Git in reserve |
+| Windows 10+ | `hideGit-<version>-windows-x86_64-setup.exe` | an installer for the current user, in English and Brazilian Portuguese, with a Git in reserve |
+| Windows 10+ | `hidegit-<version>-windows-x86_64.zip` | `hidegit.exe`, statically linked against the MSVC runtime, and a Git in reserve |
 | Debian, Ubuntu 22.04+ | `hidegit_<version>_amd64.deb` | what `install.sh` installs, under `/usr`, requiring Git 2.30 |
 | Fedora | `hidegit-<version>-1.x86_64.rpm` | the same files |
 | Linux, glibc 2.35+ | `hideGit-<version>-x86_64.AppImage` | one file: binary, `.desktop` entry and icons, run in place |
@@ -66,6 +68,9 @@ release, and the API endpoint behind it answers 404. That is why the README poin
 
 Some decisions in there are not obvious:
 
+- **The Git in reserve has to be kept current.** A Git, Git LFS or Git Credential Manager security fix
+  means a new version in `scripts/fetch-git.sh` and a hideGit release
+  ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)).
 - **Universal on macOS**, built by compiling both targets and fusing them with `lipo`, rather than
   publishing two files someone has to choose between while not knowing which Mac they have.
 - **`+crt-static` on Windows.** Without it the executable needs a Visual C++ redistributable that a

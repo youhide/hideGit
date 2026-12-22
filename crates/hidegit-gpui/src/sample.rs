@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
-use hidegit_app::conflicts::{OnDisk, Version, Whole};
+use hidegit_app::conflicts::{self, OnDisk, Whole};
 use hidegit_app::fixtures::{app_with_branches, change, commits};
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::{self, Content, Preview};
@@ -11,6 +11,7 @@ use hidegit_app::state::{
     BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Resolver, Section, Selection,
     StagingRow,
 };
+use hidegit_core::error::Version;
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
     Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
@@ -19,6 +20,7 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::BlameLine;
 use hidegit_core::ops::RebaseAction;
+use hidegit_core::program::{Git, Origin};
 use hidegit_forge::{
     CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
     Review, ReviewState, ReviewVerdict,
@@ -39,6 +41,14 @@ pub fn repository() -> Hidegit {
     let mut app = app_with_branches();
     app.app.recents = ["/work/hideterm", "/work/hidecore"].map(Into::into).into();
     app.app.installed = hidegit_app::tools::Installed::stand_in();
+    app.app.git = hidegit_app::git::Choice {
+        reserve: Some("/Applications/hideGit.app/Contents/Resources/git/aarch64".into()),
+        used: Some(Git {
+            origin: Origin::Installed,
+            version: Version::new(2, 50, 1),
+        }),
+        ..Default::default()
+    };
     let repo = &mut app.app.repos[0];
     let target = repo.graph.commits[0].id;
     repo.path = "/work/hidegit".into();
@@ -446,7 +456,12 @@ const COLORS: usize = 8; // As many as the theme has, so that no two lanes side 
 }
 
 /// A merge stopped by a path that is settled as a whole.
-pub fn whole(path: &str, kind: ConflictKind, sides: [Option<Version>; 2], disk: OnDisk) -> Hidegit {
+pub fn whole(
+    path: &str,
+    kind: ConflictKind,
+    sides: [Option<conflicts::Version>; 2],
+    disk: OnDisk,
+) -> Hidegit {
     let mut app = conflicted();
     let repo = &mut app.app.repos[0];
     repo.resolver = None;

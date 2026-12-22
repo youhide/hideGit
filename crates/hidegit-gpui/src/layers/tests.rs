@@ -5,6 +5,7 @@ use hidegit_app::fixtures::commits;
 use hidegit_app::keymap::Keymap;
 use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
 use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
+use hidegit_core::program::Preference;
 use hidegit_forge::DeviceCode;
 
 use hidegit_app::tools::Kind;
@@ -458,6 +459,12 @@ fn each_setting_sends_what_changes_it(cx: &mut TestAppContext) {
     tools.click("editor-zed");
     assert!(matches!(tools.last(), Message::ToolChosen(Kind::Editor, id) if id == "zed"));
     assert_eq!(tools.app(|app| app.tools.editor.clone()), "zed");
+    tools.click("git-bundled");
+    assert!(matches!(
+        tools.last(),
+        Message::GitChosen(Preference::Reserve)
+    ));
+    assert_eq!(tools.app(|app| app.git.preference), Preference::Reserve);
 
     let mut window = settings(cx, sample::changed(), 2);
     window.click("remember");
