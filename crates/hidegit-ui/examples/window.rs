@@ -2,8 +2,9 @@
 //!
 //! `cargo run -p hidegit-ui --features fixtures --example window` opens it.
 //! Adding `-- --shot <folder>` writes a picture of each state in each theme
-//! instead.
+//! instead, or only of the states named after the folder, such as `history`.
 
+use std::ffi::OsString;
 use std::fmt::Display;
 use std::sync::Arc;
 
@@ -470,13 +471,17 @@ fn headless(palette: &Palette) -> HeadlessAppContext {
     cx
 }
 
-fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(folder)?;
+    let wanted = |name: &str| only.is_empty() || only.iter().any(|one| one == name);
     for (theme, palette) in [
         ("dracula", &Palette::DRACULA),
         ("alucard", &Palette::ALUCARD),
     ] {
         for (name, state, pose) in states() {
+            if !wanted(name) {
+                continue;
+            }
             let mut cx = headless(palette);
             let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
                 let shell = shell(state, window, cx);
@@ -492,6 +497,9 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             .into_iter()
             .enumerate()
         {
+            if !wanted(name) {
+                continue;
+            }
             let mut cx = headless(palette);
             let window = cx.open_window(size(px(760.), px(560.)), |window, cx| {
                 let mut state = sample::changed();
@@ -515,7 +523,7 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == "--shot") {
         let folder = args.next().unwrap_or_else(|| ".".into());
-        if let Err(error) = shoot(folder.as_ref()) {
+        if let Err(error) = shoot(folder.as_ref(), &args.collect::<Vec<_>>()) {
             eprintln!("could not draw the window: {error}");
             std::process::exit(1);
         }

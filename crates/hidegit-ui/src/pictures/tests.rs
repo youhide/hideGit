@@ -1,6 +1,6 @@
 //! Pictures that are what they say, and files that are not.
 
-use gpui::{HeadlessAppContext, Render, TestAppContext};
+use gpui::{HeadlessAppContext, NoopTextSystem, Render, TestAppContext};
 use hidegit_app::contained::TRIPWIRE;
 use hidegit_app::preview::Content;
 use image::codecs::gif::GifEncoder;
@@ -146,7 +146,8 @@ fn a_picture_ends_in_its_own_colour_on_every_side() {
         return;
     };
     let mut cx = HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        // Nothing is written here, and the platform's own wants the main thread on macOS.
+        Arc::new(NoopTextSystem::new()),
         Arc::new(crate::icons::Assets),
         gpui_platform::current_headless_renderer,
     );
