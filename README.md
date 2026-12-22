@@ -16,9 +16,9 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-pre--alpha-yellow)
 
-<img src="./site/assets/window.png" width="860" alt="The design of hideGit's new window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
+<img src="./site/assets/window.png" width="860" alt="hideGit's new window: changed files and the commit form on the left, the selected file's diff on the right, and one bar on top with the repository, the branch and the sync button.">
 
-<sub>The design of the new interface, which the next release brings. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
+<sub>The new interface, which the next release brings. <a href="#what-it-looks-like-today">What the current release looks like</a>.</sub>
 
 </div>
 

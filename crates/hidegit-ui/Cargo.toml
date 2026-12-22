@@ -52,5 +52,9 @@ required-features = ["fixtures"]
 name = "scroll"
 required-features = ["fixtures"]
 
+[[example]]
+name = "portraits"
+required-features = ["fixtures"]
+
 [lints]
 workspace = true
