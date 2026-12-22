@@ -20,6 +20,7 @@ macro_rules! secondary {
     };
 }
 
+pub mod about;
 pub mod bar;
 pub mod blame;
 pub mod branches;
@@ -67,6 +68,7 @@ pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
     menu::bind_keys(cx);
     layers::bind_keys(cx);
+    about::bind_keys(cx);
 }
 
 /// Presses keys as a person does: a button acts when its key is let go, which

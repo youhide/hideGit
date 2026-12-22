@@ -61,6 +61,7 @@ icons! {
     External => "external",
     File => "file",
     Folder => "folder",
+    Heart => "heart",
     History => "history",
     Info => "info",
     Keyboard => "keyboard",

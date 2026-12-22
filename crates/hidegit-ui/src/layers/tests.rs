@@ -525,6 +525,17 @@ fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestA
 }
 
 #[gpui::test]
+fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
+    let mut bench = settings(cx, sample::changed(), 0);
+    // The five sections, and then the first theme.
+    for _ in 0..6 {
+        crate::press_keys(bench.cx, "tab");
+    }
+    crate::press_keys(bench.cx, "space");
+    assert!(matches!(bench.last(), Message::ThemeChosen(_)));
+}
+
+#[gpui::test]
 fn escape_closes_the_settings(cx: &mut TestAppContext) {
     let bench = settings(cx, sample::changed(), 0);
     assert_eq!(bench.cx.windows().len(), 1);

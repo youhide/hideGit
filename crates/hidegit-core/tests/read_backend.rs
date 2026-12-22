@@ -15,6 +15,24 @@ use hidegit_core::model::{
 use hidegit_core::{GitError, ObjectId};
 
 #[test]
+fn a_folder_is_a_repository_when_git_is_in_it_and_not_above_it() {
+    let repo = fixture().commit("a").with_worktree("beside").build();
+    assert!(hidegit_core::is_repository(repo.path()));
+    assert!(
+        hidegit_core::is_repository(&repo.path().join(".git")),
+        "as a bare one is"
+    );
+    let worktrees = repo.backend().worktrees().unwrap();
+    let beside = worktrees.iter().find(|tree| !tree.is_main).unwrap();
+    assert!(hidegit_core::is_repository(&beside.path));
+
+    let inside = repo.path().join("folder");
+    std::fs::create_dir(&inside).unwrap();
+    assert!(!hidegit_core::is_repository(&inside));
+    assert!(!hidegit_core::is_repository(&repo.path().join("gone")));
+}
+
+#[test]
 fn opening_a_directory_that_is_not_a_repository_says_so() {
     let dir = tempfile::tempdir().expect("a temporary directory");
 

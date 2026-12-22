@@ -31,7 +31,8 @@ starts and every hour while it runs, and the switch in Settings that stops it st
 2. **Check it.** On macOS the new application has to satisfy a requirement made from the signature of the one that
    is running: the same identifier and the same Developer ID team. On Linux the new program has to run and say it
    is the version it was offered as.
-3. **Leave it waiting** beside the old one, on the same disk.
+3. **Leave it waiting** beside the old one, on the same disk, and locked, so that another hideGit that starts
+   meanwhile does not take it for one that was left behind.
 4. **Put it in place on the way out**, when the user presses Restart or quits. On macOS the two applications
    exchange names in one step, on Linux the file is renamed over the old one, and on Windows the installer of the
    new version runs once hideGit is gone.

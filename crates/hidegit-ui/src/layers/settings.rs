@@ -15,6 +15,7 @@ use hidegit_core::program::{Origin, Preference};
 use crate::chrome;
 use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, prose};
 use crate::icons::{Icon, icon};
+use crate::keys::step_with_tab;
 use crate::model::Model;
 use crate::theme::{ActiveTheme, Theme};
 
@@ -585,6 +586,7 @@ impl Render for Settings {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(|_: &Close, window, _| window.remove_window())
+            .on_key_down(step_with_tab)
             .size_full()
             .flex()
             .flex_col()

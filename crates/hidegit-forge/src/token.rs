@@ -18,10 +18,19 @@ use time::OffsetDateTime;
 use crate::error::ForgeError;
 use crate::secret::SecretString;
 
-/// The keychain service name. Matches the `ProjectDirs` qualifier and the macOS
-/// bundle identifier, so a user auditing their keychain sees one recognisable
-/// entry rather than a bare "hidegit".
-const SERVICE: &str = "com.youhide.hidegit";
+/// The keychain service name, for a person who looks through their keychain.
+///
+/// macOS lets only the program that made an entry read it without asking, and a program
+/// is known by its signature. Under the older name, `com.youhide.hidegit`, there may be
+/// one of a hideGit that nobody had signed, and neither can the signed one remove it. So
+/// it has a name of its own, and so has a build of one's own.
+const SERVICE: &str = if !cfg!(target_os = "macos") {
+    "com.youhide.hidegit"
+} else if cfg!(debug_assertions) {
+    "hideGit (development)"
+} else {
+    "hideGit"
+};
 
 /// How close to expiry a token is refreshed.
 ///

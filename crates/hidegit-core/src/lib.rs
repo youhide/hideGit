@@ -27,7 +27,7 @@ pub mod watch;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 
-pub use backend::{GitBackend, HybridBackend};
+pub use backend::{GitBackend, HybridBackend, is_repository};
 pub use clone::clone_repository;
 pub use error::{AuthError, AuthProblem, GitError, SigningError, SigningProblem, Version};
 pub use model::*;

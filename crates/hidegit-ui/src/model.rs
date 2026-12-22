@@ -38,6 +38,8 @@ pub trait Keeper {
     fn keep(&mut self, app: &mut App);
     /// The window has stopped somewhere new.
     fn moved(&mut self, to: Placement, app: &App);
+    /// hideGit ends, as it was asked to.
+    fn ended(&mut self);
 }
 
 /// Where a window is.
@@ -178,16 +180,11 @@ impl Model {
         });
         // The two ways out: the application quits, or its window closes.
         cx.on_app_quit(|model, _| {
-            model.settle();
-            model.state.on_the_way_out();
+            model.leave();
             std::future::ready(())
         })
         .detach();
-        cx.on_release(|model, _| {
-            model.settle();
-            model.state.on_the_way_out();
-        })
-        .detach();
+        cx.on_release(|model, _| model.leave()).detach();
 
         let mut model = Self {
             state,
@@ -214,6 +211,10 @@ impl Model {
     #[must_use]
     pub fn kept_by(mut self, keeper: Box<dyn Keeper>) -> Self {
         self.keeper = Some(keeper);
+        // It has begun to open what it starts with.
+        if let Some(keeper) = &mut self.keeper {
+            keeper.keep(&mut self.state.app);
+        }
         self
     }
 
@@ -221,6 +222,14 @@ impl Model {
     fn settle(&mut self) {
         if let (Some(to), Some(keeper)) = (self.moved.take(), &mut self.keeper) {
             keeper.moved(to, &self.state.app);
+        }
+    }
+
+    fn leave(&mut self) {
+        self.settle();
+        self.state.on_the_way_out();
+        if let Some(keeper) = &mut self.keeper {
+            keeper.ended();
         }
     }
 

@@ -11,13 +11,18 @@
       <stop offset="0" stop-color="#ffb86c"/>
       <stop offset="1" stop-color="#ff79c6"/>
     </linearGradient>
+    <!-- The branch stops short of the green one, whatever the tile's colour is there. -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="634" cy="356" r="82" fill="#000"/>
+    </mask>
   </defs>
   <rect x="212" y="212" width="600" height="600" rx="134" fill="url(#body)"/>
   <g fill="none" stroke="url(#graph)" stroke-width="52" stroke-linecap="round">
-    <path d="M412 360 V664"/>
-    <path d="M412 664 C420 548 612 604 612 430"/>
+    <path d="M402 356 V668"/>
+    <path d="M402 668 C402 550 634 584 634 432 V356" mask="url(#gap)"/>
   </g>
-  <circle cx="412" cy="360" r="60" fill="url(#graph)"/>
-  <circle cx="412" cy="664" r="60" fill="url(#graph)"/>
-  <circle cx="612" cy="420" r="60" fill="#50fa7b" stroke="#2c2e3b" stroke-width="22"/>
+  <circle cx="402" cy="356" r="62" fill="url(#graph)"/>
+  <circle cx="402" cy="668" r="62" fill="url(#graph)"/>
+  <circle cx="634" cy="356" r="62" fill="#50fa7b"/>
 </svg>

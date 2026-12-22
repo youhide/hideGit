@@ -2,28 +2,25 @@
 //! macOS, and one menu that holds them all where a window has none.
 
 use gpui::{
-    Action, AnyWindowHandle, App, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Menu,
-    MenuItem, OsAction, PromptButton, PromptHandle, PromptLevel, PromptResponse, Render,
-    RenderablePromptHandle, Role, SharedString, SystemMenuType, Window, actions, div, prelude::*,
-    px,
+    Action, AnyWindowHandle, App, Entity, FocusHandle, KeyBinding, Menu, MenuItem, OsAction,
+    SharedString, SystemMenuType, Window, actions,
 };
 use hidegit_app::commands::COMMANDS;
 use hidegit_app::keymap::Keymap;
 use hidegit_app::menus::{self, Line, Standard};
 use hidegit_app::shortcuts::chord_label;
 
-use crate::components::{Accessible as _, Button};
+use crate::about;
 use crate::keys;
 use crate::layers;
 use crate::menu;
 use crate::model::Model;
 use crate::text_field;
-use crate::theme::ActiveTheme;
 
 actions!(
     hidegit,
     [
-        /// Says what this is and which version.
+        /// Opens the window that says what this is and which version.
         About,
         /// Leaves hideGit.
         Quit,
@@ -66,7 +63,6 @@ pub(crate) fn bind_chords(keymap: &Keymap, cx: &mut App) {
 pub(crate) fn install(model: &Entity<Model>, window: &Window, cx: &mut App) {
     listen(model, window.window_handle(), cx);
     if !cfg!(target_os = "macos") {
-        cx.set_prompt_builder(prompt);
         cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
         return;
     }
@@ -148,22 +144,8 @@ fn listen(model: &Entity<Model>, main: AnyWindowHandle, cx: &mut App) {
     let model = model.downgrade();
     cx.on_action(move |_: &About, cx| {
         let Some(model) = model.upgrade() else { return };
-        cx.defer(move |cx| {
-            let text = model.read(cx).state().app.text.clone();
-            let version = env!("CARGO_PKG_VERSION");
-            let detail = text.fill("menu.about.detail", &[("version", &version)]);
-            let close = text.get("menu.about.close").to_owned();
-            let _ = main.update(cx, |_, window, cx| {
-                // Whatever is answered, there is nothing more to do.
-                drop(window.prompt(
-                    PromptLevel::Info,
-                    "hideGit",
-                    Some(&detail),
-                    &[PromptButton::ok(close)],
-                    cx,
-                ));
-            });
-        });
+        // The window that asks may be the one to bring to the front.
+        cx.defer(move |cx| about::open(model, cx));
     });
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -175,7 +157,7 @@ fn listen(model: &Entity<Model>, main: AnyWindowHandle, cx: &mut App) {
     cx.on_action(|_: &Zoom, cx| in_front(cx, |window| window.zoom_window()));
 }
 
-/// Does something to the window in front, which may be the settings.
+/// Does something to the window in front, which may be the settings or About.
 fn in_front(cx: &mut App, what: fn(&mut Window)) {
     cx.defer(move |cx| {
         if let Some(window) = cx.active_window() {
@@ -328,94 +310,6 @@ fn keys_of(action: &dyn Action, cx: &App) -> Option<String> {
         }
     }
     Some(chord_label(&(keys + &stroke.key().to_uppercase())))
-}
-
-/// A question the system would ask on macOS, asked in the window.
-struct Prompt {
-    message: SharedString,
-    detail: Option<SharedString>,
-    answers: Vec<SharedString>,
-    focus: FocusHandle,
-}
-
-fn prompt(
-    _: PromptLevel,
-    message: &str,
-    detail: Option<&str>,
-    answers: &[PromptButton],
-    handle: PromptHandle,
-    window: &mut Window,
-    cx: &mut App,
-) -> RenderablePromptHandle {
-    let answers = answers.iter().map(|answer| answer.label().clone());
-    let prompt = cx.new(|cx| Prompt {
-        message: message.to_owned().into(),
-        detail: detail.map(|detail| detail.to_owned().into()),
-        answers: answers.collect(),
-        focus: cx.focus_handle(),
-    });
-    handle.with_view(prompt, window, cx)
-}
-
-impl EventEmitter<PromptResponse> for Prompt {}
-
-impl Focusable for Prompt {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Render for Prompt {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let answers = self.answers.iter().enumerate().map(|(at, answer)| {
-            let button = Button::new(("prompt-answer", at), answer.clone())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(at))));
-            if at == 0 { button.primary() } else { button }
-        });
-        div()
-            .size_full()
-            .bg(gpui::black().opacity(0.4))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("prompt")
-                    .debug_selector(|| "prompt".into())
-                    .role(Role::Dialog)
-                    .modal()
-                    .track_focus(&self.focus)
-                    // Escape and Enter both leave: there is one answer.
-                    .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
-                            cx.stop_propagation();
-                            cx.emit(PromptResponse(0));
-                        }
-                    }))
-                    .w(px(360.))
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.divider)
-                    .bg(theme.bar)
-                    .shadow_lg()
-                    .text_sm()
-                    .text_color(theme.text)
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(self.message.clone()),
-                    )
-                    .children(self.detail.clone())
-                    .child(div().flex().justify_end().gap_2().children(answers)),
-            )
-    }
 }
 
 #[cfg(test)]

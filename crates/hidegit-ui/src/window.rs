@@ -39,7 +39,7 @@ fn has_display(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
 }
 
 /// The icon of the window, which `cargo run -p xtask -- icons` draws.
-const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
+pub(crate) const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
 
 /// The icon to give a window, where the system wants to be given one: only X11 does. macOS
 /// takes it from the bundle, Windows from the executable, and Wayland from the `.desktop`

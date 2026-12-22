@@ -65,6 +65,8 @@ pub enum ErrorKind {
     NoFolderPicker,
     /// A file changed on disk since it was read, and was not written over.
     FileChanged,
+    /// The folder, or what it is in, is not a repository.
+    NotARepository,
     /// The forge does not accept the token.
     SignedOut,
     /// A commit or a tag had to be signed, and could not be.
@@ -98,6 +100,7 @@ impl From<GitError> for UiError {
                 left_a_lock: stale_lock.is_some(),
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
+            GitError::NotARepository(_) => ErrorKind::NotARepository,
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
@@ -124,6 +127,7 @@ impl From<GitError> for UiError {
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
+            GitError::NotARepository(path) => path.display().to_string(),
             GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
         };
@@ -390,6 +394,8 @@ pub enum Message {
     /// `RepositoryOpened` so that message keeps its shape, and sent after it, so
     /// the banner clears once the repository is actually on screen.
     OpeningFinished(u64),
+    /// It has been on screen for a moment, and hideGit is still there.
+    OpeningProven(u64),
     /// A URL to clone. The destination is asked for next, with the platform's own
     /// picker — pointing at a folder beats typing a path.
     CloneRequested(String),

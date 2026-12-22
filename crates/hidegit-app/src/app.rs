@@ -379,6 +379,9 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
     Task::stream(stream).chain(Task::done(Message::OpeningFinished(id)))
 }
 
+/// How long a repository has to be open before hideGit believes that it can be.
+const PROVEN: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl Hidegit {
     pub fn new(
         initial: Vec<PathBuf>,
@@ -457,16 +460,20 @@ impl Hidegit {
         // The forge client is built off the UI thread, because building it
         // reads the keychain and a keychain can prompt.
         let mut tasks = vec![forge::boot(), tools::look()];
-        // One after the other, or the slowest would end up on screen: they keep the
-        // order given, and it is the last that stays there.
-        let mut opening = Task::none();
-        for path in initial {
-            // At once, so that the first thing on screen says that it is opening.
-            opening = opening.chain(this.update(Message::OpenRepository(path)));
-        }
-        tasks.push(opening);
+        tasks.push(this.open_in_order(initial));
 
         (this, Task::batch(tasks))
+    }
+
+    /// One after the other, or the slowest would end up on screen: they keep the order
+    /// given, and it is the last that stays there.
+    fn open_in_order(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+        let mut opening = Task::none();
+        for path in paths {
+            // At once, so that the first thing on screen says that it is opening.
+            opening = opening.chain(self.update(Message::OpenRepository(path)));
+        }
+        opening
     }
 
     pub fn title(&self) -> String {
@@ -694,6 +701,7 @@ impl Hidegit {
                     path: path.clone(),
                     phase: crate::state::OpenPhase::Opening,
                 });
+                self.app.unproven.push((id, path.clone()));
                 opening(id, path)
             }
 
@@ -706,6 +714,14 @@ impl Hidegit {
 
             Message::OpeningFinished(id) => {
                 self.app.opening.retain(|opening| opening.id != id);
+                // Beside what follows, and not before it.
+                Task::perform(async { tokio::time::sleep(PROVEN).await }, move |()| {
+                    Message::OpeningProven(id)
+                })
+            }
+
+            Message::OpeningProven(id) => {
+                self.app.unproven.retain(|(unproven, _)| *unproven != id);
                 Task::none()
             }
 
@@ -10798,6 +10814,33 @@ mod tests {
 
         let _ = app.update(Message::RepositoryForgotten(paths[0].clone()));
         assert!(!app.app.recents.contains(&paths[0]));
+    }
+
+    #[test]
+    fn repositories_given_together_open_in_their_order_whichever_is_read_first() {
+        use crate::task::Item;
+        use hidegit_core::fixture::fixture;
+        let slow = fixture().generate(2_000, 10).build();
+        let quick = fixture().commit("a").build();
+        let paths = [&slow, &quick].map(|repo| repo.path().canonicalize().unwrap());
+
+        let mut app = Hidegit::default();
+        let task = app.open_in_order(paths.to_vec());
+        assert_eq!(app.app.opening.len(), 2, "both say so at once");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let messages = runtime.block_on(task.into_stream().unwrap().collect::<Vec<_>>());
+        // What reading them asks for in turn does not matter here.
+        let _guard = runtime.enter();
+        for item in messages {
+            if let Item::Message(message) = item {
+                let _ = app.update(message);
+            }
+        }
+        // Windows has two ways to write a path, and `canonicalize` gives the longer one.
+        let opened = app.app.repos.iter().map(|repo| &repo.path);
+        let opened: Vec<_> = opened.map(|path| path.canonicalize().unwrap()).collect();
+        assert_eq!(opened, paths);
+        assert_eq!(app.app.active, Some(1), "the last one is on screen");
     }
 
     #[test]
