@@ -137,20 +137,22 @@ Download the archive for your platform from
 |---|---|
 | macOS 11+, Intel and Apple Silicon | `hideGit-<version>-macos-universal.dmg` |
 | Windows 10+ | `hidegit-<version>-windows-x86_64.zip` |
-| Linux, glibc 2.35 or newer | `hideGit-<version>-x86_64.AppImage`, or `hidegit-<version>-linux-x86_64.tar.gz` |
+| Debian 12, Ubuntu 22.04 and newer | `hidegit_<version>_amd64.deb` |
+| Fedora | `hidegit-<version>-1.x86_64.rpm` |
+| Other Linux, glibc 2.35 or newer | `hideGit-<version>-x86_64.AppImage`, or `hidegit-<version>-linux-x86_64.tar.gz` |
 
 - **macOS** — open the disk image and drag hideGit to Applications. It is signed and notarized.
   Releases up to 0.0.3 were neither, and came as a `.zip`: for those, allow the first launch under
   System Settings → Privacy & Security → **Open Anyway**.
 - **Windows** — unzip and run `hidegit.exe`. It is not signed, so SmartScreen says "Windows protected
   your PC"; choose **More info** → **Run anyway**.
-- **Linux** — `chmod +x` the AppImage and run it; nothing to unpack and nothing to install. Or take
-  the tarball, run `./hidegit`, and `PREFIX=~/.local ./install.sh` for a launcher entry and icons.
+- **Linux** — install the `.deb` or the `.rpm` with your package manager, which brings what hideGit needs.
+  Releases up to 0.0.3 have neither. Or `chmod +x` the AppImage and run it, with nothing to unpack. Or
+  take the tarball, run `./hidegit`, and `PREFIX=~/.local ./install.sh` for a launcher entry and icons.
 
-  The AppImage is one file with the desktop entry and icons inside it, not a way to avoid installing
-  anything: hideGit reaches Wayland, X11, Vulkan and OpenGL through `dlopen` at runtime, so those
-  still come from your distribution and always will. Bundling a graphics driver is how an AppImage
-  ends up running only on the machine that built it.
+  The AppImage carries the keyboard library, and the tarball does not: it needs libxkbcommon with its X11
+  half, which Debian and Ubuntu call `libxkbcommon-x11-0`. Both take the graphics driver from your
+  distribution, because a bundled one runs only on the machine that built it.
 
 Every release carries a `SHA256SUMS.txt` to check a download against. There is no
 Windows installer yet, and no Flatpak: a sandbox cannot see the credential helpers, hooks and LFS
