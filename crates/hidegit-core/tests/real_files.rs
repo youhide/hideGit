@@ -210,3 +210,58 @@ fn a_file_of_any_name_is_staged_whole_and_in_part() {
         assert_eq!(std::fs::read(&full).unwrap(), b"one\n");
     }
 }
+
+/// Git for Windows turns this on. Every line of the file read as changed, and
+/// staging one hunk stored the line endings of the disk.
+#[test]
+fn line_endings_git_converts_are_no_change_and_never_reach_the_index() {
+    let long: String = (1..=30).map(|n| format!("line {n}\\n")).collect();
+    let repo = Repo::holding(&format!("printf '{long}' > f"));
+    repo.sh("git config core.autocrlf true && rm f && git checkout -q f");
+    let disk = || std::fs::read_to_string(repo.path().join("f")).unwrap();
+    assert!(disk().contains("line 1\r\n"), "Git wrote it so");
+    let edited = disk()
+        .replace("line 2\r", "line two\r")
+        .replace("line 28\r", "line twenty-eight\r");
+    std::fs::write(repo.path().join("f"), &edited).unwrap();
+
+    let backend = repo.backend();
+    let diff = file(&backend, &DiffTarget::Unstaged, "f");
+    let FileDiffContent::Text { hunks } = &diff.content else {
+        panic!("no text");
+    };
+    assert_eq!(hunks.len(), 2, "one for each edit");
+
+    backend.stage_patch(&part(&diff, 0, false)).unwrap();
+    let stored = repo.sh("git show :f");
+    assert!(stored.contains("line two\n") && !stored.contains('\r'));
+    assert_eq!(disk(), edited, "the disk is left alone");
+
+    let diff = file(&backend, &DiffTarget::Unstaged, "f");
+    backend.discard_patch(&part(&diff, 0, true)).unwrap();
+    assert_eq!(disk(), edited.replace("twenty-eight", "28"));
+    assert_eq!(repo.sh("git status --porcelain"), "M  f");
+}
+
+/// What a `clean` command makes of a file is what is compared, and one that is
+/// missing does not hide the change.
+#[test]
+fn a_file_with_a_filter_is_compared_as_the_filter_leaves_it() {
+    let repo = Repo::holding(
+        "echo 'f filter=up' > .gitattributes; git config filter.up.clean 'tr a-z A-Z'; echo one > f",
+    );
+    repo.sh("echo two >> f");
+    let backend = repo.backend();
+    let lines = || {
+        let FileDiffContent::Text { hunks } = file(&backend, &DiffTarget::Unstaged, "f").content
+        else {
+            panic!("no text");
+        };
+        let lines = hunks.into_iter().flat_map(|hunk| hunk.lines);
+        lines.map(|line| line.text).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(), ["ONE", "TWO"]);
+    repo.sh("git config filter.up.clean no-such-command; git config filter.up.required true");
+    backend.invalidate();
+    assert_eq!(lines(), ["ONE", "one", "two"]);
+}

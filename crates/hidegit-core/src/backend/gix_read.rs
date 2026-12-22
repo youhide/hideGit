@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use gix::bstr::ByteSlice;
@@ -1544,6 +1544,7 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
         .index_or_empty()
         .map_err(|e| GitError::gix("reading the index", e))?;
 
+    let mut filters = (half == Half::Unstaged).then(|| Filters::new(repo));
     let mut files = Vec::with_capacity(changes.len());
     for change in changes {
         // A rename's old content lives under its old path.
@@ -1552,14 +1553,14 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
             _ => change.path.as_path(),
         };
 
-        let (old, new) = match half {
-            Half::Staged => (
+        let (old, new) = match &mut filters {
+            None => (
                 tree_side(repo, head_tree.as_ref(), old_path)?,
                 index_side(repo, &index, &change.path)?,
             ),
-            Half::Unstaged => (
+            Some(filters) => (
                 index_side(repo, &index, old_path)?,
-                disk_side(repo, &change.path)?,
+                disk_side(repo, filters, &change.path)?,
             ),
         };
 
@@ -1613,12 +1614,72 @@ fn index_side(
     }
 }
 
-/// The content a path has on disk, or nothing if there is no file there any more.
-fn disk_side(repo: &gix::Repository, path: &Path) -> Result<Side, GitError> {
+/// The content a path has on disk, as Git would store it, or nothing if there is
+/// no file there any more.
+fn disk_side(
+    repo: &gix::Repository,
+    filters: &mut Filters<'_>,
+    path: &Path,
+) -> Result<Side, GitError> {
     match on_disk(repo, path, MAX_DIFF_BYTES) {
-        Ok(data) => Ok(classify(data.unwrap_or_default())),
+        Ok(None) => Ok(Side::Text(Vec::new())),
+        Ok(Some(OnDisk::Link(to))) => Ok(classify(to)),
+        Ok(Some(OnDisk::File(data))) => Ok(classify(filters.stored(path, data))),
         Err(GitError::TooLarge { bytes }) => Ok(Side::TooLarge(bytes)),
         Err(error) => Err(error),
+    }
+}
+
+/// What Git does to a file on its way into the repository: line endings, an
+/// encoding, a `clean` command.
+///
+/// Both sides of a diff have to be what is stored. With `core.autocrlf`, which
+/// Git for Windows turns on, a file on disk ends its lines in CRLF and the index
+/// does not, so comparing the two as they are changes every line, and staging one
+/// of them stores the CRLF.
+struct Filters<'repo> {
+    /// `None` when they could not be read, which is said once.
+    pipeline: Option<(
+        gix::filter::Pipeline<'repo>,
+        gix::worktree::IndexPersistedOrInMemory,
+    )>,
+}
+
+impl<'repo> Filters<'repo> {
+    fn new(repo: &'repo gix::Repository) -> Self {
+        let pipeline = repo.filter_pipeline(None);
+        if let Err(error) = &pipeline {
+            tracing::warn!(%error, "files are compared as they are on disk");
+        }
+        Self {
+            pipeline: pipeline.ok(),
+        }
+    }
+
+    /// `data` as it would be stored. As it is, when Git would refuse to store it
+    /// or the command for it is not there: that is for staging it to say.
+    fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
+        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+
+        let Some((pipeline, index)) = &mut self.pipeline else {
+            return data;
+        };
+        let converted = match pipeline.convert_to_git(data.as_slice(), path, index) {
+            Ok(ToGitOutcome::Unchanged(_)) => return data,
+            Ok(ToGitOutcome::Buffer(stored)) => Ok(stored.to_vec()),
+            Ok(ToGitOutcome::Process(mut output)) => {
+                let mut stored = Vec::new();
+                output
+                    .read_to_end(&mut stored)
+                    .map(|_| stored)
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        converted.unwrap_or_else(|error| {
+            tracing::warn!(%error, "a file is compared as it is on disk");
+            data
+        })
     }
 }
 
@@ -1686,7 +1747,10 @@ pub(crate) fn sides(
             };
             (old, staged(path)?)
         }
-        DiffTarget::Unstaged => (staged(from)?, on_disk(repo, path, MAX_WHOLE_BYTES)?),
+        DiffTarget::Unstaged => (
+            staged(from)?,
+            on_disk(repo, path, MAX_WHOLE_BYTES)?.map(OnDisk::into_data),
+        ),
     };
     Ok(Sides { old, new })
 }
@@ -1718,9 +1782,22 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
     Ok(Some(object.into_blob().data.clone()))
 }
 
-/// What a file in the working directory holds. A link is not followed: it may
+/// What there is at a path in the working directory. A link is not followed: it may
 /// lead out of the repository, and what Git would add is the link itself.
-fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<Vec<u8>>, GitError> {
+enum OnDisk {
+    File(Vec<u8>),
+    Link(Vec<u8>),
+}
+
+impl OnDisk {
+    fn into_data(self) -> Vec<u8> {
+        match self {
+            Self::File(data) | Self::Link(data) => data,
+        }
+    }
+}
+
+fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<OnDisk>, GitError> {
     let absolute = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
@@ -1735,19 +1812,21 @@ fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<Vec<
     };
     if about.is_symlink() {
         let to = std::fs::read_link(&absolute)?;
-        return Ok(Some(gix::path::into_bstr(to).into_owned().into()));
+        let to = gix::path::into_bstr(to).into_owned();
+        return Ok(Some(OnDisk::Link(to.into())));
     }
     // Neither a folder nor a pipe, which would never finish.
     if !about.is_file() {
         return Ok(None);
     }
     at_most(most, about.len())?;
-    Ok(Some(std::fs::read(&absolute)?))
+    Ok(Some(OnDisk::File(std::fs::read(&absolute)?)))
 }
 
 pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<FileDiff>, GitError> {
     let new = match on_disk(repo, path, MAX_DIFF_BYTES) {
-        Ok(Some(data)) => classify(data),
+        Ok(Some(OnDisk::File(data))) => classify(Filters::new(repo).stored(path, data)),
+        Ok(Some(OnDisk::Link(to))) => classify(to),
         Ok(None) => return Ok(None),
         Err(GitError::TooLarge { bytes }) => Side::TooLarge(bytes),
         Err(error) => return Err(error),
