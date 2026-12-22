@@ -261,7 +261,9 @@ impl History {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let by = format!("{} · {}", commit.author.name, relative_time(commit.time));
+        let text = &self.model.read(cx).state().app.text;
+        let when = relative_time(commit.time, text);
+        let by = format!("{} · {when}", commit.author.name);
         div()
             .size_full()
             .flex()

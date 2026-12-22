@@ -33,7 +33,9 @@ const REPOSITORY_END: f32 = 300.;
 /// The button with the menus, and the room around it.
 const MENUS: f32 = 36.;
 const BRANCH_WIDTH: f32 = 230.;
-const SYNC_WIDTH: f32 = 210.;
+const SYNC_WIDTH: f32 = 230.;
+/// What those two give up when the window has the caption buttons as well.
+const LEAST: f32 = 140.;
 
 type Dismiss = Box<dyn Fn(&mut App)>;
 
@@ -517,9 +519,10 @@ impl Bar {
         let theme = cx.theme();
         div()
             .relative()
-            .flex_none()
+            .flex_shrink(1.)
             .h_full()
             .w(px(BRANCH_WIDTH))
+            .min_w(px(LEAST))
             .border_l_1()
             .border_color(theme.border)
             .child(
@@ -555,9 +558,10 @@ impl Bar {
         };
         div()
             .relative()
-            .flex_none()
+            .flex_shrink(1.)
             .h_full()
             .w(px(SYNC_WIDTH))
+            .min_w(px(LEAST))
             .border_x_1()
             .border_color(theme.border)
             .child(cell)
@@ -710,6 +714,7 @@ impl Bar {
         });
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap_1()
             .px_2()

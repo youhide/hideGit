@@ -1,6 +1,15 @@
 //! The strings the views show, and how much of one fits.
 
+use std::sync::LazyLock;
+
 pub use hidegit_app::format::*;
+use hidegit_app::i18n::Catalogue;
+
+/// A compact age, in English, as most of what the iced screens say is.
+pub fn relative_time(then: OffsetDateTime) -> String {
+    static ENGLISH: LazyLock<Catalogue> = LazyLock::new(Catalogue::default);
+    hidegit_app::format::relative_time(then, &ENGLISH)
+}
 
 /// Rough advance width per character at a given font size.
 ///
