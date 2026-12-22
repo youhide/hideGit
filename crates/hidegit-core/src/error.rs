@@ -78,6 +78,10 @@ pub enum GitError {
     #[error("{} is in the way, and would be deleted; nothing was changed", .0.display())]
     InTheWay(PathBuf),
 
+    /// A stash that a terminal dropped or popped in the meantime.
+    #[error("that stash is no longer there; nothing was changed")]
+    NoSuchStash,
+
     /// A file that would be shown whole, and is too big for that.
     #[error("the file is too large to show: {bytes} bytes")]
     TooLarge { bytes: u64 },

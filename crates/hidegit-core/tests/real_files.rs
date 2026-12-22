@@ -470,3 +470,18 @@ fn stashing_nothing_does_not_claim_an_older_stash() {
     };
     assert_eq!(repo.sh("git rev-parse refs/stash"), id.to_hex());
 }
+
+/// The question names a stash, and a `git stash` in a terminal can move another
+/// into its place before it is answered.
+#[test]
+fn the_stash_that_is_dropped_is_the_one_that_was_asked_about() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("echo old > f && git stash push -q -m old");
+    let backend = repo.backend();
+    let old = backend.stashes().unwrap()[0].id;
+    repo.sh("echo new > f && git stash push -q -m new");
+    backend.stash(&StashOp::Drop(old)).unwrap();
+    assert_eq!(repo.sh("git stash list --format=%s"), "On main: new");
+    let gone = backend.stash(&StashOp::Drop(old));
+    assert!(matches!(gone, Err(GitError::NoSuchStash)), "{gone:?}");
+}

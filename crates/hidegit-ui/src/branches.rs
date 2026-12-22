@@ -453,7 +453,7 @@ fn a_remote(remote: &Remote, unseen: bool, send: &Send, text: &Catalogue) -> Row
 }
 
 fn stash(entry: &StashEntry, send: &Send, text: &Catalogue) -> Row {
-    let at = entry.index;
+    let (at, id) = (entry.index, entry.id);
     let mut row = Row::new(
         Icon::Stash,
         entry.message.clone(),
@@ -468,11 +468,11 @@ fn stash(entry: &StashEntry, send: &Send, text: &Catalogue) -> Row {
         let say = |key: &str| text.get(key).to_owned();
         menu.item(MenuItem::new(
             say("stash.apply"),
-            send.to(RepoMessage::StashRequested(StashOp::Apply(at))),
+            send.to(RepoMessage::StashRequested(StashOp::Apply(id))),
         ))
         .item(MenuItem::new(
             say("stash.pop"),
-            send.to(RepoMessage::StashRequested(StashOp::Pop(at))),
+            send.to(RepoMessage::StashRequested(StashOp::Pop(id))),
         ))
         .separator()
         .item(

@@ -666,7 +666,7 @@ pub enum RepoMessage {
     /// Asks to drop, which confirms rather than acting.
     StashDropRequested(usize),
     /// The confirmation was accepted. Only ever sent by the dialog.
-    StashDropConfirmed(usize),
+    StashDropConfirmed(ObjectId),
 
     /// `Cmd+F`: open the commit search.
     SearchRequested,

@@ -2231,11 +2231,10 @@ impl Hidegit {
             }
 
             RepoMessage::StashDropRequested(at) => {
-                let describe = repo
-                    .stashes
-                    .get(at)
-                    .map(|entry| entry.message.clone())
-                    .unwrap_or_else(|| format!("stash@{{{at}}}"));
+                let Some(entry) = repo.stashes.get(at) else {
+                    return Task::none();
+                };
+                let (id, describe) = (entry.id, entry.message.clone());
 
                 self.app.confirming = Some(Confirmation {
                     title: self.app.text.get("dialog.drop-stash.title").to_owned(),
@@ -2244,21 +2243,24 @@ impl Hidegit {
                         .text
                         .fill("dialog.drop-stash.body", &[("message", &describe)]),
                     confirm_label: self.app.text.get("dialog.drop-stash.confirm").to_owned(),
-                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(at))),
+                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(id))),
                 });
                 Task::none()
             }
 
-            RepoMessage::StashDropConfirmed(at) => {
+            RepoMessage::StashDropConfirmed(id) => {
                 // The selection is cleared first: dropping shifts every later
                 // entry down by one, so `Stash(at)` would then be showing a
                 // different stash's diff under the same heading.
-                if repo.selection == Some(Selection::Stash(at)) {
+                let dropped = repo.stashes.iter().position(|entry| entry.id == id);
+                if let (Some(Selection::Stash(open)), Some(dropped)) = (&repo.selection, dropped)
+                    && *open >= dropped
+                {
                     repo.selection = None;
                     repo.detail = DetailPane::Empty;
                 }
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.stash(&StashOp::Drop(at)).map(|_| ()))
+                write_task(index, move || backend.stash(&StashOp::Drop(id)).map(|_| ()))
             }
 
             RepoMessage::SearchRequested => {
@@ -9316,7 +9318,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::Stash(0));
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(0)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(0, "").id),
+        ));
 
         assert_eq!(app.app.repos[0].selection, None);
         assert!(matches!(app.app.repos[0].detail, DetailPane::Empty));
@@ -9328,7 +9333,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::WorkingDirectory);
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(1)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(1, "").id),
+        ));
 
         assert_eq!(
             app.app.repos[0].selection,

@@ -146,6 +146,13 @@ impl HybridBackend {
         Ok(())
     }
 
+    /// Where a stash is in the list now, which is how Git wants it named.
+    fn stash_position(&self, id: ObjectId) -> Result<usize, GitError> {
+        let stashes = gix_read::stashes(&self.repo())?;
+        let entry = stashes.iter().find(|entry| entry.id == id);
+        Ok(entry.ok_or(GitError::NoSuchStash)?.index)
+    }
+
     /// What Git would delete to put a file at `path`.
     fn in_the_way(&self, path: &Path) -> Option<PathBuf> {
         let kind = |path: &Path| std::fs::symlink_metadata(self.workdir.join(path)).ok();
@@ -1014,7 +1021,8 @@ impl GitBackend for HybridBackend {
                 })
             }
 
-            StashOp::Apply(index) | StashOp::Pop(index) => {
+            StashOp::Apply(id) | StashOp::Pop(id) => {
+                let index = self.stash_position(*id)?;
                 let verb = if matches!(op, StashOp::Apply(_)) {
                     "apply"
                 } else {
@@ -1042,7 +1050,8 @@ impl GitBackend for HybridBackend {
                 Ok(StashOutcome::Applied)
             }
 
-            StashOp::Drop(index) => {
+            StashOp::Drop(id) => {
+                let index = self.stash_position(*id)?;
                 self.write(
                     GitCommand::new("stash")
                         .arg("drop")

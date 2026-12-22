@@ -391,9 +391,12 @@ pub enum StashOp {
         message: Option<String>,
         include_untracked: bool,
     },
-    Apply(usize),
-    Pop(usize),
-    Drop(usize),
+    /// By the commit it is stored as. A position is only good until the next
+    /// `git stash` in a terminal, and dropping what moved into it loses the wrong
+    /// one.
+    Apply(ObjectId),
+    Pop(ObjectId),
+    Drop(ObjectId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
