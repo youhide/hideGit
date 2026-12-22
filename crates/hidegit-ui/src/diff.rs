@@ -624,6 +624,7 @@ impl DiffView {
         let this = cx.entity();
         let whole = path.to_path_buf();
         let more = IconButton::new("diff-more", Icon::More, text.get("diff.more").to_owned())
+            .open(self.menu.is_some())
             .on_click(move |event, window, cx| {
                 let at = event.position();
                 this.update(cx, |this, cx| {

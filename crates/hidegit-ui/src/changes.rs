@@ -375,7 +375,8 @@ impl Changes {
             .is_some_and(|repo| !branches::stashes_to_make(repo).is_empty());
         let stash = stashes.then(|| {
             let label = text.get("changes.stash").to_owned();
-            IconButton::new("changes-stash", Icon::Stash, label).on_click(cx.listener(
+            let button = IconButton::new("changes-stash", Icon::Stash, label);
+            button.open(self.menu.is_some()).on_click(cx.listener(
                 |this, event: &gpui::ClickEvent, window, cx| {
                     this.open_stashes(event.position(), window, cx);
                 },

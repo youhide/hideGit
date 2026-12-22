@@ -458,9 +458,11 @@ impl Bar {
                     .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        IconButton::new("bar-menus", Icon::Menu, label.to_owned()).on_click(
-                            cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
-                        ),
+                        IconButton::new("bar-menus", Icon::Menu, label.to_owned())
+                            .open(self.open.is_some())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
+                            ),
                     ),
             )
             .children(self.panel(|open| matches!(open, Open::Menus(_)), window))

@@ -205,13 +205,15 @@ impl Detail {
         let small = |line: String| div().text_xs().text_color(theme.muted).child(line);
         let body = commit.body.as_deref().map(str::trim).unwrap_or_default();
         let stats = detail.stats;
+        let open = self.model.read(cx).state().app.sheet.is_some();
         let actions = stash.is_none().then(|| {
             let label = text.get("detail.actions").to_owned();
-            IconButton::new("commit-actions", Icon::More, label).on_click(cx.listener(
-                move |this, _, window, cx| {
+            let button = IconButton::new("commit-actions", Icon::More, label);
+            button
+                .open(open)
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.send(RepoMessage::CommitActionsRequested(id), window, cx);
-                },
-            ))
+                }))
         });
 
         div()
