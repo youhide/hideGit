@@ -4180,6 +4180,10 @@ impl Hidegit {
                         repo.prs.items.clear();
                         repo.prs.state = PrState::NotInstalled { install_url };
                     }
+                    Ok(PrsLoad::NotPermitted { settings_url, said }) => {
+                        repo.prs.items.clear();
+                        repo.prs.state = PrState::NotPermitted { settings_url, said };
+                    }
                     // A failed poll updates an indicator; it never raises a
                     // dialog and never clears what was last known. `items` is
                     // deliberately left alone so the panel goes stale rather
@@ -4294,6 +4298,12 @@ impl Hidegit {
                         draft: false,
                     },
                 )
+            }
+
+            RepoMessage::PrToBrowser(url) => {
+                let (title, body) = ("toast.pr-browser.title", "toast.pr-browser.body");
+                self.app.note(title, body, &[]);
+                Task::done(Message::OpenUrl(url))
             }
 
             RepoMessage::PrCreated(result) => match *result {
@@ -11150,6 +11160,31 @@ mod tests {
             other => panic!("expected NotInstalled, got {other:?}"),
         }
         assert!(app.app.toasts.is_empty(), "it is not a failure to report");
+    }
+
+    #[test]
+    fn what_hidegit_may_not_do_in_one_repository_ends_no_session() {
+        let mut app = app_with_forge_repo();
+        app.app.forge.identity = Some(hidegit_forge::Identity {
+            login: "youhide".into(),
+            name: None,
+            avatar_url: None,
+        });
+        let _ = polled(
+            &mut app,
+            Ok(PrsLoad::NotPermitted {
+                settings_url: "https://github.com/apps/hidegit/installations/new".into(),
+                said: "Resource not accessible by integration".into(),
+            }),
+        );
+        assert!(app.app.forge.identity.is_some() && app.app.toasts.is_empty());
+        let state = &app.app.repos[0].prs.state;
+        assert!(matches!(state, PrState::NotPermitted { .. }));
+
+        // One can still be opened, by whoever is signed in in the browser.
+        let page = "https://github.com/youhide/hideGit/compare/main...a?expand=1";
+        let _ = app.update(Message::Repo(0, RepoMessage::PrToBrowser(page.into())));
+        assert!(app.app.toasts[0].is_note, "and why it is there");
     }
 
     #[test]

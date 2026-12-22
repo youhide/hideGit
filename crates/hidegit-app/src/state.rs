@@ -233,6 +233,12 @@ pub enum PrState {
     NotInstalled {
         install_url: String,
     },
+    /// The app is there, and was not given leave to read pull requests.
+    NotPermitted {
+        settings_url: String,
+        /// Why, in the words of the forge.
+        said: String,
+    },
     /// The last poll failed. `items` still holds the previous result.
     Stale(String),
 }
@@ -1857,6 +1863,11 @@ impl App {
                 let what = [("path", &error.about as &dyn Display)];
                 let title = self.text.fill("toast.not-a-repository.title", &what);
                 (title, String::new())
+            }
+            ErrorKind::NotPermitted => {
+                let what = [("repository", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.not-permitted.title", &what);
+                (title, self.text.get("toast.not-permitted.body").to_owned())
             }
             ErrorKind::InTheWay => {
                 let what = [("path", &error.about as &dyn Display)];

@@ -31,6 +31,7 @@ pub fn checks(state: CheckState) -> Option<Sign> {
         CheckState::Pending => (Icon::Pending, Tone::Neutral, "pr.checks.pending"),
         CheckState::Passing => (Icon::Check, Tone::Success, "pr.checks.passing"),
         CheckState::Failing => (Icon::Close, Tone::Danger, "pr.checks.failing"),
+        CheckState::Unreadable => (Icon::Info, Tone::Neutral, "pr.checks.unreadable"),
     })
 }
 

@@ -525,6 +525,7 @@
 "pr.none.signed-out" = "Entre no GitHub para ver pull requests."
 "pr.none.loading" = "Consultando o GitHub…"
 "pr.none.not-installed" = "O app hideGit não está instalado neste repositório."
+"pr.none.not-permitted" = "O app do hideGit não pode ler pull requests aqui. Pode haver uma permissão a aceitar nas configurações dele no GitHub. O GitHub diz: {said}"
 "pr.none.stale" = "Não foi possível acessar o GitHub."
 "pr.none.no-keychain" = "O hideGit não tem onde guardar um token com segurança nesta máquina, então os pull requests ficam desativados. No Linux, ele precisa do Secret Service."
 "pr.stale" = "Última resposta do GitHub. {why}"
@@ -533,6 +534,7 @@
 "pr.sign-in" = "Entrar no GitHub…"
 "pr.sign-out" = "Conectado como {login}. Sair…"
 "pr.install" = "Instalar o hideGit no GitHub…"
+"pr.settings" = "Configurações do hideGit no GitHub…"
 "pr.open" = "Abrir no GitHub"
 "pr.copy-link" = "Copiar link"
 "pr.draft" = "Rascunho"
@@ -545,6 +547,7 @@
 "pr.checks.pending" = "Checks em andamento"
 "pr.checks.passing" = "Os checks passaram"
 "pr.checks.failing" = "Os checks falharam"
+"pr.checks.unreadable" = "O app do hideGit não pode ler os checks"
 "pr.review.none" = "Revisão não exigida"
 "pr.review.required" = "Aguardando revisão"
 "pr.review.approved" = "Aprovado"
@@ -992,6 +995,10 @@
 "making.see-changes" = "Ver as alterações"
 "toast.in-the-way" = "{path} já existe"
 "toast.bad-place" = "{name} não pode ser o nome de uma pasta de um workspace"
+"toast.pr-browser.title" = "Aberto no seu navegador"
+"toast.pr-browser.body" = "O app do hideGit não pode abrir pull requests aqui, então a página está preenchida para você enviar."
+"toast.not-permitted.title" = "O app do hideGit não pode fazer isso em {repository}"
+"toast.not-permitted.body" = "Quem o instalou no GitHub pode dar a permissão, nas configurações dele lá."
 
 # ---- A lista de um workspace ----
 

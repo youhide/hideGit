@@ -16,6 +16,16 @@ pub enum ForgeError {
     #[error("not signed in to {0}")]
     NotAuthenticated(crate::model::ForgeId),
 
+    /// GitHub said 401, in these words. Never leaves the client: it is either
+    /// [`Self::NotAuthenticated`] or [`Self::NotPermitted`], and that has to be asked.
+    #[error("not authorized: {0}")]
+    Unauthorized(String),
+
+    /// The token is good and may not do this. About a repository it is
+    /// [`Self::NotPermitted`].
+    #[error("not allowed: {0}")]
+    Forbidden(String),
+
     /// Authenticated correctly, but the hideGit app is not installed on this
     /// repository.
     ///
@@ -27,6 +37,19 @@ pub enum ForgeError {
     NotInstalled {
         repo: Box<RepoRef>,
         install_url: String,
+    },
+
+    /// The token is good and hideGit is known there, but it was not given leave to do
+    /// this: the App has no such permission, or whoever installed it has not agreed to
+    /// it yet.
+    #[error("hideGit may not {what} on {repo}")]
+    NotPermitted {
+        repo: Box<RepoRef>,
+        what: Permission,
+        settings_url: String,
+        /// GitHub's own words. It can also be an organization that wants its members to
+        /// sign in in its way.
+        said: String,
     },
 
     /// The API budget ran out. Polling stops until `reset` rather than
@@ -75,6 +98,22 @@ pub enum ForgeError {
         operation: &'static str,
         milestone: &'static str,
     },
+}
+
+/// What hideGit was not allowed to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    ReadPullRequests,
+    WritePullRequests,
+}
+
+impl std::fmt::Display for Permission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ReadPullRequests => "read pull requests",
+            Self::WritePullRequests => "write pull requests",
+        })
+    }
 }
 
 /// Why the device flow did not produce a token.

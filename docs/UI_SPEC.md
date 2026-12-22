@@ -668,7 +668,8 @@ working in.
 
 **Four states that look alike as an absence, and mean opposite things**, so each gets its own
 words and its own next action: not signed in → Connect; signed in but the app is not installed on this
-repository → Install, with the URL; installed with nothing open → "no open pull requests"; the last
+repository → Install, with the URL; installed, but not allowed to read pull requests → its settings on GitHub, with GitHub's
+words; installed with nothing open → "no open pull requests"; the last
 poll failed → a stale marker *above the previous result*, which stays on screen. A network blip must
 not read as every pull request having been closed.
 

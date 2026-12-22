@@ -9,7 +9,7 @@ use std::sync::Arc;
 use hidegit_core::model::Remote;
 use hidegit_forge::{
     AuthFlow, DeviceCode, Forge, ForgeError, GitHub, Identity, Keychain, NewPullRequest,
-    PullRequest, PullRequestDetail, RepoRef, SecretString, WebTarget,
+    PullRequestDetail, RepoRef, SecretString, WebTarget,
 };
 
 use crate::message::{Message, PrsLoad, RepoMessage, UiError};
@@ -97,6 +97,9 @@ pub fn poll(client: Arc<GitHub>, index: usize, repo: RepoRef, number: u64) -> Ta
                 Err(ForgeError::NotInstalled { install_url, .. }) => {
                     Ok(PrsLoad::NotInstalled { install_url })
                 }
+                Err(ForgeError::NotPermitted {
+                    settings_url, said, ..
+                }) => Ok(PrsLoad::NotPermitted { settings_url, said }),
                 Err(error) => Err(UiError::from(error)),
             }
         },
@@ -140,14 +143,28 @@ pub fn create(
     draft: NewPullRequest,
 ) -> Task<Message> {
     Task::perform(
-        async move { client.create_pull_request(&repo, draft).await },
-        move |result: Result<PullRequest, _>| {
-            Message::Repo(
-                index,
-                RepoMessage::PrCreated(Box::new(result.map_err(UiError::from))),
-            )
+        async move {
+            let created = client.create_pull_request(&repo, draft.clone()).await;
+            match created {
+                // Whoever is signed in there may do it all the same.
+                Err(ForgeError::NotPermitted { .. }) => {
+                    RepoMessage::PrToBrowser(client.web_url(&repo, in_browser(draft)))
+                }
+                created => RepoMessage::PrCreated(Box::new(created.map_err(UiError::from))),
+            }
         },
+        move |message| Message::Repo(index, message),
     )
+}
+
+/// The page to open a pull request on, with all of it filled in.
+pub fn in_browser(draft: NewPullRequest) -> WebTarget {
+    WebTarget::NewPullRequest {
+        head: draft.head,
+        base: Some(draft.base),
+        title: draft.title,
+        body: draft.body,
+    }
 }
 
 /// The web URL for something on the forge.

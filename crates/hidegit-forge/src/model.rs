@@ -108,6 +108,9 @@ pub enum CheckState {
     Pending,
     Passing,
     Failing,
+    /// There may be some, and hideGit was not allowed to read them. Said, because no
+    /// marker at all would mean that there are none.
+    Unreadable,
 }
 
 /// Whether the pull request would merge.
@@ -225,6 +228,8 @@ pub enum WebTarget {
     NewPullRequest {
         head: String,
         base: Option<String>,
+        title: String,
+        body: String,
     },
     /// Where the user installs or grants access to the hideGit app.
     Install,

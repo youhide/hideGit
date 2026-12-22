@@ -702,6 +702,23 @@ installed on, and GitHub reports that as a `null` repository rather than as a pe
 install URL — and the list names it. An empty pull request list would say the opposite of the
 truth.
 
+**What the App may do is given to it**, once by whoever registered it and again by whoever installed it. A permission
+that is added later waits for a yes on every installation. hideGit needs these:
+
+| Permission | Access | For |
+|---|---|---|
+| Metadata | Read | To find a repository. GitHub always gives it |
+| Pull requests | Read and write | The list, a pull request with its reviews, opening one, and links between those of one task |
+| Checks | Read | Whether the checks of GitHub Actions and other Apps passed |
+| Commit statuses | Read | The same, from services that report in the older way |
+
+Without one, `ForgeError::NotPermitted` says what for and carries GitHub's words. It is a state of the one repository, like
+not being installed, and its button leads to the App's settings on GitHub. GitHub answers a GraphQL query without
+permission with the same 401 as a token that is no good. The words tell them apart when they are `Bad credentials`, and
+otherwise hideGit asks for the rate limit, which needs a token and no permission. Where only the checks are refused the
+pull requests are listed, and the place of the checks says that hideGit may not read them. Where it may not open a pull
+request, it opens the page for that in the browser, with the branches, the title and the text filled in.
+
 **User tokens expire**, eight hours by default, and arrive with a refresh token. The keychain holds
 the access token, the refresh token and the expiry together, and a token within a minute of expiry
 is refreshed before it is used, whenever that is: hideGit is left open for longer than eight hours. A

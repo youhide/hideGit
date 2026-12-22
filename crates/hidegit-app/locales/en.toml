@@ -544,6 +544,7 @@
 "pr.none.signed-out" = "Sign in to GitHub to see pull requests."
 "pr.none.loading" = "Asking GitHub…"
 "pr.none.not-installed" = "The hideGit app is not installed on this repository."
+"pr.none.not-permitted" = "The hideGit app may not read pull requests here. In its settings on GitHub there may be a permission to accept. GitHub says: {said}"
 "pr.none.stale" = "GitHub could not be reached."
 "pr.none.no-keychain" = "hideGit has nowhere safe to keep a token on this machine, so pull requests are off. On Linux it needs Secret Service."
 "pr.stale" = "What GitHub said last. {why}"
@@ -552,6 +553,7 @@
 "pr.sign-in" = "Sign in to GitHub…"
 "pr.sign-out" = "Signed in as {login}. Sign out…"
 "pr.install" = "Install hideGit on GitHub…"
+"pr.settings" = "hideGit’s settings on GitHub…"
 "pr.open" = "Open on GitHub"
 "pr.copy-link" = "Copy link"
 "pr.draft" = "Draft"
@@ -564,6 +566,7 @@
 "pr.checks.pending" = "Checks running"
 "pr.checks.passing" = "Checks passed"
 "pr.checks.failing" = "Checks failed"
+"pr.checks.unreadable" = "The hideGit app may not read the checks"
 "pr.review.none" = "No review required"
 "pr.review.required" = "Waiting for a review"
 "pr.review.approved" = "Approved"
@@ -1011,6 +1014,10 @@
 "making.see-changes" = "See the changes"
 "toast.in-the-way" = "{path} is there already"
 "toast.bad-place" = "{name} cannot be the name of a folder in a workspace"
+"toast.pr-browser.title" = "Opened in your browser"
+"toast.pr-browser.body" = "The hideGit app may not open pull requests here, so the page is filled in for you to send."
+"toast.not-permitted.title" = "The hideGit app may not do this on {repository}"
+"toast.not-permitted.body" = "Whoever installed it on GitHub can give it the permission, in its settings there."
 
 # ---- The list of a workspace ----
 

@@ -103,6 +103,28 @@ pub const VIEWER: &str = r"
 query { viewer { login name avatarUrl } }
 ";
 
+/// What comes back for any of them. Both halves can be there.
+#[derive(Debug, Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
+pub struct Answer<T> {
+    #[serde(default = "Option::default")]
+    pub data: Option<T>,
+    #[serde(default)]
+    pub errors: Vec<Trouble>,
+}
+
+/// Why a part of an answer is missing.
+#[derive(Debug, Deserialize)]
+pub struct Trouble {
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub message: String,
+    /// The names of the fields on the way to it, with numbers between them.
+    #[serde(default)]
+    pub path: Vec<serde_json::Value>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct PollData {
     pub viewer: Actor,
@@ -131,8 +153,9 @@ pub struct ViewerData {
 
 #[derive(Debug, Deserialize)]
 pub struct PollRepository {
+    /// `None` when hideGit may not read them.
     #[serde(rename = "pullRequests")]
-    pub pull_requests: Connection<Node>,
+    pub pull_requests: Option<Connection<Node>>,
 }
 
 #[derive(Debug, Deserialize)]

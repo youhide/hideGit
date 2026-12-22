@@ -82,6 +82,8 @@ pub enum ErrorKind {
     Unmovable(Unmovable),
     /// The forge does not accept the token.
     SignedOut,
+    /// The forge knows hideGit there, and does not let it do this.
+    NotPermitted,
     /// A commit or a tag had to be signed, and could not be.
     Signing(SigningProblem),
     /// A forced push would have thrown away commits of somebody else.
@@ -198,6 +200,7 @@ impl From<ForgeError> for UiError {
         let kind = match &error {
             ForgeError::NoKeychain => ErrorKind::NoKeychain,
             ForgeError::NotAuthenticated(_) => ErrorKind::SignedOut,
+            ForgeError::NotPermitted { .. } => ErrorKind::NotPermitted,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -211,14 +214,19 @@ impl From<ForgeError> for UiError {
             ForgeError::NotInstalled { repo, install_url } => {
                 format!("{repo}\n{install_url}")
             }
+            ForgeError::NotPermitted { said, .. } => said.clone(),
             other => what_is_under(other),
+        };
+        let about = match &error {
+            ForgeError::NotPermitted { repo, .. } => repo.to_string(),
+            _ => String::new(),
         };
 
         Self {
             kind,
             summary: error.to_string(),
             details,
-            about: String::new(),
+            about,
         }
     }
 }
@@ -1066,6 +1074,8 @@ pub enum RepoMessage {
     /// its state, and the browser is *not* opened on the user's behalf — that
     /// is an action, and it belongs to the row's own control.
     PrCreated(Box<Result<PullRequest, UiError>>),
+    /// hideGit may not open one here. The page to do it on is filled in.
+    PrToBrowser(String),
 }
 
 /// How a network operation ended.
@@ -1138,6 +1148,11 @@ pub enum PrsLoad {
     },
     NotInstalled {
         install_url: String,
+    },
+    /// It is known there, and may not read pull requests.
+    NotPermitted {
+        settings_url: String,
+        said: String,
     },
 }
 

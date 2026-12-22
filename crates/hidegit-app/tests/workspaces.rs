@@ -320,7 +320,8 @@ fn what_the_list_has_is_cloned_once_somebody_saw_the_addresses() {
     let http = servers::Http::serving(far.path());
     let entry = |path: &str, url: &str| format!("[[repository]]\npath = '{path}'\nurl = '{url}'\n");
     let good = http.url("open");
-    let list = entry("api", &good) + &entry("site/docs", &good) + &entry("web", &http.url("refuses"));
+    let list =
+        entry("api", &good) + &entry("site/docs", &good) + &entry("web", &http.url("refuses"));
     let repo = fixture()
         .edit(
             "workspace.toml",
