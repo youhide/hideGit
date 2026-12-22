@@ -16,9 +16,9 @@ use hidegit_core::model::{
     Submodule, Worktree, WorktreeStatus,
 };
 use hidegit_core::ops::{
-    BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, ProgressUpdate, PullOutcome,
-    PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl, SequenceOutcome,
-    StartPoint, StashOp,
+    BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
+    PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
+    SequenceOutcome, StartPoint, StashOp,
 };
 use hidegit_core::{GitBackend, GitError};
 use hidegit_forge::{
@@ -279,6 +279,9 @@ pub enum LayoutMessage {
     Released,
     /// A divider was double-clicked: put it back where it shipped.
     Reset(crate::layout::Split),
+    /// Whether the history takes the whole window, or the column beside the
+    /// commit.
+    HistoryWidened(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -385,6 +388,10 @@ pub enum Message {
     UpdateCheckToggled,
     /// The window should — or should no longer — reopen where it was left.
     RememberGeometryToggled,
+    /// The editors and terminals that are installed here.
+    ToolsFound(crate::tools::Installed),
+    /// Which one to open things with, by its name in `config.toml`.
+    ToolChosen(crate::tools::Kind, String),
     RepositoryMuteToggled(String),
 
     /// A divider between two panes was grabbed, dragged or released.
@@ -458,8 +465,8 @@ pub enum RepoMessage {
     /// top-level message without every view above it changing its type.
     Layout(LayoutMessage),
     Selected(Selection),
-    /// A wheel or trackpad scroll, in pixels. Positive scrolls toward older
-    /// history.
+    /// A wheel or trackpad scroll, in rows. Positive scrolls toward older
+    /// history. Rows, because how tall one is depends on the view.
     GraphScrolled(f32),
     /// The scrollbar was dragged, as a fraction of the way through history.
     ///
@@ -500,12 +507,22 @@ pub enum RepoMessage {
     /// A click on a changed line in the staging view's diff, by hunk and line
     /// index. Toggles whether it is part of the next patch.
     LineToggled(usize, usize),
+    /// Lines the pointer was dragged over, all picked or all let go.
+    LinesPicked(Vec<(usize, usize)>, bool),
     /// `[Stage hunk]`, by hunk index.
     HunkStageRequested(usize),
     /// `[Stage file]` — every hunk, the same code path with everything picked.
     FileStageRequested,
     /// Acts on exactly the lines picked out so far.
     SelectedLinesStageRequested,
+    /// Asks to throw one hunk away. Like every discard, it raises a
+    /// confirmation.
+    HunkDiscardRequested(usize),
+    /// Asks to throw away exactly the lines picked out so far.
+    SelectedLinesDiscardRequested,
+    /// The confirmation was accepted. It carries the patch it described, so that
+    /// a refresh in between cannot change what is thrown away.
+    PatchDiscardConfirmed(Box<Patch>),
     // ---- the commit composer ----
     SubjectChanged(String),
     BodyChanged(String),
@@ -530,6 +547,19 @@ pub enum RepoMessage {
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),
+    /// Take back the commit that was just made, keeping its changes staged and
+    /// putting its message back.
+    ///
+    /// Not confirmed: nothing is lost, and committing again redoes it.
+    UndoCommitRequested,
+    /// What the open file's diff has no lines for was read.
+    PreviewLoaded(
+        Box<crate::preview::Of>,
+        Box<Result<Option<crate::preview::Content>, UiError>>,
+    ),
+    /// Open the repository, or this file of it, in another program.
+    OpenIn(crate::tools::Kind, Option<PathBuf>),
+    CommitUndone(Box<Result<(), UiError>>),
     /// Asks to discard, which raises a confirmation rather than acting.
     DiscardRequested(Vec<PathBuf>),
     /// The confirmation was accepted. Only ever sent by the dialog.
@@ -728,6 +758,8 @@ pub enum RepoMessage {
     PlanRowSelected(usize),
     /// What to do with one commit, by row.
     PlanActionChosen(usize, RebaseAction),
+    /// What to call one commit, by row. The step has to be a reword to use it.
+    PlanMessageChanged(usize, String),
     /// Move the selected row up (-1) or down (1).
     PlanRowMoved(i32),
     /// Run the plan as it stands.

@@ -169,12 +169,29 @@ An iced `canvas` widget in `hidegit-ui`.
 | Hit testing | Row index from the y coordinate; no per-node geometry search |
 | Caching | The canvas re-renders only when the viewport or the underlying commit list changes |
 
+`hidegit-gpui` draws the same layout in two forms: in the left column with two lines to a commit, and
+over the whole window with one. Rows there are elements placed by arithmetic and the lanes behind them
+are painted in one pass, so GPUI answers which row or badge the pointer is on. What the two views
+share stays in `hidegit-app`: which rows are visible, the scroll position, counted in rows because the
+forms differ in height, and the scrollbar's thumb. Lanes that do not fit share the last column, drawn
+dashed and grey.
+
 A fixed row height is a deliberate constraint. Variable heights would allow richer rows but would
 cost the arithmetic scroll mapping, which is what keeps scrolling a 100,000-commit history cheap.
 
 ## Performance
 
 **Target: 60fps scrolling on a 100,000-commit repository.**
+
+The GPUI window meets it on a Mac, in a release build: 600 frames of scrolling through 100,000 commits
+with `cargo run --release -p hidegit-gpui --features fixtures --example scroll`.
+
+| Form | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
+|---|---|---|---|
+| Column | 16.67 ms | 2.67 / 3.79 / 4.97 ms | 0 |
+| Whole window | 16.67 ms | 10.55 / 15.70 / 27.43 ms | 5 |
+
+The whole-window form has little room left: a slower machine would drop frames there first.
 
 Measured, not assumed. `cargo bench -p hidegit-core` builds a 100,000-commit repository with
 `git fast-import` and times the layout against it. On an Apple M4 Max, macOS 15, release build:
@@ -218,6 +235,16 @@ Topological order is also why paging cannot be made cheaper by walking less: whe
 depends on the whole graph, so the first page cannot be ordered without walking all of it. The cost
 is real, it is paid once per invalidation, and it is the repository-open latency above rather than a
 per-page one.
+
+**What a frame of the GPUI view costs** is measured by an example, which scrolls 100,000 commits from
+end to end in both forms:
+
+```sh
+cargo run --release -p hidegit-gpui --features fixtures --example scroll
+```
+
+*Work* is what describing a frame takes. *Between frames* is what somebody sees, and only means
+something on a machine with a graphics card.
 
 Strategies:
 

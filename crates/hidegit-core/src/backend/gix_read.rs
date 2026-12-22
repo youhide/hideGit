@@ -17,7 +17,7 @@ use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
     LfsPointer, LineKind, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
-    RevSpec, Signature, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
+    RevSpec, Sides, Signature, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
 };
 use crate::ops::{Blame, BlameLine, SearchField, SearchHit, SearchQuery, SearchResults};
 
@@ -1555,6 +1555,137 @@ fn disk_side(repo: &gix::Repository, path: &Path) -> Result<Side, GitError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Side::Text(Vec::new())),
         Err(e) => Err(GitError::Io(e)),
     }
+}
+
+/// The largest file that is handed over whole.
+const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
+
+fn whole(bytes: u64) -> Result<(), GitError> {
+    if bytes > MAX_WHOLE_BYTES {
+        return Err(GitError::TooLarge { bytes });
+    }
+    Ok(())
+}
+
+pub(crate) fn sides(
+    repo: &gix::Repository,
+    target: &DiffTarget,
+    from: &Path,
+    path: &Path,
+) -> Result<Sides, GitError> {
+    let commit = |id: gix::ObjectId, path: &Path| -> Result<Option<Vec<u8>>, GitError> {
+        let tree = repo
+            .find_commit(id)
+            .map_err(|e| GitError::gix("reading a commit", e))?
+            .tree()
+            .map_err(|e| GitError::gix("reading a tree", e))?;
+        in_tree(repo, tree, path)
+    };
+    let index = || {
+        repo.index_or_empty()
+            .map_err(|e| GitError::gix("reading the index", e))
+    };
+    let staged = |path: &Path| -> Result<Option<Vec<u8>>, GitError> {
+        let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+        let index = index()?;
+        let id = index.entry_by_path(rela.as_ref()).map(|entry| entry.id);
+        id.map_or(Ok(None), |id| blob(repo, id))
+    };
+    let oid = |id: &ObjectId| {
+        gix::ObjectId::from_hex(id.to_hex().as_bytes())
+            .map_err(|_| GitError::RefNotFound(id.to_hex()))
+    };
+
+    let (old, new) = match target {
+        DiffTarget::Commit(id) => {
+            let id = oid(id)?;
+            let parent = repo
+                .find_commit(id)
+                .map_err(|e| GitError::gix("reading a commit", e))?
+                .parent_ids()
+                .next()
+                .map(|parent| parent.detach());
+            let old = parent.map_or(Ok(None), |parent| commit(parent, from))?;
+            (old, commit(id, path)?)
+        }
+        DiffTarget::Range { from: a, to: b } => (commit(oid(a)?, from)?, commit(oid(b)?, path)?),
+        DiffTarget::Staged => {
+            let old = match repo.head_tree_id_or_empty() {
+                Ok(id) => {
+                    let tree = repo
+                        .find_tree(id)
+                        .map_err(|e| GitError::gix("reading the HEAD tree", e))?;
+                    in_tree(repo, tree, from)?
+                }
+                Err(_) => None,
+            };
+            (old, staged(path)?)
+        }
+        DiffTarget::Unstaged => (staged(from)?, on_disk(repo, path)?),
+    };
+    Ok(Sides { old, new })
+}
+
+fn in_tree(
+    repo: &gix::Repository,
+    tree: gix::Tree<'_>,
+    path: &Path,
+) -> Result<Option<Vec<u8>>, GitError> {
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(|e| GitError::gix("looking a path up in a tree", e))?;
+    entry.map_or(Ok(None), |entry| blob(repo, entry.object_id()))
+}
+
+/// What a blob holds. Its size is asked for first, so that a huge one is never
+/// unpacked.
+fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, GitError> {
+    let header = repo
+        .find_header(id)
+        .map_err(|e| GitError::gix("reading a blob", e))?;
+    if header.kind() != gix::object::Kind::Blob {
+        return Ok(None);
+    }
+    whole(header.size())?;
+    let object = repo
+        .find_object(id)
+        .map_err(|e| GitError::gix("reading a blob", e))?;
+    Ok(Some(object.into_blob().data.clone()))
+}
+
+/// What a file in the working directory holds. A link is not followed: it may
+/// lead out of the repository, and what Git would add is the link itself.
+fn on_disk(repo: &gix::Repository, path: &Path) -> Result<Option<Vec<u8>>, GitError> {
+    let absolute = repo
+        .workdir()
+        .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
+        .join(path);
+    let about = match std::fs::symlink_metadata(&absolute) {
+        Ok(about) => about,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(GitError::Io(e)),
+    };
+    if about.is_symlink() {
+        let to = std::fs::read_link(&absolute)?;
+        return Ok(Some(gix::path::into_bstr(to).into_owned().into()));
+    }
+    // Neither a folder nor a pipe, which would never finish.
+    if !about.is_file() {
+        return Ok(None);
+    }
+    whole(about.len())?;
+    Ok(Some(std::fs::read(&absolute)?))
+}
+
+pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<FileDiff>, GitError> {
+    let new = match on_disk(repo, path) {
+        Ok(Some(data)) => classify(data),
+        Ok(None) => return Ok(None),
+        Err(GitError::TooLarge { bytes }) => Side::TooLarge(bytes),
+        Err(error) => return Err(error),
+    };
+    let old = Side::Text(Vec::new());
+    assemble(repo, path.to_path_buf(), ChangeStatus::Added, old, new).map(Some)
 }
 
 /// One side of a file diff, after the checks that decide whether it can be

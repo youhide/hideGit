@@ -13,6 +13,7 @@ pub mod app;
 pub mod changes;
 pub mod colour;
 pub mod commands;
+pub mod diff;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod forge;
@@ -24,11 +25,13 @@ pub mod keymap;
 pub mod layout;
 pub mod message;
 pub mod next;
+pub mod preview;
 pub mod running;
 pub mod shortcuts;
 pub mod state;
 pub mod task;
 pub mod theme;
+pub mod tools;
 pub mod watcher;
 
 pub use app::Hidegit;

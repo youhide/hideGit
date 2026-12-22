@@ -1,0 +1,620 @@
+//! Opening the repository, or one of its files, in another program.
+//!
+//! hideGit names the editors and terminals it knows and offers the ones that are
+//! installed. Nothing here goes through a shell: a path out of a repository is
+//! always one whole argument, and always an absolute path, so it cannot be read
+//! as an option either.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::message::{Message, UiError};
+use crate::task::Task;
+
+/// What to open something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Editor,
+    Terminal,
+    /// The Finder, Explorer, or whatever shows folders here.
+    Files,
+}
+
+/// What showing something in the file manager is called on this platform.
+pub const FILES_KEY: &str = if cfg!(target_os = "macos") {
+    "command.show-files.macos"
+} else if cfg!(windows) {
+    "command.show-files.windows"
+} else {
+    "command.show-files.other"
+};
+
+/// How a terminal is told which folder to start in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// It is given the folder, as a document.
+    Document,
+    /// These arguments, then the folder.
+    Args(&'static [&'static str]),
+    /// It is started in the folder with these arguments, then the user's shell.
+    Shell(&'static [&'static str]),
+    /// It is started in the folder.
+    Here,
+}
+
+/// A program hideGit knows how to open things with.
+#[derive(Debug)]
+struct Known {
+    /// What `config.toml` calls it.
+    id: &'static str,
+    name: &'static str,
+    /// The name of its application on macOS.
+    bundle: Option<&'static str>,
+    /// What it is called on `PATH`, elsewhere.
+    commands: &'static [&'static str],
+    start: Start,
+}
+
+const fn editor(
+    id: &'static str,
+    name: &'static str,
+    bundle: Option<&'static str>,
+    commands: &'static [&'static str],
+) -> Known {
+    Known {
+        id,
+        name,
+        bundle,
+        commands,
+        start: Start::Document,
+    }
+}
+
+const EDITORS: &[Known] = &[
+    editor(
+        "vscode",
+        "Visual Studio Code",
+        Some("Visual Studio Code"),
+        &["code"],
+    ),
+    editor("cursor", "Cursor", Some("Cursor"), &["cursor"]),
+    editor("zed", "Zed", Some("Zed"), &["zed", "zeditor"]),
+    editor(
+        "sublime",
+        "Sublime Text",
+        Some("Sublime Text"),
+        &["subl", "sublime_text"],
+    ),
+    editor("vscodium", "VSCodium", Some("VSCodium"), &["codium"]),
+    editor(
+        "intellij",
+        "IntelliJ IDEA",
+        Some("IntelliJ IDEA"),
+        &["idea", "idea64"],
+    ),
+    editor(
+        "rustrover",
+        "RustRover",
+        Some("RustRover"),
+        &["rustrover", "rustrover64"],
+    ),
+    editor("nova", "Nova", Some("Nova"), &[]),
+    editor("xcode", "Xcode", Some("Xcode"), &[]),
+];
+
+const TERMINALS: &[Known] = &[
+    Known {
+        id: HIDETERM,
+        name: "hideTerm",
+        bundle: Some("hideTerm"),
+        commands: &["hideterm"],
+        start: Start::Shell(&["-e"]),
+    },
+    Known {
+        id: "ghostty",
+        name: "Ghostty",
+        bundle: Some("Ghostty"),
+        commands: &["ghostty"],
+        start: Start::Here,
+    },
+    Known {
+        id: "iterm",
+        name: "iTerm",
+        bundle: Some("iTerm"),
+        commands: &[],
+        start: Start::Document,
+    },
+    Known {
+        id: "warp",
+        name: "Warp",
+        bundle: Some("Warp"),
+        commands: &[],
+        start: Start::Document,
+    },
+    Known {
+        id: "wezterm",
+        name: "WezTerm",
+        bundle: Some("WezTerm"),
+        commands: &["wezterm-gui", "wezterm"],
+        start: Start::Args(&["start", "--cwd"]),
+    },
+    Known {
+        id: "alacritty",
+        name: "Alacritty",
+        bundle: Some("Alacritty"),
+        commands: &["alacritty"],
+        start: Start::Args(&["--working-directory"]),
+    },
+    Known {
+        id: "kitty",
+        name: "kitty",
+        bundle: Some("kitty"),
+        commands: &["kitty"],
+        start: Start::Args(&["--directory"]),
+    },
+    Known {
+        id: "terminal",
+        name: "Terminal",
+        bundle: Some("Terminal"),
+        commands: &[],
+        start: Start::Document,
+    },
+    Known {
+        id: "windows-terminal",
+        name: "Windows Terminal",
+        bundle: None,
+        commands: &["wt"],
+        start: Start::Args(&["-d"]),
+    },
+    Known {
+        id: "gnome-terminal",
+        name: "GNOME Terminal",
+        bundle: None,
+        commands: &["gnome-terminal"],
+        start: Start::Here,
+    },
+    Known {
+        id: "konsole",
+        name: "Konsole",
+        bundle: None,
+        commands: &["konsole"],
+        start: Start::Args(&["--workdir"]),
+    },
+    Known {
+        id: "xterm",
+        name: "xterm",
+        bundle: None,
+        commands: &["xterm"],
+        start: Start::Here,
+    },
+];
+
+const HIDETERM: &str = "hideterm";
+/// The last hideTerm that does not know `-e`, and would open without the folder.
+const HIDETERM_TOO_OLD: (u32, u32, u32) = (0, 1, 17);
+
+/// A program that is installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tool {
+    /// What `config.toml` calls it.
+    pub id: String,
+    pub name: String,
+    /// The application on macOS, the executable elsewhere.
+    program: PathBuf,
+    start: Start,
+}
+
+/// What is installed here, in the order it is offered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    pub editors: Vec<Tool>,
+    pub terminals: Vec<Tool>,
+}
+
+impl Installed {
+    /// A machine with one of each, for tests and pictures.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn stand_in() -> Self {
+        let tool = |known: &Known| Tool {
+            id: known.id.to_owned(),
+            name: known.name.to_owned(),
+            program: PathBuf::from("/opt").join(known.id),
+            start: known.start,
+        };
+        Self {
+            editors: EDITORS[..3].iter().map(tool).collect(),
+            terminals: TERMINALS[..2].iter().map(tool).collect(),
+        }
+    }
+
+    pub fn of(&self, kind: Kind) -> &[Tool] {
+        match kind {
+            Kind::Editor => &self.editors,
+            Kind::Terminal => &self.terminals,
+            Kind::Files => &[],
+        }
+    }
+}
+
+/// Which programs to use, by the names in `config.toml`. Empty for the first
+/// one that is installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Chosen {
+    pub editor: String,
+    pub terminal: String,
+}
+
+impl Chosen {
+    pub fn of(&self, kind: Kind) -> &str {
+        match kind {
+            Kind::Editor => &self.editor,
+            Kind::Terminal => &self.terminal,
+            Kind::Files => "",
+        }
+    }
+
+    pub fn set(&mut self, kind: Kind, id: String) {
+        match kind {
+            Kind::Editor => self.editor = id,
+            Kind::Terminal => self.terminal = id,
+            Kind::Files => {}
+        }
+    }
+}
+
+/// The program that `kind` opens with: the one chosen, or the first installed.
+///
+/// A name hideGit does not know is taken as a program to run, which is how one
+/// that is missing from the list above is still usable.
+pub fn resolve(kind: Kind, chosen: &Chosen, installed: &Installed) -> Option<Tool> {
+    let name = chosen.of(kind);
+    let found = installed.of(kind);
+    if name.is_empty() {
+        return found.first().cloned();
+    }
+    if let Some(tool) = found.iter().find(|tool| tool.id == name) {
+        return Some(tool.clone());
+    }
+    let known = match kind {
+        Kind::Editor => EDITORS,
+        Kind::Terminal => TERMINALS,
+        Kind::Files => return None,
+    };
+    if known.iter().any(|known| known.id == name) {
+        // Chosen, and since uninstalled.
+        return found.first().cloned();
+    }
+    let shown = Path::new(name).file_stem().unwrap_or(OsStr::new(name));
+    Some(Tool {
+        id: name.to_owned(),
+        name: shown.to_string_lossy().into_owned(),
+        program: PathBuf::from(name),
+        start: match kind {
+            Kind::Editor => Start::Document,
+            _ => Start::Here,
+        },
+    })
+}
+
+/// Looks for the programs hideGit knows.
+pub fn look() -> Task<Message> {
+    let work = async { tokio::task::spawn_blocking(installed).await };
+    Task::perform(work, |found| Message::ToolsFound(found.unwrap_or_default()))
+}
+
+fn installed() -> Installed {
+    let all = |known: &[Known]| known.iter().filter_map(find).collect();
+    Installed {
+        editors: all(EDITORS),
+        terminals: all(TERMINALS),
+    }
+}
+
+fn find(known: &Known) -> Option<Tool> {
+    let program = if cfg!(target_os = "macos") {
+        application(known.bundle?)?
+    } else {
+        known.commands.iter().find_map(|name| on_path(name))?
+    };
+    if known.id == HIDETERM && cfg!(target_os = "macos") && !takes_a_command(&program) {
+        return None;
+    }
+    Some(Tool {
+        id: known.id.to_owned(),
+        name: known.name.to_owned(),
+        program,
+        start: known.start,
+    })
+}
+
+fn application(name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    [
+        "/Applications",
+        "/System/Applications",
+        "/System/Applications/Utilities",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .chain(home)
+    .map(|folder| folder.join(format!("{name}.app")))
+    .find(|bundle| bundle.is_dir())
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let endings: &[&str] = if cfg!(windows) {
+        &["exe", "cmd"]
+    } else {
+        &[""]
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .flat_map(|folder| {
+            endings
+                .iter()
+                .map(move |ending| folder.join(name).with_extension(ending))
+        })
+        .find(|program| program.is_file())
+}
+
+/// Whether this hideTerm runs what follows `-e`.
+fn takes_a_command(bundle: &Path) -> bool {
+    std::fs::read_to_string(bundle.join("Contents/Info.plist"))
+        .ok()
+        .and_then(|plist| version(&plist))
+        .is_some_and(|version| version > HIDETERM_TOO_OLD)
+}
+
+fn version(plist: &str) -> Option<(u32, u32, u32)> {
+    let (_, rest) = plist.split_once("<key>CFBundleShortVersionString</key>")?;
+    let (_, rest) = rest.split_once("<string>")?;
+    let (version, _) = rest.split_once("</string>")?;
+    let mut parts = version.trim().split('.').map(|part| part.parse().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// Opens `path` with `tool`. Failure is a toast: a button that did nothing
+/// would leave nobody the wiser.
+pub fn open(
+    kind: Kind,
+    tool: Option<Tool>,
+    folder: PathBuf,
+    file: Option<PathBuf>,
+) -> Task<Message> {
+    let work = move || {
+        let command = match (kind, &tool) {
+            (Kind::Files, _) => return show(&folder, file.as_deref()),
+            (_, None) => return Err("no program was found to open it with".to_owned()),
+            (Kind::Terminal, Some(tool)) => terminal(tool, &folder),
+            (Kind::Editor, Some(tool)) => document(tool, file.as_deref().unwrap_or(&folder)),
+        };
+        run(command)
+    };
+    let work = async { tokio::task::spawn_blocking(work).await };
+    Task::perform(work, |done| match done {
+        Ok(Ok(())) => Message::ToastDismissed(u64::MAX),
+        Ok(Err(why)) => failed(why),
+        Err(why) => failed(why.to_string()),
+    })
+}
+
+fn failed(why: String) -> Message {
+    Message::OpenUrlFailed(Box::new(UiError::new(
+        "the other program did not open",
+        why,
+    )))
+}
+
+/// Runs a command that hands over to another program.
+fn run(mut command: Command) -> Result<(), String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let named = command.get_program().to_string_lossy().into_owned();
+    let mut child = command.spawn().map_err(|why| format!("{named}: {why}"))?;
+    if named == OPEN {
+        // Returns at once, and knows whether the application could be started.
+        return match child.wait() {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{named}: {status}")),
+            Err(why) => Err(format!("{named}: {why}")),
+        };
+    }
+    // The program itself, which may stay open for days. Waited for so that it
+    // does not linger as a zombie once it closes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// By its full path, so that nothing on `PATH` can stand in for it.
+const OPEN: &str = "/usr/bin/open";
+
+fn is_bundle(program: &Path) -> bool {
+    cfg!(target_os = "macos") && program.extension() == Some(OsStr::new("app"))
+}
+
+fn document(tool: &Tool, path: &Path) -> Command {
+    if is_bundle(&tool.program) {
+        let mut command = Command::new(OPEN);
+        command.arg("-a").arg(&tool.program).arg(path);
+        return command;
+    }
+    let mut command = Command::new(&tool.program);
+    command.arg(path);
+    command
+}
+
+fn terminal(tool: &Tool, folder: &Path) -> Command {
+    let bundle = is_bundle(&tool.program);
+    match tool.start {
+        Start::Document => document(tool, folder),
+        // Taking a folder as a document is what applications on macOS do.
+        Start::Here if bundle => document(tool, folder),
+        Start::Here => {
+            let mut command = Command::new(&tool.program);
+            command.current_dir(folder);
+            command
+        }
+        Start::Args(args) => {
+            let mut command = if bundle {
+                let mut command = Command::new(OPEN);
+                command.arg("-n").arg("-a").arg(&tool.program).arg("--args");
+                command
+            } else {
+                Command::new(&tool.program)
+            };
+            command.args(args).arg(folder);
+            command
+        }
+        Start::Shell(args) => {
+            // The executable itself: `open` would not pass the folder on.
+            let program = if bundle {
+                tool.program.join("Contents/MacOS").join(&tool.id)
+            } else {
+                tool.program.clone()
+            };
+            let mut command = Command::new(program);
+            command.current_dir(folder).args(args);
+            match std::env::var_os("SHELL").filter(|shell| !shell.is_empty()) {
+                Some(shell) => command.arg(shell).arg("-l"),
+                None if cfg!(windows) => command.arg("powershell.exe"),
+                None => command.arg("/bin/sh").arg("-l"),
+            };
+            command
+        }
+    }
+}
+
+/// Shows a file in its folder, or the folder.
+fn show(folder: &Path, file: Option<&Path>) -> Result<(), String> {
+    // A file that was deleted is not there to be pointed at.
+    let file = file.filter(|file| file.exists());
+    match file {
+        #[cfg(target_os = "macos")]
+        Some(file) => {
+            let mut command = Command::new(OPEN);
+            command.arg("-R").arg(file);
+            run(command)
+        }
+        #[cfg(windows)]
+        Some(file) => {
+            use std::os::windows::process::CommandExt;
+            // Explorer reads its command line itself and wants the quotes after
+            // the comma. A path on Windows cannot hold a quote.
+            let mut command = Command::new("explorer.exe");
+            command.raw_arg(format!("/select,\"{}\"", file.display()));
+            run(command)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Some(file) => open_folder(file.parent().unwrap_or(folder)),
+        None => open_folder(folder),
+    }
+}
+
+fn open_folder(folder: &Path) -> Result<(), String> {
+    ::open::that_detached(folder).map_err(|why| why.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(id: &str, start: Start) -> Tool {
+        Tool {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            program: PathBuf::from(format!("/opt/{id}")),
+            start,
+        }
+    }
+
+    fn args(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_path_is_one_argument_whatever_is_in_it() {
+        let path = Path::new("/tmp/a b; rm -rf $HOME/`x`");
+        let command = document(&tool("editor", Start::Document), path);
+        assert_eq!(args(&command), [path.to_str().unwrap()]);
+        assert_eq!(command.get_program(), "/opt/editor");
+    }
+
+    #[test]
+    fn a_terminal_starts_in_the_folder() {
+        let folder = Path::new("/tmp/a b");
+        let command = terminal(&tool("t", Start::Args(&["--cwd"])), folder);
+        assert_eq!(args(&command), ["--cwd", "/tmp/a b"]);
+
+        let command = terminal(&tool("t", Start::Here), folder);
+        assert_eq!(command.get_current_dir(), Some(folder));
+
+        let command = terminal(&tool("t", Start::Shell(&["-e"])), folder);
+        assert_eq!(command.get_current_dir(), Some(folder));
+        assert_eq!(args(&command)[0], "-e");
+        assert!(args(&command).len() > 1, "and has a shell to run");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_application_is_opened_by_the_system() {
+        let mut code = tool("code", Start::Document);
+        code.program = "/Applications/Visual Studio Code.app".into();
+        let command = document(&code, Path::new("/tmp/x"));
+        assert_eq!(command.get_program(), OPEN);
+        assert_eq!(
+            args(&command),
+            ["-a", "/Applications/Visual Studio Code.app", "/tmp/x"]
+        );
+
+        let mut term = tool(HIDETERM, Start::Shell(&["-e"]));
+        term.program = "/Applications/hideTerm.app".into();
+        assert_eq!(
+            terminal(&term, Path::new("/tmp")).get_program(),
+            "/Applications/hideTerm.app/Contents/MacOS/hideterm"
+        );
+    }
+
+    #[test]
+    fn the_choice_falls_back_to_what_is_installed() {
+        let installed = Installed {
+            editors: vec![
+                tool("vscode", Start::Document),
+                tool("zed", Start::Document),
+            ],
+            terminals: vec![],
+        };
+        let with = |name: &str| {
+            let chosen = Chosen {
+                editor: name.to_owned(),
+                ..Chosen::default()
+            };
+            resolve(Kind::Editor, &chosen, &installed).map(|tool| tool.id)
+        };
+        assert_eq!(with("").as_deref(), Some("vscode"));
+        assert_eq!(with("zed").as_deref(), Some("zed"));
+        assert_eq!(with("sublime").as_deref(), Some("vscode"), "uninstalled");
+        assert_eq!(with("/opt/helix").as_deref(), Some("/opt/helix"));
+        assert_eq!(
+            resolve(Kind::Terminal, &Chosen::default(), &installed),
+            None
+        );
+    }
+
+    #[test]
+    fn an_older_hideterm_is_told_apart() {
+        let plist = |version: &str| {
+            format!(
+                "<dict>\n<key>CFBundleShortVersionString</key>\n<string>{version}</string></dict>"
+            )
+        };
+        assert_eq!(version(&plist("0.1.17")), Some((0, 1, 17)));
+        assert!(version(&plist("0.2.0")).unwrap() > HIDETERM_TOO_OLD);
+        assert_eq!(version(&plist("nightly")), None);
+        assert_eq!(version("not a plist"), None);
+    }
+}

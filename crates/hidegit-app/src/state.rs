@@ -20,6 +20,7 @@ use hidegit_core::ops::{
     BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebaseStep, SearchResults,
     StartPoint,
 };
+use hidegit_core::reword::Messages;
 use hidegit_core::{GitBackend, LogPage};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
@@ -450,6 +451,10 @@ pub const COMMAND_FIELD_ID: &str = "hidegit-command-field";
 /// binding can find out it has focus; see [`COMPOSER_FIELD_IDS`].
 pub const FILE_FILTER_ID: &str = "hidegit-file-filter";
 
+/// The box that narrows the files of the working directory, which is on screen
+/// at the same time as [`FILE_FILTER_ID`].
+pub const CHANGES_FILTER_ID: &str = "hidegit-changes-filter";
+
 pub const COMPOSER_FIELD_IDS: [&str; 2] = ["hidegit-composer-subject", "hidegit-composer-body"];
 
 /// What a [`Prompt`] is collecting text for.
@@ -694,9 +699,68 @@ impl GraphView {
     /// Restores an anchor recorded by [`GraphView::anchor`].
     pub fn restore_anchor(&mut self, anchor: ObjectId) {
         if let Some(row) = self.commits.iter().position(|c| c.id == anchor) {
-            self.scroll = row as f32;
+            // How far into the row the viewport starts is kept as well, or
+            // every page that arrives would nudge the list.
+            self.scroll = row as f32 + self.scroll.max(0.0).fract();
             self.clamp_scroll();
         }
+    }
+
+    /// Where the scrollbar's thumb is on a track of `height`.
+    ///
+    /// `None` when everything fits, which is also when no scrollbar is drawn.
+    /// Measured against every reachable commit and not only the loaded ones, so
+    /// the thumb does not jump as pages arrive.
+    pub fn thumb(&self, viewport_rows: usize, height: f32) -> Option<Thumb> {
+        let total = self.total.max(self.commits.len()).max(1) as f32;
+        let visible = viewport_rows.max(1) as f32;
+        if visible >= total {
+            return None;
+        }
+
+        let thumb = (visible / total * height).max(Thumb::SHORTEST);
+        let travel = (height - thumb).max(0.0);
+        let progress = (self.scroll / (total - visible)).clamp(0.0, 1.0);
+        Some(Thumb {
+            top: progress * travel,
+            height: thumb,
+            travel,
+        })
+    }
+}
+
+/// The part of a scrollbar that moves, in pixels from the top of its track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thumb {
+    pub top: f32,
+    pub height: f32,
+    /// How far `top` can go, so a position maps back to a fraction.
+    travel: f32,
+}
+
+impl Thumb {
+    /// At a hundred thousand commits the proportional height is under a pixel,
+    /// and a thumb nobody can grab is the same as no thumb.
+    const SHORTEST: f32 = 24.0;
+
+    /// Where inside the thumb a press at `y` takes hold.
+    ///
+    /// A press on the track holds the middle: the thumb jumps under the pointer
+    /// and follows it from there.
+    pub fn grab(&self, y: f32) -> f32 {
+        if (self.top..self.top + self.height).contains(&y) {
+            y - self.top
+        } else {
+            self.height / 2.0
+        }
+    }
+
+    /// How far through history a thumb whose top is at `y` would be.
+    pub fn fraction_at(&self, y: f32) -> f32 {
+        if self.travel <= 0.0 {
+            return 0.0;
+        }
+        (y / self.travel).clamp(0.0, 1.0)
     }
 }
 
@@ -746,18 +810,27 @@ pub struct OpenRepo {
     pub graph: GraphView,
     pub selection: Option<Selection>,
     pub detail: DetailPane,
+    /// What the open file's diff has no lines for.
+    pub preview: Option<crate::preview::Preview>,
     pub focus: Pane,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
     /// The commit message being written, and whether it is being amended.
     pub draft: Draft,
+    /// The commit hideGit made last, while nothing else has been asked for.
+    /// [`OpenRepo::undoable`] says whether it can still be taken back.
+    pub last_commit: Option<LastCommit>,
     /// Pull requests for this repository, and what the last poll learned.
     pub prs: PrPanel,
     /// The conflicted file open in the resolver, if one is.
     pub resolver: Option<Resolver>,
+    /// Files with decisions already made that something else was opened over.
+    pub parked: Vec<Resolver>,
     /// The interactive rebase being planned, if one is.
     pub plan: Option<RebaseEditor>,
+    /// The messages the rebase in progress still has to give.
+    pub rewords: Messages,
     /// The file open in the blame view, if one is.
     pub blame: Option<BlameView>,
     /// The commit search, if it is open.
@@ -903,6 +976,9 @@ pub struct RebaseEditor {
 pub struct PlannedStep {
     pub commit: Commit,
     pub action: RebaseAction,
+    /// What to call the commit, once somebody has typed something. A reword
+    /// without one stops at the commit and leaves the message to them.
+    pub message: Option<String>,
 }
 
 impl RebaseEditor {
@@ -914,6 +990,7 @@ impl RebaseEditor {
                 .map(|commit| PlannedStep {
                     commit,
                     action: RebaseAction::Pick,
+                    message: None,
                 })
                 .collect(),
             selected: 0,
@@ -981,6 +1058,22 @@ impl RebaseEditor {
         )
     }
 
+    pub fn set_message(&mut self, at: usize, message: String) {
+        if let Some(step) = self.steps.get_mut(at) {
+            step.message = Some(message);
+        }
+    }
+
+    /// The messages to give on the way. One typed for a step that is no longer a
+    /// reword stays with it, and is not given.
+    pub fn messages(&self) -> Messages {
+        self.steps
+            .iter()
+            .filter(|step| step.action == RebaseAction::Reword)
+            .filter_map(|step| Some((step.commit.id, step.message.clone()?)))
+            .collect()
+    }
+
     /// How many commits survive the plan.
     pub fn kept(&self) -> usize {
         self.steps
@@ -1008,6 +1101,10 @@ impl RebaseEditor {
         }
         if self.kept() == 0 {
             return Some("plan.blocked.all-dropped");
+        }
+        // Git refuses a commit without one, half way through the rebase.
+        if self.messages().values().any(|text| text.trim().is_empty()) {
+            return Some("plan.blocked.no-message");
         }
         None
     }
@@ -1098,7 +1195,7 @@ impl Resolver {
 /// Kept on the repository rather than in the widget so it survives a refresh:
 /// staging another hunk halfway through writing a message must not throw the
 /// message away.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Draft {
     pub subject: String,
     pub body: String,
@@ -1138,7 +1235,25 @@ impl Draft {
     }
 }
 
+/// A commit made here, and the message it was made with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastCommit {
+    pub id: ObjectId,
+    /// What goes back into the composer. Kept rather than read back out of the
+    /// commit, which also holds what `--signoff` and the hooks added.
+    pub draft: Draft,
+}
+
 impl OpenRepo {
+    /// The commit that can be taken back: the one just made here, while it is
+    /// where `HEAD` is and only on this machine.
+    pub fn undoable(&self) -> Option<&LastCommit> {
+        let last = self.last_commit.as_ref()?;
+        let id = last.id;
+        let pushed = self.refs.remotes.iter().any(|branch| branch.target == id);
+        (self.head.target() == Some(id) && !pushed && !self.state.is_in_progress()).then_some(last)
+    }
+
     /// The branch name to show in the toolbar.
     pub fn head_label(&self, text: &Catalogue) -> String {
         match &self.head {
@@ -1147,6 +1262,37 @@ impl OpenRepo {
             Head::Detached { target } => {
                 text.fill("head.detached", &[("commit", &target.short(7))])
             }
+        }
+    }
+
+    /// The conflicted file to show, while the working directory is what is
+    /// selected. A file settled in a terminal meanwhile is not one any more.
+    pub fn resolving(&self) -> Option<&Resolver> {
+        let here = matches!(self.selection, Some(Selection::WorkingDirectory) | None);
+        self.resolver.as_ref().filter(|resolver| {
+            let mut conflicted = self.status.conflicted.iter();
+            here && conflicted.any(|entry| entry.path == resolver.path)
+        })
+    }
+
+    /// Closes the resolver and keeps what was decided in it.
+    pub fn park_resolver(&mut self) {
+        let Some(resolver) = self.resolver.take() else {
+            return;
+        };
+        self.parked.retain(|parked| parked.path != resolver.path);
+        if resolver.resolutions.iter().any(Resolution::is_resolved) {
+            self.parked.push(resolver);
+        }
+    }
+
+    /// The resolver for a file, with what was decided in it before. A file that
+    /// has changed since starts again: the decisions were about other text.
+    pub fn unpark_resolver(&mut self, path: PathBuf, file: ConflictFile) -> Resolver {
+        let parked = self.parked.iter().position(|parked| parked.path == path);
+        match parked.map(|at| self.parked.swap_remove(at)) {
+            Some(parked) if parked.file == file => parked,
+            _ => Resolver::new(path, file),
         }
     }
 
@@ -1310,6 +1456,9 @@ pub struct App {
     /// Held here so a widget reaches it the way it reaches the palette: through
     /// `App`, with no global and no macro that hides where the text came from.
     pub text: Catalogue,
+    /// Whether dark or light is the system's to say, and `theme` only what a view
+    /// that cannot ask it falls back to.
+    pub follows_system: bool,
     /// The shortcuts the user remapped, in front of the built-in bindings.
     ///
     /// Shared because the key subscription carries it in its identity, and a
@@ -1380,6 +1529,10 @@ pub struct App {
     /// itself belongs to the shell — `hidegit-app` never reads it, and nothing
     /// in this crate behaves differently either way.
     pub remember_geometry: bool,
+    /// The editors and terminals found when hideGit started.
+    pub installed: crate::tools::Installed,
+    /// Which of them to use.
+    pub tools: crate::tools::Chosen,
     next_toast_id: u64,
 }
 
@@ -1394,6 +1547,7 @@ impl Default for App {
             themes: Theme::built_in(),
             settings_open: false,
             text: Catalogue::default(),
+            follows_system: true,
             opening: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
@@ -1414,6 +1568,8 @@ impl Default for App {
             alerts: AlertPrefs::default(),
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
+            installed: crate::tools::Installed::default(),
+            tools: crate::tools::Chosen::default(),
             panic_reports: false,
             check_for_updates: true,
             next_toast_id: 0,
@@ -1422,6 +1578,11 @@ impl Default for App {
 }
 
 impl App {
+    /// The program that `kind` opens with, when there is one.
+    pub fn tool(&self, kind: crate::tools::Kind) -> Option<crate::tools::Tool> {
+        crate::tools::resolve(kind, &self.tools, &self.installed)
+    }
+
     /// An id for an open in flight, unique for the life of the session.
     pub fn next_opening_id(&mut self) -> u64 {
         self.next_opening = self.next_opening.wrapping_add(1);
@@ -1492,6 +1653,15 @@ impl App {
         self.confirming.is_some() || self.sheet.is_some() || self.prompt.is_some()
     }
 
+    /// The theme as `config.toml` names it.
+    pub fn theme_name(&self) -> &str {
+        if self.follows_system {
+            Theme::SYSTEM_NAME
+        } else {
+            &self.theme.name
+        }
+    }
+
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
         let id = self.next_toast_id;
@@ -1519,6 +1689,49 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn long(total: usize, scroll: f32) -> GraphView {
+        GraphView {
+            total,
+            scroll,
+            ..GraphView::default()
+        }
+    }
+
+    #[test]
+    fn a_scrollbar_exists_only_when_there_is_something_to_scroll() {
+        assert!(long(10, 0.0).thumb(20, 400.0).is_none());
+        assert!(long(21, 0.0).thumb(20, 400.0).is_some());
+    }
+
+    #[test]
+    fn the_thumb_reaches_both_ends_and_maps_back_to_where_it_is() {
+        let top = long(100_000, 0.0).thumb(40, 800.0).unwrap();
+        assert_eq!((top.top, top.height), (0.0, Thumb::SHORTEST));
+
+        let end = long(100_000, 99_960.0).thumb(40, 800.0).unwrap();
+        assert_eq!(end.top + end.height, 800.0);
+        assert_eq!(end.fraction_at(end.top), 1.0);
+        assert_eq!(end.fraction_at(5_000.0), 1.0, "past the end is the end");
+    }
+
+    #[test]
+    fn a_press_on_the_track_takes_the_thumb_by_its_middle() {
+        let thumb = long(100, 0.0).thumb(20, 400.0).unwrap();
+        assert_eq!(thumb.grab(10.0), 10.0);
+        assert_eq!(thumb.grab(300.0), thumb.height / 2.0);
+    }
+
+    #[test]
+    fn a_page_that_arrives_does_not_nudge_a_list_scrolled_part_way_into_a_row() {
+        let mut view = long(50, 0.0);
+        view.append(crate::fixtures::commits(50));
+        view.viewport_rows = 10;
+        view.scroll = 20.5;
+        let anchor = view.anchor().unwrap();
+        view.restore_anchor(anchor);
+        assert_eq!(view.scroll, 20.5);
+    }
 
     #[test]
     fn tab_cycles_the_three_panes_and_wraps() {

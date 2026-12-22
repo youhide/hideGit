@@ -16,6 +16,7 @@ use hidegit_core::ops::{
     ResetMode, SearchField, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
 };
 use hidegit_core::process::GitCommand;
+use hidegit_core::reword::{self, Messages};
 
 /// The commit `HEAD` points at, read with `git` rather than through the backend
 /// so a test never confirms a bug by using the code under test to check itself.
@@ -343,6 +344,49 @@ fn a_soft_reset_keeps_the_change_staged() {
     assert_eq!(status.staged.len(), 1, "the commit's change is now staged");
     assert!(status.unstaged.is_empty());
     assert_eq!(read(repo.path(), "file.txt"), "second\n");
+}
+
+#[test]
+fn undoing_a_commit_leaves_its_change_staged() {
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "two")
+        .build();
+    let backend = repo.backend();
+    let last = backend.head().unwrap().target().unwrap();
+
+    backend
+        .undo_commit(last)
+        .expect("the last commit is undone");
+
+    assert_ne!(backend.head().unwrap().target(), Some(last));
+    let status = backend.status().expect("status reads");
+    assert_eq!(status.staged.len(), 1);
+    assert_eq!(read(repo.path(), "file.txt"), "first\n");
+}
+
+#[test]
+fn only_the_last_commit_is_undone_and_never_the_first() {
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "two")
+        .build();
+    let backend = repo.backend();
+    let last = backend.head().unwrap().target().unwrap();
+    let first = backend.commit(last).unwrap().commit.parents[0];
+
+    assert!(matches!(
+        backend.undo_commit(first),
+        Err(GitError::NotUndoable)
+    ));
+    assert_eq!(backend.head().unwrap().target(), Some(last));
+
+    backend.undo_commit(last).unwrap();
+    assert!(matches!(
+        backend.undo_commit(first),
+        Err(GitError::NotUndoable)
+    ));
+    assert_eq!(backend.head().unwrap().target(), Some(first));
 }
 
 #[test]
@@ -950,6 +994,190 @@ fn an_edit_step_stops_the_rebase_for_the_user() {
         subjects(repo.path()),
         vec!["base", "stop here", "and then this"]
     );
+}
+
+/// `HEAD~<n>` and what to do with it, oldest first.
+fn steps(path: &std::path::Path, plan: &[(usize, RebaseAction)]) -> RebasePlan {
+    let steps = plan.iter().map(|&(back, action)| RebaseStep {
+        action,
+        commit: id_of(path, &format!("HEAD~{back}")),
+    });
+    RebasePlan::Steps(steps.collect())
+}
+
+fn log(path: &std::path::Path, rev: &str, format: &str) -> String {
+    let out = GitCommand::new("log")
+        .args(["-1", &format!("--format={format}")])
+        .revisions([rev])
+        .cwd(path)
+        .run()
+        .expect("git log succeeds");
+    out.trimmed_stdout().to_owned()
+}
+
+#[test]
+fn commits_get_the_messages_the_plan_gives_them() {
+    let repo = fixture()
+        .commit("base")
+        .edit("a.txt", "a\n", "first")
+        .edit("b.txt", "b\n", "second")
+        .edit("c.txt", "c\n", "third")
+        .edit("d.txt", "d\n", "fixup")
+        .build();
+    let backend = repo.backend();
+    let base = id_of(repo.path(), "HEAD~4");
+    let dates = log(repo.path(), "HEAD~3", "%an %ad");
+    // Shell syntax, a line that begins like a comment, and one like an option.
+    let hostile = "say `$HOME`; \"hi\"\n\n# kept\n--amend";
+    let messages = Messages::from([
+        (id_of(repo.path(), "HEAD~3"), hostile.to_owned()),
+        (id_of(repo.path(), "HEAD~1"), "the third".to_owned()),
+    ]);
+    let plan = steps(
+        repo.path(),
+        &[
+            (3, RebaseAction::Reword),
+            (2, RebaseAction::Pick),
+            (1, RebaseAction::Reword),
+            (0, RebaseAction::Fixup),
+        ],
+    );
+
+    let outcome = reword::rebase(&backend, &base.to_hex(), &plan, &messages).expect("it runs");
+
+    assert_eq!(outcome, SequenceOutcome::Completed);
+    assert_eq!(
+        subjects(repo.path()),
+        ["base", "say `$HOME`; \"hi\"", "second", "the third"]
+    );
+    assert_eq!(log(repo.path(), "HEAD~2", "%B").trim(), hostile);
+    assert_eq!(log(repo.path(), "HEAD~2", "%an %ad"), dates);
+    assert_eq!(
+        read(repo.path(), "d.txt"),
+        "d\n",
+        "folded into the reworded one"
+    );
+}
+
+#[test]
+fn a_reworded_commit_that_conflicts_gets_its_message_once_resolved() {
+    let repo = fixture()
+        .edit("f.txt", "base\n", "base")
+        .edit("f.txt", "one\n", "drops out")
+        .edit("f.txt", "two\n", "conflicts")
+        .edit("g.txt", "g\n", "goes on")
+        .build();
+    // Written by somebody else than who rebases.
+    for (key, value) in [
+        ("user.name", "Who Rebases"),
+        ("user.email", "r@example.invalid"),
+    ] {
+        GitCommand::new("config")
+            .args([key, value])
+            .cwd(repo.path())
+            .run()
+            .expect("git config succeeds");
+    }
+    let backend = repo.backend();
+    let base = id_of(repo.path(), "HEAD~3");
+    let conflicting = id_of(repo.path(), "HEAD~1");
+    let author = log(repo.path(), "HEAD~1", "%an <%ae> %ad");
+    let messages = Messages::from([
+        (conflicting, "renamed".to_owned()),
+        (id_of(repo.path(), "HEAD"), "renamed too".to_owned()),
+    ]);
+    let plan = steps(
+        repo.path(),
+        &[
+            (2, RebaseAction::Drop),
+            (1, RebaseAction::Reword),
+            (0, RebaseAction::Reword),
+        ],
+    );
+
+    let outcome = reword::rebase(&backend, &base.to_hex(), &plan, &messages).expect("it runs");
+    assert!(
+        matches!(&outcome, SequenceOutcome::Stopped { at, conflicts } if *at == conflicting && conflicts.len() == 1),
+        "{outcome:?}"
+    );
+
+    // Going on before it is resolved changes nothing.
+    let again = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
+    assert!(matches!(again, SequenceOutcome::Stopped { .. }));
+
+    resolve_all(&backend, repo.path(), Resolution::Theirs);
+    let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
+    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(subjects(repo.path()), ["base", "renamed", "renamed too"]);
+    assert_eq!(read(repo.path(), "f.txt"), "two\n");
+    assert_eq!(log(repo.path(), "HEAD~1", "%an <%ae> %ad"), author);
+}
+
+#[test]
+fn an_edit_step_still_stops_among_reworded_ones() {
+    let repo = fixture()
+        .commit("base")
+        .edit("a.txt", "a\n", "first")
+        .edit("b.txt", "b\n", "second")
+        .edit("c.txt", "c\n", "third")
+        .build();
+    let backend = repo.backend();
+    let base = id_of(repo.path(), "HEAD~3");
+    let second = id_of(repo.path(), "HEAD~1");
+    let messages = Messages::from([
+        (id_of(repo.path(), "HEAD~2"), "one".to_owned()),
+        (id_of(repo.path(), "HEAD"), "three".to_owned()),
+    ]);
+    let plan = steps(
+        repo.path(),
+        &[
+            (2, RebaseAction::Reword),
+            (1, RebaseAction::Edit),
+            (0, RebaseAction::Reword),
+        ],
+    );
+
+    let outcome = reword::rebase(&backend, &base.to_hex(), &plan, &messages).expect("it runs");
+    assert!(
+        matches!(&outcome, SequenceOutcome::Stopped { at, conflicts } if *at == second && conflicts.is_empty()),
+        "{outcome:?}"
+    );
+    let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
+    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(subjects(repo.path()), ["base", "one", "second", "three"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_message_a_hook_refuses_is_tried_again_on_continue() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = fixture()
+        .commit("base")
+        .edit("a.txt", "a\n", "first")
+        .edit("b.txt", "b\n", "second")
+        .build();
+    let backend = repo.backend();
+    let base = id_of(repo.path(), "HEAD~2");
+    let messages = Messages::from([(id_of(repo.path(), "HEAD~1"), "better".to_owned())]);
+    let plan = steps(
+        repo.path(),
+        &[(1, RebaseAction::Reword), (0, RebaseAction::Pick)],
+    );
+    let hooks = repo.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\necho not today >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = reword::rebase(&backend, &base.to_hex(), &plan, &messages).unwrap_err();
+    assert!(format!("{refused:?}").contains("not today"), "{refused:?}");
+    assert_eq!(backend.repo_state().unwrap(), RepoState::Rebasing);
+
+    std::fs::remove_file(&hook).unwrap();
+    let done = reword::control(&backend, SequenceControl::Continue, &messages).expect("it runs");
+    assert_eq!(done, SequenceOutcome::Completed);
+    assert_eq!(subjects(repo.path()), ["base", "better", "second"]);
 }
 
 #[test]

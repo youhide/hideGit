@@ -65,6 +65,7 @@ pub struct Layout {
     sidebar: f32,
     detail: f32,
     files: f32,
+    wide_history: bool,
     drag: Option<Drag>,
 }
 
@@ -74,6 +75,7 @@ impl Default for Layout {
             sidebar: Self::SIDEBAR,
             detail: Self::DETAIL,
             files: Self::FILES,
+            wide_history: false,
             drag: None,
         }
     }
@@ -106,8 +108,17 @@ impl Layout {
             sidebar: clamp(sidebar, Self::SIDEBAR_BOUNDS, Self::SIDEBAR),
             detail: clamp(detail, Self::DETAIL_BOUNDS, Self::DETAIL),
             files: clamp(files, Self::FILES_BOUNDS, Self::FILES),
-            drag: None,
+            ..Self::default()
         }
+    }
+
+    /// Whether the history, when it is what is shown, takes the whole window.
+    pub fn wide_history(&self) -> bool {
+        self.wide_history
+    }
+
+    pub fn widen_history(&mut self, wide: bool) {
+        self.wide_history = wide;
     }
 
     /// The sidebar's width, in pixels.

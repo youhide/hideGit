@@ -12,7 +12,9 @@ Layout sketches are structural, not visual design.
 - [Application state](#application-state)
 - [Main window](#main-window)
 - [Diff view](#diff-view)
+- [Opening things elsewhere](#opening-things-elsewhere)
 - [Conflict resolver](#conflict-resolver)
+- [Rebase plan](#rebase-plan)
 - [PR panel](#pr-panel)
 - [Menu bar](#menu-bar)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -404,8 +406,9 @@ left, the selected file's diff on the right.
   reader has to pair up themselves.
 - Status is carried by a glyph (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour, so the list
   reads without hue.
-- Untracked files have no diff to show — nothing in the repository has ever seen them — so the
-  pane says so rather than rendering every line as an addition against nothing.
+- An untracked file has no diff, because nothing in the repository has ever seen it. The GPUI window
+  shows what it holds, with every line as added; the iced one says there is nothing to compare. A file
+  over 20 MB is not read, and a symbolic link is not followed.
 - A clean working directory says *"Nothing to commit"* and what that means, per the empty-state
   rule below.
 
@@ -447,6 +450,13 @@ open. Subject and description are separate fields; `Enter` in the subject commit
 - The Commit button says why it is unavailable rather than leaving it to be guessed: *"A summary is
   required"*, *"Nothing staged"*, *"A rebase in progress"*.
 - A failed commit keeps the message. A rejected hook must not cost the user what they wrote.
+- **The last commit can be undone**, in the GPUI window. A line under the Commit button names the
+  commit just made and offers Undo, which moves the branch back to its parent, leaves the changes
+  staged and puts the message back in the composer, unless another has been begun there. It is
+  offered only for a commit made here in this session, while it is still where `HEAD` is, no remote
+  branch points at it and nothing is in progress. Where `HEAD` is, and that no remote has it, are
+  checked again when it runs. The first commit of a repository has no parent to go back to, so
+  undoing it is refused.
 
 ## Layers over the screen
 
@@ -524,7 +534,27 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
   content should be reads as corruption, and naming what is missing is the whole fix. Read once, at
   open — neither half of the question changes while a repository is on screen, and a toast that came
   back on every file save would be worse than what it reports
-- Syntax highlighting deferred past M1 — correct diffing first
+- **A picture is shown, not described**, in the GPUI window: before and after side by side, or the one
+  version there is when it was added or deleted. Either version over 20 MB is left unread, and the pane
+  says so
+
+## Opening things elsewhere
+
+In the GPUI window, a repository or a file opens in the editor, the terminal or the file manager, from
+the file's menu, the command palette or the suggestions for a clean working directory.
+
+- hideGit looks for the editors and terminals it knows and offers the ones installed. Settings, under
+  **Open in**, chooses between them, and `config.toml` keeps the choice:
+
+  ```toml
+  [tools]
+  editor = "zed"
+  terminal = "ghostty"
+  ```
+
+  An empty or missing value takes the first one found.
+- Each program is started directly, with the absolute path as one argument. No shell reads it.
+- hideTerm is offered from the version after 0.1.17, the first that can be told where to start.
 
 ## Conflict resolver
 
@@ -550,6 +580,29 @@ Rules:
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
+  Decisions are kept per file until the operation ends. A file that changed on disk since starts again.
+- Text typed into the result takes the file's own line endings, and never joins the line after it.
+
+In the GPUI window the changes column stays, because it lists the files in conflict. The result is
+always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,
+skipping and continuing are in the banner over the window. When fewer than 840px are left of the
+column, the result goes under the two sides.
+
+## Rebase plan
+
+The commits a rebase would replay, **oldest first**, which is the order of Git's todo list and the
+reverse of the graph's. Nothing has run while it is open, so closing it asks nothing.
+
+- A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
+- `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
+  struck through, to be found and kept after all.
+- A `reword` is typed in the plan, and starts from the message there is. The rebase does not stop for
+  it: hideGit gives the commit its message when Git gets there and goes on. If that commit conflicts,
+  it gets its message when the operation is continued **from hideGit**. Continued in a terminal, or
+  after hideGit was closed, it keeps the old one, or the rebase stops there as for an `edit`.
+- **Start** is disabled while Git would refuse the plan, and says why.
+
+The iced window has no field for the message, so a `reword` there still stops like an `edit`.
 
 ## PR panel
 
@@ -560,6 +613,12 @@ A sidebar section, alongside branches, tags and stashes. The transport is descri
 - Per PR: number, title, review state, CI state, conflict state
 - Selecting a PR shows its detail in the detail pane; opening it goes to the browser
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
+
+In the GPUI window this is a list of the branch selector, and the button beside the search opens it
+there. A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign
+in, install, or a new pull request, which is offered once the branch is on the remote and has none
+open. Refresh and signing out are beside it. The description is shown as it was written, Markdown and
+all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee
 — because listing one you wrote *and* were assigned to under two headings would make the section's
@@ -676,6 +735,8 @@ platform and absent on two.
 | `Cmd+Shift+O` | Clone repository — checked before the unshifted `O`, or it would open a picker |
 | `Cmd+1` … `Cmd+9` | Switch repository tab. Past the last tab does nothing rather than clamping to it |
 | `Cmd+,` | Settings |
+| `Cmd+Shift+E` | Open in the editor |
+| `Cmd+Shift+T` | Open in the terminal |
 | `Cmd+/` | This table, on screen. Modified deliberately: a bare `?`, which terminal tools use, would hit the same hazard `Space` did and open the reference instead of typing the first character of a commit message |
 | **Navigation** | |
 | `↑` / `↓` | Move selection in the focused list |
@@ -706,6 +767,12 @@ binding depend on the keyboard.
 | **Conflicts** | |
 | `Cmd+]` / `Cmd+[` | Next / previous conflict |
 | `Cmd+Shift+.` | Continue operation |
+| **Rebase plan** | While it is open |
+| `↑` / `↓` | Move the selection |
+| `Cmd+↑` / `Cmd+↓` | Move the commit up / down |
+| `P` / `R` / `E` / `S` / `F` / `D` | Pick, reword, edit, squash, fixup, drop: the letters of Git's own todo list |
+| `Cmd+Enter` | Start the rebase |
+| `Esc` | Close without rebasing |
 
 **Focus.** `Tab` cycles sidebar → graph → detail, and the pane that has the keyboard carries a
 one-pixel outline in the accent colour. Only the colour changes with focus, never the width: a
@@ -713,7 +780,12 @@ border that appears takes a pixel from the pane it is on, and text that reflows 
 worse than no ring. The ring clears the 3:1 WCAG bar for non-text against both pane backgrounds,
 asserted by test.
 
-`↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
+**The GPUI window has no panes to cycle.** `Tab` and `Shift+Tab` go through its controls, in the order
+they are drawn, and the one with the keyboard has an accent edge. `↑` and `↓` move whichever list the
+column shows, the files or the commits. `Space` does nothing on a file in conflict, because staging it
+tells Git it is resolved.
+
+In the iced window, `↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
 staging view they move the file row — the row `Space` stages, which before this could only be moved
 with the mouse. With nothing selected the first press enters the list rather than stepping into its
 second row. The sidebar has no row model, so focusing it shows the ring and nothing else; its
@@ -846,7 +918,8 @@ clips a label that truncation had already called short enough. A compile-time as
 ## Theming
 
 Dark is the default and is designed first. Light is a designed theme, not an inverted dark one —
-`hidegit-light` ships alongside it, selected with `theme.name` in `config.toml`.
+`hidegit-light` ships alongside it, selected with `theme.name` in `config.toml`. `theme.name = "system"`,
+the default, follows the system.
 
 What "not inverted" means concretely, since it is easy to say and easy to skip:
 

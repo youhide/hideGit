@@ -1,0 +1,809 @@
+//! What goes over the window: questions, prompts, menus of things to do, and the
+//! panels that find something.
+//!
+//! Which of them is up is `hidegit-app`'s state, and so is what a key does to it.
+//! This draws the one on top, which has the keyboard until it closes, and gives
+//! it back to whatever had it before.
+
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyBinding, MouseButton, Render, ScrollHandle, SharedString, Subscription,
+    UniformListScrollHandle, WeakFocusHandle, Window, WindowHandle, actions, deferred, div, point,
+    prelude::*, px,
+};
+use hidegit_app::keyboard::Modifiers;
+use hidegit_app::keyboard::key::{Key, Named};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{
+    ActionSheet, COMMAND_FIELD_ID, PROMPT_FIELD_IDS, Prompt, PromptKind, SEARCH_FIELD_ID,
+};
+use hidegit_app::{Hidegit, shortcuts};
+
+use crate::components::{Button, IconButton};
+use crate::icons::Icon;
+use crate::keys::Press;
+use crate::menu::{Menu, MenuItem};
+use crate::model::Model;
+use crate::text_field::{self, TextField, TextFieldEvent};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+mod finders;
+mod plan;
+mod reference;
+pub mod settings;
+
+use settings::Settings;
+
+const KEY_CONTEXT: &str = "Layer";
+
+actions!(
+    layer,
+    [
+        /// Moves to the next control of the layer.
+        Next,
+        /// Moves to the previous control of the layer.
+        Previous
+    ]
+);
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", Next, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", Previous, Some(KEY_CONTEXT)),
+    ]);
+    settings::bind_keys(cx);
+}
+
+/// Every layer, the topmost first: the order `hidegit-app` gives them the
+/// keyboard in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layer {
+    DeviceCode,
+    Confirmation,
+    Prompt,
+    Sheet,
+    Plan,
+    Search,
+    Palette,
+    Shortcuts,
+}
+
+impl Layer {
+    fn top(state: &Hidegit) -> Option<Self> {
+        let app = &state.app;
+        let planning = app.active_repo().is_some_and(|repo| repo.plan.is_some());
+        let searching = app.active_repo().is_some_and(|repo| repo.search.is_some());
+        [
+            (app.forge.connecting.is_some(), Self::DeviceCode),
+            (app.confirming.is_some(), Self::Confirmation),
+            (app.prompt.is_some(), Self::Prompt),
+            (app.sheet.is_some(), Self::Sheet),
+            (planning, Self::Plan),
+            (searching, Self::Search),
+            (app.palette.is_some(), Self::Palette),
+            (app.shortcuts_open, Self::Shortcuts),
+        ]
+        .into_iter()
+        .find_map(|(up, layer)| up.then_some(layer))
+    }
+}
+
+/// A text field of a layer, and what listens to it.
+type Field = (Entity<TextField>, Subscription);
+
+pub struct Layers {
+    model: Entity<Model>,
+    /// What has the keyboard in a layer without a text field.
+    focus: FocusHandle,
+    top: Option<Layer>,
+    /// What had the keyboard before any layer did.
+    before: Option<WeakFocusHandle>,
+    /// The prompt's fields, and the prompt they were made for.
+    prompt: Option<(PromptKind, Vec<Field>)>,
+    finder: Option<Field>,
+    sheet: Option<(Entity<Menu>, Subscription)>,
+    /// The message of the plan's selected commit, while that is a reword.
+    reword: Option<plan::Reword>,
+    /// The plan's selected commit, and what is to happen to it.
+    planned: Option<plan::Selected>,
+    /// The panels' lists. One is up at a time.
+    scroll: ScrollHandle,
+    hits: UniformListScrollHandle,
+    settings: Option<WindowHandle<Settings>>,
+    theme: SharedString,
+    _model: Subscription,
+}
+
+impl std::fmt::Debug for Layers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layers")
+            .field("top", &self.top)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Layers {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let changed = cx.observe_in(&model, window, |this, _, window, cx| {
+            this.refresh(window, cx);
+        });
+        let theme = model.read(cx).state().app.theme_name().to_owned().into();
+        let mut this = Self {
+            model,
+            focus: cx.focus_handle(),
+            top: None,
+            before: None,
+            prompt: None,
+            finder: None,
+            sheet: None,
+            reword: None,
+            planned: None,
+            scroll: ScrollHandle::new(),
+            hits: UniformListScrollHandle::new(),
+            settings: None,
+            theme,
+            _model: changed,
+        };
+        this.refresh(window, cx);
+        this
+    }
+
+    fn send(&self, message: Message, window: &mut Window, cx: &mut App) {
+        self.model
+            .update(cx, |model, cx| model.send(message, window, cx));
+    }
+
+    /// Sends what `message` says once pressed.
+    fn sends(
+        &self,
+        message: Message,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static + use<> {
+        let model = self.model.clone();
+        move |_, window, cx| {
+            let message = message.clone();
+            model.update(cx, |model, cx| model.send(message, window, cx));
+        }
+    }
+
+    /// Catches up with what is open.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let state = self.model.read(cx).state();
+        let app = &state.app;
+
+        let theme = app.theme_name();
+        if self.theme != theme {
+            self.theme = theme.to_owned().into();
+            let theme = Theme::chosen(app, window.appearance());
+            cx.set_global(theme);
+            cx.refresh_windows();
+        }
+
+        let state = self.model.read(cx).state();
+        if state.app.settings_open {
+            self.open_settings(window, cx);
+        }
+
+        let top = Layer::top(self.model.read(cx).state());
+        self.keep_prompt(window, cx);
+        self.keep_finder(top, window, cx);
+        self.keep_sheet(window, cx);
+        self.keep_plan(window, cx);
+        self.keep_in_view(top, cx);
+
+        if top == self.top {
+            return;
+        }
+        if self.top.is_none() {
+            self.before = window.focused(cx).map(|focus| focus.downgrade());
+        }
+        self.top = top;
+        // One of the rows' lists is up at a time, and starts from its top.
+        self.hits = UniformListScrollHandle::new();
+        match top {
+            None => {
+                if let Some(before) = self.before.take().and_then(|focus| focus.upgrade()) {
+                    window.focus(&before, cx);
+                }
+            }
+            Some(layer) => {
+                let focus = self.first(layer, cx);
+                window.focus(&focus, cx);
+            }
+        }
+    }
+
+    /// What has the keyboard when a layer opens.
+    fn first(&self, layer: Layer, cx: &App) -> FocusHandle {
+        let field = match layer {
+            Layer::Prompt => self.prompt.as_ref().and_then(|(_, fields)| fields.first()),
+            Layer::Search | Layer::Palette => self.finder.as_ref(),
+            Layer::Sheet => {
+                let menu = self.sheet.as_ref();
+                return menu.map_or(self.focus.clone(), |(menu, _)| menu.focus_handle(cx));
+            }
+            Layer::DeviceCode | Layer::Confirmation | Layer::Shortcuts | Layer::Plan => None,
+        };
+        field.map_or(self.focus.clone(), |(field, _)| field.focus_handle(cx))
+    }
+
+    fn keep_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.model.read(cx).state().app.prompt.as_ref();
+        let same = match (prompt, &self.prompt) {
+            (None, None) => true,
+            (Some(prompt), Some((kind, _))) => prompt.kind == *kind,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let prompt = prompt.cloned();
+        self.prompt = prompt.map(|prompt| {
+            let fields = (0..prompt.fields.len())
+                .map(|at| Self::prompt_field(&prompt, at, window, cx))
+                .collect();
+            (prompt.kind, fields)
+        });
+    }
+
+    fn prompt_field(
+        prompt: &Prompt,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Field {
+        let asked = &prompt.fields[at];
+        let several_lines = takes_several_lines(&prompt.kind, at);
+        let field = cx.new(|cx| {
+            let field = TextField::new(asked.placeholder.clone(), window, cx);
+            let mut field = if several_lines {
+                field.multiline()
+            } else if matches!(prompt.kind, PromptKind::PersonalAccessToken) {
+                field.secret()
+            } else {
+                field
+            };
+            field.set_text(&asked.value, cx);
+            // What is there is an answer already, and typing gives another.
+            field.select_all(cx);
+            field
+        });
+        let listens =
+            cx.subscribe_in(
+                &field,
+                window,
+                move |this, field, event, window, cx| match event {
+                    TextFieldEvent::Edited => {
+                        let typed = field.read(cx).text().to_owned();
+                        this.send(Message::PromptChanged(at, typed), window, cx);
+                    }
+                    TextFieldEvent::Confirmed => this.confirm_prompt(at, window, cx),
+                    TextFieldEvent::Cancelled => this.send(Message::PromptDismissed, window, cx),
+                    TextFieldEvent::Blurred => {}
+                },
+            );
+        (field, listens)
+    }
+
+    /// Enter in a field: goes ahead, or to the next field while something is
+    /// still missing.
+    fn confirm_prompt(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.model.read(cx).state().app.prompt.as_ref();
+        if prompt.is_some_and(Prompt::is_ready) {
+            return self.send(Message::PromptAccepted, window, cx);
+        }
+        let next = self
+            .prompt
+            .as_ref()
+            .and_then(|(_, fields)| fields.get(at + 1));
+        if let Some((next, _)) = next {
+            let next = next.focus_handle(cx);
+            window.focus(&next, cx);
+        }
+    }
+
+    /// The box of the search or the palette, made when one opens.
+    fn keep_finder(&mut self, top: Option<Layer>, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.top.filter(|layer| is_finder(*layer));
+        let is = top.filter(|layer| is_finder(*layer));
+        let Some(layer) = is else {
+            // Under another layer it keeps what was typed.
+            if top.is_none() {
+                self.finder = None;
+            }
+            return;
+        };
+        if self.finder.is_some() && (was == is || was.is_none()) {
+            return;
+        }
+        let app = &self.model.read(cx).state().app;
+        let (placeholder, typed) = match layer {
+            Layer::Palette => (
+                app.text.get("palette.placeholder"),
+                app.palette.as_ref().map(|palette| &palette.query),
+            ),
+            _ => (
+                app.text.get("history.search"),
+                app.active_repo()
+                    .and_then(|repo| repo.search.as_ref())
+                    .map(|search| &search.query),
+            ),
+        };
+        let placeholder = placeholder.to_owned();
+        let typed = typed.cloned().unwrap_or_default();
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        let field = cx.new(|cx| {
+            let mut field = TextField::new(placeholder, window, cx);
+            field.set_text(&typed, cx);
+            field.select_all(cx);
+            field
+        });
+        let listens = cx.subscribe_in(&field, window, move |this, field, event, window, cx| {
+            let key = match event {
+                TextFieldEvent::Edited => {
+                    let typed = field.read(cx).text().to_owned();
+                    let message = match layer {
+                        Layer::Palette => Message::PaletteQueryChanged(typed),
+                        _ => match this.on_repo(RepoMessage::SearchChanged(typed), cx) {
+                            Some(message) => message,
+                            None => return,
+                        },
+                    };
+                    return this.send(message, window, cx);
+                }
+                TextFieldEvent::Confirmed => Named::Enter,
+                TextFieldEvent::Cancelled => Named::Escape,
+                TextFieldEvent::Blurred => return,
+            };
+            this.press(key, window, cx);
+        });
+        self.finder = Some((field, listens));
+    }
+
+    /// A menu of what can be done, where the pointer asked for it.
+    fn keep_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = self.model.read(cx).state().app.sheet.clone();
+        let Some(sheet) = sheet else {
+            self.sheet = None;
+            return;
+        };
+        if self.sheet.is_some() {
+            return;
+        }
+        // The keyboard has no place of its own, so the middle.
+        let at = if window.last_input_was_keyboard() {
+            point(window.viewport_size().width / 2. - px(120.), px(120.))
+        } else {
+            window.mouse_position()
+        };
+        let menu = cx.new(|cx| self.menu(sheet, cx).at(at));
+        let closes = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+            // What was chosen closes it too, and says what to do instead.
+            if !menu.read(cx).was_chosen() {
+                this.send(Message::SheetDismissed, window, cx);
+            }
+        });
+        self.sheet = Some((menu, closes));
+    }
+
+    fn menu(&self, sheet: ActionSheet, cx: &mut Context<Menu>) -> Menu {
+        let menu = Menu::new(cx).heading(sheet.title);
+        sheet.items.into_iter().fold(menu, |menu, item| {
+            let model = self.model.clone();
+            let entry = MenuItem::new(item.label, move |window, cx| {
+                let chosen = Message::SheetChosen(Box::new(item.message.clone()));
+                model.update(cx, |model, cx| model.send(chosen, window, cx));
+            });
+            menu.item(if item.destructive {
+                entry.danger()
+            } else {
+                entry
+            })
+        })
+    }
+
+    /// Scrolls a panel to the row the keyboard is on.
+    fn keep_in_view(&mut self, top: Option<Layer>, cx: &App) {
+        let app = &self.model.read(cx).state().app;
+        match top {
+            Some(Layer::Palette) => {
+                if let Some(palette) = &app.palette {
+                    let line = finders::line_of(app, palette);
+                    self.scroll.scroll_to_item(line);
+                }
+            }
+            Some(Layer::Plan) => {
+                if let Some(plan) = app.active_repo().and_then(|repo| repo.plan.as_ref()) {
+                    self.show_row(plan);
+                }
+            }
+            Some(Layer::Search) => {
+                if let Some(search) = app.active_repo().and_then(|repo| repo.search.as_ref()) {
+                    let strategy = gpui::ScrollStrategy::Nearest;
+                    self.hits.scroll_to_item(search.selected, strategy);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Settings are a window of their own. Asking for them opens it, or brings it
+    /// to the front, and is over with that: this window goes on working.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.clone();
+        window.defer(cx, move |window, cx| {
+            model.update(cx, |model, cx| {
+                model.send(Message::SettingsDismissed, window, cx);
+            });
+        });
+        if let Some(open) = &self.settings {
+            let front = open.update(cx, |_, window, _| window.activate_window());
+            if front.is_ok() {
+                return;
+            }
+        }
+        let opening = settings::open(self.model.clone(), cx);
+        cx.spawn(async move |this, cx| match opening.await {
+            Ok(open) => {
+                let _ = this.update(cx, |this, _| this.settings = Some(open));
+            }
+            Err(error) => tracing::error!(%error, "the settings could not be opened"),
+        })
+        .detach();
+    }
+
+    fn on_repo(&self, message: RepoMessage, cx: &App) -> Option<Message> {
+        let index = self.model.read(cx).state().app.active?;
+        Some(Message::Repo(index, message))
+    }
+
+    /// Does what the key means to the layer that is up.
+    fn press(&self, key: Named, window: &mut Window, cx: &mut App) {
+        let keys = self.model.read(cx).state().keys();
+        let message = keys.press(&Key::Named(key), Modifiers::default());
+        if !message.is_nothing() {
+            self.send(message, window, cx);
+        }
+    }
+
+    /// The window's shortcuts, heard here first.
+    fn pressed(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        let key = match shortcuts::parse(&press.0) {
+            Some((Key::Named(key), modifiers)) if !modifiers.command() => key,
+            _ => return cx.propagate(),
+        };
+        match key {
+            // The layer's own when no button of it has the keyboard, which would
+            // rather be pressed.
+            Named::Enter if self.top == Some(Layer::Plan) && self.focus.is_focused(window) => {
+                self.write_message(window, cx);
+            }
+            Named::Enter if self.focus.is_focused(window) => self.press(key, window, cx),
+            Named::ArrowDown | Named::ArrowUp | Named::PageDown | Named::PageUp
+                if self.top == Some(Layer::Shortcuts) =>
+            {
+                self.scroll_by(key);
+                cx.notify();
+            }
+            _ => cx.propagate(),
+        }
+    }
+
+    fn scroll_by(&self, key: Named) {
+        let page = self.scroll.bounds().size.height * 0.8;
+        let by = match key {
+            Named::ArrowDown => px(-40.),
+            Named::ArrowUp => px(40.),
+            Named::PageDown => -page,
+            _ => page,
+        };
+        let most = self.scroll.max_offset().y;
+        let y = (self.scroll.offset().y + by).clamp(-most, px(0.));
+        self.scroll.set_offset(point(px(0.), y));
+    }
+
+    /// Moves through the controls of the layer, and never to what is behind it.
+    fn step(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // As many as could be in the way: the window's own controls.
+        for _ in 0..256 {
+            if forward {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+            let inside = self.focus.contains_focused(window, cx);
+            if inside && !self.focus.is_focused(window) {
+                return;
+            }
+        }
+    }
+
+    fn card(width: f32, theme: &Theme) -> gpui::Div {
+        div()
+            .debug_selector(|| "layer-card".into())
+            .w(px(width))
+            .max_w_full()
+            // A small window scrolls the list in it, not the card out of view.
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.divider)
+            .bg(theme.bar)
+            .shadow_lg()
+            .text_sm()
+            .text_color(theme.text)
+            // A press on it is not a press beside it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// A title, what it is about, and the buttons that end it.
+    fn dialog(
+        &self,
+        title: &str,
+        body: impl IntoElement,
+        buttons: impl IntoElement,
+        theme: &Theme,
+    ) -> AnyElement {
+        Self::card(440., theme)
+            .p_4()
+            .gap_3()
+            .child(heading(title))
+            .child(body)
+            .child(div().flex().justify_end().gap_2().child(buttons))
+            .into_any_element()
+    }
+
+    fn confirmation(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let app = &self.model.read(cx).state().app;
+        let asked = app.confirming.as_ref()?;
+        let body = div().text_color(theme.muted).child(asked.body.clone());
+        let buttons = div()
+            .flex()
+            .gap_2()
+            // First and plain: the safe choice should not be the one that takes
+            // aim.
+            .child(
+                Button::new("layer-cancel", app.text.get("dialog.cancel").to_owned())
+                    .on_click(self.sends(Message::ConfirmationDismissed)),
+            )
+            .child(
+                Button::new("layer-confirm", asked.confirm_label.clone())
+                    .danger()
+                    .on_click(self.sends(Message::ConfirmationAccepted)),
+            );
+        Some(self.dialog(&asked.title, body, buttons, &theme))
+    }
+
+    fn asking(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (kind, fields) = self.prompt.as_ref()?;
+        for ((field, _), id) in fields.iter().zip(PROMPT_FIELD_IDS) {
+            let focus = field.focus_handle(cx);
+            self.model
+                .update(cx, |model, cx| model.field(id, &focus, window, cx));
+        }
+        let app = &self.model.read(cx).state().app;
+        let prompt = app.prompt.as_ref()?;
+        let body = div().flex().flex_col().gap_3().children(
+            prompt
+                .fields
+                .iter()
+                .zip(fields)
+                .enumerate()
+                .map(|(at, (asked, (field, _)))| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted)
+                                .child(asked.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .when(takes_several_lines(kind, at), |line| line.h(px(110.)))
+                                .child(field.clone()),
+                        )
+                }),
+        );
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("layer-cancel", app.text.get("dialog.cancel").to_owned())
+                    .on_click(self.sends(Message::PromptDismissed)),
+            )
+            .child(
+                Button::new("layer-confirm", prompt.confirm_label.clone())
+                    .primary()
+                    .disabled(!prompt.is_ready())
+                    .on_click(self.sends(Message::PromptAccepted)),
+            );
+        Some(self.dialog(&prompt.title, body, buttons, &theme))
+    }
+
+    /// The code to type, and the page to type it into. There is nothing to
+    /// accept: it closes when GitHub answers. Closing it cancels nothing, so it
+    /// does not offer to.
+    fn device_code(&self, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let app = &self.model.read(cx).state().app;
+        let code = app.forge.connecting.as_ref()?;
+        let say = |key: &str| app.text.get(key).to_owned();
+        let typed = code.user_code.clone();
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_color(theme.muted).child(say("device.body")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.window)
+                    // Read off the screen and typed somewhere else.
+                    .child(
+                        div()
+                            .debug_selector(|| "device-code".into())
+                            .font_family(MONOSPACE)
+                            .text_2xl()
+                            .child(code.user_code.clone()),
+                    )
+                    .child(
+                        IconButton::new("device-copy", Icon::Copy, say("device.copy")).on_click(
+                            move |_, _, cx| {
+                                let code = gpui::ClipboardItem::new_string(typed.clone());
+                                cx.write_to_clipboard(code);
+                            },
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(say("device.waiting")),
+            );
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("layer-close", say("dialog.close"))
+                    .on_click(self.sends(Message::DeviceCodeDismissed)),
+            )
+            .child(
+                Button::new("device-open", say("device.open"))
+                    .icon(Icon::External)
+                    .primary()
+                    .on_click(self.sends(Message::OpenUrl(code.verification_uri.clone()))),
+            );
+        Some(self.dialog(&say("device.title"), body, buttons, &theme))
+    }
+
+    /// Registers the finder's box under the name `update` focuses it by.
+    fn name_finder(&self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
+        let id = match layer {
+            Layer::Palette => COMMAND_FIELD_ID,
+            Layer::Search => SEARCH_FIELD_ID,
+            _ => return,
+        };
+        if let Some((field, _)) = &self.finder {
+            let focus = field.focus_handle(cx);
+            self.model
+                .update(cx, |model, cx| model.field(id, &focus, window, cx));
+        }
+    }
+}
+
+fn is_finder(layer: Layer) -> bool {
+    matches!(layer, Layer::Search | Layer::Palette)
+}
+
+/// A pull request's description is prose. Everything else is a name or a URL.
+fn takes_several_lines(kind: &PromptKind, field: usize) -> bool {
+    matches!(kind, PromptKind::NewPullRequest { .. }) && field == 1
+}
+
+fn heading(title: &str) -> impl IntoElement + use<> {
+    div()
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title.to_owned())
+}
+
+impl Render for Layers {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(layer) = self.top else {
+            return div().into_any_element();
+        };
+        self.name_finder(layer, window, cx);
+        // A panel loses nothing by closing. A question does, and so does what was
+        // typed into one, so beside those a press does nothing.
+        let (card, beside) = match layer {
+            Layer::Sheet => {
+                let menu = self.sheet.as_ref().map(|(menu, _)| menu.clone());
+                return div().children(menu).into_any_element();
+            }
+            Layer::Confirmation => (self.confirmation(cx), None),
+            Layer::Prompt => (self.asking(window, cx), None),
+            Layer::DeviceCode => (self.device_code(cx), None),
+            Layer::Plan => (self.plan(window, cx), None),
+            Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),
+            Layer::Search => (
+                self.search(cx),
+                self.on_repo(RepoMessage::SearchDismissed, cx),
+            ),
+            Layer::Shortcuts => (self.shortcuts(cx), Some(Message::ShortcutsDismissed)),
+        };
+        let panel = beside.is_some();
+        let steps = |up: bool| if up { Named::ArrowUp } else { Named::ArrowDown };
+
+        deferred(
+            div()
+                .debug_selector(|| "layer".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .key_context(KEY_CONTEXT)
+                .track_focus(&self.focus)
+                .on_action(cx.listener(Self::pressed))
+                .on_action(cx.listener(|this, _: &Next, window, cx| this.step(true, window, cx)))
+                .on_action(
+                    cx.listener(|this, _: &Previous, window, cx| this.step(false, window, cx)),
+                )
+                // The arrows are the list's, though the box above it has the
+                // keyboard.
+                .when(is_finder(layer), |element| {
+                    element
+                        .capture_action(cx.listener(move |this, _: &text_field::Up, window, cx| {
+                            cx.stop_propagation();
+                            this.press(steps(true), window, cx);
+                        }))
+                        .capture_action(cx.listener(
+                            move |this, _: &text_field::Down, window, cx| {
+                                cx.stop_propagation();
+                                this.press(steps(false), window, cx);
+                            },
+                        ))
+                })
+                .when_some(beside, |element, close| {
+                    element.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.send(close.clone(), window, cx);
+                        }),
+                    )
+                })
+                .bg(gpui::black().opacity(if panel { 0.25 } else { 0.4 }))
+                .flex()
+                .justify_center()
+                .p_4()
+                .map(|element| {
+                    if panel {
+                        element.items_start().pt(px(60.))
+                    } else {
+                        element.items_center()
+                    }
+                })
+                .children(card),
+        )
+        .priority(2)
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -12,12 +12,20 @@ use gpui::{
 };
 use hidegit_app::Hidegit;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::state::{Operation, Selection, Toast};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{
+    DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
+};
+use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
+use hidegit_core::ops::RebaseAction;
+use hidegit_core::ops::{SearchField, SearchHit};
+use hidegit_forge::DeviceCode;
 use hidegit_gpui::bar::Bar;
 use hidegit_gpui::icons::Assets;
+use hidegit_gpui::layers::settings::Settings;
 use hidegit_gpui::model::Model;
 use hidegit_gpui::sample;
 use hidegit_gpui::shell::Shell;
@@ -26,6 +34,102 @@ use hidegit_gpui::theme::{Palette, Theme};
 fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let model = cx.new(|cx| Model::fixed(state, cx));
     cx.new(|cx| Shell::new(model, window, cx))
+}
+
+/// The window with one of its layers up.
+fn over(message: Message) -> Hidegit {
+    let mut state = sample::history(2_000);
+    let _ = state.update(message);
+    if let Some(palette) = &mut state.app.palette {
+        palette.selected = 3;
+    }
+    let repo = &mut state.app.repos[0];
+    if let Some(search) = &mut repo.search {
+        "graph".clone_into(&mut search.query);
+        let commits = repo.graph.commits.iter().take(9);
+        let hits = commits.cloned().map(|commit| SearchHit {
+            commit,
+            field: SearchField::Summary,
+        });
+        search.results.hits = hits.collect();
+    }
+    state
+}
+
+/// A rebase with the first conflict decided and the last on screen.
+fn resolved() -> Hidegit {
+    let mut state = sample::conflicted();
+    state.app.repos[0].state = RepoState::Rebasing;
+    for message in [
+        RepoMessage::ConflictResolved(0, Resolution::Theirs),
+        RepoMessage::ConflictStepped(2),
+        RepoMessage::ConflictResolved(2, Resolution::Both),
+    ] {
+        let _ = state.update(Message::Repo(0, message));
+    }
+    state
+}
+
+fn signed_out() -> Hidegit {
+    let mut state = sample::repository();
+    state.app.repos[0].prs.items.clear();
+    state
+}
+
+/// The last poll failed.
+fn stale() -> Hidegit {
+    let mut state = sample::pull_requests();
+    let why = "The network is unreachable.".to_owned();
+    state.app.repos[0].prs.state = PrState::Stale(why);
+    state
+}
+
+/// A plan Git would refuse.
+fn refused() -> Hidegit {
+    let mut state = sample::planning();
+    let squash = RepoMessage::PlanActionChosen(0, RebaseAction::Squash);
+    let _ = state.update(Message::Repo(0, squash));
+    state
+}
+
+fn palette() -> Message {
+    Message::PaletteRequested
+}
+
+fn searching() -> Message {
+    Message::Repo(0, RepoMessage::SearchRequested)
+}
+
+fn actions() -> Message {
+    let commit = sample::history(10).app.repos[0].graph.commits[0].id;
+    Message::Repo(0, RepoMessage::CommitActionsRequested(commit))
+}
+
+fn confirming() -> Message {
+    let paths = vec!["src/graph.rs".into(), "README.md".into()];
+    Message::Repo(0, RepoMessage::DiscardRequested(paths))
+}
+
+fn signing_in() -> Message {
+    Message::DeviceCodeIssued(Box::new(DeviceCode {
+        user_code: "WDJB-MJHT".to_owned(),
+        verification_uri: "https://github.com/login/device".to_owned(),
+        expires_in: std::time::Duration::from_secs(900),
+    }))
+}
+
+fn asking() -> Message {
+    let head = "feature/graph".to_owned();
+    let base = "main".to_owned();
+    Message::PromptRequested(Box::new(Prompt {
+        kind: PromptKind::NewPullRequest { head, base },
+        title: "Open a pull request from feature/graph into main".to_owned(),
+        confirm_label: "Create".to_owned(),
+        fields: vec![
+            PromptField::prefilled("Title", "Draw merges without crossing lanes"),
+            PromptField::new("Description", "What it changes, and why"),
+        ],
+    }))
 }
 
 type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
@@ -43,9 +147,21 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             total: Some(10),
         }),
     });
-    let mut history = sample::repository();
+    let mut history = sample::history(2_000);
     let repo = &mut history.app.repos[0];
-    repo.selection = Some(Selection::Commit(repo.graph.commits[0].id));
+    repo.selection = Some(Selection::Commit(repo.graph.commits[3].id));
+    let mut deep = sample::history(2_000);
+    deep.app.layout.widen_history(true);
+    let graph = &mut deep.app.repos[0].graph;
+    graph.scroll = 280.5;
+    deep.app.repos[0].selection = Some(Selection::Commit(graph.commits[284].id));
+    let mut narrow = sample::history(2_000);
+    let graph = &mut narrow.app.repos[0].graph;
+    graph.scroll = 300.0;
+    narrow.app.repos[0].selection = Some(Selection::Commit(graph.commits[302].id));
+    let mut wide = sample::history(2_000);
+    wide.app.layout.widen_history(true);
+    wide.app.text = Catalogue::for_locale("pt-BR");
     let mut merging = sample::changed();
     merging.app.repos[0].state = RepoState::Rebasing;
     merging.app.toasts = vec![Toast {
@@ -59,7 +175,50 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     welcome.app.active = None;
     let mut portuguese = sample::changed();
     portuguese.app.text = Catalogue::for_locale("pt-BR");
+    let mut picked = sample::changed();
+    if let DetailPane::WorkingDirectory { lines, .. } = &mut picked.app.repos[0].detail {
+        lines.extend([(0, 2), (0, 3)]);
+    }
+    let mut beside = sample::commit();
+    beside.app.repos[0].diff_mode = DiffMode::SideBySide;
+    let mut binary = sample::commit();
+    if let DetailPane::Commit { file, .. } = &mut binary.app.repos[0].detail {
+        *file = 3;
+    }
     vec![
+        ("commit", sample::commit(), |_, _, _| {}),
+        ("side-by-side", beside, |_, _, _| {}),
+        ("binary", binary, |_, _, _| {}),
+        ("untracked", sample::untracked(), |_, _, _| {}),
+        ("picture", sample::picture(false), |_, _, _| {}),
+        ("picture-added", sample::picture(true), |_, _, _| {}),
+        ("picked", picked, |_, _, _| {}),
+        ("blame", sample::blamed(), |_, _, _| {}),
+        ("pull-request", sample::pull_requests(), |_, _, _| {}),
+        (
+            "pull-requests",
+            sample::pull_requests(),
+            |bar, window, cx| {
+                bar.open_branches(1, window, cx);
+            },
+        ),
+        ("pull-requests-stale", stale(), |bar, window, cx| {
+            bar.open_branches(1, window, cx);
+        }),
+        ("signed-out", signed_out(), |bar, window, cx| {
+            bar.open_branches(1, window, cx);
+        }),
+        ("planning", sample::planning(), |_, _, _| {}),
+        ("planning-first", refused(), |_, _, _| {}),
+        ("resolving", sample::conflicted(), |_, _, _| {}),
+        ("resolving-decided", resolved(), |_, _, _| {}),
+        ("confirming", over(confirming()), |_, _, _| {}),
+        ("asking", over(asking()), |_, _, _| {}),
+        ("signing-in", over(signing_in()), |_, _, _| {}),
+        ("palette", over(palette()), |_, _, _| {}),
+        ("searching", over(searching()), |_, _, _| {}),
+        ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),
+        ("commit-menu", over(actions()), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
         }),
@@ -72,10 +231,27 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
+        ("committed", sample::committed(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
+        ("history-wide", wide, |_, _, _| {}),
+        ("history-deep", deep, |_, _, _| {}),
+        ("history-folded", narrow, |_, _, _| {}),
         ("rebasing", merging, |_, _, _| {}),
         ("welcome", welcome, |_, _, _| {}),
     ]
+}
+
+fn headless(palette: &Palette) -> HeadlessAppContext {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        hidegit_gpui::init(cx);
+        cx.set_global(Theme::new(palette));
+    });
+    cx
 }
 
 fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -85,15 +261,7 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         ("alucard", &Palette::ALUCARD),
     ] {
         for (name, state, pose) in states() {
-            let mut cx = HeadlessAppContext::with_platform(
-                gpui_platform::current_platform(true).text_system(),
-                Arc::new(Assets),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.update(|cx| {
-                hidegit_gpui::init(cx);
-                cx.set_global(Theme::new(palette));
-            });
+            let mut cx = headless(palette);
             let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
                 let shell = shell(state, window, cx);
                 let bar = shell.read(cx).bar().clone();
@@ -103,6 +271,25 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             cx.run_until_parked();
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("window-{name}-{theme}.png")))?;
+        }
+        for (section, name) in ["appearance", "tools", "window", "alerts", "diagnostics"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cx = headless(palette);
+            let window = cx.open_window(size(px(760.), px(560.)), |window, cx| {
+                let mut state = sample::changed();
+                state.app.alerts.quiet_hours.enabled = true;
+                let model = cx.new(|cx| Model::fixed(state, cx));
+                cx.new(|cx| {
+                    let mut settings = Settings::new(model, window, cx);
+                    settings.show(section, cx);
+                    settings
+                })
+            })?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into())?
+                .save(folder.join(format!("settings-{name}-{theme}.png")))?;
         }
     }
     Ok(())

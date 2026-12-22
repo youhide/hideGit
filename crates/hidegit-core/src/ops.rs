@@ -22,9 +22,12 @@ pub struct CommitOpts {
     pub sign_off: bool,
     /// Allow a commit that changes nothing.
     pub allow_empty: bool,
+    /// Keep the author and the date of this commit, for one that replaces it.
+    pub author_of: Option<ObjectId>,
 }
 
-/// A patch to apply to the index, for hunk- and line-level staging.
+/// A patch to apply to part of a file: to the index, for hunk- and line-level
+/// staging, or to the working directory, to discard.
 ///
 /// Staging part of a file is done by feeding `git apply --cached` a patch
 /// rather than by rewriting the index directly: the same code path handles
@@ -34,10 +37,12 @@ pub struct Patch {
     pub file: PathBuf,
     /// The patch text, in unified diff format.
     ///
-    /// Built by [`crate::patch::serialize`] from the diff the staging view is
-    /// already showing, so what is applied is what was on screen.
+    /// Built by [`crate::patch::serialize`], or by
+    /// [`crate::patch::serialize_reverse`] when `reverse` is set, from the diff
+    /// the staging view is already showing, so what is applied is what was on
+    /// screen.
     pub text: String,
-    /// Apply in reverse — how unstaging is expressed.
+    /// Apply in reverse — how unstaging and discarding are expressed.
     pub reverse: bool,
 }
 
@@ -279,6 +284,16 @@ impl RebasePlan {
             Self::Ordinary | Self::Autosquash => &[],
         }
     }
+}
+
+/// The commit a rebase stopped at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RebasePaused {
+    /// Its id from before the rebase.
+    pub at: ObjectId,
+    /// Whether it has been committed, and `HEAD` is what it became. Not so after
+    /// a conflict, where the resolution is still to be committed.
+    pub applied: bool,
 }
 
 /// How a rebase, cherry-pick or revert ended.

@@ -32,14 +32,15 @@ use std::path::Path;
 
 use crate::error::GitError;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, Head, LogPage, ObjectId, ReflogEntry,
-    Refs, Remote, RepoState, RevSpec, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
-    MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePlan,
-    ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
-    StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePaused,
+    RebasePlan, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
+    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 
 /// Everything hideGit can ask of a repository.
@@ -92,6 +93,14 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+
+    /// The whole of a file on both sides of `target`, for what is not shown as
+    /// lines. `from` is what it is called on the old side.
+    fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
+
+    /// The diff that adding an untracked file would make, or `None` when `path`
+    /// is a folder.
+    fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
 
@@ -184,6 +193,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError>;
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError>;
+
+    /// Applies a patch to the working directory and leaves the index alone:
+    /// discarding part of a file, when the patch is a reversed one.
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError>;
 
     /// Returns the new commit's id, read back rather than assumed: a hook or a
     /// signature can change what was actually recorded.
@@ -338,6 +351,22 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// far as `mode` says.
     fn reset(&self, target: &StartPoint, mode: ResetMode) -> Result<(), GitError>;
 
+    /// Takes back `id`, the commit that was just made: its changes end up staged,
+    /// as they were before it.
+    ///
+    /// Refused unless `id` is still what `HEAD` points at. Anything committed on
+    /// top of it since, in a terminal for example, would go with it.
+    fn undo_commit(&self, id: ObjectId) -> Result<(), GitError> {
+        let pushed = self.refs()?.remotes.iter().any(|b| b.target == id);
+        if pushed || self.head()?.target() != Some(id) {
+            return Err(GitError::NotUndoable);
+        }
+        match self.commit(id)?.commit.parents[..] {
+            [parent] => self.reset(&StartPoint::Commit(parent), ResetMode::Soft),
+            _ => Err(GitError::NotUndoable),
+        }
+    }
+
     /// Continues, aborts or skips the operation currently in progress.
     ///
     /// Which `git` command this runs depends on [`RepoState`], because Git has
@@ -346,6 +375,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// the state here rather than asking the caller to pass it means the UI
     /// cannot get the pairing wrong.
     fn control_sequence(&self, control: SequenceControl) -> Result<SequenceOutcome, GitError>;
+
+    /// Where the rebase in progress stopped, or `None` when there is none, or it
+    /// stopped at no commit in particular.
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError>;
 
     /// The reflog for `ref_name`, most recent entry first.
     ///

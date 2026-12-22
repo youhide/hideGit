@@ -14,15 +14,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, Head, LogPage, ObjectId, ReflogEntry,
-    Refs, Remote, RepoState, RevSpec, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebaseAction, RebasePlan, RebaseStep, ResetMode, SearchQuery, SearchResults,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec,
-    WorktreeSpec,
+    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebaseStep, ResetMode, SearchQuery,
+    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
+    SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use crate::process::GitCommand;
 
@@ -110,6 +111,29 @@ impl HybridBackend {
     /// sees what just happened.
     fn write(&self, command: GitCommand) -> Result<(), GitError> {
         command.cwd(&self.workdir).takes_locks().run()?;
+        self.invalidate();
+        Ok(())
+    }
+
+    /// Applies a patch with `command`, which is `git apply` and where to.
+    fn apply(&self, command: GitCommand, patch: &Patch) -> Result<(), GitError> {
+        // A user who has told Git to fix whitespace, or to refuse it, meant the
+        // patches they receive. This one is their own file, given back as it is.
+        let mut command = command.arg("--whitespace=nowarn");
+        if patch.reverse {
+            command = command.arg("--reverse");
+        }
+
+        // The patch arrives on stdin rather than through a temporary file:
+        // nothing to name, nothing to clean up, and no window in which a path
+        // built from repository content reaches the filesystem. `-` is the
+        // operand meaning stdin, and it goes after `--` like any other so a
+        // patch can never be mistaken for a flag.
+        command
+            .operands(["-"])
+            .cwd(&self.workdir)
+            .takes_locks()
+            .run_with_stdin(Some(patch.text.as_bytes()))?;
         self.invalidate();
         Ok(())
     }
@@ -319,6 +343,14 @@ impl GitBackend for HybridBackend {
         gix_read::diff(&self.repo(), target)
     }
 
+    fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {
+        gix_read::sides(&self.repo(), target, from, path)
+    }
+
+    fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError> {
+        gix_read::untracked(&self.repo(), path)
+    }
+
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {
         gix_read::read_blob(&self.repo(), id)
     }
@@ -399,24 +431,7 @@ impl GitBackend for HybridBackend {
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
         self.guard_index()?;
-
-        // The patch arrives on stdin rather than through a temporary file:
-        // nothing to name, nothing to clean up, and no window in which a path
-        // built from repository content reaches the filesystem.
-        let mut command = GitCommand::new("apply").arg("--cached");
-        if patch.reverse {
-            command = command.arg("--reverse");
-        }
-        // `-` is the operand meaning stdin, and it goes after `--` like any
-        // other so a patch can never be mistaken for a flag.
-        command = command.operands(["-"]);
-
-        command
-            .cwd(&self.workdir)
-            .takes_locks()
-            .run_with_stdin(Some(patch.text.as_bytes()))?;
-        self.invalidate();
-        Ok(())
+        self.apply(GitCommand::new("apply").arg("--cached"), patch)
     }
 
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError> {
@@ -478,6 +493,10 @@ impl GitBackend for HybridBackend {
         Ok(())
     }
 
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {
+        self.apply(GitCommand::new("apply"), patch)
+    }
+
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError> {
         self.guard_index()?;
 
@@ -498,6 +517,22 @@ impl GitBackend for HybridBackend {
         // reads from a file. hideGit's editor is not Git's, so a line the user
         // typed starting with `#` is theirs to keep.
         command = command.arg("--cleanup=whitespace");
+
+        if let Some(id) = opts.author_of {
+            let author = GitCommand::new("show")
+                .args(["--no-patch", "--date=raw", "--format=%an%x00%ae%x00%ad"])
+                .arg(id.to_hex())
+                .cwd(&self.workdir)
+                .run()?;
+            let author = author.trimmed_stdout();
+            let mut fields = author.splitn(3, '\0');
+            let mut next = || fields.next().unwrap_or_default();
+            command = command
+                .env("GIT_AUTHOR_NAME", next())
+                .env("GIT_AUTHOR_EMAIL", next())
+                // Without the `@` Git reads a small number as a calendar date.
+                .env("GIT_AUTHOR_DATE", format!("@{}", next()));
+        }
 
         command
             .cwd(&self.workdir)
@@ -1178,6 +1213,17 @@ impl GitBackend for HybridBackend {
             return Ok(SequenceOutcome::Completed);
         }
         self.sequence_state()
+    }
+
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {
+        if self.repo_state()? != RepoState::Rebasing {
+            return Ok(None);
+        }
+        // Git leaves this file only where it stopped for the commit to be
+        // changed. It holds what `HEAD` was then, which `--continue` checks.
+        let applied = self.git_dir.join("rebase-merge").join("amend").exists();
+        let at = self.stopped_at()?;
+        Ok(at.map(|at| RebasePaused { at, applied }))
     }
 
     fn reflog(&self, ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {

@@ -6,18 +6,19 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Role, SharedString, Subscription,
+    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
 use hidegit_app::message::{Message, RepoMessage};
-use hidegit_app::state::{COMPOSER_FIELD_IDS, DetailPane, FILE_FILTER_ID, OpenRepo};
+use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
 use crate::components::{Button, Checkbox, Checked};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::outside;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
 
@@ -166,6 +167,33 @@ impl Changes {
         self.send(message, window, cx);
     }
 
+    /// Opens the file `by` rows from the one that is open, or the first one.
+    pub fn step(&self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.files.len().checked_sub(1) else {
+            return;
+        };
+        let open = self.files.iter().position(|file| self.is_open(file, cx));
+        let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
+        if open != Some(to) {
+            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+            self.send(
+                RepoMessage::StagingRowSelected(self.files[to].row),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn is_open(&self, file: &ChangedFile, cx: &App) -> bool {
+        self.repo(cx).is_some_and(|repo| match &repo.detail {
+            DetailPane::WorkingDirectory {
+                selected: Some(row),
+                ..
+            } => file.holds(*row, &repo.status),
+            _ => false,
+        })
+    }
+
     fn open_menu(
         &mut self,
         file: &ChangedFile,
@@ -202,13 +230,12 @@ impl Changes {
             .danger()
             .disabled(conflicted || file.staged == Staged::Everything);
 
+        let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
+        let outside = outside::file_items(&self.model, &file.path, gone, cx);
         let menu = cx.new(|cx| {
-            Menu::new(cx)
-                .at(at)
-                .item(stage)
-                .item(unstage)
-                .separator()
-                .item(discard)
+            let menu = Menu::new(cx).at(at).item(stage).item(unstage).separator();
+            let menu = outside.into_iter().fold(menu, Menu::item);
+            menu.separator().item(discard)
         });
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -222,13 +249,7 @@ impl Changes {
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let file = &self.files[at];
-        let open = self.repo(cx).is_some_and(|repo| match &repo.detail {
-            DetailPane::WorkingDirectory {
-                selected: Some(row),
-                ..
-            } => file.holds(*row, &repo.status),
-            _ => false,
-        });
+        let open = self.is_open(file, cx);
         let (letter, color) = mark(&file.what, theme);
         let (folder, name) = split(&file.path);
         let shown = file.path.display().to_string();
@@ -420,6 +441,38 @@ impl Changes {
                         this.update(cx, |this, cx| this.commit(window, cx));
                     }),
             )
+            .children(repo.undoable().map(|last| {
+                let subject = last.draft.subject.trim();
+                let model = self.model.clone();
+                div()
+                    .debug_selector(|| "last-commit".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(text.fill("commit.last", &[("subject", &subject)])),
+                    )
+                    .child(
+                        Button::new("undo-commit", text.get("commit.undo").to_owned())
+                            .icon(Icon::Undo)
+                            .compact()
+                            .on_click(move |_, window, cx| {
+                                model.update(cx, |model, cx| {
+                                    if let Some(index) = model.state().app.active {
+                                        let undo = RepoMessage::UndoCommitRequested;
+                                        model.send(Message::Repo(index, undo), window, cx);
+                                    }
+                                });
+                            }),
+                    )
+            }))
     }
 }
 
@@ -433,7 +486,7 @@ fn checked(staged: Staged) -> Checked {
 
 /// Git's own letter for what happened to a file, and its colour. The letter says
 /// it without the colour.
-fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
+pub(crate) fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
     match what {
         What::Conflicted => ("!".into(), theme.danger),
         What::Untracked => ("?".into(), theme.success),
@@ -451,7 +504,7 @@ fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
 }
 
 /// A path as its folder, with the slash, and its name.
-fn split(path: &Path) -> (Option<String>, String) {
+pub(crate) fn split(path: &Path) -> (Option<String>, String) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -466,7 +519,7 @@ fn split(path: &Path) -> (Option<String>, String) {
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for (name, field) in [
-            (FILE_FILTER_ID, &self.filter),
+            (CHANGES_FILTER_ID, &self.filter),
             (COMPOSER_FIELD_IDS[0], &self.subject),
             (COMPOSER_FIELD_IDS[1], &self.body),
         ] {

@@ -20,6 +20,8 @@ pub enum Context {
     Search,
     /// Bound only while the command palette has the keyboard.
     Command,
+    /// Bound only while the rebase plan is up.
+    Plan,
     /// Bound only as the second key of a `G` chord.
     Chord,
     /// Bound only while a panel — settings, or this one — is up.
@@ -77,6 +79,8 @@ pub const REFERENCE: &[Group] = &[
                 ],
                 "shortcut.tab",
             ),
+            Binding::one("Cmd+Shift+E", &["Cmd+Shift+E"], "command.open-editor"),
+            Binding::one("Cmd+Shift+T", &["Cmd+Shift+T"], "command.open-terminal"),
             Binding::one("Cmd+,", &["Cmd+,"], "shortcut.settings"),
             Binding::one("Cmd+/", &["Cmd+/"], "shortcut.list"),
             Binding::one("Cmd+P", &["Cmd+P"], "shortcut.palette"),
@@ -142,6 +146,28 @@ pub const REFERENCE: &[Group] = &[
                 &["Cmd+Shift+.", "Cmd+Shift+>"],
                 "shortcut.continue",
             ),
+        ],
+    },
+    Group {
+        title: "section.plan",
+        bindings: &[
+            Binding::one("↑ / ↓", &["Up", "Down"], "shortcut.plan.select")
+                .in_context(Context::Plan),
+            Binding::one(
+                "Cmd+↑ / Cmd+↓",
+                &["Cmd+Up", "Cmd+Down"],
+                "shortcut.plan.move",
+            )
+            .in_context(Context::Plan),
+            Binding::one(
+                "P / R / E / S / F / D",
+                &["P", "R", "E", "S", "F", "D"],
+                "shortcut.plan.action",
+            )
+            .in_context(Context::Plan),
+            Binding::one("Cmd+Enter", &["Cmd+Enter"], "shortcut.plan.start")
+                .in_context(Context::Plan),
+            Binding::one("Esc", &["Esc"], "shortcut.plan.close").in_context(Context::Plan),
         ],
     },
     Group {
@@ -221,8 +247,42 @@ pub fn built_in_chords() -> Vec<&'static str> {
 /// the source does.
 pub fn chord_label(shown: &str) -> String {
     if cfg!(target_os = "macos") {
-        shown.to_owned()
+        shown.split(' ').map(symbols).collect::<Vec<_>>().join(" ")
     } else {
         shown.replace("Cmd", "Ctrl")
+    }
+}
+
+/// One chord the way a Mac's own menus write it: `⇧⌘U`.
+fn symbols(chord: &str) -> String {
+    let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
+    // The order the system uses, whatever the order it was written in.
+    let held: String = [("Ctrl", '⌃'), ("Shift", '⇧'), ("Cmd", '⌘')]
+        .into_iter()
+        .filter(|(name, _)| held.split('+').any(|part| part == *name))
+        .map(|(_, symbol)| symbol)
+        .collect();
+    let key = match key {
+        "Enter" => "↩",
+        "Backspace" => "⌫",
+        "Tab" => "⇥",
+        other => other,
+    };
+    format!("{held}{key}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_writes_a_chord_with_its_own_symbols() {
+        assert_eq!(symbols("Cmd+Shift+U"), "⇧⌘U");
+        assert_eq!(symbols("Cmd+Backspace"), "⌘⌫");
+        assert_eq!(symbols("Shift+Tab"), "⇧⇥");
+        assert_eq!(symbols("Cmd+/"), "⌘/");
+        assert_eq!(symbols("Tab"), "⇥");
+        assert_eq!(symbols("Space"), "Space");
+        assert_eq!(symbols("↑"), "↑");
     }
 }

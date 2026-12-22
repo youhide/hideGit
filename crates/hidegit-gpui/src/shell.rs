@@ -10,23 +10,26 @@ use gpui::{
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::layout::Split;
+use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
-use hidegit_app::state::{
-    App as State, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
-};
+use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
+use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{Button, IconButton, Segmented, caption};
+use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
+use crate::layers::Layers;
 use crate::model::Model;
+use crate::outside;
+use crate::resolver::Resolver;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
@@ -38,6 +41,9 @@ pub struct Shell {
     bar: Entity<Bar>,
     changes: Entity<Changes>,
     history: Entity<History>,
+    detail: Entity<Detail>,
+    layers: Entity<Layers>,
+    resolver: Entity<Resolver>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -71,11 +77,12 @@ impl Shell {
             // until the next click: a panel that closes takes its focus along.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             // Said once when the window opens too, with nothing changed.
-            cx.observe_window_appearance(window, move |_, window, cx| {
+            cx.observe_window_appearance(window, move |this, window, cx| {
                 let now = window.appearance();
                 if now != appearance {
                     appearance = now;
-                    cx.set_global(Theme::for_appearance(now));
+                    let chosen = Theme::chosen(&this.model.read(cx).state().app, now);
+                    cx.set_global(chosen);
                     window.refresh();
                 }
             }),
@@ -86,6 +93,9 @@ impl Shell {
             bar: cx.new(|cx| Bar::new(model.clone(), cx)),
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
+            detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
+            layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
+            resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -137,6 +147,13 @@ impl Shell {
         });
     }
 
+    /// Whether the history takes the whole window. Only while it is the commit
+    /// that is selected: what is selected to the right of it would be hidden.
+    fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
+        let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
+        self.past && commit && state.layout.wide_history()
+    }
+
     fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let text = &state.text;
@@ -149,14 +166,19 @@ impl Shell {
         let this = cx.entity();
         div()
             .debug_selector(|| "column".into())
-            .flex_none()
+            .map(|column| {
+                if self.wide(state, repo) {
+                    column.flex_1().min_w_0()
+                } else {
+                    column.flex_none().w(px(state.layout.sidebar()))
+                }
+            })
             .h_full()
-            .w(px(state.layout.sidebar()))
             .flex()
             .flex_col()
             .bg(theme.sidebar)
             .child(
-                div().flex_none().p_2().child(
+                div().flex_none().p_2().max_w(px(Layout::SIDEBAR)).child(
                     Segmented::new(
                         "view",
                         [changes, text.get("view.history").to_owned()],
@@ -222,11 +244,14 @@ impl Shell {
 
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        if repo.resolving().is_some() {
+            return self.resolver.clone().into_any_element();
+        }
         let clean = repo.status.is_clean() && !repo.state.is_in_progress();
         if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
             return self.what_next(state, index, repo, cx).into_any_element();
         }
-        div().into_any_element()
+        self.detail.clone().into_any_element()
     }
 
     /// Says what to do when there is nothing to commit.
@@ -318,7 +343,17 @@ impl Shell {
                             .text_color(theme.muted)
                             .child(text.get(body).to_owned()),
                     )
-                    .children(cards),
+                    .children(cards)
+                    .child(div().pt_1().flex().flex_wrap().gap_2().children(
+                        outside::ways(state).into_iter().map(|way| {
+                            let model = self.model.clone();
+                            Button::new(("way-out", way.kind as usize), way.label)
+                                .icon(way.icon)
+                                .on_click(move |_, window, cx| {
+                                    outside::open(&model, way.kind, None, window, cx);
+                                })
+                        }),
+                    )),
             )
     }
 
@@ -704,18 +739,7 @@ impl Card {
                     title: say("suggest.pr"),
                     why: text.fill("suggest.pr.why", names),
                     action: say("suggest.pr.action"),
-                    message: Message::PromptRequested(Box::new(Prompt {
-                        kind: PromptKind::NewPullRequest {
-                            head: head.clone(),
-                            base: base.clone(),
-                        },
-                        title: text.fill("suggest.pr.prompt", names),
-                        confirm_label: say("suggest.pr.confirm"),
-                        fields: vec![
-                            PromptField::new(say("suggest.pr.title"), ""),
-                            PromptField::new(say("suggest.pr.description"), ""),
-                        ],
-                    })),
+                    message: Message::PromptRequested(Box::new(new_pull_request(head, base, text))),
                 }
             }
             Suggestion::Review { number, title } => Self {
@@ -756,7 +780,17 @@ impl Render for Shell {
         let state = &self.model.read(cx).state().app;
         let active = state.active.zip(state.active_repo());
 
-        keys::shell(&self.model, &self.focus, cx)
+        // The arrows move whichever list the column shows.
+        let changes = (!self.past).then(|| self.changes.clone());
+        let step = move |by, window: &mut Window, cx: &mut App| {
+            let Some(changes) = &changes else {
+                return false;
+            };
+            changes.update(cx, |changes, cx| changes.step(by, window, cx));
+            true
+        };
+
+        keys::shell(&self.model, &self.focus, step, cx)
             .debug_selector(|| "shell".into())
             .flex()
             .flex_col()
@@ -771,17 +805,19 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(self.column(state, repo, cx))
-                    .child(self.divider(state, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.selected(state, index, repo, cx)),
-                    )
+                    .when(!self.wide(state, repo), |row| {
+                        row.child(self.divider(state, cx)).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.selected(state, index, repo, cx)),
+                        )
+                    })
                     .into_any_element(),
                 None => self.welcome(state, cx).into_any_element(),
             })
             .children(self.toasts(state, cx))
+            .child(self.layers.clone())
             .when(chrome::draws_frame(window), |frame| {
                 frame.child(chrome::resize_edges())
             })

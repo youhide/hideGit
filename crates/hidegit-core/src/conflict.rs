@@ -350,13 +350,20 @@ impl ConflictFile {
         let mut out = String::new();
         let mut next = 0;
 
-        for segment in &self.segments {
+        for (at, segment) in self.segments.iter().enumerate() {
             match segment {
                 Segment::Context(lines) => out.extend(lines.iter().map(String::as_str)),
                 Segment::Conflict(region) => {
                     let resolution = resolutions.get(next).unwrap_or(&Resolution::Unresolved);
                     next += 1;
+                    let before = out.len();
                     region.write_into(&mut out, resolution);
+                    // Typed text can end without a terminator, and what follows
+                    // would join its last line.
+                    let open = out.len() > before && terminator(&out).is_empty();
+                    if open && at + 1 < self.segments.len() {
+                        out.push_str(&region.eol);
+                    }
                 }
             }
         }
@@ -515,6 +522,21 @@ theirs line
             file.render(&[Resolution::BothReversed]),
             "context before\ntheirs line\nours line\ncontext after\n"
         );
+    }
+
+    #[test]
+    fn typed_text_without_a_last_line_break_does_not_join_what_follows() {
+        let marked = "a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> side\nb\n";
+        let typed = [Resolution::Custom(vec!["typed".to_owned()])];
+        assert_eq!(parse(marked).unwrap().render(&typed), "a\ntyped\nb\n");
+
+        // Nothing follows here, and a file may end without one.
+        let last = marked.strip_suffix("b\n").unwrap();
+        assert_eq!(parse(last).unwrap().render(&typed), "a\ntyped");
+
+        // Removing the region adds nothing either.
+        let removed = [Resolution::Custom(Vec::new())];
+        assert_eq!(parse(marked).unwrap().render(&removed), "a\nb\n");
     }
 
     #[test]

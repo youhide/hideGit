@@ -2,7 +2,7 @@
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
-use hidegit_app::state::Selection;
+use hidegit_app::state::{PrState, PromptKind, Selection};
 use hidegit_core::model::Head;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::{CheckoutTarget, ProgressUpdate};
@@ -211,6 +211,123 @@ fn the_pull_request_button_opens_the_selector_on_them(cx: &mut TestAppContext) {
             RepoMessage::Selected(Selection::PullRequest(41))
         )]
     ));
+}
+
+#[gpui::test]
+fn a_pull_request_says_how_it_stands_in_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    bench.click("bar-pull-requests");
+    // Headings are lines too: 41 and 43 are yours, 38 awaits you, 29 is given to
+    // you.
+    for mark in [
+        "mark-1-Conflicts with main",
+        "mark-1-Changes requested",
+        "mark-1-Checks failed",
+        "mark-2-Checks running",
+        "mark-4-Waiting for a review",
+        "mark-4-Checks passed",
+        "mark-6-Approved",
+    ] {
+        assert!(bench.drawn(mark), "{mark}");
+    }
+    // Not required, not configured, not known yet: nothing is claimed.
+    for mark in [
+        "mark-2-No review required",
+        "mark-6-No checks",
+        "mark-6-GitHub is still checking for conflicts",
+        "mark-4-No conflicts",
+    ] {
+        assert!(!bench.drawn(mark), "{mark}");
+    }
+    // In the same place down the list, whether or not the others are there.
+    let mut at = |mark| bench.cx.debug_bounds(mark).unwrap().left();
+    assert!(at("mark-1-Changes requested") < at("mark-1-Checks failed"));
+    // The second is a draft, which says so in front of its number.
+    assert_eq!(at("mark-1-Checks failed"), at("mark-2-Checks running"));
+}
+
+#[gpui::test]
+fn a_pull_request_is_opened_on_the_web_from_its_menu(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    bench.click("bar-pull-requests");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-1");
+    let link = bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(link.as_deref(), Some("https://example.invalid/pull/41"));
+
+    bench.click("bar-pull-requests");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::PrOpenRequested(41)))
+    ));
+}
+
+#[gpui::test]
+fn every_reason_for_an_empty_list_has_its_own_way_out(cx: &mut TestAppContext) {
+    let empty = || {
+        let mut state = sample::pull_requests();
+        state.app.repos[0].prs.items.clear();
+        state
+    };
+    let act = |cx: &mut TestAppContext, state| {
+        let mut bench = bench(cx, state);
+        bench.click("bar-pull-requests");
+        bench.click("picker-action-0");
+        (bench.sent().pop(), bench.is_open())
+    };
+
+    let mut signed_out = empty();
+    signed_out.app.forge.identity = None;
+    let (sent, open) = act(cx, signed_out);
+    assert!(matches!(sent, Some(Message::ConnectRequested)) && !open);
+
+    let mut missing = empty();
+    missing.app.repos[0].prs.state = PrState::NotInstalled {
+        install_url: "https://example.invalid/install".to_owned(),
+    };
+    let (sent, _) = act(cx, missing);
+    assert!(matches!(sent, Some(Message::OpenUrl(url)) if url.ends_with("/install")));
+
+    let (sent, _) = act(cx, empty());
+    assert!(matches!(
+        sent,
+        Some(Message::PromptRequested(prompt))
+            if matches!(&prompt.kind, PromptKind::NewPullRequest { head, .. } if head == "feature/graph")
+    ));
+
+    // Asking again keeps the list up, to see what comes.
+    let mut offline = empty();
+    offline.app.repos[0].refs.locals[0].upstream = None;
+    offline.app.repos[0].prs.state = PrState::Stale("no network".to_owned());
+    let (sent, open) = act(cx, offline);
+    assert!(matches!(
+        sent,
+        Some(Message::Repo(0, RepoMessage::PrsRefreshRequested))
+    ));
+    assert!(open);
+
+    // Nowhere to keep a token, or no forge at all: nothing to press.
+    for change in [
+        (|state: &mut Hidegit| state.app.forge.no_keychain = true) as fn(&mut Hidegit),
+        |state| state.app.repos[0].prs.repo = None,
+    ] {
+        let mut state = empty();
+        change(&mut state);
+        let mut bench = bench(cx, state);
+        bench.click("bar-pull-requests");
+        assert!(!bench.drawn("picker-action-0"));
+    }
+}
+
+#[gpui::test]
+fn what_was_known_stays_when_github_does_not_answer(cx: &mut TestAppContext) {
+    let mut state = sample::pull_requests();
+    state.app.repos[0].prs.state = PrState::Stale("no network".to_owned());
+    let mut bench = bench(cx, state);
+    bench.click("bar-pull-requests");
+    assert!(bench.drawn("picker-note") && bench.drawn("picker-row-1"));
 }
 
 #[gpui::test]

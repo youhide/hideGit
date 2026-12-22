@@ -39,5 +39,9 @@ time.workspace = true
 name = "window"
 required-features = ["fixtures"]
 
+[[example]]
+name = "scroll"
+required-features = ["fixtures"]
+
 [lints]
 workspace = true

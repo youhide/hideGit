@@ -54,6 +54,20 @@ pub enum GitError {
     #[error("a merge has a single step, so there is nothing to skip; continue or abort it")]
     NotSkippable,
 
+    /// Undoing was asked for on a commit it would not be harmless on.
+    ///
+    /// Reachable without a bug, because a terminal can commit or push between
+    /// the button being drawn and being pressed.
+    #[error(
+        "only the last commit can be undone, while it has one parent and has not been pushed; \
+         nothing was changed"
+    )]
+    NotUndoable,
+
+    /// A file that would be shown whole, and is too big for that.
+    #[error("the file is too large to show: {bytes} bytes")]
+    TooLarge { bytes: u64 },
+
     #[error(transparent)]
     Auth(#[from] AuthError),
 

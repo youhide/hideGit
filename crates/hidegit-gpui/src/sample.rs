@@ -1,13 +1,27 @@
 //! A repository with something of everything in it, for tests and pictures.
 
+use std::collections::BTreeSet;
+
 use hidegit_app::Hidegit;
-use hidegit_app::fixtures::{app_with_branches, change};
-use hidegit_app::state::{PrState, Selection};
-use hidegit_core::model::{
-    Branch, ChangeStatus, Divergence, Head, RefKind, RefName, Remote, StashEntry, Tag,
-    WorktreeStatus,
+use hidegit_app::fixtures::{app_with_branches, change, commits};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::preview::{self, Content, Preview};
+use hidegit_app::state::{
+    BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Resolver, Section, Selection,
+    StagingRow,
 };
-use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
+use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
+use hidegit_core::model::{
+    Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
+    Divergence, FileDiff, FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote,
+    RepoState, StashEntry, Tag, WorktreeStatus,
+};
+use hidegit_core::ops::BlameLine;
+use hidegit_core::ops::RebaseAction;
+use hidegit_forge::{
+    CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
+    Review, ReviewState, ReviewVerdict,
+};
 use time::OffsetDateTime;
 
 fn local(name: &str) -> RefName {
@@ -23,6 +37,7 @@ fn local(name: &str) -> RefName {
 pub fn repository() -> Hidegit {
     let mut app = app_with_branches();
     app.app.recents = ["/work/hideterm", "/work/hidecore"].map(Into::into).into();
+    app.app.installed = hidegit_app::tools::Installed::stand_in();
     let repo = &mut app.app.repos[0];
     let target = repo.graph.commits[0].id;
     repo.path = "/work/hidegit".into();
@@ -88,18 +103,483 @@ pub fn repository() -> Hidegit {
 }
 
 /// The same repository with changes: `README.md` staged, `src/graph.rs` staged in
-/// part, and `notes.txt` untracked.
+/// part and open, and `notes.txt` untracked.
 pub fn changed() -> Hidegit {
     let mut app = repository();
-    app.app.repos[0].status = WorktreeStatus {
-        staged: vec![
-            change("README.md", ChangeStatus::Modified),
-            change("src/graph.rs", ChangeStatus::Modified),
-        ],
-        unstaged: vec![change("src/graph.rs", ChangeStatus::Modified)],
+    let repo = &mut app.app.repos[0];
+    let modified = |path| change(path, ChangeStatus::Modified);
+    repo.status = WorktreeStatus {
+        staged: vec![modified("README.md"), modified("src/graph.rs")],
+        unstaged: vec![modified("src/graph.rs")],
         untracked: vec!["notes.txt".into()],
         ..WorktreeStatus::default()
     };
+    let staged = Diff {
+        files: vec![
+            diff_of("README.md", ChangeStatus::Modified, README),
+            diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH_STAGED),
+        ],
+        ..Diff::default()
+    };
+    let unstaged = Diff {
+        files: vec![diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH)],
+        ..Diff::default()
+    };
+    repo.detail = DetailPane::WorkingDirectory {
+        staged: Box::new(staged),
+        unstaged: Box::new(unstaged),
+        selected: Some(StagingRow {
+            section: Section::Unstaged,
+            index: 0,
+        }),
+        lines: BTreeSet::new(),
+    };
+    app
+}
+
+/// The same, with the untracked file open.
+pub fn untracked() -> Hidegit {
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    if let DetailPane::WorkingDirectory { selected, .. } = &mut repo.detail {
+        *selected = Some(StagingRow {
+            section: Section::Untracked,
+            index: 0,
+        });
+    }
+    let file = diff_of("notes.txt", ChangeStatus::Added, NEW);
+    repo.preview = preview::wanted(repo).map(|of| Preview {
+        of,
+        content: Some(Content::Added(file)),
+    });
+    app
+}
+
+/// A commit whose open file is a picture: changed, or only added.
+pub fn picture(added: bool) -> Hidegit {
+    let mut app = commit();
+    let repo = &mut app.app.repos[0];
+    if let DetailPane::Commit { file, diff, .. } = &mut repo.detail {
+        *file = 3;
+        if !added {
+            diff.files[3].status = ChangeStatus::Modified;
+        }
+    }
+    let old = include_bytes!("../../../assets/generated/window-icon-256.png").to_vec();
+    let new = include_bytes!("../../../assets/generated/icon-512.png").to_vec();
+    repo.preview = preview::wanted(repo).map(|of| Preview {
+        of,
+        content: Some(Content::Picture {
+            old: (!added).then(|| old.into()),
+            new: Some(new.into()),
+        }),
+    });
+    app
+}
+
+/// A repository whose last commit was just made here.
+pub fn committed() -> Hidegit {
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    let draft = Draft {
+        subject: "Draw merges without crossing lanes".to_owned(),
+        ..Draft::default()
+    };
+    if let Some(id) = repo.head.target() {
+        repo.last_commit = Some(LastCommit { id, draft });
+    }
+    // Or it would have been pushed already.
+    repo.refs.remotes.clear();
+    app
+}
+
+/// The same repository with its last commit open: a message with a body, applied
+/// by somebody else than its author, and four files.
+pub fn commit() -> Hidegit {
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let mut commit = repo.graph.commits[0].clone();
+    commit.summary = "Draw merges without crossing lanes".to_owned();
+    commit.body = Some(
+        "A merge used to take the first free lane, which sent its edge across every branch\n\
+         that was open. It now takes the lane of the parent that ends there.\n\n\
+         Closes 41."
+            .to_owned(),
+    );
+    commit.author.name = "Ana Reis".to_owned();
+    commit.committer.name = "Bruno Costa".to_owned();
+    let renamed = ChangeStatus::Renamed {
+        from: "src/lane.rs".into(),
+    };
+    let files = vec![
+        diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH),
+        diff_of("src/graph/lanes.rs", renamed, GRAPH_STAGED),
+        diff_of("docs/graph/merges.md", ChangeStatus::Added, NEW),
+        FileDiff {
+            content: FileDiffContent::Binary,
+            ..diff_of("docs/graph/merges.png", ChangeStatus::Added, "")
+        },
+    ];
+    let stats = DiffStats {
+        files_changed: files.len(),
+        insertions: 14,
+        deletions: 6,
+    };
+    repo.selection = Some(Selection::Commit(commit.id));
+    repo.detail = DetailPane::Commit {
+        detail: Box::new(CommitDetail {
+            commit,
+            changes: files
+                .iter()
+                .map(|file| change(&file.path.to_string_lossy(), file.status.clone()))
+                .collect(),
+            stats,
+        }),
+        diff: Box::new(Diff { files, stats }),
+        file: 0,
+    };
+    app
+}
+
+/// The same commit with the blame of its first file open: three commits, one of
+/// which comes back further down.
+pub fn blamed() -> Hidegit {
+    let mut app = commit();
+    let repo = &mut app.app.repos[0];
+    let ids: Vec<_> = repo.graph.commits.iter().map(|c| c.id).collect();
+    let touched = |line: usize| match line {
+        0..=2 => 1,
+        3..=4 => 0,
+        5..=8 => 1,
+        _ => 2,
+    };
+    let lines = BLAMED.lines().enumerate().map(|(at, text)| BlameLine {
+        commit: ids[touched(at) % ids.len()],
+        lineno: at as u32 + 1,
+        text: text.to_owned(),
+    });
+    repo.blame = Some(BlameView {
+        path: "src/graph.rs".into(),
+        at: ids[0],
+        lines: lines.collect(),
+        commits: repo
+            .graph
+            .commits
+            .iter()
+            .map(|commit| (commit.id, commit.clone()))
+            .collect(),
+    });
+    app
+}
+
+const BLAMED: &str = "\
+impl Lanes {
+    /// The lane a commit is drawn in.
+    pub fn place(&mut self, commit: &Commit) -> usize {
+        let lane = self.reserved(commit.id).unwrap_or_else(|| self.next());
+        for parent in &commit.parents {
+            self.edges.push(Edge { from: lane, to: *parent });
+        }
+        lane
+    }
+
+    fn close(&mut self, lane: usize) {
+        self.open.remove(&lane);
+        self.count = self.open.len();
+    }
+}
+";
+
+const README: &str = "\
+@@ -1,4 +1,5 @@
+ # hideGit
+ 
+-A Git client.
++A simple, native Git client.
++It starts before you let go of the mouse.
+ ";
+
+const GRAPH: &str = "\
+@@ -18,9 +18,10 @@ impl Lanes {
+     /// The lane a commit is drawn in.
+     pub fn place(&mut self, commit: &Commit) -> usize {
+-        let lane = self.free.pop().unwrap_or(self.count);
++        let lane = self.reserved(commit.id).unwrap_or_else(|| self.next());
+         for parent in &commit.parents {
+-            self.edges.push((lane, *parent));
++            // An edge ends in the lane its parent is drawn in, however far.
++            self.edges.push(Edge { from: lane, to: *parent });
+         }
+         lane
+     }
+@@ -52,6 +53,4 @@ impl Lanes {
+     fn close(&mut self, lane: usize) {
+         self.open.remove(&lane);
+-        if self.open.is_empty() {
+-            self.count = 0;
+-        }
++        self.count = self.open.len();
+     }
+";
+
+const GRAPH_STAGED: &str = "\
+@@ -1,4 +1,5 @@
+ //! Which lane each commit is drawn in.
+ 
++use std::collections::BTreeMap;
+ use crate::model::Commit;
+ ";
+
+const NEW: &str = "\
+@@ -0,0 +1,3 @@
++# Merges
++
++A merge takes the lane of the parent that ends there.
+";
+
+/// A file's diff, from the hunks as Git prints them.
+pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
+    let mut parsed: Vec<Hunk> = Vec::new();
+    let (mut old, mut new) = (0, 0);
+    for line in hunks.lines() {
+        if let Some(ranges) = line.strip_prefix("@@ -") {
+            let mut numbers = ranges
+                .split([',', ' ', '+'])
+                .filter_map(|number| number.parse().ok());
+            let mut next = || numbers.next().unwrap_or_default();
+            let (old_start, old_lines, new_start, new_lines) = (next(), next(), next(), next());
+            (old, new) = (old_start, new_start);
+            parsed.push(Hunk {
+                old_start,
+                old_lines,
+                new_start,
+                new_lines,
+                header: line.to_owned(),
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        let kind = match line.as_bytes().first() {
+            Some(b'+') => LineKind::Added,
+            Some(b'-') => LineKind::Removed,
+            _ => LineKind::Context,
+        };
+        let number = |count: &mut u32, absent| {
+            (kind != absent).then(|| {
+                *count += 1;
+                *count - 1
+            })
+        };
+        let line = DiffLine {
+            kind,
+            old_lineno: number(&mut old, LineKind::Added),
+            new_lineno: number(&mut new, LineKind::Removed),
+            text: line.get(1..).unwrap_or_default().to_owned(),
+            no_newline: false,
+        };
+        if let Some(hunk) = parsed.last_mut() {
+            hunk.lines.push(line);
+        }
+    }
+    FileDiff {
+        path: path.into(),
+        status,
+        content: FileDiffContent::Text { hunks: parsed },
+    }
+}
+
+/// A merge stopped by two files, with the first open in the resolver. It has
+/// three conflicts: an ordinary one, one a side deleted, and one with a long
+/// line.
+pub fn conflicted() -> Hidegit {
+    const FILE: &str = "\
+//! Lanes.
+<<<<<<< HEAD
+pub fn lanes(commits: &[Commit]) -> Vec<Lane> {
+    let mut free = Vec::new();
+    for commit in commits {
+        place(commit, &mut free);
+    }
+=======
+pub fn lanes(commits: &[Commit], from: Checkpoint) -> Vec<Lane> {
+    let mut free = from.free;
+    for commit in &commits[from.row..] {
+        place(commit, &mut free);
+    }
+>>>>>>> main
+    free
+}
+<<<<<<< HEAD
+=======
+
+/// The lanes a merge opens.
+fn opened(commit: &Commit) -> usize {
+    commit.parents.len().saturating_sub(1)
+}
+>>>>>>> main
+<<<<<<< HEAD
+const COLORS: usize = 6;
+=======
+const COLORS: usize = 8; // As many as the theme has, so that no two lanes side by side are the same
+>>>>>>> main
+";
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    repo.state = RepoState::Merging;
+    repo.status.state = RepoState::Merging;
+    repo.status.conflicted = ["src/lanes.rs", "Cargo.lock"]
+        .map(|path| Conflict {
+            path: path.into(),
+            kind: ConflictKind::BothModified,
+        })
+        .into();
+    let file = hidegit_core::conflict::parse(FILE).expect("it is well formed");
+    if let DetailPane::WorkingDirectory { selected, .. } = &mut repo.detail {
+        *selected = Some(StagingRow {
+            section: Section::Conflicted,
+            index: 0,
+        });
+    }
+    repo.resolver = Some(Resolver::new("src/lanes.rs".into(), file));
+    app
+}
+
+/// A rebase of eight commits being planned: one to reword, one folded into it,
+/// and one left out.
+pub fn planning() -> Hidegit {
+    let mut app = history(200);
+    let commits = &app.app.repos[0].graph.commits;
+    let mut commits: Vec<_> = commits.iter().filter(|c| !c.is_merge()).take(8).collect();
+    commits.reverse();
+    let loaded = Ok((
+        "origin/main".to_owned(),
+        commits.into_iter().cloned().collect(),
+    ));
+    let loaded = RepoMessage::RebasePlanLoaded(Box::new(loaded));
+    let _ = app.update(Message::Repo(0, loaded));
+    for (at, action) in [
+        (5, RebaseAction::Drop),
+        (3, RebaseAction::Fixup),
+        (2, RebaseAction::Reword),
+    ] {
+        let _ = app.update(Message::Repo(0, RepoMessage::PlanActionChosen(at, action)));
+    }
+    app
+}
+
+/// The same repository with `count` commits of history that branches and merges:
+/// one lane that goes on, short branches merged into it, a merge of three, and
+/// branches that stay open long enough to run out of room in the column.
+pub fn history(count: usize) -> Hidegit {
+    const BLOCK: usize = 8;
+    let who = ["Ana Reis", "Bruno Costa", "Chen Wei", "Dara Osei"];
+    let what = [
+        "Merge pull request 88 from feature/graph",
+        "feat(gpui): paint the lanes under the nodes",
+        "refactor(core): a window of rows resumes from a checkpoint",
+        "fix(app): keep the place when a page arrives",
+        "test(core): two branches that merge each other",
+        "docs: what a boundary commit looks like",
+        "wip: a wider history",
+        "chore: update the dependencies",
+    ];
+    let mut commits = commits(count);
+    let ids: Vec<_> = commits.iter().map(|commit| commit.id).collect();
+    let now = OffsetDateTime::now_utc();
+    for (at, commit) in commits.iter_mut().enumerate() {
+        let block = at / BLOCK;
+        let start = block * BLOCK;
+        let next = start + BLOCK;
+        let parents: &[usize] = match at - start {
+            0 if block.is_multiple_of(5) => &[start + 1, start + 3, start + 6],
+            0 => &[start + 1, start + 3],
+            1 => &[start + 2],
+            3 => &[start + 4],
+            4 => &[start + 5],
+            6 => &[start + 7],
+            // Open for longer in some stretches than in others.
+            7 => &[start + BLOCK * (1 + block % 40 / 4)],
+            _ => &[next],
+        };
+        let parents = parents.iter().filter_map(|&parent| ids.get(parent));
+        commit.parents = parents.copied().collect();
+        commit.summary = what[at - start].to_owned();
+        commit.author.name = who[(at * 7 + block) % who.len()].to_owned();
+        commit.time = now - time::Duration::minutes(37 * at as i64);
+    }
+
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let tag = repo.refs.tags[0].name.clone();
+    let branches = repo.refs.locals.iter().chain(&repo.refs.remotes);
+    let mut names = branches.map(|branch| branch.name.clone());
+    for (at, take) in [(0, 1), (3, 1), (6, 3)] {
+        if let Some(commit) = commits.get_mut(at) {
+            commit.refs = names.by_ref().take(take).collect();
+        }
+    }
+    if let Some(commit) = commits.get_mut(8) {
+        commit.refs = vec![tag];
+    }
+    repo.selection = commits.first().map(|commit| Selection::Commit(commit.id));
+    repo.graph = GraphView {
+        total: count,
+        checkpoints: Some(Checkpoints::build(&commits, CHECKPOINT_INTERVAL)),
+        ..GraphView::default()
+    };
+    repo.graph.append(commits);
+    app
+}
+
+/// Signed in, with one pull request of every kind in the list and the first of
+/// them open.
+pub fn pull_requests() -> Hidegit {
+    let mut app = repository();
+    app.app.forge.identity = Some(Identity {
+        login: "ana-reis".to_owned(),
+        name: None,
+        avatar_url: None,
+    });
+    let repo = &mut app.app.repos[0];
+    let mut draft = pull_request(43, "Try a wider history", PrRole::Author);
+    draft.draft = true;
+    draft.checks = CheckState::Pending;
+    draft.review = ReviewState::NotRequired;
+    let mut assigned = pull_request(29, "Update the dependencies", PrRole::Assignee);
+    assigned.checks = CheckState::None;
+    assigned.review = ReviewState::Approved;
+    assigned.merge = MergeState::Unknown;
+    let items = &mut repo.prs.items;
+    items[0].checks = CheckState::Failing;
+    items[0].review = ReviewState::ChangesRequested;
+    items[0].merge = MergeState::Conflicting;
+    items[0].comments = 4;
+    items[0].updated = OffsetDateTime::now_utc() - time::Duration::hours(3);
+    items.extend([draft, assigned]);
+    let review = |author: &str, verdict, days| Review {
+        author: author.to_owned(),
+        verdict,
+        submitted: OffsetDateTime::now_utc() - time::Duration::days(days),
+    };
+    let detail = PullRequestDetail {
+        pr: items[0].clone(),
+        lifecycle: Lifecycle::Open,
+        body: "A merge used to take the first free lane, which sent its edge across every \
+               branch that was open.\r\n\r\nIt now takes the lane of the parent that ends \
+               there.\r\n\r\n- [x] both themes\r\n- [ ] measured on a Mac"
+            .to_owned(),
+        reviews: vec![
+            review("bruno-costa", ReviewVerdict::ChangesRequested, 1),
+            review("chen-wei", ReviewVerdict::Approved, 2),
+            review("dara-osei", ReviewVerdict::Commented, 5),
+        ],
+        commits: 3,
+        changed_files: 5,
+        additions: 214,
+        deletions: 37,
+    };
+    repo.selection = Some(Selection::PullRequest(41));
+    repo.detail = DetailPane::PullRequest(Box::new(detail));
     app
 }
 

@@ -357,6 +357,33 @@ fn cut_and_paste_go_through_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "abab");
 }
 
+/// A token is drawn as dots, three bytes for each of its own, and stays put.
+#[gpui::test]
+fn a_secret_is_edited_like_any_text_and_is_given_to_nobody(cx: &mut TestAppContext) {
+    let (view, cx) = field_bench(cx, false);
+    view.update_in(cx, |bench, window, cx| {
+        let field = cx.new(|cx| TextField::new("Token", window, cx).secret());
+        field.focus_handle(cx).focus(window, cx);
+        bench.field = field;
+    });
+    cx.simulate_input("ghp two");
+    cx.simulate_keystrokes("left backspace");
+    assert_eq!(text(&view, cx), "ghp to");
+
+    // A press past the end puts the caret at the end, and not past it.
+    cx.simulate_click(point(px(250.), px(10.)), Modifiers::default());
+    cx.simulate_input("!");
+    assert_eq!(text(&view, cx), "ghp to!");
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".to_owned()));
+    cx.simulate_keystrokes(secondary!("a"));
+    cx.simulate_keystrokes(secondary!("c"));
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("before"));
+    let printed = view.read_with(cx, |bench, cx| format!("{:?}", bench.field.read(cx)));
+    assert!(!printed.contains("ghp"), "{printed}");
+}
+
 #[gpui::test]
 fn undo_takes_back_a_word_at_a_time(cx: &mut TestAppContext) {
     let (view, cx) = field_bench(cx, false);

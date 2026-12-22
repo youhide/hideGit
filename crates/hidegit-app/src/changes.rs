@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hidegit_core::model::{ChangeStatus, WorktreeStatus};
+use hidegit_core::model::{ChangeStatus, FileChange, WorktreeStatus};
 
 use crate::i18n::Catalogue;
 use crate::message::RepoMessage;
@@ -133,6 +133,42 @@ impl ChangedFile {
     pub fn is_conflicted(&self) -> bool {
         self.what == What::Conflicted
     }
+}
+
+/// The two halves of a file that is staged in part: what is not staged, and
+/// what is. Nothing for a file that has only one.
+pub fn halves(path: &Path, status: &WorktreeStatus) -> Option<(StagingRow, StagingRow)> {
+    let find = |section, changes: &[FileChange]| {
+        let index = changes.iter().position(|change| change.path == path)?;
+        Some(StagingRow { section, index })
+    };
+    Some((
+        find(Section::Unstaged, &status.unstaged)?,
+        find(Section::Staged, &status.staged)?,
+    ))
+}
+
+/// Which row to open once the working directory was read again.
+///
+/// The file that was open, wherever it is now: the same half of it when there
+/// still is one, and the other when that was all staged or unstaged. A file that
+/// is gone gives way to the first one, so that there is something to read.
+pub fn reopen(status: &WorktreeStatus, was: Option<(Section, &Path)>) -> Option<StagingRow> {
+    let files = ChangedFile::all(status);
+    let file = was.and_then(|(_, path)| files.iter().find(|file| file.path == path));
+    if let (Some(file), Some((section, path))) = (file, was) {
+        let same = halves(path, status).and_then(|(unstaged, staged)| {
+            [unstaged, staged]
+                .into_iter()
+                .find(|r| r.section == section)
+        });
+        return Some(same.unwrap_or(file.row));
+    }
+    // Opening a conflict starts the resolver, which is for the person to ask.
+    files
+        .iter()
+        .find(|file| !file.is_conflicted())
+        .map(|file| file.row)
 }
 
 /// How much of `files` is staged, for the checkbox above them all.

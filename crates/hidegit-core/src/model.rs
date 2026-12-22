@@ -417,6 +417,14 @@ pub struct Commit {
 }
 
 impl Commit {
+    /// The whole message, as Git stores it.
+    pub fn message(&self) -> String {
+        match &self.body {
+            Some(body) => format!("{}\n\n{body}", self.summary),
+            None => self.summary.clone(),
+        }
+    }
+
     /// A commit with more than one parent.
     pub fn is_merge(&self) -> bool {
         self.parents.len() > 1
@@ -548,6 +556,14 @@ pub enum DiffTarget {
     Staged,
     /// Working tree against the index — what has not been staged.
     Unstaged,
+}
+
+/// Everything a file holds on the two sides of a diff.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sides {
+    /// `None` when there is no file on this side.
+    pub old: Option<Vec<u8>>,
+    pub new: Option<Vec<u8>>,
 }
 
 /// A whole diff.

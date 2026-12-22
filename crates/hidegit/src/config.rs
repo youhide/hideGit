@@ -58,6 +58,7 @@ pub struct Config {
     /// rather than a config copy and a UI copy that drift apart.
     pub alerts: hidegit_forge::AlertPrefs,
     pub diagnostics: DiagnosticsConfig,
+    pub tools: ToolsConfig,
     /// `command = "chord"`, overriding the built-in bindings.
     ///
     /// Held as plain strings: which command names exist and what a chord may
@@ -69,17 +70,29 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeConfig {
-    /// Name of the theme to use. Custom themes are TOML files in the config
-    /// directory (M6); an unknown name falls back to the default.
+    /// Name of the theme to use, or `system` to follow the system. Custom themes
+    /// are TOML files in the config directory (M6); an unknown name falls back to
+    /// the default.
     pub name: String,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            name: "hidegit-dark".to_owned(),
+            name: hidegit_ui::theme::Theme::SYSTEM_NAME.to_owned(),
         }
     }
+}
+
+/// What to open a repository with outside hideGit.
+///
+/// Either a name from the settings screen or a program to run. Empty for the
+/// first one that is installed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolsConfig {
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +193,8 @@ pub struct Panes {
     pub detail: f32,
     /// The file list's width inside the working directory, in pixels.
     pub files: f32,
+    /// Whether the history takes the whole window.
+    pub wide_history: bool,
 }
 
 impl Default for Panes {
@@ -188,6 +203,7 @@ impl Default for Panes {
             sidebar: hidegit_ui::layout::Layout::SIDEBAR,
             detail: hidegit_ui::layout::Layout::DETAIL,
             files: hidegit_ui::layout::Layout::FILES,
+            wide_history: false,
         }
     }
 }
@@ -198,13 +214,16 @@ impl From<hidegit_ui::layout::Layout> for Panes {
             sidebar: layout.sidebar(),
             detail: layout.detail(),
             files: layout.files(),
+            wide_history: layout.wide_history(),
         }
     }
 }
 
 impl From<Panes> for hidegit_ui::layout::Layout {
     fn from(panes: Panes) -> Self {
-        Self::restore(panes.sidebar, panes.detail, panes.files)
+        let mut layout = Self::restore(panes.sidebar, panes.detail, panes.files);
+        layout.widen_history(panes.wide_history);
+        layout
     }
 }
 
@@ -215,6 +234,10 @@ pub struct Geometry {
     pub height: f32,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    /// The display `x` and `y` are measured on. Without it they are measured
+    /// from the main one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
 }
 
 impl Default for Geometry {
@@ -224,6 +247,7 @@ impl Default for Geometry {
             height: 900.0,
             x: None,
             y: None,
+            display: None,
         }
     }
 }
@@ -239,6 +263,7 @@ impl Geometry {
             height: self.height.clamp(400.0, 16_384.0),
             x: self.x.filter(|v| v.is_finite() && *v > -10_000.0),
             y: self.y.filter(|v| v.is_finite() && *v > -10_000.0),
+            display: self.display.clone(),
         }
     }
 }
@@ -331,7 +356,7 @@ mod tests {
     #[test]
     fn a_missing_file_produces_defaults_rather_than_a_failure() {
         let config: Config = load(Path::new("/definitely/not/here/config.toml"));
-        assert_eq!(config.theme.name, "hidegit-dark");
+        assert_eq!(config.theme.name, "system");
         assert!(config.window.remember_geometry);
     }
 
@@ -342,7 +367,7 @@ mod tests {
         std::fs::write(&path, "this is not [ valid toml").unwrap();
 
         let config: Config = load(&path);
-        assert_eq!(config.theme.name, "hidegit-dark");
+        assert_eq!(config.theme.name, "system");
     }
 
     #[test]
@@ -382,7 +407,7 @@ mod tests {
         let config: Config = load(&path);
         assert!(!config.window.remember_geometry);
         assert_eq!(
-            config.theme.name, "hidegit-dark",
+            config.theme.name, "system",
             "an absent section falls back to its default"
         );
     }
@@ -449,6 +474,7 @@ mod tests {
                 height: 800.0,
                 x: Some(40.0),
                 y: Some(60.0),
+                display: None,
             },
             recents: vec![RecentRepository {
                 path: PathBuf::from("/src/hideGit"),
@@ -460,6 +486,7 @@ mod tests {
                 sidebar: 310.0,
                 detail: 0.55,
                 files: 240.0,
+                wide_history: true,
             },
         };
         save(&path, &state);
@@ -468,6 +495,7 @@ mod tests {
         assert_eq!(read.window.width, 1200.0);
         assert_eq!(read.recents.len(), 1);
         assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
+        assert!(hidegit_ui::layout::Layout::from(read.panes).wide_history());
         assert_eq!(
             read.panes.sidebar, 310.0,
             "a dragged divider survives a restart"
@@ -497,6 +525,7 @@ mod tests {
             height: -100.0,
             x: Some(-999_999.0),
             y: Some(f32::NAN),
+            display: None,
         }
         .sanitised();
 
@@ -546,6 +575,14 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
     let diagnostics = doc["diagnostics"].or_insert(Item::Table(toml_edit::Table::new()));
     diagnostics["panic_reports"] = value(settings.panic_reports);
     diagnostics["check_for_updates"] = value(settings.check_for_updates);
+
+    // Written once there is a choice to keep, and not before: an empty name
+    // means nothing to somebody reading the file.
+    if !(settings.editor.is_empty() && settings.terminal.is_empty()) || doc.contains_key("tools") {
+        let tools = doc["tools"].or_insert(Item::Table(toml_edit::Table::new()));
+        tools["editor"] = value(settings.editor.clone());
+        tools["terminal"] = value(settings.terminal.clone());
+    }
 
     let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
     alerts["enabled"] = value(settings.alerts.enabled);
@@ -622,6 +659,9 @@ pub struct Settings {
     pub panic_reports: bool,
     /// Ask GitHub, at most once a day, whether there is a newer hideGit.
     pub check_for_updates: bool,
+    /// What to open a repository with, as [`ToolsConfig`] holds it.
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[cfg(test)]
@@ -635,7 +675,31 @@ mod settings_tests {
             remember_geometry: true,
             panic_reports: false,
             check_for_updates: true,
+            editor: String::new(),
+            terminal: String::new(),
         }
+    }
+
+    #[test]
+    fn the_programs_to_open_with_are_written_once_there_is_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("[tools]"), "{after}");
+
+        let mut chosen = settings("system");
+        chosen.editor = "zed".to_owned();
+        save_settings(&path, &chosen).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "zed");
+        assert_eq!(config.tools.terminal, "");
+
+        // Back to the first one found, which has to replace what is there.
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "");
     }
 
     #[test]
@@ -746,6 +810,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -786,6 +852,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -889,6 +957,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -917,6 +987,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");

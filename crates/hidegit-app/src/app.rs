@@ -12,14 +12,16 @@ use std::sync::Arc;
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
-    DiffTarget, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
+    DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
-    ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebasePlan, ResetMode, SearchQuery,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec, WorktreeSpec,
+    ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebaseAction, RebasePlan, ResetMode,
+    SearchQuery, SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec,
+    WorktreeSpec,
 };
-use hidegit_core::patch::Selection as PatchSelection;
+use hidegit_core::patch::{self, Selection as PatchSelection};
+use hidegit_core::reword;
 use hidegit_core::watch::Change;
 use hidegit_core::{GitBackend, GitError, HybridBackend};
 
@@ -34,14 +36,15 @@ use crate::message::{
     CommitLoad, ErrorKind, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page,
     PrsLoad, Refreshed, RepoMessage, StatusLoad, UiError,
 };
+use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
-    ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, OpenRepo, Operation, PAGE_SIZE,
-    PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, ROW_HEIGHT,
-    RebaseEditor, Resolver, Screen, Section, Selection,
+    ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
+    PAGE_SIZE, PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind,
+    RebaseEditor, Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
-use crate::{alerts, commands, forge, watcher};
+use crate::{alerts, commands, forge, tools, watcher};
 
 /// How many search hits to stop at.
 ///
@@ -341,7 +344,11 @@ impl Hidegit {
         // that way to is looking at a window — not at stderr under
         // `HIDEGIT_LOG`, which is where the warning used to go and stop.
         match this.app.themes.iter().find(|t| t.name == theme).cloned() {
-            Some(theme) => this.app.theme = theme,
+            Some(theme) => {
+                this.app.theme = theme;
+                this.app.follows_system = false;
+            }
+            None if theme == crate::theme::Theme::SYSTEM_NAME => {}
             None => {
                 tracing::warn!(
                     requested = theme,
@@ -367,7 +374,7 @@ impl Hidegit {
 
         // The forge client is built off the UI thread, because building it
         // reads the keychain and a keychain can prompt.
-        let mut tasks = vec![forge::boot()];
+        let mut tasks = vec![forge::boot(), tools::look()];
         // One tab each, in the order given. The last one opened ends up active,
         // which matches the order they were typed.
         for path in initial {
@@ -482,9 +489,14 @@ impl Hidegit {
             Message::ThemeChosen(name) => {
                 // Applied immediately: a theme you have to restart to see is a
                 // theme you cannot choose between.
+                if name == crate::theme::Theme::SYSTEM_NAME {
+                    self.app.follows_system = true;
+                    return Task::none();
+                }
                 match self.app.themes.iter().find(|t| t.name == name).cloned() {
                     Some(theme) => {
                         self.app.theme = theme;
+                        self.app.follows_system = false;
                     }
                     None => tracing::warn!(requested = name, "unknown theme name"),
                 }
@@ -519,6 +531,16 @@ impl Hidegit {
                 // and decides what to write. Kept here because the panel that
                 // owns every other setting lives here too.
                 self.app.remember_geometry = !self.app.remember_geometry;
+                Task::none()
+            }
+
+            Message::ToolsFound(installed) => {
+                self.app.installed = installed;
+                Task::none()
+            }
+
+            Message::ToolChosen(kind, id) => {
+                self.app.tools.set(kind, id);
                 Task::none()
             }
 
@@ -959,7 +981,16 @@ impl Hidegit {
                 Task::none()
             }
 
-            Message::Repo(index, message) => self.update_repo(index, message),
+            Message::Repo(index, message) => {
+                // Read again after the files were: the one that is open may
+                // have been saved.
+                let again = matches!(message, RepoMessage::StatusLoaded(_));
+                let task = self.update_repo(index, message);
+                match self.preview_task(index, again) {
+                    Some(preview) => Task::batch([task, preview]),
+                    None => task,
+                }
+            }
         }
     }
 
@@ -1107,16 +1138,20 @@ impl Hidegit {
             graph,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
+            preview: None,
             focus: Pane::Graph,
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             draft: Draft::default(),
+            last_commit: None,
             prs: PrPanel {
                 repo: forge_repo,
                 ..PrPanel::default()
             },
             resolver: None,
+            parked: Vec::new(),
             plan: None,
+            rewords: Default::default(),
             blame: None,
             search: None,
             file_filter: String::new(),
@@ -1215,7 +1250,12 @@ impl Hidegit {
         // A binary file, or a selection that resolves to nothing: there is no
         // patch to build, and an empty one is an error to `git apply` rather
         // than a no-op.
-        let Some(text) = hidegit_core::patch::serialize(file, &selection) else {
+        let text = if reverse {
+            patch::serialize_reverse(file, &selection)
+        } else {
+            patch::serialize(file, &selection)
+        };
+        let Some(text) = text else {
             return Task::none();
         };
 
@@ -1226,6 +1266,54 @@ impl Hidegit {
         };
         let backend = Arc::clone(&repo.backend);
         write_task(index, move || backend.stage_patch(&patch))
+    }
+
+    /// Asks before throwing away part of the open file. Only what is not staged
+    /// can be thrown away: what is staged has to be unstaged first.
+    fn ask_to_discard(&mut self, index: usize, selection: &PatchSelection) {
+        let Some(repo) = self.app.repos.get(index) else {
+            return;
+        };
+        let DetailPane::WorkingDirectory {
+            selected: Some(row),
+            ..
+        } = &repo.detail
+        else {
+            return;
+        };
+        let Some(file) = crate::diff::open(&repo.detail) else {
+            return;
+        };
+        if row.section != Section::Unstaged {
+            return;
+        }
+        let Some(text) = patch::serialize_reverse(file, selection) else {
+            return;
+        };
+        let changed = |line: &&str| line.starts_with(['+', '-']);
+        // After the header, whose own lines start with the same signs.
+        let body = text.split_once("\n@@").map_or("", |(_, body)| body);
+        let count = body.lines().filter(changed).count();
+
+        let say = &self.app.text;
+        let what = if count == 1 {
+            "dialog.discard.lines.one"
+        } else {
+            "dialog.discard.lines.other"
+        };
+        self.app.confirming = Some(Confirmation {
+            title: say.get("dialog.discard.title").to_owned(),
+            body: say.fill(what, &[("count", &count), ("path", &file.path.display())]),
+            confirm_label: say.get("dialog.discard.confirm").to_owned(),
+            action: Box::new(Message::Repo(
+                index,
+                RepoMessage::PatchDiscardConfirmed(Box::new(Patch {
+                    file: file.path.clone(),
+                    text,
+                    reverse: true,
+                })),
+            )),
+        });
     }
 
     /// Rebuilds the lane-state checkpoints for everything loaded so far.
@@ -1318,7 +1406,7 @@ impl Hidegit {
     /// A drag on a pane divider, wherever it was raised from.
     ///
     /// The arithmetic is [`crate::layout::Layout`]'s; what happens here is the
-    /// mapping from four messages onto four of its methods. Nothing is loaded,
+    /// mapping from each message onto one of its methods. Nothing is loaded,
     /// nothing is written, and no graph is drawn again — a divider drag is the cheapest message in the application, and
     /// during a drag it arrives on every frame.
     fn update_layout(&mut self, message: LayoutMessage) -> Task<Message> {
@@ -1327,9 +1415,33 @@ impl Hidegit {
             LayoutMessage::Dragged(x, y) => self.app.layout.drag_to(x, y),
             LayoutMessage::Released => self.app.layout.release(),
             LayoutMessage::Reset(split) => self.app.layout.reset(split),
+            LayoutMessage::HistoryWidened(wide) => self.app.layout.widen_history(wide),
         }
 
         Task::none()
+    }
+
+    /// Reads what the open file's diff has no lines for, if that is not what is
+    /// there already.
+    fn preview_task(&mut self, index: usize, again: bool) -> Option<Task<Message>> {
+        let repo = self.app.repos.get_mut(index)?;
+        let wanted = preview::wanted(repo);
+        let known = repo.preview.as_ref().map(|preview| &preview.of);
+        if known == wanted.as_ref() && !(again && wanted.is_some()) {
+            return None;
+        }
+        if known != wanted.as_ref() {
+            repo.preview = wanted.clone().map(|of| Preview { of, content: None });
+        }
+        let of = wanted?;
+        let backend = Arc::clone(&repo.backend);
+        let read = of.clone();
+        Some(
+            blocking(move || preview::read(backend.as_ref(), &read)).map(move |result| {
+                let loaded = RepoMessage::PreviewLoaded(Box::new(of.clone()), Box::new(result));
+                Message::Repo(index, loaded)
+            }),
+        )
     }
 
     fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
@@ -1372,8 +1484,13 @@ impl Hidegit {
                         })
                     }
                     Selection::WorkingDirectory => {
-                        repo.detail = DetailPane::Loading;
-                        repo.hunk = 0;
+                        // Selected again to be read again, after every write.
+                        // What is on screen stays until the new one arrives:
+                        // blanking it would close the file being worked through.
+                        if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
+                            repo.detail = DetailPane::Loading;
+                            repo.hunk = 0;
+                        }
 
                         let backend = Arc::clone(&repo.backend);
                         blocking(move || load_status(backend.as_ref())).map(move |result| {
@@ -1413,8 +1530,8 @@ impl Hidegit {
                 }
             }
 
-            RepoMessage::GraphScrolled(pixels) => {
-                repo.graph.scroll += pixels / ROW_HEIGHT;
+            RepoMessage::GraphScrolled(rows) => {
+                repo.graph.scroll += rows;
                 repo.graph.clamp_scroll();
                 repo.graph.touch();
                 Task::none()
@@ -1495,8 +1612,10 @@ impl Hidegit {
             }
 
             RepoMessage::HunkStepped(delta) => {
-                if let DetailPane::Commit { detail, .. } = &repo.detail {
-                    let last = detail.changes.len().saturating_sub(1);
+                if let Some(FileDiffContent::Text { hunks }) =
+                    crate::diff::shown(repo).map(|file| &file.content)
+                {
+                    let last = hunks.len().saturating_sub(1);
                     repo.hunk = (repo.hunk as i64 + delta as i64).clamp(0, last as i64) as usize;
                 }
                 Task::none()
@@ -1505,6 +1624,7 @@ impl Hidegit {
             RepoMessage::FileSelected(file) => {
                 if let DetailPane::Commit { file: current, .. } = &mut repo.detail {
                     *current = file;
+                    repo.hunk = 0;
                 }
                 // Clicking a row means the next keystroke is a shortcut again,
                 // the way clicking the staging lists does. Without this, using
@@ -1612,26 +1732,45 @@ impl Hidegit {
             RepoMessage::StatusLoaded(result) => {
                 match *result {
                     Ok(load) => {
+                        // By path, and read before the status it is an index
+                        // into is replaced: the lists move under it.
+                        let was = selected_path(repo);
                         repo.status = load.status;
                         // The same guard the commit detail uses: a status that
                         // finished after the user moved on to a commit must not
                         // replace what they are looking at now.
                         if matches!(repo.selection, Some(Selection::WorkingDirectory)) {
-                            // The open row is kept across a refresh so staging
-                            // one hunk does not close the file the user is
-                            // working through. Line indices do not survive:
-                            // they meant something about a diff that no longer
-                            // exists.
-                            let previous = match &repo.detail {
-                                DetailPane::WorkingDirectory { selected, .. } => *selected,
-                                _ => None,
-                            };
-                            repo.detail = DetailPane::WorkingDirectory {
+                            // The open file stays open, so staging one hunk
+                            // does not close what the user is working through.
+                            // The lines picked survive only where the diff they
+                            // are indices into did.
+                            let row = crate::changes::reopen(
+                                &repo.status,
+                                was.as_ref()
+                                    .map(|(section, path)| (*section, path.as_path())),
+                            );
+                            let mut detail = DetailPane::WorkingDirectory {
                                 staged: Box::new(load.staged),
                                 unstaged: Box::new(load.unstaged),
-                                selected: previous,
+                                selected: row,
                                 lines: BTreeSet::new(),
                             };
+                            let now = crate::diff::open(&detail);
+                            let same = now.is_some() && now == crate::diff::open(&repo.detail);
+                            let hunks = match now.map(|file| &file.content) {
+                                Some(FileDiffContent::Text { hunks }) => hunks.len(),
+                                _ => 0,
+                            };
+                            repo.hunk = repo.hunk.min(hunks.saturating_sub(1));
+                            if let (
+                                true,
+                                DetailPane::WorkingDirectory { lines, .. },
+                                DetailPane::WorkingDirectory { lines: picked, .. },
+                            ) = (same, &mut detail, &mut repo.detail)
+                            {
+                                *lines = std::mem::take(picked);
+                            }
+                            repo.detail = detail;
                         }
                     }
                     Err(error) => repo.detail = DetailPane::Failed(error),
@@ -1667,13 +1806,14 @@ impl Hidegit {
                 };
                 // Which verb it means is read from the row's section, exactly as
                 // the row's own button does — one rule, two ways to reach it.
-                Task::done(Message::Repo(
-                    index,
-                    match section {
-                        Section::Staged => RepoMessage::UnstageRequested(vec![path]),
-                        _ => RepoMessage::StageRequested(vec![path]),
-                    },
-                ))
+                let paths = vec![path];
+                let message = match section {
+                    Section::Staged => RepoMessage::UnstageRequested(paths),
+                    Section::Unstaged | Section::Untracked => RepoMessage::StageRequested(paths),
+                    // Staging one tells Git it is resolved, markers and all.
+                    Section::Conflicted => return Task::none(),
+                };
+                Task::done(Message::Repo(index, message))
             }
 
             RepoMessage::StageRequested(paths) => {
@@ -2534,6 +2674,13 @@ impl Hidegit {
                 Task::none()
             }
 
+            RepoMessage::PlanMessageChanged(at, message) => {
+                if let Some(plan) = &mut repo.plan {
+                    plan.set_message(at, message);
+                }
+                Task::none()
+            }
+
             RepoMessage::PlanRowDragStarted(at) => {
                 if let Some(plan) = &mut repo.plan {
                     // Armed, not moved. A press that never leaves its row is a
@@ -2589,9 +2736,12 @@ impl Hidegit {
 
                 let onto = editor.onto.clone();
                 let plan = editor.plan();
+                let messages = editor.messages();
                 repo.plan = None;
+                // Kept for when it is continued after a conflict.
+                repo.rewords.clone_from(&messages);
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.rebase(&onto, &plan))
+                blocking(move || reword::rebase(&*backend, &onto, &plan, &messages))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
@@ -2680,13 +2830,16 @@ impl Hidegit {
 
             RepoMessage::ConflictFileLoaded(result) => {
                 match *result {
-                    Ok((path, file)) => repo.resolver = Some(Resolver::new(path, file)),
+                    Ok((path, file)) => {
+                        repo.park_resolver();
+                        repo.resolver = Some(repo.unpark_resolver(path, file));
+                    }
                     Err(error) => {
                         // Leaving the file alone is the honest answer: it may
                         // have been hand-edited into a shape Git never writes,
                         // and rewriting it from a half-understood parse would
                         // lose a side.
-                        repo.resolver = None;
+                        repo.park_resolver();
                         self.app.toast(&error);
                     }
                 }
@@ -2743,8 +2896,10 @@ impl Hidegit {
                 if let Some(resolver) = &mut repo.resolver
                     && let Some(editor) = &mut resolver.editor
                 {
+                    let eol = resolver.file.conflicts().nth(resolver.focused);
+                    let eol = eol.map_or("\n", |region| region.eol.as_str());
                     if let Some(slot) = resolver.resolutions.get_mut(resolver.focused) {
-                        *slot = Resolution::Custom(split_kept(&text));
+                        *slot = Resolution::Custom(split_kept(&text, eol));
                     }
                     *editor = text;
                 }
@@ -2777,10 +2932,13 @@ impl Hidegit {
             }
 
             RepoMessage::ConflictSaved(result) => match *result {
-                Ok(_) => {
+                Ok(path) => {
                     // The file is no longer conflicted, so the resolver has
-                    // nothing left to show. The refresh repopulates the list.
-                    repo.resolver = None;
+                    // nothing left to show, unless another file was opened in it
+                    // meanwhile. The refresh repopulates the list.
+                    if repo.resolver.as_ref().is_some_and(|r| r.path == path) {
+                        repo.resolver = None;
+                    }
                     Task::done(Message::Repo(
                         index,
                         RepoMessage::RepositoryChanged(Change::Repository),
@@ -2816,13 +2974,18 @@ impl Hidegit {
                 }
 
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.control_sequence(control)).map(move |result| {
-                    Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
-                })
+                let messages = repo.rewords.clone();
+                blocking(move || reword::control(&*backend, control, &messages)).map(
+                    move |result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                )
             }
 
             RepoMessage::SequenceAbortConfirmed => {
                 repo.resolver = None;
+                repo.parked.clear();
+                repo.rewords.clear();
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.control_sequence(SequenceControl::Abort)).map(
                     move |result| {
@@ -2834,11 +2997,14 @@ impl Hidegit {
             RepoMessage::SequenceFinished(result) => {
                 match *result {
                     Ok(outcome) => {
+                        // Whatever stops next conflicts over something else.
+                        repo.parked.clear();
                         // Stopping again is ordinary: a rebase hits conflicts on
                         // one commit after another, and each stop is a new file
                         // to resolve rather than a failure to report.
-                        if let SequenceOutcome::Stopped { .. } = outcome {
-                            repo.resolver = None;
+                        match outcome {
+                            SequenceOutcome::Stopped { .. } => repo.resolver = None,
+                            SequenceOutcome::Completed => repo.rewords.clear(),
                         }
                         Task::done(Message::Repo(
                             index,
@@ -2983,7 +3149,7 @@ impl Hidegit {
                         }
                     }
                     _ => {
-                        repo.resolver = None;
+                        repo.park_resolver();
                         Task::none()
                     }
                 }
@@ -3051,6 +3217,7 @@ impl Hidegit {
                     amend: repo.draft.amend,
                     sign_off: repo.draft.sign_off,
                     allow_empty: false,
+                    ..CommitOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
 
@@ -3080,6 +3247,7 @@ impl Hidegit {
                     amend: false,
                     sign_off: repo.draft.sign_off,
                     allow_empty: false,
+                    ..CommitOpts::default()
                 };
                 let backend = Arc::clone(&repo.backend);
 
@@ -3100,12 +3268,17 @@ impl Hidegit {
             }
 
             RepoMessage::Committed(result) => match *result {
-                Ok(_) => {
+                Ok(id) => {
                     let then_push = repo.draft.push_after_commit;
                     // The draft is only cleared once the commit actually
                     // landed. A failed hook must not cost the user the message
                     // they wrote.
-                    repo.draft = Draft::default();
+                    let draft = std::mem::take(&mut repo.draft);
+                    // Undoing an amend would have to bring the replaced commit
+                    // back, and the first commit has nothing to go back to.
+                    let first = matches!(repo.head, Head::Unborn { .. });
+                    repo.last_commit =
+                        (!draft.amend && !then_push && !first).then_some(LastCommit { id, draft });
                     let mut tasks = vec![Task::done(Message::Repo(
                         index,
                         RepoMessage::RepositoryChanged(Change::Repository),
@@ -3129,6 +3302,66 @@ impl Hidegit {
                 }
             },
 
+            RepoMessage::PreviewLoaded(of, result) => {
+                // Another file may have been opened since.
+                if let Some(preview) = &mut repo.preview
+                    && preview.of == *of
+                {
+                    match *result {
+                        Ok(content) => preview.content = content,
+                        // The pane says there is nothing to show, which is so.
+                        Err(error) => {
+                            tracing::warn!(error = %error.summary, "no preview of the open file");
+                            preview.content = None;
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            RepoMessage::OpenIn(kind, file) => {
+                let folder = repo.path.clone();
+                let file = file.map(|file| folder.join(file));
+                let tool = self.app.tool(kind);
+                tools::open(kind, tool, folder, file)
+            }
+
+            RepoMessage::UndoCommitRequested => {
+                let Some(last) = repo.undoable() else {
+                    self.app.toast(&GitError::NotUndoable.into());
+                    return Task::none();
+                };
+                let id = last.id;
+                let backend = Arc::clone(&repo.backend);
+                blocking(move || backend.undo_commit(id)).map(move |result| {
+                    Message::Repo(index, RepoMessage::CommitUndone(Box::new(result)))
+                })
+            }
+
+            RepoMessage::CommitUndone(result) => match *result {
+                Ok(()) => {
+                    // A message begun since the commit is the newer one, and
+                    // stays. The old one is still in the reflog.
+                    if let Some(last) = repo.last_commit.take()
+                        && repo.draft.subject.trim().is_empty()
+                        && repo.draft.body.trim().is_empty()
+                    {
+                        repo.draft = Draft {
+                            editing: repo.draft.editing,
+                            ..last.draft
+                        };
+                    }
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
+                }
+                Err(error) => {
+                    self.app.toast(&error);
+                    Task::none()
+                }
+            },
+
             RepoMessage::LineToggled(hunk, line) => {
                 if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail
                     && !lines.insert((hunk, line))
@@ -3136,6 +3369,35 @@ impl Hidegit {
                     lines.remove(&(hunk, line));
                 }
                 Task::none()
+            }
+
+            RepoMessage::LinesPicked(places, picked) => {
+                if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
+                    for place in places {
+                        if picked {
+                            lines.insert(place);
+                        } else {
+                            lines.remove(&place);
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            RepoMessage::HunkDiscardRequested(hunk) => {
+                self.ask_to_discard(index, &PatchSelection::hunk(hunk));
+                Task::none()
+            }
+
+            RepoMessage::SelectedLinesDiscardRequested => {
+                let selection = picked_lines(repo);
+                self.ask_to_discard(index, &selection);
+                Task::none()
+            }
+
+            RepoMessage::PatchDiscardConfirmed(patch) => {
+                let backend = Arc::clone(&repo.backend);
+                write_task(index, move || backend.discard_patch(&patch))
             }
 
             RepoMessage::HunkStageRequested(hunk) => {
@@ -3147,13 +3409,7 @@ impl Hidegit {
             }
 
             RepoMessage::SelectedLinesStageRequested => {
-                let DetailPane::WorkingDirectory { lines, .. } = &repo.detail else {
-                    return Task::none();
-                };
-                let mut selection = PatchSelection::default();
-                for (hunk, line) in lines {
-                    selection = selection.with_lines(*hunk, [*line]);
-                }
+                let selection = picked_lines(repo);
                 self.apply_patch(index, selection)
             }
 
@@ -3193,7 +3449,12 @@ impl Hidegit {
                 repo.head = refreshed.head;
                 repo.refs = refreshed.refs;
                 repo.state = refreshed.state;
-                repo.status = refreshed.status;
+                // The view of the working directory is about to be read again,
+                // status and diffs together. Until then its open row is an index
+                // into the status it came with.
+                if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
+                    repo.status = refreshed.status;
+                }
                 repo.stashes = refreshed.stashes;
                 // A remote may have been added, removed or repointed, so which
                 // forge repository this is can change without the app
@@ -3288,6 +3549,13 @@ impl Hidegit {
                         let observed = repo.prs.watcher.observe(&items);
                         repo.prs.items = items;
                         repo.prs.state = PrState::Loaded;
+                        // The one on screen, or it would say that its checks are
+                        // running until it is selected again.
+                        if let DetailPane::PullRequest(open) = &mut repo.detail
+                            && let Some(now) = repo.prs.find(open.pr.number)
+                        {
+                            open.pr = now.clone();
+                        }
 
                         let repository = repo
                             .prs
@@ -3365,9 +3633,18 @@ impl Hidegit {
             }
 
             RepoMessage::PrDetailLoaded(result) => {
+                // Something else may have been selected while GitHub answered.
+                let Some(Selection::PullRequest(wanted)) = repo.selection else {
+                    return Task::none();
+                };
                 match *result {
-                    Ok(detail) => repo.detail = DetailPane::PullRequest(Box::new(detail)),
-                    Err(error) => repo.detail = DetailPane::Failed(error),
+                    Ok(detail) if detail.pr.number == wanted => {
+                        repo.detail = DetailPane::PullRequest(Box::new(detail));
+                    }
+                    Err(error) if matches!(repo.detail, DetailPane::Loading) => {
+                        repo.detail = DetailPane::Failed(error);
+                    }
+                    Ok(_) | Err(_) => {}
                 }
                 Task::none()
             }
@@ -3459,6 +3736,14 @@ impl Hidegit {
                 shortcuts_open: self.app.shortcuts_open,
                 palette_open: self.app.palette.is_some(),
                 chord: self.app.chord,
+                planning: self.app.active.and_then(|index| {
+                    let plan = self.app.active_repo()?.plan.as_ref()?;
+                    Some(Planning {
+                        index,
+                        selected: plan.selected,
+                        last: plan.steps.len().saturating_sub(1),
+                    })
+                }),
                 searching: self
                     .app
                     .active
@@ -3585,8 +3870,51 @@ pub struct KeyContext {
     pub chord: Option<char>,
     /// The repository whose search panel is open, if one is.
     pub searching: Option<usize>,
+    /// The rebase plan being written, if one is.
+    pub planning: Option<Planning>,
     /// How many tabs there are, so `Cmd+<n>` past the last does nothing.
     pub open_repos: usize,
+}
+
+/// The rebase plan the keys act on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Planning {
+    /// The repository it is for.
+    pub index: usize,
+    pub selected: usize,
+    /// The last row there is.
+    pub last: usize,
+}
+
+impl Planning {
+    fn press(self, key: &keyboard::Key, command: bool) -> Option<RepoMessage> {
+        use keyboard::key::{Key, Named};
+
+        let row = self.selected;
+        Some(match key {
+            Key::Named(Named::Enter) if command => RepoMessage::PlanStarted,
+            Key::Named(Named::ArrowUp) if command => RepoMessage::PlanRowMoved(-1),
+            Key::Named(Named::ArrowDown) if command => RepoMessage::PlanRowMoved(1),
+            _ if command => return None,
+            Key::Named(Named::Escape) => RepoMessage::PlanDismissed,
+            Key::Named(Named::ArrowUp) => RepoMessage::PlanRowSelected(row.saturating_sub(1)),
+            Key::Named(Named::ArrowDown) => RepoMessage::PlanRowSelected((row + 1).min(self.last)),
+            // The letters Git's own todo list takes.
+            Key::Character(letter) => {
+                let action = match letter.to_lowercase().as_str() {
+                    "p" => RebaseAction::Pick,
+                    "r" => RebaseAction::Reword,
+                    "e" => RebaseAction::Edit,
+                    "s" => RebaseAction::Squash,
+                    "f" => RebaseAction::Fixup,
+                    "d" => RebaseAction::Drop,
+                    _ => return None,
+                };
+                RepoMessage::PlanActionChosen(row, action)
+            }
+            _ => return None,
+        })
+    }
 }
 
 impl KeyContext {
@@ -3594,6 +3922,7 @@ impl KeyContext {
     /// bindings must therefore stay out of the way.
     fn owns_the_keyboard(&self) -> bool {
         self.searching.is_some()
+            || self.planning.is_some()
             || self.settings_open
             || self.shortcuts_open
             || self.palette_open
@@ -3652,12 +3981,20 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         palette_open,
         chord,
         searching,
+        planning,
         open_repos,
     } = cx;
     use keyboard::key::{Key, Named};
 
     let nothing = Message::ToastDismissed(u64::MAX);
     let command = modifiers.command();
+
+    // The plan owns the keyboard while it is up: a key that reached the screen
+    // behind it would stage a file nobody can see.
+    if let Some(planning) = planning {
+        let message = planning.press(key, command);
+        return message.map_or(nothing, |message| Message::Repo(planning.index, message));
+    }
 
     // The search owns the keyboard while it is up. Everything unmodified goes
     // to the box being typed into; the arrows and Enter drive the list, which
@@ -3789,6 +4126,12 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         // make the binding depend on the keyboard.
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("f") => {
             repo(RepoMessage::FetchRequested)
+        }
+        Key::Character(c) if command && shift && c.eq_ignore_ascii_case("e") => {
+            repo(RepoMessage::OpenIn(tools::Kind::Editor, None))
+        }
+        Key::Character(c) if command && shift && c.eq_ignore_ascii_case("t") => {
+            repo(RepoMessage::OpenIn(tools::Kind::Terminal, None))
         }
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("p") => {
             repo(RepoMessage::PullRequested)
@@ -4000,9 +4343,12 @@ fn commit_sheet(index: usize, id: ObjectId, text: &Catalogue) -> ActionSheet {
 /// hand-typed resolution goes back through `render` in the same shape every
 /// other side is in. Without it a custom resolution would arrive as one line
 /// containing newlines, and joining it to another side would glue them.
-fn split_kept(text: &str) -> Vec<String> {
+///
+/// Text fields hold `\n` alone, so every line is given the file's own `eol`.
+fn split_kept(text: &str, eol: &str) -> Vec<String> {
+    let text = text.replace("\r\n", "\n").replace('\n', eol);
     let mut lines = Vec::new();
-    let mut rest = text;
+    let mut rest = text.as_str();
     while !rest.is_empty() {
         match rest.find('\n') {
             Some(at) => {
@@ -4066,6 +4412,18 @@ fn selected_path(repo: &OpenRepo) -> Option<(Section, PathBuf)> {
     }?;
 
     Some((row.section, path))
+}
+
+/// The lines picked out of the open file, as part of a patch.
+fn picked_lines(repo: &OpenRepo) -> PatchSelection {
+    let DetailPane::WorkingDirectory { lines, .. } = &repo.detail else {
+        return PatchSelection::default();
+    };
+    lines
+        .iter()
+        .fold(PatchSelection::default(), |selection, (hunk, line)| {
+            selection.with_lines(*hunk, [*line])
+        })
 }
 
 /// The folder name a clone of `url` should land in.
@@ -4162,7 +4520,8 @@ mod tests {
     use crate::fixtures::*;
     use hidegit_core::FakeBackend;
     use hidegit_core::model::{
-        ChangeStatus, Commit, Diff, Head, RefKind, RefName, Refs, RepoState, WorktreeStatus,
+        ChangeStatus, Commit, Diff, DiffLine, FileDiff, Head, Hunk, LineKind, RefKind, RefName,
+        Refs, RepoState, WorktreeStatus,
     };
     use hidegit_core::ops::RebaseAction;
     use time::OffsetDateTime;
@@ -4811,6 +5170,60 @@ mod tests {
     }
 
     #[test]
+    fn a_message_typed_in_the_plan_is_only_given_by_a_reword() {
+        let mut app = app_planning();
+        let id = plan_of(&app).steps[1].commit.id;
+        for message in [
+            RepoMessage::PlanActionChosen(1, RebaseAction::Reword),
+            RepoMessage::PlanMessageChanged(1, "better".to_owned()),
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        assert_eq!(
+            plan_of(&app).messages(),
+            HashMap::from([(id, "better".to_owned())])
+        );
+
+        // Moved, the step takes its message along.
+        let _ = app.update(Message::Repo(0, RepoMessage::PlanRowMoved(-1)));
+        assert_eq!(plan_of(&app).steps[0].message.as_deref(), Some("better"));
+
+        let choose = |action| Message::Repo(0, RepoMessage::PlanActionChosen(0, action));
+        let _ = app.update(choose(RebaseAction::Pick));
+        assert!(plan_of(&app).messages().is_empty());
+        let _ = app.update(choose(RebaseAction::Reword));
+        assert_eq!(plan_of(&app).messages().len(), 1, "it was kept");
+
+        let blank = RepoMessage::PlanMessageChanged(0, " \n".to_owned());
+        let _ = app.update(Message::Repo(0, blank));
+        assert_eq!(plan_of(&app).blocked(), Some("plan.blocked.no-message"));
+    }
+
+    #[test]
+    fn a_rebase_keeps_its_messages_until_it_is_over() {
+        let mut app = app_planning();
+        for message in [
+            RepoMessage::PlanActionChosen(1, RebaseAction::Reword),
+            RepoMessage::PlanMessageChanged(1, "better".to_owned()),
+            RepoMessage::PlanStarted,
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        let finished = |outcome| {
+            let result = Box::new(Ok(outcome));
+            Message::Repo(0, RepoMessage::SequenceFinished(result))
+        };
+        let at = app.app.repos[0].graph.commits[0].id;
+        let _ = app.update(finished(SequenceOutcome::Stopped {
+            at,
+            conflicts: Vec::new(),
+        }));
+        assert_eq!(app.app.repos[0].rewords.len(), 1);
+        let _ = app.update(finished(SequenceOutcome::Completed));
+        assert!(app.app.repos[0].rewords.is_empty());
+    }
+
+    #[test]
     fn a_plan_that_squashes_first_says_why_it_cannot_run() {
         // `squash` folds into the commit above, and the first step has none.
         // Git refuses it outright, so the editor does too — with the sentence,
@@ -5012,6 +5425,86 @@ mod tests {
     }
 
     #[test]
+    fn going_to_another_file_and_back_keeps_the_decisions() {
+        let load = |app: &mut Hidegit, path: &str, marked: &str| {
+            let file = hidegit_core::conflict::parse(marked).expect("it parses");
+            let loaded = Ok((PathBuf::from(path), file));
+            let _ = app.update(Message::Repo(
+                0,
+                RepoMessage::ConflictFileLoaded(Box::new(loaded)),
+            ));
+        };
+        let decided = |app: &Hidegit| app.app.repos[0].resolver.as_ref().unwrap().is_resolved();
+        let mut app = app_resolving();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+        ));
+
+        load(&mut app, "other.txt", MARKED);
+        assert!(!decided(&app));
+        load(&mut app, "shared.txt", MARKED);
+        assert!(decided(&app), "the first file's decision came back");
+
+        // The file is not what it was, so neither is what was decided about it.
+        load(&mut app, "other.txt", MARKED);
+        load(&mut app, "shared.txt", &MARKED.replace("theirs", "changed"));
+        assert!(!decided(&app));
+    }
+
+    #[test]
+    fn a_finished_operation_forgets_the_decisions() {
+        let mut app = app_resolving();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+        ));
+        app.app.repos[0].park_resolver();
+        assert_eq!(app.app.repos[0].parked.len(), 1);
+        let _ = app.update(Message::Repo(0, RepoMessage::SequenceAbortConfirmed));
+        assert!(app.app.repos[0].parked.is_empty());
+    }
+
+    #[test]
+    fn a_file_saved_does_not_close_the_one_opened_meanwhile() {
+        let mut app = app_resolving();
+        let saved = |path: &str| {
+            Message::Repo(
+                0,
+                RepoMessage::ConflictSaved(Box::new(Ok(PathBuf::from(path)))),
+            )
+        };
+        let _ = app.update(saved("other.txt"));
+        assert!(app.app.repos[0].resolver.is_some());
+        let _ = app.update(saved("shared.txt"));
+        assert!(app.app.repos[0].resolver.is_none());
+    }
+
+    #[test]
+    fn typed_text_keeps_the_line_endings_of_the_file() {
+        let mut app = app_resolving();
+        let file = hidegit_core::conflict::parse(&MARKED.replace('\n', "\r\n")).unwrap();
+        app.app.repos[0].resolver = Some(crate::state::Resolver::new("shared.txt".into(), file));
+        for message in [
+            RepoMessage::ConflictEditToggled,
+            RepoMessage::ConflictEdited("one\ntwo".to_owned()),
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        let rendered = app.app.repos[0].resolver.as_ref().unwrap().rendered();
+        assert_eq!(rendered, "before\r\none\r\ntwo\r\nafter\r\n");
+    }
+
+    #[test]
+    fn a_file_settled_elsewhere_is_not_being_resolved() {
+        let mut app = app_resolving();
+        app.app.repos[0].selection = Some(Selection::WorkingDirectory);
+        assert!(app.app.repos[0].resolving().is_some());
+        app.app.repos[0].status.conflicted.clear();
+        assert!(app.app.repos[0].resolving().is_none());
+    }
+
+    #[test]
     fn aborting_confirms_before_it_throws_anything_away() {
         let mut app = app_resolving();
 
@@ -5038,15 +5531,15 @@ mod tests {
         // other sides, so it has to arrive in the same shape: one entry per
         // line, terminator included.
         assert_eq!(
-            split_kept("one\ntwo\n"),
+            split_kept("one\ntwo\n", "\n"),
             vec!["one\n".to_owned(), "two\n".to_owned()]
         );
         // A last line with no terminator stays that way.
         assert_eq!(
-            split_kept("one\ntwo"),
+            split_kept("one\ntwo", "\n"),
             vec!["one\n".to_owned(), "two".to_owned()]
         );
-        assert!(split_kept("").is_empty());
+        assert!(split_kept("", "\n").is_empty());
     }
 
     fn app_searching() -> Hidegit {
@@ -6191,6 +6684,19 @@ mod tests {
     // ---- the command palette ---------------------------------------------
 
     #[test]
+    fn a_theme_is_the_systems_to_choose_until_somebody_does() {
+        let mut app = Hidegit::default();
+        assert_eq!(app.app.theme_name(), "system");
+
+        let _ = app.update(Message::ThemeChosen("hidegit-light".to_owned()));
+        assert_eq!(app.app.theme_name(), "hidegit-light");
+
+        let _ = app.update(Message::ThemeChosen("system".to_owned()));
+        assert_eq!(app.app.theme_name(), "system");
+        assert!(app.app.toasts.is_empty(), "it is not a theme nobody has");
+    }
+
+    #[test]
     fn the_palette_matches_a_fragment_of_a_title_in_any_case() {
         use crate::commands as palette;
 
@@ -6208,7 +6714,12 @@ mod tests {
         // word appears in, not only the rows that start with it.
         assert_eq!(
             titles("  commit  "),
-            ["Commit", "Commit and push", "Search commits"]
+            [
+                "Commit",
+                "Commit and push",
+                "Undo the last commit",
+                "Search commits"
+            ]
         );
         assert!(titles("").len() > 10, "an empty query offers everything");
         assert!(titles("zzz").is_empty());
@@ -6522,6 +7033,17 @@ mod tests {
             ..KeyContext::default()
         };
         assert_eq!(bound_in(palette), listed_in(Context::Command));
+
+        let planning = KeyContext {
+            active: Some(0),
+            planning: Some(Planning {
+                index: 0,
+                selected: 1,
+                last: 2,
+            }),
+            ..KeyContext::default()
+        };
+        assert_eq!(bound_in(planning), listed_in(Context::Plan));
 
         let chord = KeyContext {
             active: Some(0),
@@ -6949,10 +7471,7 @@ mod tests {
     fn a_new_page_of_history_does_not_move_the_users_place() {
         let mut app = app_with(50);
         let _ = app.update(Message::Repo(0, RepoMessage::ViewportChanged(10)));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::GraphScrolled(20.0 * ROW_HEIGHT),
-        ));
+        let _ = app.update(Message::Repo(0, RepoMessage::GraphScrolled(20.0)));
 
         let anchor = app.app.active_repo().unwrap().graph.anchor().unwrap();
 
@@ -7037,7 +7556,10 @@ mod tests {
         assert_eq!(repo.status.change_count(), 3);
         assert!(matches!(
             repo.detail,
-            DetailPane::WorkingDirectory { selected: None, .. }
+            DetailPane::WorkingDirectory {
+                selected: Some(_),
+                ..
+            }
         ));
     }
 
@@ -7234,6 +7756,23 @@ mod tests {
     }
 
     #[test]
+    fn space_does_not_mark_a_conflict_resolved() {
+        // Staging one tells Git it is settled, with its markers still in it.
+        let (mut app, sent) = (app_staging(), RepoMessage::StageToggleResolved(true));
+        let row = |section| crate::state::StagingRow { section, index: 0 };
+        let stages = |app: &mut Hidegit, section| {
+            if let DetailPane::WorkingDirectory { selected, .. } = &mut app.app.repos[0].detail {
+                *selected = Some(row(section));
+            }
+            let sent = tests::drive::update_and_drive(app, Message::Repo(0, sent.clone()));
+            sent.iter()
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::StageRequested(_))))
+        };
+        assert!(stages(&mut app, Section::Unstaged));
+        assert!(!stages(&mut app, Section::Conflicted));
+    }
+
+    #[test]
     fn the_commit_and_push_shortcut_is_checked_before_the_plain_one() {
         // Both are `Cmd`+`Enter`; without the shifted arm first the plain one
         // would swallow it and the push would never happen.
@@ -7277,6 +7816,79 @@ mod tests {
         ));
 
         assert!(!app.app.active_repo().unwrap().draft.push_after_commit);
+    }
+
+    /// Commits "one" and lets the refresh find it at `HEAD`.
+    fn app_that_committed() -> Hidegit {
+        let mut app = app_with(3);
+        let id = ObjectId::from_hex(&"a".repeat(40)).unwrap();
+        app.app.repos[0].draft = Draft {
+            subject: "one".to_owned(),
+            body: "why".to_owned(),
+            sign_off: true,
+            ..Draft::default()
+        };
+        let _ = app.update(Message::Repo(0, RepoMessage::Committed(Box::new(Ok(id)))));
+        if let Head::Branch { target, .. } = &mut app.app.repos[0].head {
+            *target = id;
+        }
+        app
+    }
+
+    #[test]
+    fn undoing_a_commit_puts_its_message_back() {
+        let mut app = app_that_committed();
+        assert!(app.app.repos[0].draft.subject.is_empty());
+        assert!(app.app.repos[0].undoable().is_some());
+
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::CommitUndone(Box::new(Ok(()))),
+        ));
+        let repo = &app.app.repos[0];
+        assert_eq!(repo.draft.subject, "one");
+        assert_eq!(repo.draft.body, "why");
+        assert!(repo.draft.sign_off);
+        assert!(repo.undoable().is_none(), "it is gone");
+    }
+
+    #[test]
+    fn undoing_a_commit_keeps_a_message_begun_since() {
+        let mut app = app_that_committed();
+        app.app.repos[0].draft.subject = "two".to_owned();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::CommitUndone(Box::new(Ok(()))),
+        ));
+        assert_eq!(app.app.repos[0].draft.subject, "two");
+    }
+
+    #[test]
+    fn a_commit_that_left_or_was_built_on_is_not_offered_for_undoing() {
+        let id = ObjectId::from_hex(&"a".repeat(40)).unwrap();
+
+        let mut app = app_that_committed();
+        app.app.repos[0].refs.remotes.push(hidegit_core::Branch {
+            name: RefName {
+                full: "refs/remotes/origin/main".to_owned(),
+                short: "origin/main".to_owned(),
+                kind: hidegit_core::RefKind::RemoteBranch,
+            },
+            target: id,
+            upstream: None,
+        });
+        assert!(app.app.repos[0].undoable().is_none(), "pushed");
+
+        let mut app = app_that_committed();
+        if let Head::Branch { target, .. } = &mut app.app.repos[0].head {
+            *target = ObjectId::from_hex(&"b".repeat(40)).unwrap();
+        }
+        assert!(app.app.repos[0].undoable().is_none(), "no longer the last");
+
+        let mut app = app_with(3);
+        app.app.repos[0].draft.amend = true;
+        let _ = app.update(Message::Repo(0, RepoMessage::Committed(Box::new(Ok(id)))));
+        assert!(app.app.repos[0].last_commit.is_none(), "an amend");
     }
 
     #[test]
@@ -7492,6 +8104,175 @@ mod tests {
             panic!("the staging view is open");
         };
         assert!(lines.is_empty());
+    }
+
+    /// A one-hunk edit of `path`, with `lines` of `(kind, text)`.
+    fn edited(path: &str, lines: &[(LineKind, &str)]) -> FileDiff {
+        let count = |skip| lines.iter().filter(|(kind, _)| *kind != skip).count() as u32;
+        FileDiff {
+            path: path.into(),
+            status: ChangeStatus::Modified,
+            content: FileDiffContent::Text {
+                hunks: vec![Hunk {
+                    old_start: 1,
+                    old_lines: count(LineKind::Added),
+                    new_start: 1,
+                    new_lines: count(LineKind::Removed),
+                    header: String::new(),
+                    lines: lines
+                        .iter()
+                        .map(|(kind, text)| DiffLine {
+                            kind: *kind,
+                            old_lineno: None,
+                            new_lineno: None,
+                            text: (*text).to_owned(),
+                            no_newline: false,
+                        })
+                        .collect(),
+                }],
+            },
+        }
+    }
+
+    /// A status in which every file is edited, `staged` or not.
+    fn status_of(staged: Vec<FileDiff>, unstaged: Vec<FileDiff>) -> Message {
+        let changes = |files: &[FileDiff]| {
+            files
+                .iter()
+                .map(|file| change(&file.path.to_string_lossy(), file.status.clone()))
+                .collect()
+        };
+        let load = StatusLoad {
+            status: WorktreeStatus {
+                staged: changes(&staged),
+                unstaged: changes(&unstaged),
+                ..WorktreeStatus::default()
+            },
+            staged: Diff {
+                files: staged,
+                ..Diff::default()
+            },
+            unstaged: Diff {
+                files: unstaged,
+                ..Diff::default()
+            },
+        };
+        Message::Repo(0, RepoMessage::StatusLoaded(Box::new(Ok(load))))
+    }
+
+    fn open_file(app: &Hidegit) -> Option<(Section, PathBuf)> {
+        selected_path(app.app.active_repo().unwrap())
+    }
+
+    #[test]
+    fn the_open_file_is_remembered_by_name_when_the_lists_move() {
+        use LineKind::{Added, Removed};
+        let lines = [(Removed, "a"), (Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("a.rs", &lines), edited("b.rs", &lines)],
+        ));
+        assert_eq!(
+            open_file(&app),
+            Some((Section::Unstaged, "a.rs".into())),
+            "the first file opens by itself"
+        );
+
+        // `a.rs` is staged whole. What was the first row is now `b.rs`, and the
+        // next button pressed would have acted on it.
+        let _ = app.update(status_of(
+            vec![edited("a.rs", &lines)],
+            vec![edited("b.rs", &lines)],
+        ));
+        assert_eq!(open_file(&app), Some((Section::Staged, "a.rs".into())));
+
+        // Committed, so there is no such file any more.
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        assert_eq!(open_file(&app), Some((Section::Unstaged, "b.rs".into())));
+    }
+
+    #[test]
+    fn picked_lines_survive_a_refresh_that_changed_nothing_about_the_file() {
+        use LineKind::{Added, Removed};
+        let lines = [(Removed, "a"), (Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 0), (0, 1)], true),
+        ));
+        let picked = |app: &Hidegit| match &app.app.active_repo().unwrap().detail {
+            DetailPane::WorkingDirectory { lines, .. } => lines.len(),
+            _ => panic!("the working directory is open"),
+        };
+
+        // Another file was saved, and sorts before this one.
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("a.rs", &lines), edited("b.rs", &lines)],
+        ));
+        assert_eq!(open_file(&app).unwrap().1, PathBuf::from("b.rs"));
+        assert_eq!(picked(&app), 2);
+
+        // This one was, so the places mean something else.
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("b.rs", &[(Added, "new"), (Added, "b")])],
+        ));
+        assert_eq!(picked(&app), 0);
+    }
+
+    #[test]
+    fn discarding_a_hunk_asks_first_and_says_how_much_goes() {
+        use LineKind::{Added, Context, Removed};
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        // A line that starts with dashes of its own is still one line.
+        let lines = [
+            (Context, "x"),
+            (Removed, "-- old"),
+            (Added, "new"),
+            (Added, ""),
+        ];
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        let _ = app.update(Message::Repo(0, RepoMessage::HunkDiscardRequested(0)));
+
+        let asked = app.app.confirming.take().expect("nothing was asked");
+        assert!(
+            asked.body.contains("3 changed lines in b.rs"),
+            "{}",
+            asked.body
+        );
+        let Message::Repo(0, RepoMessage::PatchDiscardConfirmed(patch)) = *asked.action else {
+            panic!("the dialog does something else");
+        };
+        assert!(patch.reverse);
+        assert!(patch.text.contains("--- old\n+new\n+\n"), "{}", patch.text);
+    }
+
+    #[test]
+    fn what_is_staged_cannot_be_discarded() {
+        let lines = [(LineKind::Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(vec![edited("b.rs", &lines)], vec![]));
+        let _ = app.update(Message::Repo(0, RepoMessage::HunkDiscardRequested(0)));
+        assert!(app.app.confirming.is_none());
     }
 
     #[test]
@@ -9296,6 +10077,62 @@ mod tests {
             merge: hidegit_forge::MergeState::Mergeable,
             comments: 0,
         }
+    }
+
+    /// GitHub's answer to one pull request being selected.
+    fn answered(number: u64) -> Message {
+        let detail = hidegit_forge::PullRequestDetail {
+            pr: pull_request(number),
+            lifecycle: hidegit_forge::Lifecycle::Open,
+            body: String::new(),
+            reviews: Vec::new(),
+            commits: 1,
+            changed_files: 1,
+            additions: 1,
+            deletions: 0,
+        };
+        Message::Repo(0, RepoMessage::PrDetailLoaded(Box::new(Ok(detail))))
+    }
+
+    #[test]
+    fn a_pull_request_that_arrives_late_does_not_replace_what_was_selected_since() {
+        let mut app = app_with(2);
+        let commit = app.app.repos[0].graph.commits[0].id;
+        app.app.repos[0].selection = Some(Selection::Commit(commit));
+        let _ = app.update(answered(7));
+        assert!(!matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+
+        app.app.repos[0].selection = Some(Selection::PullRequest(8));
+        let _ = app.update(answered(7));
+        assert!(!matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+        let _ = app.update(answered(8));
+        assert!(matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+    }
+
+    #[test]
+    fn a_poll_brings_the_open_pull_request_up_to_date() {
+        let mut app = app_with(2);
+        app.app.repos[0].selection = Some(Selection::PullRequest(7));
+        let _ = app.update(answered(7));
+        let mut now = pull_request(7);
+        now.checks = hidegit_forge::CheckState::Failing;
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![now])))),
+        ));
+        let DetailPane::PullRequest(open) = &app.app.repos[0].detail else {
+            panic!("it is still open");
+        };
+        assert_eq!(open.pr.checks, hidegit_forge::CheckState::Failing);
     }
 
     /// An open repository whose remotes name a GitHub repository.

@@ -13,16 +13,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::GitBackend;
 use crate::error::GitError;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, Head, LogPage,
-    ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec, StashEntry,
-    Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
+    Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
+    Sides, StashEntry, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery, SearchResults,
-    SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec,
-    WorktreeSpec,
+    PushSpec, RebasePaused, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery,
+    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
+    SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 
 /// An error the fake should return instead of data.
@@ -70,6 +70,7 @@ pub enum WriteCall {
     StagePatch(Patch),
     Unstage(Vec<PathBuf>),
     Discard(Vec<PathBuf>),
+    DiscardPatch(Patch),
     Commit {
         message: String,
         opts: CommitOpts,
@@ -463,6 +464,16 @@ impl GitBackend for FakeBackend {
         Ok(Diff::default())
     }
 
+    fn sides(&self, _: &DiffTarget, _: &Path, _: &Path) -> Result<Sides, GitError> {
+        self.check()?;
+        Ok(Sides::default())
+    }
+
+    fn untracked(&self, _: &Path) -> Result<Option<FileDiff>, GitError> {
+        self.check()?;
+        Ok(None)
+    }
+
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {
         self.check()?;
         Ok(Blob {
@@ -539,6 +550,10 @@ impl GitBackend for FakeBackend {
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError> {
         self.record(WriteCall::Discard(owned(paths)))
+    }
+
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {
+        self.record(WriteCall::DiscardPatch(patch.clone()))
     }
 
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError> {
@@ -762,6 +777,19 @@ impl GitBackend for FakeBackend {
             SequenceControl::Abort => Ok(SequenceOutcome::Completed),
             _ => Ok(self.sequence_outcome.clone()),
         }
+    }
+
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {
+        self.check()?;
+        Ok(match self.sequence_outcome {
+            SequenceOutcome::Stopped { at, ref conflicts } if self.state == RepoState::Rebasing => {
+                Some(RebasePaused {
+                    at,
+                    applied: conflicts.is_empty(),
+                })
+            }
+            _ => None,
+        })
     }
 
     fn reflog(&self, _ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {

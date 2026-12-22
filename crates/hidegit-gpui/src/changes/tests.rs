@@ -181,3 +181,13 @@ fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext)
         model.state().app.confirming.is_some()
     }));
 }
+
+#[gpui::test]
+fn the_last_commit_is_undone_from_the_composer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::committed());
+    bench.click("undo-commit");
+    assert!(matches!(
+        bench.sent()[..],
+        [RepoMessage::UndoCommitRequested]
+    ));
+}
