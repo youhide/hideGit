@@ -3,7 +3,7 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
 use hidegit_app::state::{Section, StagingRow};
-use hidegit_core::model::RepoState;
+use hidegit_core::model::{CommitDetail, RepoState};
 
 use super::*;
 use crate::sample;
@@ -174,6 +174,21 @@ fn nothing_can_be_committed_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
 fn amending_brings_the_last_message_back(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.click("commit-amend");
+    // Read from the repository, which has no task to run here.
+    let commit = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].graph.commits[0].clone()
+    });
+    let read = RepoMessage::AmendedRead(Box::new(Ok(Some(CommitDetail {
+        commit,
+        changes: Vec::new(),
+        stats: Default::default(),
+    }))));
+    bench.cx.update(|window, cx| {
+        bench.model.update(cx, |model, cx| {
+            model.send(Message::Repo(0, read), window, cx);
+        });
+    });
+    bench.cx.run_until_parked();
     let subject = bench
         .view
         .read_with(bench.cx, |view, cx| view.subject.read(cx).text().to_owned());

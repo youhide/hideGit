@@ -3186,16 +3186,37 @@ impl Hidegit {
             RepoMessage::AmendToggled(on) => {
                 repo.draft.amend = on;
                 // Amending starts from the message being replaced, the way
-                // `git commit --amend` opens an editor already holding it.
-                if on
-                    && repo.draft.subject.trim().is_empty()
-                    && let Some(head) = repo.graph.commits.first()
-                {
-                    repo.draft.subject = head.summary.clone();
-                    repo.draft.body = head.body.clone().unwrap_or_default();
+                // `git commit --amend` opens an editor already holding it. Read
+                // from `HEAD`: the graph is of every branch, and may begin with
+                // the commit of another.
+                if !on || !repo.draft.subject.trim().is_empty() {
+                    return Task::none();
                 }
-                Task::none()
+                let backend = Arc::clone(&repo.backend);
+                let read = move || match backend.head()?.target() {
+                    Some(id) => backend.commit(id).map(Some),
+                    None => Ok(None),
+                };
+                blocking(read).map(move |result| {
+                    Message::Repo(index, RepoMessage::AmendedRead(Box::new(result)))
+                })
             }
+
+            RepoMessage::AmendedRead(result) => match *result {
+                Ok(Some(head)) => {
+                    // Something may have been typed since, or the box cleared.
+                    if repo.draft.amend && repo.draft.subject.trim().is_empty() {
+                        repo.draft.subject = head.commit.summary;
+                        repo.draft.body = head.commit.body.unwrap_or_default();
+                    }
+                    Task::none()
+                }
+                Ok(None) => Task::none(),
+                Err(error) => {
+                    self.app.toast(&error);
+                    Task::none()
+                }
+            },
 
             RepoMessage::SignOffToggled(on) => {
                 repo.draft.sign_off = on;

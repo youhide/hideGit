@@ -520,6 +520,9 @@ pub enum RepoMessage {
     SubjectChanged(String),
     BodyChanged(String),
     AmendToggled(bool),
+    /// The commit that amending would replace, for its message. `None` when there
+    /// is none yet.
+    AmendedRead(Box<Result<Option<CommitDetail>, UiError>>),
     SignOffToggled(bool),
     /// A text field gained or lost focus. Bare-letter shortcuts are suppressed
     /// while it holds it.

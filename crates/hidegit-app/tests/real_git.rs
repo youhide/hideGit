@@ -176,3 +176,23 @@ fn commit_all_records_a_rename_and_not_a_second_copy() {
     assert_eq!(repo.sh("git ls-tree --name-only HEAD"), "new");
     assert_eq!(repo.sh("git status --porcelain"), "");
 }
+
+/// The newest commit in the graph is not always the one checked out. Amending
+/// began from the message of whichever branch was committed to last.
+#[test]
+fn amending_starts_from_the_message_of_the_commit_it_replaces() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git commit -q --amend -m 'mine' -m 'and why'");
+    repo.sh(
+        "git switch -q -c other && git commit -q --allow-empty --date=2099-01-01T00:00:00 -m theirs",
+    );
+    repo.sh("GIT_COMMITTER_DATE=2099-01-01T00:00:00 git commit -q --amend --no-edit --allow-empty");
+    repo.sh("git switch -q main");
+    let mut app = repo.opened();
+    app.send(RepoMessage::AmendToggled(true));
+    app.until("there is a message", |app| {
+        !app.app.repos[0].draft.subject.is_empty()
+    });
+    let draft = &app.repo().draft;
+    assert_eq!((&*draft.subject, &*draft.body), ("mine", "and why"));
+}
