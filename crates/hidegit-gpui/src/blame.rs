@@ -17,9 +17,8 @@ use hidegit_core::ops::BlameLine;
 use crate::code::{self, Line};
 use crate::components::Button;
 use crate::model::Model;
-use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::theme::{ActiveTheme, CODE_LINE, MONOSPACE, Theme};
 
-const LINE: f32 = 20.;
 /// Room for a short hash, a name and how long ago.
 const GUTTER: f32 = 210.;
 
@@ -115,7 +114,7 @@ impl Blame {
             .open(cx)
             .and_then(|blame| Some((blame, blame.lines.get(at)?)))
         else {
-            return div().h(px(LINE)).into_any_element();
+            return div().h(px(CODE_LINE)).into_any_element();
         };
         let block = self.blocks.get(at).copied().unwrap_or_default();
         let first = at == 0 || self.blocks.get(at - 1) != Some(&block);
@@ -153,10 +152,16 @@ impl Blame {
 
         div()
             .w_full()
-            .min_h(px(LINE))
+            .min_h(px(CODE_LINE))
             .flex()
             .when(block % 2 == 1, |row| row.bg(theme.sidebar))
-            .child(div().flex_none().w(px(GUTTER)).h(px(LINE)).children(who))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(GUTTER))
+                    .h(px(CODE_LINE))
+                    .children(who),
+            )
             .child(
                 div()
                     .flex_none()
@@ -235,7 +240,7 @@ impl Render for Blame {
                 .flex_1()
                 .min_h_0()
                 .text_size(px(12.))
-                .line_height(px(LINE))
+                .line_height(px(CODE_LINE))
                 .child(
                     list(
                         self.list.clone(),

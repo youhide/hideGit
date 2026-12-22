@@ -184,6 +184,8 @@ impl Layers {
             }),
         )
         .track_scroll(&self.hits)
+        // In here, so that a row half in view is cut off at the edge.
+        .py_2()
         .size_full();
 
         let drops = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -247,7 +249,7 @@ impl Layers {
                     .child(heading(&text.fill("plan.title", &[("onto", &plan.onto)])))
                     .child(div().text_color(theme.muted).child(standing)),
             )
-            .child(div().flex_1().min_h_0().p_2().child(list))
+            .child(div().flex_1().min_h_0().px_2().child(list))
             .children(self.chosen(plan, cx))
             .child(foot);
         Some(card.into_any_element())

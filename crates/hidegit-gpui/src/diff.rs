@@ -27,10 +27,8 @@ use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::outside;
-use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
-/// The height of a line that fits on one row.
-const LINE: f32 = 20.;
 /// A diff with more lines than this is drawn plain first, and coloured when
 /// another thread is done with it.
 const COLOURED_AT_ONCE: usize = 300;
@@ -393,7 +391,7 @@ impl DiffView {
         let half = div()
             .flex_1()
             .min_w_0()
-            .min_h(px(LINE))
+            .min_h(px(CODE_LINE))
             .flex()
             .font_family(MONOSPACE);
         let line = place.and_then(|place| Some((place, self.line(place)?)));
@@ -437,7 +435,7 @@ impl DiffView {
                     div()
                         .flex_none()
                         .w(px(24.))
-                        .h(px(LINE))
+                        .h(px(CODE_LINE))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -790,8 +788,8 @@ impl Render for DiffView {
                 (None, None) => div()
                     .flex_1()
                     .min_h_0()
-                    .text_size(px(12.))
-                    .line_height(px(LINE))
+                    .text_size(px(CODE))
+                    .line_height(px(CODE_LINE))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, _| this.drag = None),

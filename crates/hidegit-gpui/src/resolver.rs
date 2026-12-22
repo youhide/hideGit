@@ -19,15 +19,11 @@ use crate::components::{Badge, Button, IconButton, Notice, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
 /// Under this, three panes side by side are too narrow to read code in, and the
 /// result goes under the two sides.
 const THREE_ACROSS: f32 = 840.;
-/// As in the diff and the blame.
-const LINE: f32 = 20.;
-const CODE: f32 = 12.;
-
 /// The name the result is known by. Nothing in `update` focuses it.
 const RESULT: &str = "conflict-result";
 
@@ -63,7 +59,7 @@ impl Resolver {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = model.read(cx).state().app.text.get("resolver.placeholder");
         let hint = SharedString::from(hint.to_owned());
-        let result = cx.new(|cx| TextField::new(hint, window, cx).multiline());
+        let result = cx.new(|cx| TextField::new(hint, window, cx).multiline().code());
         let subscriptions = [
             cx.observe(&model, |this, _, cx| this.refresh(cx)),
             cx.subscribe_in(
@@ -207,7 +203,7 @@ impl Resolver {
                         Some(
                             div()
                                 .debug_selector(|| format!("{selector}-{at}"))
-                                .h(px(LINE))
+                                .h(px(CODE_LINE))
                                 .px_3()
                                 .whitespace_nowrap()
                                 .child(line),
@@ -222,7 +218,7 @@ impl Resolver {
             .size_full()
             .font_family(MONOSPACE)
             .text_size(px(CODE))
-            .line_height(px(LINE))
+            .line_height(px(CODE_LINE))
             .into_any_element()
         };
         pane(selector, heading, body)
@@ -230,7 +226,6 @@ impl Resolver {
 
     /// What will be written, and where it can be typed.
     fn result(&self, open: &Open, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
         let chosen = open.resolutions.get(open.focused);
         let standing = match chosen {
@@ -263,9 +258,6 @@ impl Resolver {
             .size_full()
             .px_2()
             .pb_2()
-            .font_family(MONOSPACE)
-            .text_size(px(CODE))
-            .text_color(theme.text)
             .child(self.result.clone());
         pane("result", heading, field.into_any_element())
     }
@@ -531,8 +523,9 @@ impl Render for Resolver {
                 div()
                     .debug_selector(|| "resolver-note".into())
                     .flex_none()
-                    .px_3()
-                    .pt_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(theme.border)
                     .child(Notice::new(text.get(key).to_owned()).tone(Tone::Warning))
             }))
             .child(panes)

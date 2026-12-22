@@ -338,6 +338,10 @@ pub const MONOSPACE: &str = if cfg!(target_os = "macos") {
     "DejaVu Sans Mono"
 };
 
+/// The size code is drawn at, and the height of a line of it.
+pub const CODE: f32 = 12.;
+pub const CODE_LINE: f32 = 20.;
+
 /// Reads the theme in use, from anywhere GPUI hands out an [`App`].
 pub trait ActiveTheme {
     fn theme(&self) -> Theme;

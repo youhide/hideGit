@@ -255,9 +255,7 @@ pub fn chord_label(shown: &str) -> String {
 
 /// One chord the way a Mac's own menus write it: `⇧⌘U`.
 fn symbols(chord: &str) -> String {
-    let Some((held, key)) = chord.rsplit_once('+') else {
-        return chord.to_owned();
-    };
+    let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
     // The order the system uses, whatever the order it was written in.
     let held: String = [("Ctrl", '⌃'), ("Shift", '⇧'), ("Cmd", '⌘')]
         .into_iter()
@@ -283,6 +281,7 @@ mod tests {
         assert_eq!(symbols("Cmd+Backspace"), "⌘⌫");
         assert_eq!(symbols("Shift+Tab"), "⇧⇥");
         assert_eq!(symbols("Cmd+/"), "⌘/");
+        assert_eq!(symbols("Tab"), "⇥");
         assert_eq!(symbols("Space"), "Space");
         assert_eq!(symbols("↑"), "↑");
     }

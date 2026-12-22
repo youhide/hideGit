@@ -15,7 +15,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::theme::ActiveTheme;
+use crate::theme::{ActiveTheme as _, CODE, CODE_LINE, MONOSPACE};
 
 actions!(
     text_field,
@@ -221,6 +221,7 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     multiline: bool,
     secret: bool,
+    code: bool,
     disabled: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -276,6 +277,7 @@ impl TextField {
             marked: None,
             multiline: false,
             secret: false,
+            code: false,
             disabled: false,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -301,6 +303,13 @@ impl TextField {
     #[must_use]
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// Draws the text the way a diff does.
+    #[must_use]
+    pub fn code(mut self) -> Self {
+        self.code = true;
         self
     }
 
@@ -1091,6 +1100,12 @@ impl Render for TextField {
             .border_color(if focused { theme.accent } else { theme.border })
             .bg(theme.window)
             .text_sm()
+            .when(self.code, |field| {
+                field
+                    .font_family(MONOSPACE)
+                    .text_size(px(CODE))
+                    .line_height(px(CODE_LINE))
+            })
             .text_color(theme.text)
             .when(self.disabled, |field| field.opacity(0.45))
             .when(!self.disabled, |field| field.cursor(CursorStyle::IBeam))
