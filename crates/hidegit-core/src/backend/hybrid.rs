@@ -423,6 +423,8 @@ impl HybridBackend {
         ids: &[ObjectId],
     ) -> Result<SequenceOutcome, GitError> {
         self.guard_index()?;
+        // A rebase may have been given up in a terminal.
+        self.dropped.store(0, Ordering::Relaxed);
 
         if ids.is_empty() {
             // Git would take an empty argument list as "no commits given" and
@@ -1587,6 +1589,7 @@ impl GitBackend for HybridBackend {
         // An abort finishes by definition; anything else may have stopped again
         // on the next commit in the sequence.
         if control == SequenceControl::Abort {
+            self.dropped.store(0, Ordering::Relaxed);
             return self.with_stash(SequenceOutcome::DONE, stash);
         }
         self.with_stash(self.sequence_state()?, stash)

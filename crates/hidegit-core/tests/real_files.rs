@@ -797,6 +797,25 @@ fn squashing_keeps_the_lines_of_the_messages_that_begin_with_a_hash() {
     );
 }
 
+/// The count of a rebase that was given up came out with whatever ended next.
+#[test]
+fn what_an_aborted_rebase_left_out_is_not_said_of_a_cherry_pick() {
+    let repo = Repo::holding("echo 0 > f && echo 0 > g");
+    repo.sh("git switch -q -c side && echo 1 > f && git commit -qam same
+         echo side > g && git commit -qam g && echo 1 > n && git add n && git commit -qm n
+         git switch -q main && echo 1 > f && echo main > g && git commit -qam both
+         git switch -q side");
+    let backend = repo.backend();
+    let stopped = backend.rebase("main", &RebasePlan::Ordinary).unwrap();
+    assert!(matches!(stopped, SequenceOutcome::Stopped { .. }));
+    backend.control_sequence(SequenceControl::Abort).unwrap();
+
+    let pick = commits(&repo, "main..side").pop().unwrap();
+    repo.sh("git switch -q main");
+    let backend_says = backend.cherry_pick(&[pick]).unwrap();
+    assert_eq!(backend_says, SequenceOutcome::DONE);
+}
+
 /// An interactive rebase stopped at it with an error, and an ordinary one left it
 /// out and said nothing.
 #[test]
