@@ -134,6 +134,8 @@ themes, take pictures:
 cargo run -p hidegit-ui --features fixtures --example window -- --shot <folder>
 ```
 
+Names of states after the folder, such as `history changes`, draw only those.
+
 **A message whose whole job is to reach the backend is tested by running its `Task`.** `app/tests/drive.rs`
 executes one to completion and returns the messages it produced, so a test can assert the operation
 happened rather than that a button carried the message that would have caused it — the strongest
