@@ -138,6 +138,7 @@ states.
 | `notify-rust` | 4 | Native desktop notifications | M4 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
+| `mimalloc` | 0.1 | On Linux, gives back the memory of a repository that is closed, which glibc keeps | M6 |
 | `two-face` | 0.5 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens

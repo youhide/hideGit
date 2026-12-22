@@ -32,6 +32,13 @@ OPTIONS:
     -V, --version    Print the version
 ";
 
+/// The one of glibc keeps what each thread has given back, for that thread. Reading is
+/// done on many, so that opening and searching 100,000 commits a dozen times left
+/// 360 MB behind, and leaves 100 with this one.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     // `git` and `ssh` start this program to ask for a password. Before anything that
     // logs, writes or reads a setting.
