@@ -7,7 +7,9 @@ use std::process::Command;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::ops::{MergeOpts, MergeOutcome, Patch, StartPoint, TagSpec};
+use hidegit_core::ops::{
+    MergeOpts, MergeOutcome, Patch, StartPoint, StashOp, StashOutcome, TagSpec,
+};
 use hidegit_core::patch::{self, Selection};
 
 struct Repo {
@@ -449,4 +451,22 @@ fn merging_into_a_branch_with_no_commit_takes_the_other_one() {
         "{outcome:?}"
     );
     assert_eq!(repo.sh("git rev-parse new"), repo.sh("git rev-parse main"));
+}
+
+/// It answered with the entry that was there before, as if it had just made it.
+#[test]
+fn stashing_nothing_does_not_claim_an_older_stash() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("echo 2 > f && git stash push -q");
+    let backend = repo.backend();
+    let push = StashOp::Push {
+        message: None,
+        include_untracked: true,
+    };
+    assert_eq!(backend.stash(&push).unwrap(), StashOutcome::Nothing);
+    repo.sh("echo 3 > f");
+    let StashOutcome::Created(id) = backend.stash(&push).unwrap() else {
+        panic!("there was a change");
+    };
+    assert_eq!(repo.sh("git rev-parse refs/stash"), id.to_hex());
 }

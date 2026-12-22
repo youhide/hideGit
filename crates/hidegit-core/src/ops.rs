@@ -399,6 +399,8 @@ pub enum StashOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StashOutcome {
     Created(ObjectId),
+    /// There was nothing to put away.
+    Nothing,
     Applied,
     Dropped,
     Conflicted(Vec<Conflict>),

@@ -982,6 +982,12 @@ impl GitBackend for HybridBackend {
                 message,
                 include_untracked,
             } => {
+                let newest = || -> Result<Option<ObjectId>, GitError> {
+                    let stashes = gix_read::stashes(&self.repo())?;
+                    Ok(stashes.first().map(|entry| entry.id))
+                };
+                let before = newest()?;
+
                 let mut command = GitCommand::new("stash").arg("push");
                 if *include_untracked {
                     command = command.arg("--include-untracked");
@@ -1002,10 +1008,10 @@ impl GitBackend for HybridBackend {
                 // Read back rather than assumed: `git stash push` with nothing to
                 // stash succeeds and creates nothing, and claiming an entry that
                 // does not exist would leave the sidebar pointing at nothing.
-                match gix_read::stashes(&self.repo())?.first() {
-                    Some(entry) => Ok(StashOutcome::Created(entry.id)),
-                    None => Ok(StashOutcome::Applied),
-                }
+                Ok(match newest()? {
+                    Some(id) if Some(id) != before => StashOutcome::Created(id),
+                    _ => StashOutcome::Nothing,
+                })
             }
 
             StashOp::Apply(index) | StashOp::Pop(index) => {
