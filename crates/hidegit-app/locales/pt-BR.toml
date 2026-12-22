@@ -42,7 +42,7 @@
 "settings.tools.git.note" = "No automático, vale o Git instalado. Se ele faltar ou for antigo, vale o do hideGit."
 "settings.tools.git.using.installed" = "Em uso: o que está instalado, {version}"
 "settings.tools.git.using.bundled" = "Em uso: o que vem com o hideGit, {version}"
-"tools.open-in" = "Abrir em {program}"
+"tools.open-in" = "Abrir no {program}"
 "settings.section.window" = "Janela"
 "settings.section.diagnostics" = "Diagnóstico"
 "settings.section.alerts" = "Avisos"

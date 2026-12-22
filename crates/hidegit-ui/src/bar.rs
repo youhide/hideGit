@@ -378,7 +378,6 @@ fn then_push(ahead: usize) -> &'static str {
     }
 }
 
-/// Two lines beside an icon, the whole height of the bar.
 /// What the third cell says instead of the next step.
 fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
     let heard = how_far.clone();
@@ -407,6 +406,7 @@ fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
         )
 }
 
+/// Two lines beside an icon, the whole height of the bar.
 fn cell(
     id: impl Into<ElementId>,
     glyph: Icon,
