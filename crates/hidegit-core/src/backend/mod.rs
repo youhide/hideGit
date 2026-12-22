@@ -30,7 +30,7 @@ pub use gix_read::is_repository;
 pub use hybrid::HybridBackend;
 pub(crate) use members::{DEPTH, is_ignored, is_skipped, origin};
 pub use members::{fetch_one, look_over, members, pull_one, summary, workspace_of};
-pub use tasks::{Bases, bases, begin_one, commit_one, push_one};
+pub use tasks::{Bases, Published, bases, begin_one, commit_one, published, push_one};
 
 #[cfg(any(test, feature = "fake"))]
 pub use fake::{Failure, FakeBackend, WriteCall};

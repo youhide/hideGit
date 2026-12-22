@@ -1,0 +1,296 @@
+//! Pull requests of a task, with a GitHub that is on this machine.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use futures::StreamExt as _;
+use hidegit_app::task::Item;
+use hidegit_app::workspaces::pulls::{PullsMessage, State};
+use hidegit_app::{Hidegit, Message, Task};
+use hidegit_core::fixture::{Fixture, Repo, fixture};
+use hidegit_forge::{CheckState, Endpoint, GitHub, MemoryStore, SecretString};
+use hidegit_forge::{StoredToken, TokenStore as _};
+use serde_json::{Value, json};
+use tokio::runtime::Runtime;
+use wiremock::matchers::{body_string_contains, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+/// Runs a task and everything that follows from it. Gives back the addresses that would
+/// have been opened, because none is.
+fn settle(app: &mut Hidegit, runtime: &Runtime, message: Message) -> Vec<String> {
+    let mut tasks: Vec<Task<Message>> = vec![app.update(message)];
+    let mut opened = Vec::new();
+    while let Some(task) = tasks.pop() {
+        let Some(mut messages) = task.into_stream() else {
+            continue;
+        };
+        while let Some(item) = runtime.block_on(messages.next()) {
+            match item {
+                Item::Message(Message::OpenUrl(url)) => opened.push(url),
+                Item::Message(message) => tasks.push(app.update(message)),
+                Item::Request(_) => {}
+            }
+        }
+    }
+    opened
+}
+
+/// Members on the branch `login`, which each has on GitHub but for `docs`.
+fn product(names: &[&str]) -> Repo {
+    let rules: String = names.iter().map(|name| format!("/{name}/\n")).collect();
+    let around = fixture().edit(".gitignore", &rules, "Ignore them");
+    let repo = names
+        .iter()
+        .copied()
+        .fold(around, Fixture::with_member)
+        .build();
+    for name in names {
+        let at = repo.path().join(name);
+        let url = format!("https://github.com/team/{name}.git");
+        Repo::git_in(&at, ["remote", "add", "origin", &url]);
+        Repo::git_in(&at, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        Repo::git_in(&at, ["switch", "--quiet", "--create", "login"]);
+        if *name != "docs" {
+            Repo::git_in(&at, ["update-ref", "refs/remotes/origin/login", "HEAD"]);
+        }
+    }
+    repo
+}
+
+fn pull(repo: &str, number: u64) -> Value {
+    json!({
+        "url": format!("https://api.github.com/repos/team/{repo}/pulls/{number}"),
+        "html_url": format!("https://github.com/team/{repo}/pull/{number}"),
+        "id": number,
+        "number": number,
+        "title": "Sign in",
+        "head": { "ref": "login", "sha": "0" },
+        "base": { "ref": "main", "sha": "0" },
+    })
+}
+
+fn node(repo: &str, number: u64, body: &str) -> Value {
+    json!({
+        "number": number,
+        "title": "Sign in",
+        "url": format!("https://github.com/team/{repo}/pull/{number}"),
+        "isDraft": false,
+        "updatedAt": "2026-07-30T12:00:00Z",
+        "author": { "login": "ana" },
+        "headRefName": "login",
+        "baseRefName": "main",
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "APPROVED",
+        "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] },
+        "body": body,
+    })
+}
+
+/// `web` has a pull request from the branch, `tool` may not have one opened, and `api` and
+/// `app` can.
+async fn github(server: &MockServer) -> Arc<GitHub> {
+    let answer = |request: &Request| {
+        let asked: Value = serde_json::from_slice(&request.body).unwrap();
+        let name = asked["variables"]["name"].as_str().unwrap().to_owned();
+        let texts = [
+            ("web", 5, "Theirs."),
+            ("api", 11, "Why."),
+            ("app", 12, "Why."),
+        ];
+        let known = texts.iter().find(|(of, ..)| *of == name);
+        let repository = match (asked["variables"]["number"].as_u64(), known) {
+            (Some(_), Some((of, number, body))) => {
+                json!({ "pullRequest": node(of, *number, body) })
+            }
+            (None, Some(("web", number, body))) => {
+                json!({ "pullRequests": { "nodes": [node("web", *number, body)] } })
+            }
+            _ => json!({ "pullRequests": { "nodes": [] } }),
+        };
+        let data = json!({ "viewer": { "login": "ana" }, "repository": repository });
+        ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+    };
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(answer)
+        .mount(server)
+        .await;
+    for (name, number) in [("api", 11), ("app", 12)] {
+        Mock::given(method("POST"))
+            .and(path(format!("/repos/team/{name}/pulls")))
+            .and(body_string_contains("Sign in"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(pull(name, number)))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+    let refused = json!({ "message": "Resource not accessible by integration" });
+    Mock::given(method("POST"))
+        .and(path("/repos/team/tool/pulls"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(refused))
+        .mount(server)
+        .await;
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull("any", 1)))
+        .mount(server)
+        .await;
+
+    let store = Arc::new(MemoryStore::default());
+    let token = StoredToken::permanent("ana", SecretString::new("not-a-real-token"));
+    store.save("github.com", &token).unwrap();
+    let github = GitHub::new(Endpoint::testing(&server.uri()), "id", store);
+    github.resume().await.unwrap();
+    Arc::new(github)
+}
+
+fn opened(runtime: &Runtime, root: &Path) -> Hidegit {
+    let mut app = Hidegit::default();
+    settle(
+        &mut app,
+        runtime,
+        Message::OpenRepository(root.to_path_buf()),
+    );
+    app
+}
+
+fn signed_in(app: &mut Hidegit, client: Arc<GitHub>) {
+    app.app.forge.client = Some(client);
+    app.app.forge.identity = Some(hidegit_forge::Identity {
+        login: "ana".to_owned(),
+        name: None,
+        avatar_url: None,
+    });
+}
+
+#[test]
+fn each_gets_a_pull_request_of_its_own_and_then_links_to_the_others() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let client = runtime.block_on(github(&server));
+    let repo = product(&["api", "app", "docs", "tool", "web"]);
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    let rows = |app: &Hidegit| app.app.proposing.clone().unwrap().rows;
+    let states: Vec<_> = rows(&app).into_iter().map(|row| row.state).collect();
+    assert!(
+        matches!(
+            &states[..],
+            [
+                State::Ready,
+                State::Ready,
+                State::NotPushed,
+                State::Ready,
+                State::There(_)
+            ]
+        ),
+        "{states:?}"
+    );
+    assert!(
+        !app.app.proposing.as_ref().unwrap().is_ready(),
+        "it has no title"
+    );
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Described("Why.".to_owned()).into(),
+    );
+    assert_eq!(app.app.proposing.as_ref().unwrap().count(), 3);
+    let windows = settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    assert!(windows.is_empty(), "not one for each at once");
+
+    let now = rows(&app);
+    let numbers: Vec<_> = now
+        .iter()
+        .map(|row| row.pull().map(|pull| pull.number))
+        .collect();
+    assert_eq!(numbers, [Some(11), Some(12), None, None, Some(5)]);
+    assert!(matches!(&now[3].state, State::InBrowser(said) if said.contains("not accessible")));
+    let is_linked: Vec<_> = now.iter().map(|row| row.links == Some(Ok(()))).collect();
+    assert_eq!(is_linked, [true, true, false, false, true]);
+
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let text_of = |name: &str| {
+        let mut all = sent.iter().filter(|one| one.method.as_str() == "PATCH");
+        let of = all.find(|one| one.url.path().contains(&format!("/team/{name}/")));
+        let body: Value = serde_json::from_slice(&of.expect(name).body).unwrap();
+        body["body"].as_str().unwrap().to_owned()
+    };
+    let api = text_of("api");
+    assert!(api.starts_with("Why.\n\n") && api.contains("team/app#12"));
+    assert!(api.contains("team/web#5") && !api.contains("team/api#"));
+    assert!(
+        text_of("web").starts_with("Theirs.\n\n"),
+        "what somebody wrote stays"
+    );
+
+    // The one that hideGit may not open is a press away, with all there is to say.
+    let page = settle(&mut app, &runtime, PullsMessage::PageOpened(3).into());
+    let [page] = &page[..] else {
+        panic!("{page:?}");
+    };
+    assert!(page.starts_with("https://github.com/team/tool/compare/main...login?expand=1"));
+    assert!(page.contains("title=Sign%20in") && page.contains("team%2Fapi%2311"));
+
+    // Where they are is with the task, for a repository that is not open.
+    let workspace = &app.app.workspaces[0];
+    let web = app
+        .app
+        .pull_of(workspace, &repo.path().join("web"), "login");
+    assert_eq!(web.map(|pull| pull.checks), Some(CheckState::Passing));
+    // Going ahead again opens none twice: the server expects one of each.
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+}
+
+#[test]
+fn without_links_nobody_is_named() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let client = runtime.block_on(github(&server));
+    let repo = product(&["api", "app"]);
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    settle(&mut app, &runtime, PullsMessage::Linked(false).into());
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    assert!(sent.iter().all(|one| one.method.as_str() != "PATCH"));
+    let named = sent
+        .iter()
+        .any(|one| String::from_utf8_lossy(&one.body).contains("team/app#"));
+    assert!(!named);
+}
+
+#[test]
+fn whoever_is_not_signed_in_gets_a_page_for_each() {
+    let runtime = Runtime::new().unwrap();
+    let repo = product(&["api", "app"]);
+    let mut app = opened(&runtime, repo.path());
+    let store = Arc::new(MemoryStore::default());
+    let client = runtime.block_on(async { GitHub::public(store) });
+    app.app.forge.client = Some(Arc::new(client));
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    let rows = &app.app.proposing.as_ref().unwrap().rows;
+    assert!(
+        rows.iter()
+            .all(|row| matches!(row.state, State::InBrowser(_)))
+    );
+    let page = settle(&mut app, &runtime, PullsMessage::PageOpened(1).into());
+    assert!(page[0].starts_with("https://github.com/team/app/compare/main...login"));
+}

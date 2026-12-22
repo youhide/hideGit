@@ -13,6 +13,7 @@ use hidegit_core::ops::{CommitOpts, Done, ToCommit};
 use hidegit_core::{GitBackend as _, HybridBackend};
 use hidegit_forge::PullRequest;
 
+use super::pulls::PullsMessage;
 use super::rounds::{Action, Step, Work};
 use super::{Member, Workspace, WorkspaceMessage};
 use crate::Hidegit;
@@ -37,6 +38,8 @@ pub struct Doing {
     /// Members of it that nothing is to be done in.
     left_out: BTreeSet<PathBuf>,
     pub draft: Draft,
+    /// The subject and the rest of the message that was committed last.
+    pub said: Option<(String, String)>,
     pub open: Option<OpenFile>,
     /// Pull requests of members that are not open, as they were when they were read.
     pub pulls: HashMap<PathBuf, PullRequest>,
@@ -137,6 +140,8 @@ pub enum TaskMessage {
     CommitAccepted,
     CommitDismissed,
     PushAsked,
+    /// Something about a pull request in each of them.
+    Pulls(PullsMessage),
 }
 
 impl From<TaskMessage> for Message {
@@ -257,6 +262,7 @@ impl Hidegit {
             }
             TaskMessage::CommitAccepted => return self.commit_task(),
             TaskMessage::PushAsked => return self.push_task(),
+            TaskMessage::Pulls(message) => return self.update_pulls(message),
             TaskMessage::FileOpened(member, row) => return self.open_file(member, row),
             _ => {}
         }
@@ -464,7 +470,8 @@ impl Hidegit {
         // that still have something to commit.
         let is_made = |step: &Step| matches!(step, Step::Ended(Ok(Done::Committed(_))));
         if workspace.steps().all(is_made) {
-            workspace.doing.draft = Draft::default();
+            let draft = std::mem::take(&mut workspace.doing.draft);
+            workspace.doing.said = Some((draft.subject, draft.body));
         }
     }
 }

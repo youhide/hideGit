@@ -514,6 +514,12 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("task-start", sample::task_start(), |_, _, _| {}),
         ("task-commit", sample::task_commit(), |_, _, _| {}),
         ("task-file", sample::task_file(), |_, _, _| {}),
+        ("task-pulls", sample::task_pulls(), |_, _, _| {}),
+        (
+            "task-pulls-pt",
+            in_portuguese(sample::task_pulls()),
+            |_, _, _| {},
+        ),
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

@@ -364,3 +364,32 @@ fn without_a_task_one_can_be_begun(cx: &mut TestAppContext) {
     bench.click("task-start");
     assert!(format!("{:?}", bench.last()).contains("StartAsked"));
 }
+
+#[gpui::test]
+fn the_pull_requests_of_a_task_say_where_each_is(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_pulls());
+    let heard = bench.heard();
+    for said in [
+        "1 commit is not pushed, and would not be in it",
+        "GitHub says: Resource not accessible by integration",
+        "#31 is open already",
+        "422: Validation failed",
+        "Open 2 pull requests",
+    ] {
+        assert!(heard.contains(said), "“{said}” is not in {heard}");
+    }
+    assert!(!bench.draws("pulls-join-1"), "hideGit may not");
+    bench.click("pulls-page-1");
+    assert!(format!("{:?}", bench.last()).contains("PageOpened(1)"));
+    bench.click("pulls-join-0");
+    assert!(bench.heard().contains("Open 1 pull request"));
+    bench.click("pulls-linked");
+    assert!(format!("{:?}", bench.last()).contains("Linked(false)"));
+
+    let mut signed_out = sample::task_pulls();
+    signed_out.app.forge.identity = None;
+    let mut away = self::bench(cx, signed_out);
+    assert!(away.heard().contains("You are not signed in to GitHub"));
+    press_keys(away.cx, "escape");
+    assert!(format!("{:?}", away.last()).contains("Dismissed"));
+}

@@ -30,7 +30,47 @@ those, and again to see all.
 Pull all never merges, rebases or stashes. A repository with changes, with commits of its own to bring together, or
 in the middle of something is left as it was, and its line says why. If one fails, the others go on.
 
-There is no button to push or commit in all of them.
+There is no button to push or commit in all of them. For a change that belongs together, there are
+[tasks](#one-task-in-several-repositories).
+
+## One task in several repositories
+
+A change often takes a branch in `api` and one in `app`. When repositories of a workspace are on a branch with the same
+name, hideGit shows them as one task, to the left of the overview.
+
+### Start it
+
+1. Press **Start a task…**.
+2. Type the name of the branch, and mark the repositories that take part.
+3. Press **Start**.
+
+The branch starts from the main one, as it was last fetched. Press **from origin/main** to choose another. hideGit says
+beforehand if a repository has files you did not commit, which go along, or a branch of that name, which it goes to.
+
+A task you began in a terminal is there too. All it takes is the same name.
+
+### Commit
+
+The task has the changed files of each repository. Press one to read what changed, and **Overview** to go back.
+
+Write one message and press **Commit in 2 repositories…**. hideGit lists what goes where, and makes a commit in each once you
+agree. If something is staged in a repository, only that goes in. To leave a repository out, clear the box beside its name.
+
+They are separate commits. If one is refused, by a hook for instance, the others stay. Its line says why, your message is
+kept, and pressing the button again is only about that one.
+
+### Push and open the pull requests
+
+**Push** sends the branch of each repository that is marked.
+
+**Pull requests…** opens one in each repository on GitHub, with the same title and text, and links from each to the others.
+Turn **Link them to each other** off if one of the repositories is private and another is not, because a link has its name.
+Where hideGit may not open one, **Open in the browser** has the page ready with everything filled in.
+
+Below the name of each repository you then see its pull request, its checks and its review. For those that are not open
+in hideGit, choose **Read the pull requests again** in the menu beside the branch.
+
+Merge each on GitHub when it is ready. hideGit does not merge them together, because the order can matter.
 
 ## Make a workspace
 

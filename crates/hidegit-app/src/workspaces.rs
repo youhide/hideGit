@@ -17,6 +17,7 @@ use crate::state::{App, OpenRepo, Selection};
 use crate::task::Task;
 
 pub mod making;
+pub mod pulls;
 pub mod rounds;
 pub mod tasks;
 

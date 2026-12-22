@@ -383,6 +383,11 @@ the repository again before it does anything, and leaves it alone with a reason 
 says that several were done together, because nothing can make that so
 ([ADR-0018](./adr/0018-one-task-in-several-repositories.md)).
 
+`workspaces::pulls` opens a pull request in each. GitHub is asked once about every repository when the dialog opens, and
+nothing polls for the task. The links are written with a second request, because the numbers are only known after the
+last one was opened. They are between two comments in the text, so that they are replaced and never added twice, and what
+somebody wrote around them stays.
+
 A changed file of a member is read with `HybridBackend::open` when somebody presses it, which runs the filters that the
 member's configuration names. The summary of a member still runs none.
 

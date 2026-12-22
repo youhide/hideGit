@@ -3,17 +3,19 @@
 
 use gpui::{AnyElement, App, Context, Entity, Focusable as _, Window, div, prelude::*, px};
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::state::App as State;
+use hidegit_app::state::App as AppState;
 use hidegit_app::workspaces::is_at_rest;
+use hidegit_app::workspaces::pulls::{Proposed, PullsMessage, State};
 use hidegit_app::workspaces::tasks::{Start, TaskMessage};
 use hidegit_core::ops::ToCommit;
 
 use super::{Field, Layers};
 use crate::bar::sends;
 use crate::choice::Choice;
-use crate::components::{Button, Checkbox, Checked, Reads as _, spoken};
-use crate::icons::Icon;
+use crate::components::{Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken};
+use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::motion;
 use crate::picker::Row;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
@@ -135,7 +137,7 @@ impl Layers {
         row: &Start,
         branch: &str,
         base: &Entity<Choice>,
-        app: &State,
+        app: &AppState,
         theme: Theme,
     ) -> impl IntoElement + use<> {
         let text = &app.text;
@@ -270,6 +272,263 @@ impl Layers {
             .gap_2()
             .child(Button::new("layer-cancel", cancel).on_click(self.sends(no.into())))
             .child(yes.primary().on_click(self.sends(accept.into())))
+    }
+}
+
+/// The title and the text of the pull requests of a task.
+pub(super) struct Proposing {
+    pub(super) title: Field,
+    body: Field,
+}
+
+impl Layers {
+    pub(super) fn keep_proposing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = &self.model.read(cx).state().app;
+        let Some(proposal) = app.proposing.as_ref() else {
+            self.proposing = None;
+            return;
+        };
+        if self.proposing.is_some() {
+            return;
+        }
+        let say = |key: &str| app.text.get(key).to_owned();
+        let (title, body) = (say("suggest.pr.title"), say("suggest.pr.description"));
+        let (titled, described) = (proposal.title.clone(), proposal.body.clone());
+        let mut field = |label: String, before: &str, is_long: bool| {
+            let field = cx.new(|cx| {
+                let field = TextField::new(label, window, cx);
+                let mut field = match is_long {
+                    true => field.multiline(),
+                    false => field.labelled(),
+                };
+                field.set_text(before, cx);
+                field
+            });
+            let listens = cx.subscribe_in(&field, window, move |this, field, event, window, cx| {
+                let typed = field.read(cx).text().to_owned();
+                let said = match event {
+                    TextFieldEvent::Edited if is_long => PullsMessage::Described(typed),
+                    TextFieldEvent::Edited => PullsMessage::Titled(typed),
+                    TextFieldEvent::Cancelled => PullsMessage::Dismissed,
+                    // It goes out to others, so it takes the button.
+                    TextFieldEvent::Confirmed | TextFieldEvent::Blurred => return,
+                };
+                this.send(said.into(), window, cx);
+            });
+            (field, listens)
+        };
+        self.proposing = Some(Proposing {
+            title: field(title, &titled, false),
+            body: field(body, &described, true),
+        });
+    }
+
+    pub(super) fn propose(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let fields = self.proposing.as_ref()?;
+        let both = [&fields.title, &fields.body];
+        for ((field, _), id) in both
+            .into_iter()
+            .zip(["hidegit-pulls-title", "hidegit-pulls-body"])
+        {
+            let focus = field.focus_handle(cx);
+            self.model
+                .update(cx, |model, cx| model.field(id, &focus, window, cx));
+        }
+        let app = &self.model.read(cx).state().app;
+        let text = &app.text;
+        let proposal = app.proposing.as_ref()?;
+        let say = |key: &str| text.get(key).to_owned();
+        let small = |said: String| div().text_xs().text_color(theme.muted).child(said);
+        let is_signed_in = app.forge.is_connected();
+        let model = self.model.clone();
+        let links = Toggle::new(
+            "pulls-linked",
+            say("pulls.links"),
+            proposal.is_linked,
+            move |now, window, cx| {
+                let linked = PullsMessage::Linked(now);
+                sends(&model, linked.into())(window, cx);
+            },
+        );
+        let rows = proposal.rows.iter().enumerate();
+        let rows = rows.map(|(at, row)| self.proposed(at, row, &proposal.branch, app, theme));
+        let named = |key: &str, field: AnyElement| {
+            let line = div().flex_none().flex().flex_col().gap_1();
+            line.child(small(say(key))).child(field)
+        };
+        let title = fields.title.0.clone().into_any_element();
+        let long = div().h(px(72.)).child(fields.body.0.clone());
+        let body = div()
+            .min_h_0()
+            .flex_shrink(1.)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(!is_signed_in, |body| {
+                body.child(Notice::new(say("pulls.signed-out")).tone(Tone::Neutral))
+            })
+            .child(named("suggest.pr.title", title))
+            .child(named("suggest.pr.description", long.into_any_element()))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(links)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(say("pulls.links"))
+                            .child(small(say("pulls.links.note"))),
+                    ),
+            )
+            .child(listed("pulls-rows", theme).children(rows));
+        let count = proposal.count();
+        let confirm = text.plural(count, "pulls.confirm.one", "pulls.confirm.other");
+        let confirm = confirm.replace("{count}", &count.to_string());
+        // Once some are open there is nothing to cancel.
+        let is_begun = proposal
+            .rows
+            .iter()
+            .any(|row| matches!(row.state, State::Opened(_) | State::Opening));
+        let away = if is_begun {
+            "pulls.close"
+        } else {
+            "dialog.cancel"
+        };
+        let buttons = div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("layer-cancel", say(away))
+                    .on_click(self.sends(PullsMessage::Dismissed.into())),
+            )
+            .child(
+                Button::new("layer-confirm", confirm)
+                    .primary()
+                    .disabled(!is_signed_in || !proposal.is_ready())
+                    .on_click(self.sends(PullsMessage::Accepted.into())),
+            );
+        let title = say("pulls.title");
+        Some(self.dialog(560., &title, body, buttons, &theme))
+    }
+
+    /// Where the pull request of one repository is.
+    fn proposed(
+        &self,
+        at: usize,
+        row: &Proposed,
+        branch: &str,
+        app: &AppState,
+        theme: Theme,
+    ) -> impl IntoElement + use<> {
+        let text = &app.text;
+        let say = |key: &str| text.get(key).to_owned();
+        let into = row.into.clone().unwrap_or_default();
+        let goes = || {
+            let what: [(&str, &dyn std::fmt::Display); 2] = [("head", &branch), ("base", &into)];
+            text.fill("pr.into", &what)
+        };
+        let numbered = |key: &str| {
+            let number = row.pull().map_or(0, |pull| pull.number);
+            text.fill(key, &[("number", &number)])
+        };
+        let (said, tone) = match &row.state {
+            State::Reading => (say("pr.none.loading"), None),
+            State::Elsewhere => (say("pr.none.no-forge"), None),
+            State::NotPushed => (say("pulls.not-pushed"), Some(Tone::Warning)),
+            State::Ready => (goes(), None),
+            State::There(_) => (numbered("pulls.there"), None),
+            State::Opening => (say("pulls.opening"), None),
+            State::Opened(_) => (numbered("pulls.opened"), Some(Tone::Success)),
+            State::InBrowser(why) if why.is_empty() => (goes(), None),
+            State::InBrowser(why) => (
+                text.fill("pulls.in-browser", &[("said", why)]),
+                Some(Tone::Warning),
+            ),
+            State::Failed(error) => {
+                let (what, advice) = app.explain(error);
+                (
+                    format!("{what} {advice}").trim_end().to_owned(),
+                    Some(Tone::Danger),
+                )
+            }
+        };
+        let ahead = (row.ahead > 0 && row.pull().is_none()).then(|| {
+            let key = text.plural(row.ahead, "pulls.ahead.one", "pulls.ahead.other");
+            key.replace("{count}", &row.ahead.to_string())
+        });
+        let links = match &row.links {
+            Some(Err(error)) => {
+                let what = [("why", &app.explain(error).0 as &dyn std::fmt::Display)];
+                Some(text.fill("pulls.links.failed", &what))
+            }
+            _ => None,
+        };
+        let can_be = matches!(row.state, State::Ready | State::There(_) | State::Failed(_));
+        let is_chosen = row.is_chosen;
+        let tick = can_be.then(|| {
+            let model = self.model.clone();
+            Checkbox::new(
+                ("pulls-join", at),
+                text.fill("task.choose", &[("repository", &row.name)]),
+                if is_chosen { Checked::Yes } else { Checked::No },
+                move |now, window, cx| {
+                    let joined = PullsMessage::Joined(at, now);
+                    sends(&model, joined.into())(window, cx);
+                },
+            )
+        });
+        let is_waiting = matches!(row.state, State::Reading | State::Opening);
+        let mark = match (is_waiting, tick) {
+            (true, _) => motion::spinner(px(14.), theme.accent).into_any_element(),
+            (false, Some(tick)) => tick.into_any_element(),
+            (false, None) => icon(Icon::PullRequest, px(14.), theme.muted).into_any_element(),
+        };
+        let page = match &row.state {
+            State::InBrowser(_) | State::Failed(_) => Some("pulls.page"),
+            State::There(_) | State::Opened(_) => Some("pr.open"),
+            _ => None,
+        };
+        let page = page.map(|key| {
+            let open = self.sends(PullsMessage::PageOpened(at).into());
+            Button::new(("pulls-page", at), say(key))
+                .icon(Icon::External)
+                .compact()
+                .on_click(open)
+        });
+        let more = ahead.into_iter().chain(links).enumerate();
+        div()
+            .debug_selector(|| format!("pulls-{at}"))
+            .flex_none()
+            .p_2()
+            .flex()
+            .gap_2()
+            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+            .child(div().flex_none().size(px(16.)).mt(px(3.)).child(mark))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().reads(("pulls-name", at), row.name.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(tone.map_or(theme.muted, |tone| tone.color(&theme)))
+                            .reads(("pulls-said", at), said),
+                    )
+                    .children(more.map(|(line, said)| {
+                        let id = ("pulls-more", at * 10 + line);
+                        div().text_xs().text_color(theme.warning).reads(id, said)
+                    })),
+            )
+            .children(page.map(|page| div().flex_none().child(page)))
     }
 }
 

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hidegit_core::backend::{Bases, bases, begin_one, commit_one, push_one};
+use hidegit_core::backend::{Bases, bases, begin_one, commit_one, published, push_one};
 use hidegit_core::fixture::Repo;
 use hidegit_core::ops::{CancelToken, CommitOpts, Done, LeftAlone, NoProgress, ToCommit};
 use hidegit_core::{GitError, look_over, summary};
@@ -240,9 +240,13 @@ fn a_task_goes_out_under_its_own_name() {
     place.git("here", &["switch", "-qc", "task", "--track", "origin/next"]);
     place.write("a.txt", "two\n");
     place.commit(&place.what()).unwrap();
+    assert!(!published(&place.here(), "task").unwrap().is_there);
     assert_eq!(place.push().unwrap(), Done::Pushed);
     let now = summary(&place.here()).unwrap();
     assert_eq!(now.upstream.as_deref(), Some("origin/task"));
+    let known = published(&place.here(), "task").unwrap();
+    assert_eq!((known.is_there, known.ahead), (true, 0));
+    assert_eq!(known.into.as_deref(), Some("next"));
     let next = place.git("far.git", &["log", "-1", "--format=%s", "next"]);
     assert_eq!(next, "First", "the branch of everybody stays");
     assert_eq!(place.push().unwrap(), Done::UpToDate);

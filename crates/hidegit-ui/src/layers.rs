@@ -79,6 +79,8 @@ enum Layer {
     BeginTask,
     /// What a commit in each of them comes to.
     CommitAll,
+    /// A pull request in each of them.
+    Propose,
     Sheet,
     Plan,
     Search,
@@ -100,6 +102,7 @@ impl Layer {
             (app.cloning.is_some(), Self::CloneAll),
             (app.starting.is_some(), Self::BeginTask),
             (app.committing.is_some(), Self::CommitAll),
+            (app.proposing.is_some(), Self::Propose),
             (app.sheet.is_some(), Self::Sheet),
             (planning, Self::Plan),
             (searching, Self::Search),
@@ -134,6 +137,7 @@ pub struct Layers {
     finder: Option<Field>,
     gathering: Option<gather::Typed>,
     beginning: Option<task::Beginning>,
+    proposing: Option<task::Proposing>,
     sheet: Option<(Entity<Menu>, Subscription)>,
     /// The message of the plan's selected commit, while that is a reword.
     reword: Option<plan::Reword>,
@@ -174,6 +178,7 @@ impl Layers {
             finder: None,
             gathering: None,
             beginning: None,
+            proposing: None,
             sheet: None,
             reword: None,
             planned: None,
@@ -235,6 +240,7 @@ impl Layers {
         self.keep_prompt(window, cx);
         self.keep_gathering(window, cx);
         self.keep_beginning(window, cx);
+        self.keep_proposing(window, cx);
         let is_next = self.keep_answer(window, cx);
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
@@ -271,6 +277,7 @@ impl Layers {
             Layer::Search | Layer::Palette => self.finder.as_ref(),
             Layer::CloneAll | Layer::CommitAll => None,
             Layer::BeginTask => self.beginning.as_ref().map(|fields| &fields.name),
+            Layer::Propose => self.proposing.as_ref().map(|fields| &fields.title),
             Layer::Gather => {
                 let fields = self.gathering.as_ref();
                 fields.map(|fields| fields.name.as_ref().unwrap_or(&fields.url))
@@ -951,6 +958,7 @@ impl Render for Layers {
             Layer::CloneAll => (self.clone_all(cx), None),
             Layer::BeginTask => (self.begin_task(window, cx), None),
             Layer::CommitAll => (self.commit_all(cx), None),
+            Layer::Propose => (self.propose(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),

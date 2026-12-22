@@ -39,7 +39,9 @@ rustix = { workspace = true, features = ["fs"] }
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 hidegit-core = { workspace = true, features = ["fake", "fixture"] }
 hidegit-forge = { workspace = true, features = ["fake"] }
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+wiremock = "0.6"
 
 [lints]
 workspace = true

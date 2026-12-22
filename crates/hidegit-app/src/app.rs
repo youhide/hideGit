@@ -51,6 +51,7 @@ use crate::state::{
 use crate::task::{Task, UiRequest};
 use crate::workspaces::WorkspaceMessage;
 use crate::workspaces::making::MakingMessage;
+use crate::workspaces::pulls::PullsMessage;
 use crate::workspaces::tasks::TaskMessage;
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
@@ -4338,7 +4339,10 @@ impl Hidegit {
     /// Whether Git is at work, on a repository or on a clone.
     pub(crate) fn is_at_work(&self) -> bool {
         let mut repos = self.app.repos.iter();
-        self.cloning.is_some() || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
+        self.cloning.is_some()
+            || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
+            // Also in one that is not open.
+            || self.app.workspaces.iter().any(crate::workspaces::Workspace::is_under_way)
     }
 
     /// What a key press means at this moment.
@@ -4434,6 +4438,8 @@ impl Hidegit {
             Some(Modal::Starting)
         } else if self.app.committing.is_some() {
             Some(Modal::Committing)
+        } else if self.app.proposing.is_some() {
+            Some(Modal::Proposing)
         } else if self.app.sheet.is_some() {
             Some(Modal::Sheet)
         } else {
@@ -4477,6 +4483,8 @@ pub enum Modal {
     Starting,
     /// What a commit in several repositories comes to.
     Committing,
+    /// A pull request in several repositories.
+    Proposing,
     /// Git or `ssh` waits for an answer.
     Question,
     Confirmation,
@@ -4841,6 +4849,7 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
         (Key::Named(Named::Escape), Modal::Cloning) => MakingMessage::AllDismissed.into(),
         (Key::Named(Named::Escape), Modal::Starting) => TaskMessage::StartDismissed.into(),
         (Key::Named(Named::Escape), Modal::Committing) => TaskMessage::CommitDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Proposing) => PullsMessage::Dismissed.into(),
         // Enter in its field answers. Without one it would trust a server that nobody
         // has looked at, so here it does nothing.
         (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,

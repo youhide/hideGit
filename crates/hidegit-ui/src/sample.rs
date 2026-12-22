@@ -1064,3 +1064,44 @@ pub fn task_file() -> Hidegit {
     });
     app
 }
+
+/// Pull requests of a task: one there, one that can be opened, one that hideGit may not
+/// open, and one that failed.
+pub fn task_pulls() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::pulls::{Proposal, Proposed, State};
+
+    let mut app = task();
+    app.app.forge.identity = pull_requests().app.forge.identity;
+    let there = app.app.workspaces[0].doing.pulls.values().next();
+    let there = there.expect("docs has one").clone();
+    let row = |name: &str, state, ahead| Proposed {
+        path: PathBuf::from("/work/product").join(name),
+        name: name.to_owned(),
+        is_chosen: true,
+        repo: Some(RepoRef {
+            host: "github.com".to_owned(),
+            owner: "team".to_owned(),
+            name: name.to_owned(),
+        }),
+        into: Some("main".to_owned()),
+        ahead,
+        state,
+        links: None,
+    };
+    let refused = "Resource not accessible by integration".to_owned();
+    let taken = UiError::new("422: Validation failed", String::new());
+    app.app.proposing = Some(Proposal {
+        branch: "feature/login".to_owned(),
+        title: "Sign in with a passkey".to_owned(),
+        body: String::new(),
+        is_linked: true,
+        rows: vec![
+            row("api", State::Ready, 1),
+            row("app", State::InBrowser(refused), 0),
+            row("docs", State::There(there), 0),
+            row("worker", State::Failed(taken), 0),
+        ],
+    });
+    app
+}

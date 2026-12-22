@@ -36,6 +36,7 @@ use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
 use crate::workspaces::making::{Gathering, Pick, why_not};
+use crate::workspaces::pulls::Proposal;
 use crate::workspaces::tasks::{Plan, Starting};
 
 /// How many commits one background load fetches.
@@ -1635,6 +1636,8 @@ pub struct App {
     pub starting: Option<Starting>,
     /// What a commit in several repositories comes to, until somebody agrees.
     pub committing: Option<Plan>,
+    /// A pull request in several repositories.
+    pub proposing: Option<Proposal>,
     /// The keyboard shortcut reference is open.
     ///
     /// Its own flag rather than a mode of the settings panel: it is opened from
@@ -1721,6 +1724,7 @@ impl Default for App {
             cloning: None,
             starting: None,
             committing: None,
+            proposing: None,
             shortcuts_open: false,
             settings_error: None,
             toasts: Vec::new(),

@@ -8,7 +8,7 @@ use std::path::Path;
 use super::members::{Trust, begin, look_over, open};
 use super::{GitBackend as _, HybridBackend, gix_read};
 use crate::error::GitError;
-use crate::model::{Head, ObjectId, RepoState, both_names};
+use crate::model::{Head, ObjectId, Remote, RepoState, both_names};
 use crate::ops::{CancelToken, CheckoutTarget, CommitOpts, Done, ForceMode, Incoming, LeftAlone};
 use crate::ops::{ProgressSink, PushSpec, StartPoint, ToCommit};
 
@@ -234,4 +234,36 @@ pub fn push_one(
     };
     HybridBackend::open(path)?.push(&remote, &spec, progress, cancel)?;
     Ok(Done::Pushed)
+}
+
+/// What a pull request from the branch of a task needs to be known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Published {
+    pub remotes: Vec<Remote>,
+    /// Whether the remote has the branch, as far as is known here.
+    pub is_there: bool,
+    /// How many commits it does not have.
+    pub ahead: usize,
+    /// The branch it would be merged into.
+    pub into: Option<String>,
+}
+
+/// Reads whether the branch of a task was pushed from the repository at `path`, and where.
+pub fn published(path: &Path, branch: &str) -> Result<Published, GitError> {
+    let repo = open(path, Trust::Settings)?;
+    let refs = gix_read::refs(&repo)?;
+    let here = refs.locals.iter().find(|one| one.name.short == branch);
+    let below = |one: &&crate::model::Branch| {
+        let inside = one.name.short.split_once('/');
+        inside.is_some_and(|(_, inside)| inside == branch)
+    };
+    let there = refs.remotes.iter().find(below);
+    let apart = here.zip(there);
+    let apart = apart.map(|(here, there)| gix_read::apart(&repo, here.target, there.target));
+    Ok(Published {
+        remotes: gix_read::remotes(&repo)?,
+        is_there: there.is_some(),
+        ahead: apart.transpose()?.map_or(0, |apart| apart.ahead),
+        into: trunk(&repo),
+    })
 }

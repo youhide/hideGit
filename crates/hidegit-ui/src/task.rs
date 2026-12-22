@@ -13,6 +13,7 @@ use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::Message;
 use hidegit_app::workspaces::Workspace;
+use hidegit_app::workspaces::pulls::PullsMessage;
 use hidegit_app::workspaces::tasks::TaskMessage;
 use hidegit_core::ops::ToCommit;
 use hidegit_forge::PullRequest;
@@ -168,9 +169,14 @@ impl TaskView {
         let tasks: Vec<_> = tasks.collect();
         let start = state.text.get("command.start-task").to_owned() + "…";
         let start = item(start, TaskMessage::StartAsked).icon(Icon::Plus);
+        let is_connected = state.forge.is_connected();
+        let again = state.text.get("pulls.again").to_owned();
+        let again = item(again, TaskMessage::Pulls(PullsMessage::Refreshed)).icon(Icon::Refresh);
+        let again = is_connected.then_some(again);
         let menu = cx.new(|cx| {
             let menu = tasks.into_iter().fold(Menu::new(cx).at(at), Menu::item);
-            menu.separator().item(start)
+            let menu = menu.separator().item(start);
+            again.into_iter().fold(menu, Menu::item)
         });
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -432,11 +438,27 @@ impl TaskView {
                     .on_click(press(TaskMessage::CommitAsked)),
             )
             .child(
-                Button::new("task-push", say("task.push"))
-                    .icon(Icon::ArrowUp)
-                    .full_width()
-                    .disabled(!is_idle || !is_any)
-                    .on_click(press(TaskMessage::PushAsked)),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        div().flex_1().child(
+                            Button::new("task-push", say("task.push"))
+                                .icon(Icon::ArrowUp)
+                                .full_width()
+                                .disabled(!is_idle || !is_any)
+                                .on_click(press(TaskMessage::PushAsked)),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().child(
+                            Button::new("task-pulls", say("pulls.ask"))
+                                .icon(Icon::PullRequest)
+                                .full_width()
+                                .disabled(!is_idle)
+                                .on_click(press(TaskMessage::Pulls(PullsMessage::Asked))),
+                        ),
+                    ),
             )
     }
 }

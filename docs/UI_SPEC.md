@@ -276,6 +276,15 @@ it. Without one it offers to start one.
   each, as for *Fetch all*. The message is kept until it is in all that were chosen, and those that did not go through are
   what the button is about then. A repository whose files changed after they were listed is left as it was.
 - **Pushing** sends the branch under its own name in those that are chosen, and never by force.
+- **Pull requests** are one title and one text for all, which start as the message that was committed last. The dialog has a
+  row for each repository: what goes into what, a pull request that is there already, commits that were not pushed, or
+  that no remote is on GitHub. What hideGit may not open, or nobody is signed in for, has a button that opens the page in
+  the browser with everything filled in. When all have their numbers, the text of each gets links to the others at its
+  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. The
+  dialog stays, and says what came of each.
+- **Their checks and reviews** are a line under the repository's name, which opens the pull request in the browser. A
+  repository that is open has them from its own polling. The others have what was read when the dialog was opened, or
+  with *Read the pull requests again* in the menu beside the branch.
 
 ### Branch selector
 
