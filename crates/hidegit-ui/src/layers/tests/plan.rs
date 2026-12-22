@@ -1,7 +1,7 @@
 //! The rebase plan, by keyboard and by dragging.
 
 use hidegit_app::state::RebaseEditor;
-use hidegit_core::ops::RebaseAction;
+use hidegit_core::ops::{RebaseAction, RebasePreview};
 
 use super::*;
 
@@ -198,7 +198,8 @@ fn nothing_behind_the_plan_is_reached(cx: &mut TestAppContext) {
 fn a_long_plan_keeps_the_selected_commit_in_view(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::history(400));
     let commits = bench.app(|app| app.repos[0].graph.commits.clone());
-    let loaded = RepoMessage::RebasePlanLoaded(Box::new(Ok(("main".to_owned(), commits))));
+    let preview = RebasePreview { commits, merges: 0 };
+    let loaded = RepoMessage::RebasePlanLoaded(Box::new(Ok(("main".to_owned(), preview))));
     bench.send(Message::Repo(0, loaded));
     assert!(!bench.drawn("plan-row-60"));
     for _ in 0..60 {

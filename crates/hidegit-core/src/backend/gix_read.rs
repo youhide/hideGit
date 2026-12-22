@@ -19,7 +19,9 @@ use crate::model::{
     LfsPointer, LineKind, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
     RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
 };
-use crate::ops::{Blame, BlameLine, SearchField, SearchHit, SearchQuery, SearchResults};
+use crate::ops::{
+    Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
+};
 
 /// Files past this size get a placeholder instead of a diff.
 ///
@@ -650,13 +652,19 @@ pub(crate) fn submodules(repo: &gix::Repository) -> Result<Vec<Submodule>, GitEr
 /// the commit it applies first at the top, and a plan editor that showed them
 /// newest-first like the graph would invert every reorder the user made.
 ///
+/// Merges are left out, as Git leaves them out: a `pick` of one stops the rebase
+/// halfway, with the branch already moved.
+///
 /// An empty result is the ordinary answer for a branch with nothing to replay,
 /// not an error.
-pub(crate) fn rebase_preview(repo: &gix::Repository, onto: &str) -> Result<Vec<Commit>, GitError> {
+pub(crate) fn rebase_preview(
+    repo: &gix::Repository,
+    onto: &str,
+) -> Result<RebasePreview, GitError> {
     let head = match repo.head_id() {
         Ok(id) => id.detach(),
         // An unborn HEAD has nothing to rebase.
-        Err(_) => return Ok(Vec::new()),
+        Err(_) => return Ok(RebasePreview::default()),
     };
 
     let onto_id = repo
@@ -670,24 +678,53 @@ pub(crate) fn rebase_preview(repo: &gix::Repository, onto: &str) -> Result<Vec<C
         .all()
         .map_err(|e| GitError::gix("listing the commits a rebase would replay", e))?;
 
-    let mut entries = Vec::new();
+    let mut found = HashMap::new();
     for entry in walk {
         let info =
             entry.map_err(|e| GitError::gix("listing the commits a rebase would replay", e))?;
         let commit = repo
             .find_commit(info.id)
             .map_err(|e| GitError::gix("reading a commit a rebase would replay", e))?;
-        entries.push(WalkEntry {
+        let entry = WalkEntry {
             id: to_id(&info.id),
             parents: commit.parent_ids().map(|p| to_id(&p)).collect(),
             time: commit.time().map(|t| t.seconds).unwrap_or_default(),
-        });
+        };
+        found.insert(entry.id, entry);
     }
-    // The walk yields newest first.
-    entries.reverse();
+
+    let mut entries = parents_first(to_id(&head), found);
+    let all = entries.len();
+    entries.retain(|entry| entry.parents.len() < 2);
 
     let refs = refs(repo)?;
-    hydrate(repo, &entries, &refs)
+    Ok(RebasePreview {
+        merges: all - entries.len(),
+        commits: hydrate(repo, &entries, &refs)?,
+    })
+}
+
+/// The commits of `found` in the order of Git's todo: none before its parents, and
+/// what the first parent brought before what the second did.
+///
+/// The walk's own order is not enough once there is a merge: it goes down both
+/// sides at the same time.
+fn parents_first(head: ObjectId, mut found: HashMap<ObjectId, WalkEntry>) -> Vec<WalkEntry> {
+    let mut order = Vec::with_capacity(found.len());
+    // Not recursive, because a branch can be longer than a stack is deep. An entry
+    // waits here until everything below it is in place.
+    let mut waiting: Vec<(WalkEntry, usize)> = Vec::new();
+    waiting.extend(found.remove(&head).map(|entry| (entry, 0)));
+    while let Some((entry, next)) = waiting.last_mut() {
+        if let Some(parent) = entry.parents.get(*next) {
+            *next += 1;
+            let parent = found.remove(parent);
+            waiting.extend(parent.map(|entry| (entry, 0)));
+        } else {
+            order.extend(waiting.pop().map(|(entry, _)| entry));
+        }
+    }
+    order
 }
 
 /// Walks history looking for `query`, newest first.

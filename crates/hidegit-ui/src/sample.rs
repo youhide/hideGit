@@ -18,7 +18,7 @@ use hidegit_core::model::{
     RepoState, StashEntry, Tag, WorktreeStatus,
 };
 use hidegit_core::ops::BlameLine;
-use hidegit_core::ops::RebaseAction;
+use hidegit_core::ops::{RebaseAction, RebasePreview};
 use hidegit_core::program::{Git, Origin};
 use hidegit_forge::{
     CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
@@ -486,10 +486,11 @@ pub fn planning() -> Hidegit {
     let commits = &app.app.repos[0].graph.commits;
     let mut commits: Vec<_> = commits.iter().filter(|c| !c.is_merge()).take(8).collect();
     commits.reverse();
-    let loaded = Ok((
-        "origin/main".to_owned(),
-        commits.into_iter().cloned().collect(),
-    ));
+    let preview = RebasePreview {
+        commits: commits.into_iter().cloned().collect(),
+        merges: 1,
+    };
+    let loaded = Ok(("origin/main".to_owned(), preview));
     let loaded = RepoMessage::RebasePlanLoaded(Box::new(loaded));
     let _ = app.update(Message::Repo(0, loaded));
     for (at, action) in [

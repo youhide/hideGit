@@ -463,6 +463,8 @@ column, the result goes under the two sides.
 The commits a rebase would replay, **oldest first**, which is the order of Git's todo list and the
 reverse of the graph's. Nothing has run while it is open, so closing it asks nothing.
 
+- Merges are not in the list, and a line under the title says how many there are. Git leaves them out of
+  its own: it replays what each side brought, and not the merge, nor a conflict solved in it.
 - A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
 - `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
   struck through, to be found and kept after all.

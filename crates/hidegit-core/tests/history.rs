@@ -1396,6 +1396,7 @@ fn the_preview_lists_what_a_rebase_would_replay_oldest_first() {
     // would invert every reorder the user made.
     assert_eq!(
         preview
+            .commits
             .iter()
             .map(|c| c.summary.as_str())
             .collect::<Vec<_>>(),
@@ -1419,6 +1420,7 @@ fn a_branch_with_nothing_to_replay_previews_empty() {
         backend
             .rebase_preview("main")
             .expect("an empty preview is not an error")
+            .commits
             .is_empty()
     );
 }
@@ -1457,6 +1459,7 @@ fn the_preview_matches_what_the_plan_then_rebases() {
     let preview = backend.rebase_preview("main").expect("the preview reads");
     let plan = RebasePlan::Steps(
         preview
+            .commits
             .iter()
             .map(|c| RebaseStep {
                 action: RebaseAction::Pick,
@@ -1473,6 +1476,46 @@ fn the_preview_matches_what_the_plan_then_rebases() {
         vec!["base", "main moved", "first", "second"],
         "every previewed commit survives, in the order the plan gave"
     );
+}
+
+#[test]
+fn a_merge_is_counted_and_not_planned() {
+    // Git refuses `pick` on a merge, and only once the rebase has begun.
+    let repo = fixture()
+        .commit("base")
+        .branch("side")
+        .checkout("side")
+        .edit("a.txt", "a\n", "first")
+        .branch("other")
+        .edit("b.txt", "b\n", "second")
+        .checkout("other")
+        .edit("o.txt", "o\n", "elsewhere")
+        .edit("p.txt", "p\n", "elsewhere again")
+        .checkout("side")
+        .merge("other")
+        .edit("c.txt", "c\n", "third")
+        .checkout("main")
+        .edit("m.txt", "m\n", "main moved")
+        .checkout("side")
+        .build();
+    let backend = repo.backend();
+
+    let preview = backend.rebase_preview("main").expect("the preview reads");
+    assert_eq!(preview.merges, 1);
+    let expected = ["first", "second", "elsewhere", "elsewhere again", "third"];
+    let listed: Vec<_> = preview.commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(listed, expected, "the order Git's own todo has");
+
+    let steps = preview.commits.iter().map(|c| RebaseStep {
+        action: RebaseAction::Pick,
+        commit: c.id,
+    });
+    let plan = RebasePlan::Steps(steps.collect());
+    let outcome = backend.rebase("main", &plan).expect("the rebase succeeds");
+    assert_eq!(outcome, SequenceOutcome::Completed);
+    let mut after = vec!["base", "main moved"];
+    after.extend(expected);
+    assert_eq!(subjects(repo.path()), after);
 }
 
 // --- blame ---------------------------------------------------------------------

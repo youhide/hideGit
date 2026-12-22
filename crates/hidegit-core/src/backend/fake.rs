@@ -20,9 +20,9 @@ use crate::model::{
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebasePaused, RebasePlan, ResetMode, SearchField, SearchHit, SearchQuery,
-    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
-    SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    PushSpec, RebasePaused, RebasePlan, RebasePreview, ResetMode, SearchField, SearchHit,
+    SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 
 /// An error the fake should return instead of data.
@@ -745,11 +745,20 @@ impl GitBackend for FakeBackend {
         Ok(SearchResults { hits, truncated })
     }
 
-    fn rebase_preview(&self, _onto: &str) -> Result<Vec<Commit>, GitError> {
+    fn rebase_preview(&self, _onto: &str) -> Result<RebasePreview, GitError> {
         self.check()?;
         // The scripted history, oldest first, which is enough to drive a plan
         // editor without a repository on disk.
-        Ok(self.commits.iter().rev().cloned().collect())
+        let (merges, commits): (Vec<_>, Vec<_>) = self
+            .commits
+            .iter()
+            .rev()
+            .cloned()
+            .partition(Commit::is_merge);
+        Ok(RebasePreview {
+            commits,
+            merges: merges.len(),
+        })
     }
 
     fn cherry_pick(&self, ids: &[ObjectId]) -> Result<SequenceOutcome, GitError> {
