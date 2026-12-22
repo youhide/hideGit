@@ -185,7 +185,7 @@ fn bisecting_is_said_and_not_driven(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContext) {
     let mut state = sample::repository();
-    state.app.layout = Layout::restore(400., Layout::DETAIL, Layout::FILES);
+    state.app.layout = Layout::restore(400., Layout::FILES);
     let mut bench = bench(cx, state);
     let at = bench.at("column-divider");
     // Beside the line, not on it: one pixel is not a target.

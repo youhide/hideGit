@@ -26,8 +26,7 @@ a pull request.
 | Vulkan on Linux, Metal on macOS, Direct3D 11 on Windows | What [GPUI](https://gpui.rs) draws with. A software Vulkan driver will do |
 
 On Linux you will also need the usual windowing and font development packages
-(`libfontconfig1-dev`, `libfreetype-dev`, `libxcb1-dev`, `libxkbcommon-dev` and `libxkbcommon-x11-dev`, or
-your distribution's equivalents).
+that [`ci.yml`](./.github/workflows/ci.yml) installs, or your distribution's equivalents.
 
 No C toolchain is required. That is a deliberate consequence of choosing gitoxide over libgit2.
 

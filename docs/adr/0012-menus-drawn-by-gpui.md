@@ -45,6 +45,8 @@ where somebody looks for what an application can do and which key does it, and t
 ## Consequences
 
 - `muda` leaves the dependencies.
+- GPUI has no way to show Return as the key of a menu entry. On macOS hideGit writes it on the entry itself,
+  through `objc2-app-kit`, after the menus are set.
 - A command added to `COMMANDS` still has to be placed in a menu by hand, and a test still holds that every
   id a menu names exists.
 - macOS adds its list of open windows only to a menu called "Window". In a language that calls it something

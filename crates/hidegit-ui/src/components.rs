@@ -195,6 +195,7 @@ pub struct IconButton {
     icon: Icon,
     label: SharedString,
     disabled: bool,
+    open: bool,
     on_click: Option<OnClick>,
 }
 
@@ -205,12 +206,19 @@ impl IconButton {
             icon,
             label: label.into(),
             disabled: false,
+            open: false,
             on_click: None,
         }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Whether the menu it opens is open. The tooltip would be drawn over it.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
         self
     }
 
@@ -243,7 +251,9 @@ impl RenderOnce for IconButton {
             .rounded_md()
             .border_1()
             .border_color(gpui::transparent_black())
-            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
+            .when(!self.open, |button| {
+                button.tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
+            })
             .when(self.disabled, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)

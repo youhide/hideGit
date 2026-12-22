@@ -8,7 +8,7 @@ mod crash;
 
 use std::path::PathBuf;
 
-use hidegit_app::message::{LayoutMessage, RepoMessage};
+use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task, update_check};
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, choose_git, program};
@@ -305,9 +305,6 @@ impl Keeper {
                 LayoutMessage::Released
                     | LayoutMessage::Reset(_)
                     | LayoutMessage::HistoryWidened(_)
-            ) | Message::Repo(
-                _,
-                RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
             )
         );
     }

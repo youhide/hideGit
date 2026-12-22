@@ -59,11 +59,6 @@ pub fn bytes(count: u64) -> String {
     }
 }
 
-/// `+48 −12`, using a real minus sign rather than a hyphen.
-pub fn diff_stat(insertions: usize, deletions: usize) -> String {
-    format!("+{insertions} −{deletions}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,10 +106,5 @@ mod tests {
         assert_eq!(bytes(512), "512 B");
         assert_eq!(bytes(2048), "2.0 KiB");
         assert_eq!(bytes(5 * 1024 * 1024), "5.0 MiB");
-    }
-
-    #[test]
-    fn diff_stats_use_a_minus_sign_not_a_hyphen() {
-        assert_eq!(diff_stat(48, 12), "+48 −12");
     }
 }

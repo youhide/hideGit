@@ -263,7 +263,7 @@
 "shortcut.palette" = "Command palette"
 "shortcut.move" = "Move the selection"
 "shortcut.page" = "Move by 20"
-"shortcut.panes" = "Go to the next / previous control"
+"shortcut.controls" = "Go to the next / previous control"
 "shortcut.search" = "Search commits"
 "shortcut.chord" = "Start a chord — the next key completes it"
 "shortcut.working-directory" = "Go to the working directory"

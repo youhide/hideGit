@@ -18,10 +18,6 @@ pub struct Rgb {
 impl Rgb {
     pub const BLACK: Self = Self::hex(0x000000);
     pub const WHITE: Self = Self::hex(0xffffff);
-    pub const TRANSPARENT: Self = Self {
-        a: 0.0,
-        ..Self::BLACK
-    };
 
     /// `0xrrggbb`, the way a design writes it.
     pub const fn hex(rgb: u32) -> Self {
