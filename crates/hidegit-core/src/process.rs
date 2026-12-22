@@ -269,7 +269,12 @@ impl GitCommand {
             // Dropping the handle closes the pipe, which is what tells Git the
             // input is complete. Without it, a command that reads to EOF hangs.
             let mut stdin = child.stdin.take().expect("stdin was piped");
-            stdin.write_all(input)?;
+            match stdin.write_all(input) {
+                // Git refused without reading it all, and what it says about that
+                // is the answer.
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                written => written?,
+            }
             drop(stdin);
         }
 

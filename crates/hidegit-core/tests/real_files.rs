@@ -421,3 +421,19 @@ fn a_lightweight_tag_stays_one_where_tags_are_signed() {
     backend.create_tag(&spec).unwrap();
     assert_eq!(repo.sh("git cat-file -t v1"), "commit");
 }
+
+/// Git goes away without reading a long message when it refuses at once, and
+/// "broken pipe" took the place of its reason.
+#[test]
+fn a_command_that_does_not_read_its_input_still_gives_its_reason() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git switch -q -c side && echo 2 > f && git commit -qam side");
+    repo.sh("git switch -q main && echo 3 > f && git commit -qam main");
+    repo.sh("git merge side || true");
+    let long = "long\n".repeat(400_000);
+    let refused = repo.backend().create_commit(&long, Default::default());
+    let Err(GitError::Command { stderr, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(stderr.contains("unmerged files"), "{stderr}");
+}
