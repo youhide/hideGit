@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use hidegit_core::backend::GitBackend;
-use hidegit_core::fixture::{Repo, fixture};
+use hidegit_core::fixture::{Repo, fixture, needs_git};
 use hidegit_core::model::{DiffTarget, Divergence, Head, RevSpec, SubmoduleState};
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, FetchOpts, ForceMode, NoProgress, ProgressSink, ProgressUpdate,
@@ -1114,6 +1114,11 @@ fn stash_entries_come_back_newest_first_the_way_stash_at_zero_means() {
 
 #[test]
 fn a_stash_records_the_branch_it_was_made_on() {
+    needs_git(
+        2,
+        35,
+        "before it, a stash on `feat/graph` says it was on `graph`",
+    );
     let repo = fixture()
         .commit("A")
         .branch("feat/graph")

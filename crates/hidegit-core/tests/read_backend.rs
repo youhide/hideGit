@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
-use hidegit_core::fixture::fixture;
+use hidegit_core::fixture::{fixture, needs_git};
 use hidegit_core::model::{
     ChangeStatus, ConflictKind, DiffTarget, FileDiffContent, Head, LineKind, LogPage, RefKind,
     RepoState, RevSpec, SubmoduleState,
@@ -1100,6 +1100,7 @@ fn a_locked_worktree_carries_the_reason_it_was_locked_with() {
 
 #[test]
 fn a_worktree_whose_directory_is_gone_is_listed_as_prunable_rather_than_dropped() {
+    needs_git(2, 31, "the first whose `git worktree list` says `prunable`");
     // A stale registration still holds its branch, so hiding it would leave a
     // refused checkout with no visible cause anywhere.
     let repo = fixture()
