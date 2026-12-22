@@ -26,7 +26,7 @@ mod fake;
 
 pub use gix_read::is_repository;
 pub use hybrid::HybridBackend;
-pub use members::{members, summary, workspace_of};
+pub use members::{fetch_one, members, pull_one, summary, workspace_of};
 
 #[cfg(any(test, feature = "fake"))]
 pub use fake::{Failure, FakeBackend, WriteCall};

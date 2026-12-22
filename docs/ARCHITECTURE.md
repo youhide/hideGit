@@ -351,6 +351,12 @@ them and sums each up, as functions beside the trait: a `GitBackend` is a reposi
 - A repository of another user is refused as `NotOwned`, and one whose `core.worktree` leads elsewhere as
   `FilesElsewhere`.
 
+- `fetch_one` and `pull_one` are what somebody asked for, and go through a `HybridBackend` that is opened for it, with
+  the hooks and helpers that Git has there. What is left alone is an outcome with a reason, `Done::Left`, and no error.
+
+In `hidegit-app`, `workspaces::rounds` runs one of them in all, four at a time. A round has one id: it is that of the
+`Operation` in every member that is open, so that nothing else starts there and a late report finds nothing to change.
+
 Ten repositories beside 3,660 other folders are found in 5 ms, and all summed up in 10 ms one after the other.
 
 ## Shelling out safely

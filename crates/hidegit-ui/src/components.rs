@@ -429,6 +429,8 @@ pub struct Segmented {
     labels: Vec<SharedString>,
     selected: usize,
     full_width: bool,
+    by_content: bool,
+    icons: Vec<Icon>,
     on_change: OnChange<usize>,
 }
 
@@ -444,8 +446,24 @@ impl Segmented {
             labels: labels.into_iter().map(Into::into).collect(),
             selected,
             full_width: false,
+            by_content: false,
+            icons: Vec::new(),
             on_change: Rc::new(on_change),
         }
+    }
+
+    /// Gives a choice with more to say more of the width, where equal shares would
+    /// cut it.
+    pub fn by_content(mut self) -> Self {
+        self.by_content = true;
+        self
+    }
+
+    /// Draws these where there is no room for the words, which are then what a tooltip
+    /// says.
+    pub fn icons(mut self, icons: impl IntoIterator<Item = Icon>) -> Self {
+        self.icons = icons.into_iter().collect();
+        self
     }
 
     /// Shares the width it is given equally between the choices.
@@ -459,6 +477,7 @@ impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (selected, full_width) = (self.selected, self.full_width);
+        let (by_content, icons) = (self.by_content, self.icons);
         div()
             .id(self.id.clone())
             .role(Role::TabList)
@@ -484,9 +503,13 @@ impl RenderOnce for Segmented {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(full_width, |segment| segment.flex_1())
+                    .when(full_width && !by_content, |segment| segment.flex_1())
+                    .when(full_width && by_content, |segment| segment.flex_auto())
                     .h(px(26.))
-                    .px_3()
+                    .map(|segment| match by_content {
+                        true => segment.px_2(),
+                        false => segment.px_3(),
+                    })
                     .rounded_md()
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -509,7 +532,17 @@ impl RenderOnce for Segmented {
                             .hover(move |style| style.bg(theme.hover).text_color(theme.text))
                             .on_click(move |_, window, cx| on_change(i, window, cx))
                     })
-                    .child(label)
+                    .map(|segment| match icons.get(i) {
+                        Some(glyph) => {
+                            let color = if chosen { theme.on_accent } else { theme.muted };
+                            segment
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| Tooltip::new(label.clone())).into()
+                                })
+                                .child(icon(*glyph, px(14.), color))
+                        }
+                        None => segment.child(label),
+                    })
             }))
     }
 }

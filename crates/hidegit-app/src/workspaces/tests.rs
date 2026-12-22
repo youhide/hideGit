@@ -1,7 +1,5 @@
 //! What is kept of a workspace while its members are opened, closed and read again.
 
-use hidegit_core::fixture::{Fixture, Repo, fixture};
-
 use super::*;
 use crate::fixtures::opened;
 use crate::task::Item;
@@ -45,8 +43,17 @@ fn summed_up(app: &mut Hidegit, path: &str, summary: MemberSummary) {
 
 fn product() -> Hidegit {
     let mut app = Hidegit::default();
-    let _ = opens(&mut app, "/product");
-    assert!(found(&mut app, &["/product/api", "/product/site/docs"]));
+    let mut around = opened(2);
+    around.path = "/product".into();
+    around.workspace = Some(hidegit_core::Workspace {
+        root: "/product".into(),
+        members: vec!["/product/api".into(), "/product/site/docs".into()],
+    });
+    let _ = app.update(Message::RepositoryOpened(Box::new(Ok(around))));
+    assert!(
+        app.app.overview_shown().is_some(),
+        "it opens on its overview"
+    );
     app
 }
 
@@ -106,8 +113,11 @@ fn looking_again_keeps_what_was_read_and_drops_what_is_gone() {
 
     let path = "/product".into();
     let workspace = Ok(None);
-    let _ = app.update(WorkspaceMessage::Found { path, workspace }.into());
+    let gone = app.update(WorkspaceMessage::Found { path, workspace }.into());
     assert!(app.app.workspaces.is_empty(), "its members were taken away");
+    settle(&mut app, gone);
+    let selection = app.app.repos[0].selection.clone();
+    assert_eq!(selection, Some(Selection::WorkingDirectory));
 }
 
 #[test]
@@ -118,7 +128,7 @@ fn the_totals_count_repositories() {
     summed_up(&mut app, "/product/api", summary(3, Some((2, 1))));
     summed_up(&mut app, "/product/site/docs", summary(0, Some((0, 5))));
     let wanted = Totals {
-        changed: 1,
+        to_commit: 1,
         to_push: 1,
         to_pull: 2,
         unread: 0,
@@ -136,39 +146,60 @@ fn the_totals_count_repositories() {
     assert_eq!(totals(&app).to_push, 1);
 }
 
-#[test]
-fn a_real_one_is_found_from_the_outside_and_from_a_member() {
-    let around = fixture().edit(".gitignore", "/api/\n/app/\n", "Ignore them");
-    let repo: Repo = ["api", "app"]
-        .into_iter()
-        .fold(around, Fixture::with_member)
-        .build();
-    std::fs::write(repo.path().join("app/new.txt"), "new\n").unwrap();
-    std::fs::write(repo.path().join("api/.git/HEAD"), "nonsense").unwrap();
+/// Runs a task and everything that follows from it.
+fn settle(app: &mut Hidegit, task: Task<Message>) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-
-    for start in [repo.path().to_path_buf(), repo.path().join("app")] {
-        let mut app = Hidegit::default();
-        app.app.recents = vec![repo.path().to_path_buf()];
-        let mut tasks = vec![app.look_around(start)];
-        // `Found` asks for the summaries, and they end in themselves.
-        while let Some(task) = tasks.pop() {
-            let Some(messages) = task.into_stream() else {
-                continue;
-            };
-            for item in runtime.block_on(messages.collect::<Vec<_>>()) {
-                if let Item::Message(message) = item {
-                    tasks.push(app.update(message));
-                }
+    let mut tasks = vec![task];
+    while let Some(task) = tasks.pop() {
+        let Some(mut messages) = task.into_stream() else {
+            continue;
+        };
+        while let Some(item) = runtime.block_on(messages.next()) {
+            if let Item::Message(message) = item {
+                tasks.push(app.update(message));
             }
         }
-        let [workspace] = &app.app.workspaces[..] else {
-            panic!("one of them");
-        };
-        assert!(!workspace.reading);
-        let read = |at: usize| workspace.members[at].summary.clone().unwrap();
-        assert!(read(0).is_err(), "and says why in its row");
-        assert_eq!(read(1).unwrap().changes, 1);
-        assert!(matches!(&workspace.root.summary, Some(Ok(_))));
     }
+}
+
+#[test]
+fn the_overview_is_a_key_away_from_any_member() {
+    let mut app = product();
+    assert!(app.app.front().in_workspace);
+    let _ = opens(&mut app, "/product/api");
+    let go = app.update(WorkspaceMessage::Overview.into());
+    settle(&mut app, go);
+    assert_eq!(app.app.active, Some(0));
+    assert!(app.app.overview_shown().is_some());
+
+    let mut app = Hidegit::default();
+    let _ = opens(&mut app, "/elsewhere");
+    assert!(!app.app.front().in_workspace);
+    assert!(
+        app.update(WorkspaceMessage::Overview.into())
+            .into_stream()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_table_is_narrowed_until_nothing_is_left_of_it() {
+    let mut app = product();
+    summed_up(&mut app, "/product/api", summary(3, Some((0, 0))));
+    summed_up(&mut app, "/product/site/docs", summary(0, Some((0, 0))));
+    let listed = |app: &Hidegit| {
+        let workspace = &app.app.workspaces[0];
+        let all = workspace.all();
+        all.filter(|one| app.app.is_listed(workspace, one)).count()
+    };
+    assert_eq!(listed(&app), 2);
+    let narrow = || Message::from(WorkspaceMessage::Filtered(Some(Need::Commit)));
+    let _ = app.update(narrow());
+    assert_eq!(listed(&app), 1);
+    // Committed meanwhile, and a table without rows would say nothing.
+    summed_up(&mut app, "/product/api", summary(0, Some((1, 0))));
+    assert_eq!(listed(&app), 2);
+    summed_up(&mut app, "/product/api", summary(3, Some((0, 0))));
+    let _ = app.update(narrow());
+    assert_eq!(listed(&app), 2, "asked for twice, all are there");
 }

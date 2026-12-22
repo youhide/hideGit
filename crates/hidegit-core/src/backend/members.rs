@@ -1,16 +1,21 @@
 //! Repositories in the folders of another one. See ADR-0016.
 //!
-//! None of them was opened by anybody, so nothing here runs a program that one of them
-//! names. The one read that would is that of the working tree, and it goes through a
-//! handle of its own: see [`Trust`].
+//! None of them was opened by anybody, so looking for them and summing them up runs no
+//! program that one of them names. The one read that would is that of the working tree,
+//! and it goes through a handle of its own: see [`Trust`].
+//!
+//! [`fetch_one`] and [`pull_one`] are different. Somebody asked for them, and they are
+//! `git`, with the hooks and the helpers that it has there.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::gix_read;
+use super::{GitBackend as _, HybridBackend, gix_read};
 use crate::error::GitError;
-use crate::model::{Head, MemberSummary, ObjectId, Workspace};
+use crate::model::{Head, MemberSummary, ObjectId, RepoState, Workspace};
+use crate::ops::{CancelToken, Done, FastForward, FetchOpts, Incoming, LeftAlone};
+use crate::ops::{MergeOpts, MergeOutcome, ProgressSink};
 
 /// What the configuration of the repository itself is believed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +152,98 @@ fn tracked(
         target.and_then(|mut found| found.peel_to_id().ok().map(|id| gix_read::to_id(&id)));
     let apart = target.map(|target| gix_read::apart(repo, at, target));
     Ok((Some(short), apart.transpose()?))
+}
+
+/// Fetches from all remotes of the repository at `path`.
+pub fn fetch_one(
+    path: &Path,
+    progress: &dyn ProgressSink,
+    cancel: &CancelToken,
+) -> Result<Done, GitError> {
+    begin(cancel)?;
+    if !summary(path)?.has_remote {
+        return Ok(Done::Left(LeftAlone::NoRemote));
+    }
+    let opts = FetchOpts {
+        prune: true,
+        tags: false,
+        all_remotes: true,
+    };
+    HybridBackend::open(path)?.fetch("", &opts, progress, cancel)?;
+    Ok(Done::Fetched)
+}
+
+/// Moves the branch checked out at `path` to its upstream, if there is nothing to it.
+///
+/// Only forwards, whatever `pull.rebase` or `pull.ff` say: they are about a pull that
+/// somebody looks at. What is not simple is left as it was, with the reason.
+pub fn pull_one(
+    path: &Path,
+    progress: &dyn ProgressSink,
+    cancel: &CancelToken,
+) -> Result<Done, GitError> {
+    begin(cancel)?;
+    let left = |why| Ok(Done::Left(why));
+    let before = summary(path)?;
+    if !before.has_remote {
+        return left(LeftAlone::NoRemote);
+    }
+    // First, and for any of them: one that is left alone should still say how far
+    // behind it is. With pruning, so that an upstream that was deleted is seen to be.
+    let repo = HybridBackend::open(path)?;
+    let remote = gix_read::upstream_remote(&open(path, Trust::Settings)?);
+    let opts = FetchOpts {
+        prune: true,
+        tags: false,
+        all_remotes: before.upstream.is_none(),
+    };
+    repo.fetch(&remote, &opts, progress, cancel)?;
+
+    let now = summary(path)?;
+    if now.state != RepoState::Clean {
+        return left(LeftAlone::InProgress(now.state));
+    }
+    if !matches!(now.head, Head::Branch { .. }) {
+        return left(LeftAlone::NoBranch);
+    }
+    let Some(upstream) = now.upstream else {
+        return left(LeftAlone::NoUpstream);
+    };
+    let Some(apart) = now.divergence else {
+        return left(LeftAlone::UpstreamGone);
+    };
+    // Whatever else there is to say of it, there is nothing to pull.
+    if apart.behind == 0 {
+        return Ok(Done::UpToDate);
+    }
+    if now.changes > 0 {
+        return left(LeftAlone::Changed(now.changes));
+    }
+    if apart.ahead > 0 {
+        return left(LeftAlone::Diverged(apart));
+    }
+    let upstream = format!("refs/remotes/{upstream}");
+    let lost = repo.overwrites(&Incoming::Merge(upstream.clone()))?;
+    if !lost.is_empty() {
+        return left(LeftAlone::WouldOverwrite(lost));
+    }
+    begin(cancel)?;
+    let forward = MergeOpts {
+        fast_forward: FastForward::Only,
+        ..MergeOpts::default()
+    };
+    Ok(match repo.merge(&upstream, &forward)? {
+        MergeOutcome::UpToDate => Done::UpToDate,
+        _ => Done::Pulled(apart.behind),
+    })
+}
+
+/// One that waits for its turn does not begin once somebody has cancelled.
+fn begin(cancel: &CancelToken) -> Result<(), GitError> {
+    match cancel.is_cancelled() {
+        true => Err(GitError::Cancelled { stale_lock: None }),
+        false => Ok(()),
+    }
 }
 
 /// Opens the repository at `path`, and not one above it, for reading and nothing else.

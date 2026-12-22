@@ -684,6 +684,59 @@ pub fn workspace() -> Hidegit {
     }
     found.root.summary = Some(Ok(on("main", 0, Some((0, 0)), 1)));
     app.app.workspaces = vec![found];
+    app.app.repos[0].selection = Some(Selection::Overview);
+    app
+}
+
+/// The same while all of them are pulled, or once they were.
+pub fn workspace_round(is_over: bool) -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::rounds::{Action, Round, Step};
+    use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
+    use hidegit_core::{AuthError, AuthProblem, GitError};
+
+    let mut app = workspace();
+    let workspace = &mut app.app.workspaces[0];
+    workspace.round = Some(Round::new(1, Action::Pull));
+    let left = |why| Some(Step::Ended(Ok(Done::Left(why))));
+    let receiving = ProgressUpdate {
+        phase: "Receiving objects".to_owned(),
+        done: 420,
+        total: Some(1_000),
+    };
+    let refused = GitError::Auth(AuthError {
+        problem: AuthProblem::KeyRefused,
+        remote: "origin".to_owned(),
+        said: "git@example.invalid: Permission denied (publickey).\n\
+               fatal: Could not read from remote repository."
+            .to_owned(),
+    });
+    let steps = if is_over {
+        [
+            left(LeftAlone::Changed(3)),
+            Some(Step::Ended(Ok(Done::Pulled(4)))),
+            Some(Step::Ended(Ok(Done::UpToDate))),
+            left(LeftAlone::InProgress(RepoState::Rebasing)),
+            left(LeftAlone::UpstreamGone),
+            left(LeftAlone::Changed(12)),
+            None,
+            Some(Step::Ended(Err(UiError::from(refused)))),
+        ]
+    } else {
+        [
+            left(LeftAlone::Changed(3)),
+            Some(Step::UnderWay(Some(receiving))),
+            Some(Step::UnderWay(None)),
+            left(LeftAlone::InProgress(RepoState::Rebasing)),
+            Some(Step::Waiting),
+            Some(Step::Waiting),
+            None,
+            Some(Step::Waiting),
+        ]
+    };
+    for (member, step) in workspace.members.iter_mut().zip(steps) {
+        member.step = step;
+    }
     app
 }
 

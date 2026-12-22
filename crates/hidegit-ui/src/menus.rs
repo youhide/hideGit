@@ -118,7 +118,7 @@ fn name_return() {
 fn now(model: &Entity<Model>, mac: bool, cx: &App) -> Vec<menus::Menu> {
     let state = model.read(cx).state();
     let (app, covered) = (&state.app, layers::covers(state));
-    menus::build(app.active, covered, &app.keymap, &app.text, mac)
+    menus::build(app.front(), covered, &app.keymap, &app.text, mac)
 }
 
 fn listen(model: &Entity<Model>, main: AnyWindowHandle, cx: &mut App) {
@@ -130,7 +130,7 @@ fn listen(model: &Entity<Model>, main: AnyWindowHandle, cx: &mut App) {
             if layers::covers(state) {
                 return;
             }
-            let Some(message) = menus::message(&chosen.0, state.app.active) else {
+            let Some(message) = menus::message(&chosen.0, state.app.front()) else {
                 return;
             };
             // The window may be what is asking, and is busy until it has.

@@ -82,6 +82,7 @@ pub const REFERENCE: &[Group] = &[
                 ],
                 "shortcut.tab",
             ),
+            Binding::one("Cmd+0", &["Cmd+0"], "shortcut.workspace"),
             Binding::one("Cmd+Shift+E", &["Cmd+Shift+E"], "command.open-editor"),
             Binding::one("Cmd+Shift+T", &["Cmd+Shift+T"], "command.open-terminal"),
             Binding::one("Cmd+,", &["Cmd+,"], "shortcut.settings"),

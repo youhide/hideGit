@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::asking::Asking;
+use crate::commands::Front;
 use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
@@ -55,6 +56,8 @@ pub const ROW_HEIGHT: f32 = 24.0;
 /// What the detail pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
+    /// The repositories of the workspace that this one is around.
+    Overview,
     /// The staging view: what is staged, changed and untracked right now.
     WorkingDirectory,
     Commit(ObjectId),
@@ -1787,13 +1790,28 @@ impl App {
         }
     }
 
+    /// What is in front, for a command to act on.
+    pub fn front(&self) -> Front {
+        Front {
+            repo: self.active,
+            in_workspace: self.around().is_some(),
+        }
+    }
+
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
         // It is what was asked for.
         if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
             return;
         }
-        let (summary, advice) = match error.kind {
+        let (summary, advice) = self.explain(error);
+        let details = error.details.trim_end().to_owned();
+        self.add_toast(summary, advice, details);
+    }
+
+    /// What went wrong and what to do about it, in the language of the window.
+    pub fn explain(&self, error: &UiError) -> (String, String) {
+        match error.kind {
             ErrorKind::Auth(problem) => self.what_to_do(problem, error),
             ErrorKind::Signing(problem) => {
                 let say = |key: &str| self.text.get(key).to_owned();
@@ -1828,9 +1846,7 @@ impl App {
                 (self.text.fill("toast.command.title", &what), String::new())
             }
             _ => (error.summary.clone(), String::new()),
-        };
-        let details = error.details.trim_end().to_owned();
-        self.add_toast(summary, advice, details);
+        }
     }
 
     fn add_toast(&mut self, summary: String, advice: String, details: String) -> &mut Toast {

@@ -2,19 +2,23 @@
 //! in all of them.
 
 use gpui::{App, Div, Entity, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
-use hidegit_app::format::relative_time;
+use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{ErrorKind, Message, UiError};
 use hidegit_app::state::{App as State, head_label};
-use hidegit_app::workspaces::{Drift, Member, Totals, Workspace, is_at_rest};
+use hidegit_app::workspaces::rounds::{Action, Step};
+use hidegit_app::workspaces::{
+    Drift, Member, Need, Totals, Workspace, WorkspaceMessage, is_at_rest,
+};
 use hidegit_core::model::MemberSummary;
+use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
 
 use crate::bar::{branch_caption, sends};
-use crate::components::{Reads as _, Tone};
+use crate::components::{Accessible as _, Button, IconButton, Reads as _, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::picker::Mark;
-use crate::theme::{ActiveTheme, Theme};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// How wide each column is, but for the name, which takes the rest.
 const BRANCH: f32 = 168.;
@@ -95,30 +99,192 @@ pub(crate) fn trouble(error: &UiError, text: &Catalogue) -> String {
     text.get(key).to_owned()
 }
 
-/// What is above the rows: `3 repositories · 1 with changes · 2 to push`.
-fn line(state: &State, workspace: &Workspace) -> String {
+/// What is above the rows: `3 repositories · 1 with changes · 2 to push`. A part of it
+/// narrows the table to what it counts, and again shows all of them.
+fn line(model: &Entity<Model>, workspace: &Workspace, state: &State, theme: Theme) -> Div {
     let text = &state.text;
     let totals = Totals::of(state, workspace);
+    let now = state.need(workspace);
     let count = workspace.members.len();
-    let many = text.plural(
-        count,
-        "workspace.repositories.one",
-        "workspace.repositories.other",
+    let all = text
+        .plural(
+            count,
+            "workspace.repositories.one",
+            "workspace.repositories.other",
+        )
+        .replace("{count}", &count.to_string());
+    let dot = || div().child("·");
+    let parts = Need::ALL.into_iter().filter(|need| totals.count(*need) > 0);
+    let parts: Vec<_> = parts
+        .map(|need| {
+            let key = match need {
+                Need::Commit => "workspace.changed",
+                Need::Push => "workspace.to-push",
+                Need::Pull => "workspace.to-pull",
+            };
+            let said = text.fill(key, &[("count", &totals.count(need))]);
+            let is_on = now == Some(need);
+            let narrow = sends(model, WorkspaceMessage::Filtered(Some(need)).into());
+            div()
+                .id(("workspace-need", need as usize))
+                .debug_selector(|| format!("workspace-need-{}", need as usize))
+                .role(Role::Button)
+                .aria_label(said.clone())
+                .aria_toggled(is_on.into())
+                .tab_index(0)
+                .px_1p5()
+                .rounded_md()
+                .border_1()
+                .border_color(if is_on { theme.accent } else { theme.border })
+                .when(is_on, |part| part.text_color(theme.text).bg(theme.hover))
+                .focus_visible(move |style| style.border_color(theme.accent))
+                .cursor_pointer()
+                .hover(move |style| style.text_color(theme.text).bg(theme.hover))
+                .on_click(move |_, window, cx| narrow(window, cx))
+                .child(said)
+        })
+        .collect();
+    let quiet = parts.is_empty() && totals.unread == 0;
+    let quiet = quiet.then(|| text.get("workspace.quiet").to_owned());
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .text_color(theme.muted)
+        .child(div().reads("workspace-count", all))
+        .children(quiet.map(|quiet| {
+            let quiet = div().reads("workspace-quiet", quiet);
+            div().flex().gap_1p5().child(dot()).child(quiet)
+        }))
+        .when(!parts.is_empty(), |line| line.child(dot()))
+        .children(parts)
+}
+
+/// What can be done to all of them, or how far that is, or what came of it.
+fn actions(
+    model: &Entity<Model>,
+    workspace: &Workspace,
+    state: &State,
+    theme: Theme,
+) -> impl IntoElement + use<> {
+    let text = &state.text;
+    let say = |key: &str| text.get(key).to_owned();
+    let place = div().flex().flex_none().items_center().gap_2();
+    let tally = workspace.tally();
+    if let Some(round) = workspace
+        .round
+        .as_ref()
+        .filter(|_| workspace.is_under_way())
+    {
+        let key = match round.action {
+            Action::Fetch => "workspace.fetching",
+            Action::Pull => "workspace.pulling",
+        };
+        let how_far = text.fill(key, &[("over", &tally.over), ("count", &tally.all)]);
+        let stop = sends(model, WorkspaceMessage::Stopped.into());
+        return place
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .reads("workspace-round", how_far)
+                    .announced(),
+            )
+            .child(
+                Button::new("workspace-cancel", say("workspace.cancel"))
+                    .on_click(move |_, window, cx| stop(window, cx)),
+            );
+    }
+    let begin = |action| sends(model, WorkspaceMessage::Begun(action).into());
+    let (fetch, pull) = (begin(Action::Fetch), begin(Action::Pull));
+    place
+        .child(
+            Button::new("workspace-fetch-all", say("workspace.fetch-all"))
+                .icon(Icon::Refresh)
+                .on_click(move |_, window, cx| fetch(window, cx)),
+        )
+        .child(
+            Button::new("workspace-pull-all", say("workspace.pull-all"))
+                .icon(Icon::ArrowDown)
+                .on_click(move |_, window, cx| pull(window, cx)),
+        )
+}
+
+/// What came of the last round, once it is over: `3 pulled · 1 left as they were`.
+fn outcome(
+    model: &Entity<Model>,
+    workspace: &Workspace,
+    state: &State,
+    theme: Theme,
+) -> Option<impl IntoElement + use<>> {
+    let round = workspace.round.as_ref()?;
+    if workspace.is_under_way() {
+        return None;
+    }
+    let text = &state.text;
+    let tally = workspace.tally();
+    let (done, nothing) = match round.action {
+        Action::Fetch => ("workspace.fetched", "workspace.nothing-to-fetch"),
+        Action::Pull => ("workspace.pulled", "workspace.nothing-to-pull"),
+    };
+    let left = text.plural(
+        tally.left,
+        "workspace.left-count.one",
+        "workspace.left-count.other",
     );
-    let mut said = vec![many.replace("{count}", &count.to_string())];
-    for (key, count) in [
-        ("workspace.changed", totals.changed),
-        ("workspace.to-push", totals.to_push),
-        ("workspace.to-pull", totals.to_pull),
-    ] {
-        if count > 0 {
-            said.push(text.fill(key, &[("count", &count)]));
-        }
-    }
-    if said.len() == 1 && totals.unread == 0 {
-        said.push(text.get("workspace.quiet").to_owned());
-    }
-    said.join(" · ")
+    let said: Vec<_> = [
+        (text.get(done), tally.done),
+        (left, tally.left),
+        (text.get("workspace.failed"), tally.failed),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(said, count)| said.replace("{count}", &count.to_string()))
+    .collect();
+    let said = match said.is_empty() {
+        true => text.get(nothing).to_owned(),
+        false => said.join(" · "),
+    };
+    let dismiss = sends(model, WorkspaceMessage::Dismissed.into());
+    Some(
+        div()
+            .mb_2()
+            .pl_3()
+            .pr_1()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_lg()
+            .bg(theme.card)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(tally.failed > 0, |said| said.text_color(theme.danger))
+                    .reads("workspace-outcome", said)
+                    .announced(),
+            )
+            .child(
+                IconButton::new(
+                    "workspace-dismiss",
+                    Icon::Close,
+                    text.get("workspace.dismiss").to_owned(),
+                )
+                .on_click(move |_, window, cx| dismiss(window, cx)),
+            ),
+    )
+}
+
+/// What the column says beside the overview, where the changes of the outer repository
+/// would be taken for those of all.
+pub(crate) fn beside(text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .p_4()
+        .text_sm()
+        .text_center()
+        .text_color(cx.theme().muted)
+        .reads("workspace-beside", text.get("workspace.choose").to_owned())
 }
 
 pub(crate) fn overview(
@@ -132,27 +298,40 @@ pub(crate) fn overview(
     let head = |width: Option<f32>, key: &str| {
         column(width).child(SharedString::from(text.get(key).to_owned()))
     };
-    let rows = workspace.members.iter().enumerate().map(|(index, member)| {
+    let listed = workspace.all().enumerate();
+    let listed = listed.filter(|(_, member)| state.is_listed(workspace, member));
+    let rows = listed.enumerate().map(|(line, (index, member))| {
         let name = workspace.name_of(&member.path);
-        row(model, index, member, name, state, theme)
+        div()
+            .when(line > 0, |row| row.border_t_1().border_color(theme.border))
+            .child(row(model, index, member, name, state, theme))
     });
-    div()
-        .id("workspace")
+    let page = div()
         .debug_selector(|| "workspace".into())
+        .w_full()
+        .max_w(px(860.))
         .flex()
         .flex_col()
+        .text_sm()
         .child(
             div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .reads("workspace-name", workspace.name()),
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .reads("workspace-name", workspace.name()),
+                )
+                .child(actions(model, workspace, state, theme)),
         )
-        .child(
-            div()
-                .pb_3()
-                .text_color(theme.muted)
-                .reads("workspace-totals", line(state, workspace)),
-        )
+        .child(line(model, workspace, state, theme).pt_1().pb_3())
+        .children(outcome(model, workspace, state, theme))
         .child(
             div()
                 .flex()
@@ -172,7 +351,6 @@ pub(crate) fn overview(
         )
         .child(
             div()
-                .mb_2()
                 .flex()
                 .flex_col()
                 .rounded_lg()
@@ -181,7 +359,119 @@ pub(crate) fn overview(
                 .bg(theme.sidebar)
                 .overflow_hidden()
                 .children(rows),
-        )
+        );
+    div()
+        .id("workspace")
+        .size_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .items_center()
+        .p_6()
+        .child(page)
+}
+
+/// Where the last round is with one, below its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Note {
+    said: String,
+    /// None for what is only on the way.
+    tone: Option<Tone>,
+    /// What Git said, as it said it.
+    details: String,
+}
+
+impl Note {
+    fn of(step: &Step, state: &State) -> Option<Self> {
+        let text = &state.text;
+        let say = |key: &str| text.get(key).to_owned();
+        let many = |count: usize, one: &str, other: &str| {
+            text.plural(count, one, other)
+                .replace("{count}", &count.to_string())
+        };
+        let (said, tone) = match step {
+            Step::Waiting => (say("workspace.waiting"), None),
+            Step::UnderWay(None) => (say("workspace.starting"), None),
+            Step::UnderWay(Some(update)) => (how_far(update), None),
+            Step::Busy => (say("workspace.left.busy"), Some(Tone::Warning)),
+            // The columns say it.
+            Step::Ended(Ok(Done::Fetched | Done::UpToDate)) => return None,
+            Step::Ended(Ok(Done::Pulled(count))) => {
+                let (one, other) = ("workspace.pulled-one.one", "workspace.pulled-one.other");
+                (many(*count, one, other), Some(Tone::Success))
+            }
+            Step::Ended(Ok(Done::Left(why))) => {
+                let said = match why {
+                    LeftAlone::NoRemote => say("workspace.left.no-remote"),
+                    LeftAlone::InProgress(_) => say("workspace.left.in-progress"),
+                    LeftAlone::Changed(count) => {
+                        let one = "workspace.left.changed.one";
+                        many(*count, one, "workspace.left.changed.other")
+                    }
+                    LeftAlone::NoBranch => say("workspace.left.no-branch"),
+                    LeftAlone::NoUpstream => say("workspace.left.no-upstream"),
+                    LeftAlone::UpstreamGone => say("workspace.left.gone"),
+                    LeftAlone::Diverged(apart) => text.fill(
+                        "workspace.left.diverged",
+                        &[("ahead", &apart.ahead), ("behind", &apart.behind)],
+                    ),
+                    LeftAlone::WouldOverwrite(files) => {
+                        let files: Vec<_> = files.iter().map(|file| file.display()).collect();
+                        let some = files.iter().take(3).map(ToString::to_string);
+                        let mut some = some.collect::<Vec<_>>().join(", ");
+                        if files.len() > 3 {
+                            some += ", …";
+                        }
+                        text.fill("workspace.left.would-overwrite", &[("files", &some)])
+                    }
+                };
+                (said, Some(Tone::Warning))
+            }
+            Step::Ended(Err(error)) => return Some(Self::failed(error, state)),
+        };
+        let details = String::new();
+        Some(Self {
+            said,
+            tone,
+            details,
+        })
+    }
+
+    fn failed(error: &UiError, state: &State) -> Self {
+        let text = &state.text;
+        let (said, tone) = match error.kind {
+            ErrorKind::Cancelled { left_a_lock: false } => {
+                (text.get("workspace.cancelled").to_owned(), None)
+            }
+            ErrorKind::NotOwned | ErrorKind::FilesElsewhere | ErrorKind::NotARepository => {
+                (trouble(error, text), Some(Tone::Danger))
+            }
+            _ => {
+                let (what, advice) = state.explain(error);
+                let said = match advice.is_empty() {
+                    true => what,
+                    false => format!("{what}. {advice}"),
+                };
+                (said, Some(Tone::Danger))
+            }
+        };
+        let details = match tone {
+            Some(Tone::Danger) => error.details.trim_end().to_owned(),
+            _ => String::new(),
+        };
+        Self {
+            said,
+            tone,
+            details,
+        }
+    }
+}
+
+fn how_far(update: &ProgressUpdate) -> String {
+    match update.total {
+        Some(total) => format!("{} {}/{total}", update.phase, update.done),
+        None => format!("{} {}", update.phase, update.done),
+    }
 }
 
 /// One of a row. Without a width it takes what the others leave.
@@ -233,7 +523,7 @@ fn row(
                     .plural(count, "workspace.files.one", "workspace.files.other")
                     .replace("{count}", &count.to_string()),
             };
-            let fetched = summary.fetched.map(|then| relative_time(then, text));
+            let fetched = summary.fetched.map(|then| time_ago(then, text));
             let quiet = |cell: Div, is_quiet: bool| {
                 cell.when(is_quiet, |cell| cell.text_color(theme.muted))
             };
@@ -262,16 +552,25 @@ fn row(
             (cells, heard)
         }
     };
-    let row = div()
-        .id(("workspace-member", index))
-        .debug_selector(|| format!("workspace-member-{index}"))
-        .role(Role::Button)
-        .aria_label(format!("{name}, {heard}"))
-        .tab_index(0)
+    let note = member.step.as_ref().and_then(|step| Note::of(step, state));
+    let heard = match &note {
+        Some(note) => format!("{name}, {heard}, {}", note.said),
+        None => format!("{name}, {heard}"),
+    };
+    let line = div()
         .flex()
         .items_center()
         .gap_3()
-        .h(px(40.))
+        .h(px(38.))
+        .child(icon(Icon::Folder, px(16.), theme.muted))
+        .child(column(None).font_weight(FontWeight::MEDIUM).child(name))
+        .children(cells);
+    div()
+        .id(("workspace-member", index))
+        .debug_selector(|| format!("workspace-member-{index}"))
+        .role(Role::Button)
+        .aria_label(heard)
+        .tab_index(0)
         // As far in as the headings, whose line has no border.
         .px(px(11.))
         .border_1()
@@ -281,14 +580,22 @@ fn row(
         .cursor_pointer()
         .hover(move |style| style.bg(theme.hover))
         .on_click(move |_, window, cx| go(window, cx))
-        .child(icon(Icon::Folder, px(16.), theme.muted))
-        .child(column(None).font_weight(FontWeight::MEDIUM).child(name))
-        .children(cells);
-    div()
-        .when(index > 0, |line| {
-            line.border_t_1().border_color(theme.border)
-        })
-        .child(row)
+        .child(line)
+        .children(note.map(|note| {
+            div()
+                .debug_selector(|| format!("workspace-note-{index}"))
+                // Below the name.
+                .pl(px(28.))
+                .mt(px(-6.))
+                .pb_2()
+                .text_xs()
+                .text_color(note.tone.map_or(theme.muted, |tone| tone.color(&theme)))
+                .child(note.said)
+                .when(!note.details.is_empty(), |said| {
+                    let details = div().pt_1().font_family(MONOSPACE);
+                    said.child(details.text_color(theme.muted).child(note.details))
+                })
+        }))
 }
 
 /// `↑ 2  ↓ 1`, drawn.

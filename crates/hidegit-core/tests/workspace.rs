@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use hidegit_core::fixture::{Fixture, Repo, fixture};
 use hidegit_core::model::{Divergence, Head, RepoState, Workspace};
-use hidegit_core::{GitBackend as _, GitError, members, summary, workspace_of};
+use hidegit_core::ops::{CancelToken, Done, LeftAlone, ProgressSink, ProgressUpdate};
+use hidegit_core::{
+    GitBackend as _, GitError, fetch_one, members, pull_one, summary, workspace_of,
+};
 
 /// Around `api`, `app` and one that is a level deeper.
 fn product(ignores: &str) -> Repo {
@@ -230,4 +233,134 @@ fn one_of_another_user_is_not_read() {
     let read = summary(&api);
     assert!(matches!(read, Err(GitError::NotOwned(_))), "{read:?}");
     assert!(summary(&repo.path().join("app")).is_ok());
+}
+
+struct Unheard;
+
+impl ProgressSink for Unheard {
+    fn report(&self, _: ProgressUpdate) {}
+}
+
+fn pull(repo: &Repo) -> Done {
+    pull_one(repo.path(), &Unheard, &CancelToken::new()).unwrap()
+}
+
+fn head(repo: &Repo) -> String {
+    repo.git(["rev-parse", "HEAD"])
+}
+
+/// `main` as it is on `origin`, which then gets another commit.
+fn behind() -> Repo {
+    let repo = fixture().commit("a").with_remote("origin").build();
+    repo.git(["push", "--set-upstream", "origin", "main"]);
+    theirs(&repo, "b.txt", "b\n");
+    repo
+}
+
+/// Commits to `main` on the remote, as somebody else does.
+fn theirs(repo: &Repo, file: &str, contents: &str) {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let remote = repo.remote_path("origin").to_str().unwrap();
+    Repo::git_in(elsewhere.path(), ["clone", "--quiet", remote, "."]);
+    fs::write(elsewhere.path().join(file), contents).unwrap();
+    Repo::git_in(elsewhere.path(), ["add", "--all"]);
+    Repo::git_in(
+        elsewhere.path(),
+        ["commit", "--quiet", "--message", "Theirs"],
+    );
+    Repo::git_in(elsewhere.path(), ["push", "--quiet", "origin", "HEAD:main"]);
+}
+
+#[test]
+fn a_pull_of_one_goes_forward_and_says_how_far() {
+    let repo = behind();
+    assert_eq!(pull(&repo), Done::Pulled(1));
+    assert!(repo.path().join("b.txt").is_file());
+    assert_eq!(pull(&repo), Done::UpToDate);
+    let after = summary(repo.path()).unwrap();
+    assert_eq!(after.divergence, Some(Divergence::default()));
+    assert!(after.fetched.is_some());
+
+    // A commit of one's own is no reason to do anything.
+    repo.git(["commit", "--quiet", "--allow-empty", "--message", "Own"]);
+    assert_eq!(pull(&repo), Done::UpToDate);
+}
+
+/// It is left with this reason, and is where it was.
+fn stays(repo: &Repo, why: LeftAlone) {
+    let before = head(repo);
+    assert_eq!(pull(repo), Done::Left(why));
+    assert_eq!(head(repo), before);
+}
+
+#[test]
+fn a_pull_of_one_leaves_what_is_not_simple() {
+    let repo = behind();
+    fs::write(repo.path().join("new.txt"), "new\n").unwrap();
+    stays(&repo, LeftAlone::Changed(1));
+    let apart = summary(repo.path()).unwrap().divergence.unwrap();
+    assert_eq!(apart.behind, 1, "it says what there is to pull");
+    // With nothing to pull there is nothing to hold it up.
+    repo.git(["reset", "--quiet", "--hard", "origin/main"]);
+    assert_eq!(pull(&repo), Done::UpToDate);
+
+    // The configuration would have it rebased.
+    let repo = behind();
+    repo.git(["commit", "--quiet", "--allow-empty", "--message", "Own"]);
+    repo.git(["config", "pull.rebase", "true"]);
+    let apart = Divergence {
+        ahead: 1,
+        behind: 1,
+    };
+    stays(&repo, LeftAlone::Diverged(apart));
+
+    let repo = behind();
+    repo.git(["switch", "--quiet", "--detach"]);
+    stays(&repo, LeftAlone::NoBranch);
+    repo.git(["switch", "--quiet", "--create", "mine"]);
+    stays(&repo, LeftAlone::NoUpstream);
+
+    stays(&fixture().commit("a").build(), LeftAlone::NoRemote);
+
+    let repo = behind();
+    fs::write(repo.path().join(".git/MERGE_HEAD"), head(&repo)).unwrap();
+    stays(&repo, LeftAlone::InProgress(RepoState::Merging));
+}
+
+#[test]
+fn a_pull_of_one_says_that_its_upstream_was_deleted() {
+    let repo = behind();
+    repo.git(["switch", "--quiet", "--create", "gone"]);
+    repo.git(["push", "--quiet", "--set-upstream", "origin", "gone"]);
+    let remote = repo.remote_path("origin").to_path_buf();
+    Repo::git_in(&remote, ["update-ref", "-d", "refs/heads/gone"]);
+    stays(&repo, LeftAlone::UpstreamGone);
+}
+
+#[test]
+fn a_pull_of_one_does_not_write_over_what_is_ignored() {
+    let repo = behind();
+    theirs(&repo, "local.cfg", "theirs\n");
+    fs::write(repo.path().join(".git/info/exclude"), "local.cfg\n").unwrap();
+    fs::write(repo.path().join("local.cfg"), "mine\n").unwrap();
+    let lost = vec![PathBuf::from("local.cfg")];
+    stays(&repo, LeftAlone::WouldOverwrite(lost));
+    let kept = fs::read_to_string(repo.path().join("local.cfg")).unwrap();
+    assert_eq!(kept, "mine\n");
+}
+
+#[test]
+fn a_fetch_of_one_moves_nothing_and_does_not_begin_once_cancelled() {
+    let repo = behind();
+    let before = head(&repo);
+    let stop = CancelToken::new();
+    stop.cancel();
+    let cancelled = fetch_one(repo.path(), &Unheard, &stop);
+    assert!(matches!(cancelled, Err(GitError::Cancelled { .. })));
+    let apart = || summary(repo.path()).unwrap().divergence.unwrap();
+    assert_eq!(apart().behind, 0);
+
+    let fetched = fetch_one(repo.path(), &Unheard, &CancelToken::new());
+    assert_eq!(fetched.unwrap(), Done::Fetched);
+    assert_eq!((apart().behind, head(&repo)), (1, before));
 }

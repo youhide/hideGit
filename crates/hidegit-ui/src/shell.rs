@@ -1,12 +1,12 @@
-//! The window: the bar, the left column with its two views, whatever is selected
+//! The window: the bar, the left column with its views, whatever is selected
 //! to the right of it, and what floats over them.
 
 use std::fmt::Display;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, TextRun,
+    Window, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -40,6 +40,40 @@ use crate::workspace;
 /// that covers the window it reports on.
 const TOAST_DETAILS: f32 = 180.;
 
+/// How wide the column has to be for these words side by side.
+fn room_for(words: &[String], window: &Window) -> f32 {
+    let style = window.text_style();
+    let mut font = style.font();
+    // The one that is chosen, which can be any of them.
+    font.weight = FontWeight::SEMIBOLD;
+    let size = window.rem_size() * 0.75;
+    let wide = |word: &String| {
+        let run = TextRun {
+            len: word.len(),
+            font: font.clone(),
+            color: style.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(word.clone().into(), size, &[run], None);
+        f32::from(line.width)
+    };
+    // The column's edges and the control's, and those of each word.
+    26. + words.iter().map(|word| wide(word) + 20.).sum::<f32>()
+}
+
+/// What the column shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// The repositories that this one is around.
+    Overview,
+    Changes,
+    History,
+}
+
 pub struct Shell {
     model: Entity<Model>,
     bar: Entity<Bar>,
@@ -50,8 +84,8 @@ pub struct Shell {
     resolver: Entity<Resolver>,
     whole: Entity<WholeFile>,
     /// Which of the column's views is up. It follows the selection, and stays
-    /// where it is for a stash or a pull request, which belong to neither.
-    past: bool,
+    /// where it is for a stash or a pull request, which belong to none.
+    view: View,
     /// What has the keyboard when no field does.
     focus: FocusHandle,
     /// Has it when what is on the right does and none of its controls: from here
@@ -63,7 +97,7 @@ pub struct Shell {
 impl std::fmt::Debug for Shell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shell")
-            .field("past", &self.past)
+            .field("view", &self.view)
             .finish_non_exhaustive()
     }
 }
@@ -109,7 +143,7 @@ impl Shell {
             resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             whole: cx.new(|cx| WholeFile::new(model.clone(), cx)),
             model,
-            past: false,
+            view: View::Changes,
             focus,
             side: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -125,8 +159,9 @@ impl Shell {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
         match state.active_repo().and_then(|repo| repo.selection.as_ref()) {
-            Some(Selection::Commit(_)) => self.past = true,
-            Some(Selection::WorkingDirectory) => self.past = false,
+            Some(Selection::Overview) => self.view = View::Overview,
+            Some(Selection::Commit(_)) => self.view = View::History,
+            Some(Selection::WorkingDirectory) => self.view = View::Changes,
             Some(Selection::Stash(_) | Selection::PullRequest(_)) | None => {}
         }
         cx.notify();
@@ -138,20 +173,22 @@ impl Shell {
 
     /// Switches the column's view by selecting something that belongs to it, so
     /// that the two sides of the window never show different things.
-    fn show(&mut self, past: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.past = past;
+    fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = view;
         cx.notify();
         self.model.update(cx, |model, cx| {
             let app = &model.state().app;
             let Some((index, repo)) = app.active.zip(app.active_repo()) else {
                 return;
             };
-            let selection = if past {
-                let commits = &repo.graph.commits;
-                let commit = commits.get(repo.graph.selected).or_else(|| commits.first());
-                commit.map(|commit| Selection::Commit(commit.id))
-            } else {
-                Some(Selection::WorkingDirectory)
+            let selection = match view {
+                View::Overview => Some(Selection::Overview),
+                View::Changes => Some(Selection::WorkingDirectory),
+                View::History => {
+                    let commits = &repo.graph.commits;
+                    let commit = commits.get(repo.graph.selected).or_else(|| commits.first());
+                    commit.map(|commit| Selection::Commit(commit.id))
+                }
             };
             if let Some(selection) = selection {
                 let select = RepoMessage::Selected(selection);
@@ -177,7 +214,7 @@ impl Shell {
         let repo = self.model.read(cx).state().app.active_repo();
         let selection = repo.and_then(|repo| repo.selection.as_ref());
         if let Some(Selection::Stash(_) | Selection::PullRequest(_)) = selection {
-            self.show(self.past, window, cx);
+            self.show(self.view, window, cx);
         }
     }
 
@@ -185,10 +222,16 @@ impl Shell {
     /// that is selected: what is selected to the right of it would be hidden.
     fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
         let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
-        self.past && commit && state.layout.wide_history()
+        self.view == View::History && commit && state.layout.wide_history()
     }
 
-    fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
+    fn column(
+        &self,
+        state: &State,
+        repo: &OpenRepo,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let text = &state.text;
         let changed = ChangedFile::all(&repo.status).len();
@@ -198,10 +241,28 @@ impl Shell {
             text.fill("view.changes.count", &[("count", &changed)])
         };
         let this = cx.entity();
+        // Only what is around others has something to look over.
+        let mut views = vec![View::Changes, View::History];
+        let mut labels = vec![changes, text.get("view.history").to_owned()];
+        let mut icons = vec![Icon::File, Icon::History];
+        let has_overview = state.overview().is_some();
+        if has_overview {
+            views.insert(0, View::Overview);
+            labels.insert(0, text.get("view.overview").to_owned());
+            icons.insert(0, Icon::Rows);
+        }
+        let is_wide = self.wide(state, repo);
+        let width = match is_wide {
+            true => Layout::SIDEBAR,
+            // The control does not get wider than that.
+            false => state.layout.sidebar().min(Layout::SIDEBAR),
+        };
+        let is_narrow = has_overview && width < room_for(&labels, window);
+        let chosen = views.iter().position(|view| *view == self.view);
         div()
             .debug_selector(|| "column".into())
             .map(|column| {
-                if self.wide(state, repo) {
+                if is_wide {
                     column.flex_1().min_w_0()
                 } else {
                     column.flex_none().w(px(state.layout.sidebar()))
@@ -215,19 +276,22 @@ impl Shell {
                 div().flex_none().p_2().max_w(px(Layout::SIDEBAR)).child(
                     Segmented::new(
                         "view",
-                        [changes, text.get("view.history").to_owned()],
-                        usize::from(self.past),
+                        labels,
+                        chosen.unwrap_or_default(),
                         move |at, window, cx| {
-                            this.update(cx, |this, cx| this.show(at == 1, window, cx));
+                            let view = views[at];
+                            this.update(cx, |this, cx| this.show(view, window, cx));
                         },
                     )
+                    .when(has_overview, Segmented::by_content)
+                    .when(is_narrow, |segmented| segmented.icons(icons))
                     .full_width(),
                 ),
             )
-            .child(div().flex_1().min_h_0().child(if self.past {
-                self.history.clone().into_any_element()
-            } else {
-                self.changes.clone().into_any_element()
+            .child(div().flex_1().min_h_0().child(match self.view {
+                View::Overview => workspace::beside(text, cx).into_any_element(),
+                View::Changes => self.changes.clone().into_any_element(),
+                View::History => self.history.clone().into_any_element(),
             }))
             .into_any_element()
     }
@@ -278,6 +342,9 @@ impl Shell {
 
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        if let Some(around) = state.overview_shown() {
+            return workspace::overview(&self.model, around, state, cx).into_any_element();
+        }
         if repo.resolving().is_some() {
             return self.resolver.clone().into_any_element();
         }
@@ -302,7 +369,6 @@ impl Shell {
         let theme = cx.theme();
         let text = &state.text;
         let suggestions = Suggestion::of(repo);
-        let around = state.overview();
         let body = if matches!(repo.head, Head::Unborn { .. }) {
             "suggest.body.unborn"
         } else if suggestions.is_empty() {
@@ -365,30 +431,24 @@ impl Shell {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(if around.is_some() { 760. } else { 520. }))
+                    .max_w(px(520.))
                     .my_auto()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .text_sm()
-                    .map(|page| match around {
-                        Some(around) => {
-                            page.child(workspace::overview(&self.model, around, state, cx))
-                        }
-                        None => page
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .reads("suggest-title", text.get("suggest.title").to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .pb_2()
-                                    .text_color(theme.muted)
-                                    .reads("suggest-body", text.get(body).to_owned()),
-                            ),
-                    })
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .reads("suggest-title", text.get("suggest.title").to_owned()),
+                    )
+                    .child(
+                        div()
+                            .pb_2()
+                            .text_color(theme.muted)
+                            .reads("suggest-body", text.get(body).to_owned()),
+                    )
                     .children(cards)
                     .child(div().pt_1().flex().flex_wrap().gap_2().children(
                         outside::ways(state).into_iter().map(|way| {
@@ -829,10 +889,12 @@ impl Render for Shell {
         let active = state.active.zip(state.active_repo());
 
         // The arrows move whichever list the column shows.
-        let changes = (!self.past).then(|| self.changes.clone());
+        let is_overview = self.view == View::Overview;
+        let changes = (self.view == View::Changes).then(|| self.changes.clone());
         let step = move |by, window: &mut Window, cx: &mut App| {
             let Some(changes) = &changes else {
-                return false;
+                // The overview has no list that the arrows move.
+                return is_overview;
             };
             changes.update(cx, |changes, cx| changes.step(by, window, cx));
             true
@@ -857,7 +919,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.column(state, repo, cx))
+                    .child(self.column(state, repo, window, cx))
                     .when(!self.wide(state, repo), |row| {
                         row.child(self.divider(state, cx)).child(
                             div()

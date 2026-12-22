@@ -11,9 +11,13 @@ use hidegit_core::GitError;
 use hidegit_core::model::{Head, MemberSummary, RepoState};
 
 use crate::Hidegit;
-use crate::message::{Message, UiError};
-use crate::state::{App, OpenRepo};
+use crate::message::{Message, RepoMessage, UiError};
+use crate::state::{App, OpenRepo, Selection};
 use crate::task::Task;
+
+pub mod rounds;
+
+use rounds::{Action, Round, Step};
 
 /// How many repositories are read at a time.
 const AT_ONCE: usize = 4;
@@ -30,7 +34,24 @@ pub enum WorkspaceMessage {
         summary: Result<MemberSummary, UiError>,
     },
     /// All of the workspace around `root` was read.
-    Read { root: PathBuf },
+    Read {
+        root: PathBuf,
+    },
+    /// Go to the overview of the workspace that the repository on screen is in.
+    Overview,
+    /// Only those that need this are shown. Asked for again, all are.
+    Filtered(Option<Need>),
+    /// Do it to all of the workspace that the repository on screen is in.
+    Begun(Action),
+    /// How far a round is with one of them.
+    Step {
+        round: u64,
+        path: PathBuf,
+        step: Step,
+    },
+    Stopped,
+    /// What came of the last round was read.
+    Dismissed,
 }
 
 impl From<WorkspaceMessage> for Message {
@@ -39,7 +60,7 @@ impl From<WorkspaceMessage> for Message {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Workspace {
     /// The repository around the others.
     pub root: Member,
@@ -47,6 +68,10 @@ pub struct Workspace {
     pub members: Vec<Member>,
     /// It is being read, and one more round would say the same.
     reading: bool,
+    /// The only ones that the overview shows.
+    filter: Option<Need>,
+    /// The last thing done to all of them, until it is dismissed.
+    pub round: Option<Round>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +79,8 @@ pub struct Member {
     pub path: PathBuf,
     /// `None` until it was read.
     pub summary: Option<Result<MemberSummary, UiError>>,
+    /// Where the last round is with it.
+    pub step: Option<Step>,
 }
 
 impl Member {
@@ -61,6 +88,7 @@ impl Member {
         Self {
             path,
             summary: None,
+            step: None,
         }
     }
 }
@@ -71,6 +99,8 @@ impl Workspace {
             root: Member::new(root),
             members: members.into_iter().map(Member::new).collect(),
             reading: false,
+            filter: None,
+            round: None,
         }
     }
 
@@ -94,6 +124,10 @@ impl Workspace {
     /// The one around the others, and then them.
     pub fn all(&self) -> impl Iterator<Item = &Member> {
         std::iter::once(&self.root).chain(&self.members)
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut Member> {
+        std::iter::once(&mut self.root).chain(&mut self.members)
     }
 
     fn has(&self, path: &Path) -> bool {
@@ -144,6 +178,35 @@ impl App {
         all.find(|workspace| workspace.root.path == *path)
     }
 
+    /// The one that the repository on screen is in, or around.
+    pub fn around(&self) -> Option<&Workspace> {
+        self.workspace_of(&self.active_repo()?.path)
+    }
+
+    /// The one whose overview is on screen.
+    pub fn overview_shown(&self) -> Option<&Workspace> {
+        let selection = self.active_repo()?.selection.as_ref();
+        self.overview()
+            .filter(|_| selection == Some(&Selection::Overview))
+    }
+
+    /// What the overview is narrowed to. Nothing once none of them needs it.
+    pub fn need(&self, workspace: &Workspace) -> Option<Need> {
+        let totals = Totals::of(self, workspace);
+        workspace.filter.filter(|need| totals.count(*need) > 0)
+    }
+
+    /// Whether the overview has a row for it.
+    pub fn is_listed(&self, workspace: &Workspace, member: &Member) -> bool {
+        let Some(need) = self.need(workspace) else {
+            // The one around the others is in the bar, and has a row only for what
+            // came of a round.
+            return member.path != workspace.root.path || member.step.is_some();
+        };
+        let summary = self.summary_of(member).and_then(Result::ok);
+        member.path != workspace.root.path && summary.is_some_and(|summary| need.is_of(&summary))
+    }
+
     /// What there is to say of a member now. `None` before it was read.
     pub fn summary_of(&self, member: &Member) -> Option<Result<MemberSummary, UiError>> {
         let read = member.summary.clone();
@@ -159,12 +222,36 @@ impl App {
     }
 }
 
+/// What there can be to do in a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Something is not committed.
+    Commit,
+    /// It has commits that the remote does not have, or a branch it does not know.
+    Push,
+    Pull,
+}
+
+impl Need {
+    pub const ALL: [Self; 3] = [Self::Commit, Self::Push, Self::Pull];
+
+    pub fn is_of(self, summary: &MemberSummary) -> bool {
+        let drift = Drift::of(summary);
+        match self {
+            Self::Commit => summary.changes > 0,
+            Self::Push => match drift {
+                Some(Drift::Apart { ahead, .. }) => ahead > 0,
+                drift => drift == Some(Drift::Unpublished),
+            },
+            Self::Pull => matches!(drift, Some(Drift::Apart { behind, .. }) if behind > 0),
+        }
+    }
+}
+
 /// What a workspace comes to, for a line above its members.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
-    /// Repositories with something that is not committed.
-    pub changed: usize,
-    /// With commits that the remote does not have, or a branch it does not know.
+    pub to_commit: usize,
     pub to_push: usize,
     pub to_pull: usize,
     pub unread: usize,
@@ -178,16 +265,20 @@ impl Totals {
                 totals.unread += 1;
                 continue;
             };
-            let (push, pull) = match Drift::of(&summary) {
-                Some(Drift::Unpublished) => (true, false),
-                Some(Drift::Apart { ahead, behind }) => (ahead > 0, behind > 0),
-                _ => (false, false),
-            };
-            totals.changed += usize::from(summary.changes > 0);
-            totals.to_push += usize::from(push);
-            totals.to_pull += usize::from(pull);
+            let counts = |need: Need| usize::from(need.is_of(&summary));
+            totals.to_commit += counts(Need::Commit);
+            totals.to_push += counts(Need::Push);
+            totals.to_pull += counts(Need::Pull);
         }
         totals
+    }
+
+    pub fn count(&self, need: Need) -> usize {
+        match need {
+            Need::Commit => self.to_commit,
+            Need::Push => self.to_push,
+            Need::Pull => self.to_pull,
+        }
     }
 }
 
@@ -197,18 +288,24 @@ async fn read<T: Send + 'static>(
 ) -> Result<T, UiError> {
     match tokio::task::spawn_blocking(what).await {
         Ok(read) => read.map_err(UiError::from),
-        Err(panicked) => Err(UiError::new(
-            "a background Git operation panicked",
-            panicked.to_string(),
-        )),
+        Err(panicked) => Err(self::panicked(&panicked)),
     }
 }
 
+fn panicked(error: &tokio::task::JoinError) -> UiError {
+    UiError::new("a background Git operation panicked", error.to_string())
+}
+
 impl Hidegit {
+    /// The repositories that one can be found to be in: see ADR-0016.
+    pub(crate) fn known_repositories(&self) -> Vec<PathBuf> {
+        let open = self.app.repos.iter().map(|repo| &repo.path);
+        self.app.recents.iter().chain(open).cloned().collect()
+    }
+
     /// Looks what the repository at `path` is part of.
-    pub(crate) fn look_around(&self, path: PathBuf) -> Task<Message> {
-        let mut known = self.app.recents.clone();
-        known.extend(self.app.repos.iter().map(|repo| repo.path.clone()));
+    fn look_around(&self, path: PathBuf) -> Task<Message> {
+        let known = self.known_repositories();
         let look = async move {
             let at = path.clone();
             let workspace = read(move || hidegit_core::workspace_of(&at, &known)).await;
@@ -235,8 +332,13 @@ impl Hidegit {
     /// Forgets the workspaces nothing is open of.
     pub(crate) fn leave_workspaces(&mut self) {
         let repos = &self.app.repos;
-        let is_open = |one: &Workspace| repos.iter().any(|repo| one.has(&repo.path));
-        self.app.workspaces.retain(is_open);
+        self.app.workspaces.retain(|one| {
+            let is_open = repos.iter().any(|repo| one.has(&repo.path));
+            if !is_open {
+                one.stop();
+            }
+            is_open
+        });
     }
 
     pub(crate) fn update_workspace(&mut self, message: WorkspaceMessage) -> Task<Message> {
@@ -249,18 +351,11 @@ impl Hidegit {
                         return Task::none();
                     }
                 };
-                let Some(found) = found else {
-                    // Its members are gone, if it had any.
-                    self.app.workspaces.retain(|one| one.root.path != path);
-                    return Task::none();
-                };
-                self.join(found)
+                self.found_around(&path, found)
             }
             WorkspaceMessage::SummedUp { path, summary } => {
                 for workspace in &mut self.app.workspaces {
-                    let members = workspace.members.iter_mut();
-                    let mut all = std::iter::once(&mut workspace.root).chain(members);
-                    if let Some(member) = all.find(|member| member.path == path) {
+                    if let Some(member) = workspace.all_mut().find(|member| member.path == path) {
                         member.summary = Some(summary.clone());
                     }
                 }
@@ -273,7 +368,82 @@ impl Hidegit {
                 }
                 Task::none()
             }
+            WorkspaceMessage::Overview => self.go_to_overview(),
+            WorkspaceMessage::Filtered(need) => {
+                if let Some(workspace) = self.around_mut() {
+                    workspace.filter = need.filter(|_| workspace.filter != need);
+                }
+                Task::none()
+            }
+            WorkspaceMessage::Begun(action) => {
+                // What comes of it is said there.
+                let go = self.go_to_overview();
+                Task::batch([go, self.begin_round(action)])
+            }
+            WorkspaceMessage::Step { round, path, step } => self.step(round, &path, step),
+            WorkspaceMessage::Stopped => {
+                if let Some(workspace) = self.around_mut() {
+                    workspace.stop();
+                }
+                Task::none()
+            }
+            WorkspaceMessage::Dismissed => {
+                if let Some(workspace) = self.around_mut()
+                    && !workspace.is_under_way()
+                {
+                    workspace.forget_round();
+                }
+                Task::none()
+            }
         }
+    }
+
+    fn around_mut(&mut self) -> Option<&mut Workspace> {
+        let path = &self.app.active_repo()?.path.clone();
+        self.app.workspaces.iter_mut().find(|one| one.has(path))
+    }
+
+    fn go_to_overview(&mut self) -> Task<Message> {
+        let Some(root) = self.app.around().map(|one| one.root.path.clone()) else {
+            return Task::none();
+        };
+        match self.app.repos.iter().position(|repo| repo.path == root) {
+            Some(index) => {
+                let show = RepoMessage::Selected(Selection::Overview);
+                let show = Task::done(Message::Repo(index, show));
+                if self.app.active == Some(index) {
+                    return show;
+                }
+                Task::done(Message::RepositorySelected(index)).chain(show)
+            }
+            // It opens on it.
+            None => Task::done(Message::OpenRepository(root)),
+        }
+    }
+
+    /// Goes to the changes where the overview was, once there is nothing to look over.
+    fn leave_overview(&self, root: &Path) -> Task<Message> {
+        let mut repos = self.app.repos.iter();
+        let shown = repos
+            .position(|repo| repo.path == *root && repo.selection == Some(Selection::Overview));
+        shown.map_or_else(Task::none, |index| {
+            let changes = RepoMessage::Selected(Selection::WorkingDirectory);
+            Task::done(Message::Repo(index, changes))
+        })
+    }
+
+    /// Takes in what the repository at `path` is part of.
+    pub(crate) fn found_around(
+        &mut self,
+        path: &Path,
+        found: Option<hidegit_core::Workspace>,
+    ) -> Task<Message> {
+        if let Some(found) = found {
+            return self.join(found);
+        }
+        // Its members are gone, if it had any.
+        self.app.workspaces.retain(|one| one.root.path != *path);
+        self.leave_overview(path)
     }
 
     /// Takes in what was found, keeps what was read before, and reads it again.
@@ -284,13 +454,10 @@ impl Hidegit {
         let before = before.map(|at| self.app.workspaces.remove(at));
         let was_reading = before.as_ref().is_some_and(|before| before.reading);
         if let Some(before) = before {
-            let mut read = std::iter::once(before.root).chain(before.members);
-            let mut all: Vec<_> = std::iter::once(&mut now.root)
-                .chain(&mut now.members)
-                .collect();
-            for old in &mut read {
-                if let Some(member) = all.iter_mut().find(|member| member.path == old.path) {
-                    member.summary = old.summary;
+            (now.filter, now.round) = (before.filter, before.round);
+            for old in std::iter::once(before.root).chain(before.members) {
+                if let Some(member) = now.all_mut().find(|member| member.path == old.path) {
+                    *member = old;
                 }
             }
         }
@@ -303,7 +470,6 @@ impl Hidegit {
         now.reading = !paths.is_empty();
         let root = now.root.path.clone();
         self.app.workspaces.push(now);
-
         let summaries = stream::iter(paths).map(sum_up).buffer_unordered(AT_ONCE);
         let done = stream::once(async { WorkspaceMessage::Read { root } });
         Task::stream(summaries.chain(done).map(Message::from))

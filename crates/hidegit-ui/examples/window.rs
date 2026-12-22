@@ -481,6 +481,21 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             in_portuguese(sample::workspace()),
             |_, _, _| {},
         ),
+        (
+            "workspace-pulling",
+            sample::workspace_round(false),
+            |_, _, _| {},
+        ),
+        (
+            "workspace-pulled",
+            sample::workspace_round(true),
+            |_, _, _| {},
+        ),
+        (
+            "workspace-pulled-pt",
+            in_portuguese(sample::workspace_round(true)),
+            |_, _, _| {},
+        ),
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

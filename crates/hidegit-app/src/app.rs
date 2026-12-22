@@ -48,6 +48,7 @@ use crate::state::{
     RebaseEditor, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
+use crate::workspaces::WorkspaceMessage;
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
 /// How many search hits to stop at.
@@ -71,7 +72,7 @@ pub struct Hidegit {
     pub app: App,
     /// Monotonic, so a cancelled operation's late messages can be told from the
     /// operation that replaced it.
-    next_operation_id: u64,
+    pub(crate) next_operation_id: u64,
     /// The clone in flight, if any.
     ///
     /// Held on the application rather than on a repository, because a clone happens
@@ -319,14 +320,14 @@ fn pick_folder(title: String) -> Task<Option<PathBuf>> {
 /// yields many messages and ends when the work does, which is a stream rather
 /// than a long-lived subscription. The sender is moved into the blocking
 /// closure, so it is dropped exactly when the open returns.
-fn opening(id: u64, path: PathBuf) -> Task<Message> {
+fn opening(id: u64, path: PathBuf, known: Vec<PathBuf>) -> Task<Message> {
     /// Not started, or started and reporting.
     ///
     /// The work is spawned on the stream's first poll rather than when the
     /// `Task` is built: `spawn_blocking` needs a runtime, and a `Task` is
     /// constructed inside `update`, which is not one.
     enum Step {
-        Start(PathBuf),
+        Start(PathBuf, Vec<PathBuf>),
         Running(
             mpsc::UnboundedReceiver<crate::state::OpenPhase>,
             tokio::task::JoinHandle<Result<OpenedRepository, GitError>>,
@@ -347,12 +348,12 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
         Message::RepositoryOpened(Box::new(result))
     }
 
-    let stream = stream::unfold(Some(Step::Start(path)), move |state| async move {
+    let stream = stream::unfold(Some(Step::Start(path, known)), move |state| async move {
         let (mut receiver, worker) = match state? {
-            Step::Start(path) => {
+            Step::Start(path, known) => {
                 let (sender, receiver) = mpsc::unbounded();
                 let worker = tokio::task::spawn_blocking(move || {
-                    open_repository(&path, &|phase| {
+                    open_repository(&path, &known, &|phase| {
                         // Nobody listening is not a failure: the window may
                         // have moved on.
                         let _ = sender.unbounded_send(phase);
@@ -538,9 +539,9 @@ impl Hidegit {
             }
 
             Message::PaletteStepped(by) => {
+                let front = self.app.front();
                 if let Some(palette) = &mut self.app.palette {
-                    let count =
-                        commands::matching(&palette.query, self.app.active, &self.app.text).len();
+                    let count = commands::matching(&palette.query, front, &self.app.text).len();
                     // Clamped rather than wrapped, like every other list here.
                     palette.selected = palette
                         .selected
@@ -554,9 +555,9 @@ impl Hidegit {
                 let Some(palette) = &self.app.palette else {
                     return Task::none();
                 };
-                let chosen = commands::matching(&palette.query, self.app.active, &self.app.text)
+                let chosen = commands::matching(&palette.query, self.app.front(), &self.app.text)
                     .get(palette.selected)
-                    .and_then(|command| (command.message)(self.app.active));
+                    .and_then(|command| (command.message)(self.app.front()));
 
                 // Closed first, and whatever it chose dispatched as an ordinary
                 // message: the palette runs the same command the keyboard does,
@@ -702,7 +703,7 @@ impl Hidegit {
                     phase: crate::state::OpenPhase::Opening,
                 });
                 self.app.unproven.push((id, path.clone()));
-                opening(id, path)
+                opening(id, path, self.known_repositories())
             }
 
             Message::OpeningProgress(id, phase) => {
@@ -1274,7 +1275,12 @@ impl Hidegit {
         };
         graph.append(opened.first_page);
 
-        let selection = Selection::WorkingDirectory;
+        // One that is around others opens on what there is to say of them.
+        let around = |one: &hidegit_core::Workspace| one.root == opened.path;
+        let selection = match opened.workspace.as_ref().is_some_and(around) {
+            true => Selection::Overview,
+            false => Selection::WorkingDirectory,
+        };
         // Read before the remotes move into the repository.
         let forge_repo = forge::detect(&opened.remotes);
 
@@ -1333,8 +1339,12 @@ impl Hidegit {
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
-            self.look_around(path),
-            Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
+            self.found_around(&path, opened.workspace),
+            match selection {
+                // There is nothing to load for it.
+                Selection::Overview => Task::none(),
+                selection => Task::done(Message::Repo(index, RepoMessage::Selected(selection))),
+            },
         ]);
         Self::begun(Some(serial), tasks)
     }
@@ -1741,6 +1751,8 @@ impl Hidegit {
                 repo.file_filter.clear();
 
                 match selection {
+                    // Everything in it is read already.
+                    Selection::Overview => Task::none(),
                     Selection::Commit(id) => {
                         if let Some(row) = repo.graph.commits.iter().position(|c| c.id == id) {
                             repo.graph.selected = row;
@@ -4652,6 +4664,10 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         Key::Character(c) if command && c.as_str() == "f" && !shift => {
             repo(RepoMessage::SearchRequested)
         }
+        Key::Character(c) if command && !shift && c.as_str() == "0" => match active {
+            Some(_) => WorkspaceMessage::Overview.into(),
+            None => nothing,
+        },
         // `Cmd+1` … `Cmd+9`. Checked before the other command characters so a
         // digit never falls through to something that treats it as a letter.
         Key::Character(c)
@@ -4816,6 +4832,7 @@ fn read_conflict(index: usize, repo: &OpenRepo, path: PathBuf, whole: bool) -> T
 /// intermediate states nobody wants to see.
 fn open_repository(
     path: &std::path::Path,
+    known: &[PathBuf],
     say: &dyn Fn(crate::state::OpenPhase),
 ) -> Result<OpenedRepository, GitError> {
     use crate::state::OpenPhase;
@@ -4845,8 +4862,15 @@ fn open_repository(
     say(OpenPhase::History);
     let first_page = backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?;
 
+    let path = backend.workdir().to_path_buf();
+    // It opens without it too.
+    let workspace = hidegit_core::workspace_of(&path, known).unwrap_or_else(|error| {
+        tracing::warn!(?path, ?error, "the folders could not be looked at");
+        None
+    });
+
     Ok(OpenedRepository {
-        path: backend.workdir().to_path_buf(),
+        path,
         backend: Arc::new(backend),
         head,
         refs,
@@ -4857,6 +4881,7 @@ fn open_repository(
         submodules,
         worktrees,
         needs_lfs,
+        workspace,
         total,
         first_page,
     })

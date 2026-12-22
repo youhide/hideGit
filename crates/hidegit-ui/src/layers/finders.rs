@@ -21,7 +21,7 @@ const ROW: f32 = 35.;
 /// The commands a palette shows, each after its heading if it begins a section.
 fn lines(app: &State, palette: &CommandPalette) -> Vec<(Option<&'static str>, &'static Command)> {
     let mut section = "";
-    matching(&palette.query, app.active, &app.text)
+    matching(&palette.query, app.front(), &app.text)
         .into_iter()
         .map(|command| {
             let heading = (command.section != section).then_some(command.section);
@@ -135,8 +135,8 @@ impl Layers {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Closed first, as when Enter runs it.
                         this.send(Message::PaletteDismissed, window, cx);
-                        let active = this.model.read(cx).state().app.active;
-                        if let Some(message) = (command.message)(active) {
+                        let front = this.model.read(cx).state().app.front();
+                        if let Some(message) = (command.message)(front) {
                             this.send(message, window, cx);
                         }
                     }))

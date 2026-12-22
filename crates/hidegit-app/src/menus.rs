@@ -5,7 +5,7 @@
 //! [`COMMANDS`], so its title, shortcut and action cannot disagree with the
 //! palette's or with the shortcut reference.
 
-use crate::commands::COMMANDS;
+use crate::commands::{COMMANDS, Front};
 use crate::i18n::Catalogue;
 use crate::keymap::Keymap;
 use crate::message::Message;
@@ -132,6 +132,8 @@ const BAR: &[(&str, &[Entry])] = &[
     (
         "menu.view",
         &[
+            Command("workspace"),
+            Separator,
             Command("search"),
             Command("diff-mode"),
             Separator,
@@ -144,6 +146,9 @@ const BAR: &[(&str, &[Entry])] = &[
             Command("fetch"),
             Command("pull"),
             Command("push"),
+            Separator,
+            Command("fetch-all"),
+            Command("pull-all"),
             Separator,
             Command("commit"),
             Command("commit-and-push"),
@@ -201,12 +206,13 @@ pub enum Line {
 /// `covered` says that something is up that has to be answered or closed first.
 /// Nothing runs behind it, so nothing is offered.
 pub fn build(
-    active: Option<usize>,
+    front: impl Into<Front>,
     covered: bool,
     keymap: &Keymap,
     text: &Catalogue,
     mac: bool,
 ) -> Vec<Menu> {
+    let front = front.into();
     let menu = |(title, entries): &(&str, &[Entry])| {
         let mut lines: Vec<Line> = Vec::new();
         for entry in *entries {
@@ -234,7 +240,7 @@ pub fn build(
                         id,
                         label: text.get(command.title).to_owned() + more,
                         chord: keymap.chord_for(command).map(str::to_owned),
-                        enabled: !covered && is_enabled(id, active),
+                        enabled: !covered && is_enabled(id, front),
                     }
                 }
             };
@@ -254,16 +260,16 @@ pub fn build(
 /// What choosing an entry does, given which repository is in front. Nothing for
 /// a repository's command with none open, which is also what turns the entry off:
 /// one that is on always does something.
-pub fn message(id: &str, active: Option<usize>) -> Option<Message> {
+pub fn message(id: &str, front: impl Into<Front>) -> Option<Message> {
     if let Some(url) = id.strip_prefix("url:") {
         return Some(Message::OpenUrl(url.to_owned()));
     }
     let command = COMMANDS.iter().find(|command| command.id == id)?;
-    (command.message)(active)
+    (command.message)(front.into())
 }
 
-pub fn is_enabled(id: &str, active: Option<usize>) -> bool {
-    message(id, active).is_some()
+pub fn is_enabled(id: &str, front: impl Into<Front>) -> bool {
+    message(id, front).is_some()
 }
 
 #[cfg(test)]

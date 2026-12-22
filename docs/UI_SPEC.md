@@ -180,9 +180,9 @@ them measures **1.19 s**. It has no Cancel either: the read is already off the U
 way would leave a repository neither open nor closed. A clone says how far it is in words, and can be cancelled.
 The banner clears **after** the repository is on screen.
 
-**The column** switches between Changes and History by selecting something that belongs to each, so the
-two sides of the window never show different things. A stash or a pull request belongs to neither and
-leaves the column where it was.
+**The column** switches between Changes and History, and the [Overview](#workspaces) of a workspace, by selecting
+something that belongs to each, so the two sides of the window never show different things. A stash or a pull request
+belongs to neither and leaves the column where it was.
 
 **The two dividers can be dragged**: the column against the rest, and a commit's files against its diff.
 Each is one pixel with a wider area to take hold of. A double click puts it back where it shipped, which is
@@ -199,16 +199,37 @@ cannot open hideGit with a column wider than the window.
 A repository with others in its folders is a [workspace](./adr/0016-workspaces-are-found.md). Nothing has to be set up,
 and a repository without any looks as it always did.
 
-**Where the outer repository has nothing to commit, it shows its members**: a row for each, with its branch or the
-operation that is not finished, how many files are not committed, commits to push and to pull, and when it was last
-fetched. A click goes there. The line above counts repositories, not commits: how many have changes, how many have
-something to push and how many something to pull. A branch the remote does not know counts as something to push.
+**The control at the top of the column gets a first view, *Overview*, and a workspace opens on it.** It has a row for
+each member: its branch or the operation that is not finished, how many files are not committed, commits to push and
+to pull, and when it was last fetched. A click goes there. `Cmd+0` comes back from any member. The outer repository has
+no row, because it is in the bar, and its own changes are one view further. The commit box is there and not beside the
+overview, where it would be taken for one that commits to all of them. In a column that is too narrow for the three
+words they are icons, which a tooltip names.
+
+The line above the table counts repositories, not commits: how many have changes, how many have something to push and
+how many something to pull. A branch the remote does not know counts as something to push. Each part narrows the table
+to those it counts, and again shows all of them.
 
 - What is not known is said to be: *Unknown* where nothing tells when it was fetched, *Gone* for a branch whose
   upstream was deleted, *No remote* where there is nowhere to push to.
 - A member that cannot be read says why in its row. The others are not affected.
 - The rows are read again when the window gets the focus, and that of a member after a fetch, a pull or a push. A
   member that is open is shown as it is open.
+
+***Fetch all* and *Pull all*** are beside the title, in the command palette and in the menus. Four repositories are
+worked on at a time, each row says how far it is, and *Cancel* stops them all. The outer repository takes part if it
+has a remote, and has a row for as long as there is something to say of it.
+
+Pull all moves a branch forwards and does nothing else, whatever `pull.rebase` says. Every repository is fetched first.
+One that has changes, commits of its own, no upstream or an operation that is not finished is left as it was, and its
+row says which it is. So is one where the pull would write over a file that Git ignores. A failure says in its row what
+Git said, without a toast, and holds nothing else up. What came of it stays until it is dismissed or the next one
+begins.
+
+A member that is open shows the operation in its bar too, and can be cancelled there alone. One where something else is
+under way is left out.
+
+There is no push for all and no commit to all.
 
 ### Branch selector
 
@@ -707,6 +728,7 @@ command palette, or from a control on screen.
 | `Cmd+O` | Open repository |
 | `Esc` | Close the device-code dialog — the sign-in continues in the background |
 | `Cmd+Shift+O` | Clone repository — checked before the unshifted `O`, or it would open a picker |
+| `Cmd+0` | The overview of the workspace, from any repository in it |
 | `Cmd+1` … `Cmd+9` | Go to an open repository. Past the last one does nothing rather than clamping to it |
 | `Cmd+,` | Settings |
 | `Cmd+Shift+E` | Open in the editor |

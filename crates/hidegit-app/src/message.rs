@@ -328,6 +328,9 @@ pub struct OpenedRepository {
     /// is on screen, and a toast that reappeared on every file save would be
     /// worse than the problem it reports.
     pub needs_lfs: bool,
+    /// What it is part of. Looked for on the way in, because what is shown first
+    /// depends on it.
+    pub workspace: Option<hidegit_core::Workspace>,
     pub total: usize,
     pub first_page: Vec<Commit>,
 }

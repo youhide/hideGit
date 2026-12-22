@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ask::Conversation;
-use crate::model::{Commit, Conflict, ObjectId};
+use crate::model::{Commit, Conflict, Divergence, ObjectId, RepoState};
 
 /// How a commit differs from a plain one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -173,6 +173,38 @@ pub struct SubmoduleUpdate {
 pub struct FetchOutcome {
     pub updated: Vec<String>,
     pub pruned: Vec<String>,
+}
+
+/// What came of an action on one of several repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Done {
+    Fetched,
+    /// It was moved to its upstream, over so many commits.
+    Pulled(usize),
+    /// There was nothing to pull.
+    UpToDate,
+    /// It is as it was.
+    Left(LeftAlone),
+}
+
+/// Why nothing was done to one of several repositories. None of these is a failure: it
+/// takes somebody who looks at that one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftAlone {
+    NoRemote,
+    /// In the middle of a merge, a rebase or the like.
+    InProgress(RepoState),
+    /// Something is not committed.
+    Changed(usize),
+    /// No branch is checked out, or it has no commit yet.
+    NoBranch,
+    NoUpstream,
+    /// Its upstream was deleted.
+    UpstreamGone,
+    /// Both sides have commits of their own.
+    Diverged(Divergence),
+    /// Git would write over these, which it ignores, and not say so.
+    WouldOverwrite(Vec<PathBuf>),
 }
 
 /// Which remote to pull from.

@@ -159,7 +159,7 @@ impl Keymap {
         self.bound
             .iter()
             .find(|b| b.key == *key && b.modifiers == modifiers)
-            .and_then(|b| (b.command.message)(active))
+            .and_then(|b| (b.command.message)(active.into()))
     }
 
     /// Whether this press is the default chord of a command the user moved, and
