@@ -551,7 +551,9 @@ Rules:
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
-  Decisions are kept per file until the operation ends. A file that changed on disk since starts again.
+  Decisions are kept per file until the operation ends.
+- **Mark resolved** never writes over a file that changed on disk since it was read. It says so, and
+  reading it again keeps the decisions about the conflicts that are still the same.
 - Text typed into the result takes the file's own line endings, and never joins the line after it.
 
 In the GPUI window the changes column stays, because it lists the files in conflict. The result is

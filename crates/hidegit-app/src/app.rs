@@ -44,7 +44,7 @@ use crate::state::{
     RebaseEditor, Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
-use crate::{alerts, commands, forge, tools, watcher};
+use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
 /// How many search hits to stop at.
 ///
@@ -2808,24 +2808,13 @@ impl Hidegit {
                 if repo.resolver.as_ref().is_some_and(|r| r.path == path) {
                     return Task::none();
                 }
-                let full = repo.path.join(&path);
-                blocking(move || {
-                    let content = std::fs::read_to_string(&full)?;
-                    // The parse failure names the line it happened on, which is
-                    // worth more to someone staring at the file than a generic
-                    // "could not read it".
-                    let file = hidegit_core::conflict::parse(&content).map_err(|error| {
-                        GitError::Io(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            format!("{}: {error}", full.display()),
-                        ))
-                    })?;
-                    Ok((path, file))
-                })
-                .map(move |result| {
-                    Message::Repo(index, RepoMessage::ConflictFileLoaded(Box::new(result)))
-                })
+                read_conflict(index, repo.path.clone(), path)
             }
+
+            RepoMessage::ConflictReadAgain => match &repo.resolver {
+                Some(open) => read_conflict(index, repo.path.clone(), open.path.clone()),
+                None => Task::none(),
+            },
 
             RepoMessage::ConflictFileLoaded(result) => {
                 match *result {
@@ -2915,14 +2904,11 @@ impl Hidegit {
 
                 let contents = resolver.rendered();
                 let relative = resolver.path.clone();
-                let full = repo.path.join(&relative);
+                let (file, workdir) = (resolver.file.clone(), repo.path.clone());
                 let backend = Arc::clone(&repo.backend);
 
                 blocking(move || {
-                    std::fs::write(&full, contents)?;
-                    // Staging is what actually ends the conflict for this path.
-                    // Resolving is not a special kind of write.
-                    backend.stage(&[relative.as_path()])?;
+                    conflicts::save(&*backend, &workdir, &relative, &file, &contents)?;
                     Ok(relative)
                 })
                 .map(move |result| {
@@ -2944,7 +2930,11 @@ impl Hidegit {
                     ))
                 }
                 Err(error) => {
-                    self.app.toast(&error);
+                    // Said where the file is, with the way on beside it.
+                    match &mut repo.resolver {
+                        Some(open) if error.kind == ErrorKind::FileChanged => open.changed = true,
+                        _ => self.app.toast(&error),
+                    }
                     Task::none()
                 }
             },
@@ -4228,6 +4218,15 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     }
 }
 
+/// Reads a file in conflict for the resolver.
+fn read_conflict(index: usize, workdir: PathBuf, path: PathBuf) -> Task<Message> {
+    blocking(move || {
+        let file = conflicts::read(&workdir.join(&path))?;
+        Ok((path, file))
+    })
+    .map(move |result| Message::Repo(index, RepoMessage::ConflictFileLoaded(Box::new(result))))
+}
+
 /// Opens a repository and reads enough to render its first screen.
 ///
 /// One blocking unit of work rather than five chained messages: the screen is
@@ -5449,6 +5448,41 @@ mod tests {
         load(&mut app, "other.txt", MARKED);
         load(&mut app, "shared.txt", &MARKED.replace("theirs", "changed"));
         assert!(!decided(&app));
+    }
+
+    #[test]
+    fn a_file_that_changed_on_disk_is_read_again_and_keeps_what_still_holds() {
+        let two = |first: &str| {
+            let second = MARKED.replace("ours", "ours too");
+            hidegit_core::conflict::parse(&format!("{first}{second}")).unwrap()
+        };
+        let mut app = app_resolving();
+        let mut send = |message| {
+            let _ = app.update(Message::Repo(0, message));
+            let open = app.app.repos[0].resolver.as_ref().expect("still open");
+            (open.changed, open.resolutions.clone(), open.focused)
+        };
+        let loaded = |file| {
+            RepoMessage::ConflictFileLoaded(Box::new(Ok((PathBuf::from("shared.txt"), file))))
+        };
+        send(loaded(two(MARKED)));
+        send(RepoMessage::ConflictResolved(0, Resolution::Ours));
+        send(RepoMessage::ConflictResolved(1, Resolution::Theirs));
+        send(RepoMessage::ConflictStepped(1));
+
+        let path = PathBuf::from("shared.txt");
+        let refused = UiError::from(GitError::FileChanged(path));
+        let (changed, kept, _) = send(RepoMessage::ConflictSaved(Box::new(Err(refused))));
+        assert!(changed);
+        assert_eq!(kept, [Resolution::Ours, Resolution::Theirs]);
+
+        // The first conflict was edited, and the second is as it was.
+        let edited = two(&MARKED.replace("theirs", "theirs, edited"));
+        let (changed, kept, at) = send(loaded(edited));
+        assert!(!changed);
+        assert_eq!(kept, [Resolution::Unresolved, Resolution::Theirs]);
+        assert_eq!(at, 1);
+        assert!(app.app.toasts.is_empty(), "said beside the file");
     }
 
     #[test]

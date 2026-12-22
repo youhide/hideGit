@@ -56,6 +56,15 @@ fn over(message: Message) -> Hidegit {
     state
 }
 
+/// The file was edited elsewhere after it was read.
+fn changed_on_disk() -> Hidegit {
+    let mut state = sample::conflicted();
+    if let Some(open) = &mut state.app.repos[0].resolver {
+        open.changed = true;
+    }
+    state
+}
+
 /// A rebase with the first conflict decided and the last on screen.
 fn resolved() -> Hidegit {
     let mut state = sample::conflicted();
@@ -212,6 +221,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("planning-first", refused(), |_, _, _| {}),
         ("resolving", sample::conflicted(), |_, _, _| {}),
         ("resolving-decided", resolved(), |_, _, _| {}),
+        ("resolving-changed", changed_on_disk(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),

@@ -179,6 +179,23 @@ fn a_file_is_marked_resolved_once_everything_in_it_is_decided(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_file_that_changed_on_disk_is_read_again_from_the_note(cx: &mut TestAppContext) {
+    let mut state = sample::conflicted();
+    assert!(!bench(cx, sample::conflicted()).drawn("resolver-changed"));
+    state.app.repos[0].resolver.as_mut().unwrap().changed = true;
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("resolver-changed"));
+    bench.click("read-again");
+    let last = bench
+        .model
+        .read_with(bench.cx, |model, _| model.sent().last().cloned());
+    assert!(matches!(
+        last,
+        Some(Message::Repo(0, RepoMessage::ConflictReadAgain))
+    ));
+}
+
+#[gpui::test]
 fn in_a_small_window_the_result_goes_under_the_sides(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     let panes = |bench: &mut Bench<'_>| {

@@ -519,6 +519,23 @@ impl Render for Resolver {
                     )
                     .child(div().flex_none().text_color(tone).child(standing)),
             )
+            .children(open.changed.then(|| {
+                let again = Button::new("read-again", text.get("resolver.read-again").to_owned())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(RepoMessage::ConflictReadAgain, window, cx);
+                    }));
+                div()
+                    .debug_selector(|| "resolver-changed".into())
+                    .flex_none()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        Notice::new(text.get("resolver.changed").to_owned())
+                            .tone(Tone::Danger)
+                            .action(again),
+                    )
+            }))
             .children(note(repo.state).map(|key| {
                 div()
                     .debug_selector(|| "resolver-note".into())

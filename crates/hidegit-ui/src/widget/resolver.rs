@@ -111,6 +111,21 @@ fn header<'a>(
     // Said rather than silently swapped. Swapping the panes would make hideGit
     // disagree with `git status`, with every tutorial, and with the terminal
     // the user drops to when something goes wrong.
+    if resolver.changed {
+        stack = stack.push(
+            row![
+                text("The file changed on disk. Nothing was written.")
+                    .size(metrics::text::LABEL)
+                    .color(palette.danger),
+                button(text("Read it again").size(metrics::text::LABEL))
+                    .padding([4, 8])
+                    .style(move |_, status| preset_style(false, status, palette))
+                    .on_press(RepoMessage::ConflictReadAgain),
+            ]
+            .align_y(Center)
+            .spacing(8),
+        );
+    }
     if let Some(note) = inversion_note(state) {
         stack = stack.push(text(note).size(metrics::text::LABEL).color(palette.warning));
     }

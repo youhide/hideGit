@@ -581,6 +581,8 @@
 "resolver.left.one" = "Falta {count} conflito"
 "resolver.left.other" = "Faltam {count} conflitos"
 "resolver.decided" = "Todos os conflitos daqui estão decididos"
+"resolver.changed" = "O arquivo mudou no disco depois de ser lido aqui. Nada foi gravado. Ao ler de novo, suas decisões sobre os conflitos que não mudaram continuam."
+"resolver.read-again" = "Ler de novo"
 "resolver.none.title" = "Nada para resolver neste arquivo"
 "resolver.none.body" = "Ele não tem marcas de conflito, então alguém pode ter resolvido à mão. Marcar como resolvido adiciona o arquivo ao stage como está."
 "resolver.note.rebase" = "Em um rebase, o nosso é a branch sobre a qual você está fazendo rebase e o deles é o seu próprio commit. Em um merge é o contrário."

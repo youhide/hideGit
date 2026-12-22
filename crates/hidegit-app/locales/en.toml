@@ -610,6 +610,8 @@
 "resolver.left.one" = "{count} conflict left"
 "resolver.left.other" = "{count} conflicts left"
 "resolver.decided" = "Every conflict here is decided"
+"resolver.changed" = "The file changed on disk since it was read here. Nothing was written. Reading it again keeps your decisions about the conflicts that are still the same."
+"resolver.read-again" = "Read again"
 "resolver.none.title" = "Nothing to resolve in this file"
 "resolver.none.body" = "It has no conflict markers, so somebody may have resolved it by hand. Marking it resolved stages it as it is."
 "resolver.note.rebase" = "In a rebase, ours is the branch you are rebasing onto and theirs is your own commit. A merge has them the other way round."

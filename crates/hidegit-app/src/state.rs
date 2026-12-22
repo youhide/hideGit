@@ -1131,6 +1131,8 @@ pub struct Resolver {
     /// across a move between conflicts, because its content belongs to the
     /// conflict it was opened on.
     pub editor: Option<String>,
+    /// The file changed on disk since, so what was decided was not written.
+    pub changed: bool,
 }
 
 impl Resolver {
@@ -1142,7 +1144,23 @@ impl Resolver {
             resolutions,
             focused: 0,
             editor: None,
+            changed: false,
         }
+    }
+
+    /// Takes over what `before` had decided about the conflicts that are the same
+    /// here. The two are readings of one file, so they come in the same order.
+    fn carry_over(&mut self, before: &Self) {
+        let decided: Vec<_> = before.file.conflicts().zip(&before.resolutions).collect();
+        let mut from = 0;
+        for (region, resolution) in self.file.conflicts().zip(&mut self.resolutions) {
+            let same = decided[from..].iter().position(|(was, _)| *was == region);
+            if let Some(at) = same {
+                resolution.clone_from(decided[from + at].1);
+                from += at + 1;
+            }
+        }
+        self.focused = before.focused.min(self.conflict_count().saturating_sub(1));
     }
 
     pub fn conflict_count(&self) -> usize {
@@ -1286,14 +1304,15 @@ impl OpenRepo {
         }
     }
 
-    /// The resolver for a file, with what was decided in it before. A file that
-    /// has changed since starts again: the decisions were about other text.
+    /// The resolver for a file, with what was decided in it before. In one that
+    /// has changed since, only what was decided about the same text.
     pub fn unpark_resolver(&mut self, path: PathBuf, file: ConflictFile) -> Resolver {
         let parked = self.parked.iter().position(|parked| parked.path == path);
-        match parked.map(|at| self.parked.swap_remove(at)) {
-            Some(parked) if parked.file == file => parked,
-            _ => Resolver::new(path, file),
+        let mut open = Resolver::new(path, file);
+        if let Some(parked) = parked.map(|at| self.parked.swap_remove(at)) {
+            open.carry_over(&parked);
         }
+        open
     }
 
     /// May `HEAD` be moved right now?
