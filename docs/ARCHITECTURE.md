@@ -348,10 +348,11 @@ helper wraps every invocation and enforces:
 | `--end-of-options` instead, on `rev-parse --verify` and `rev-list` | On those, `--` means *paths follow*, which is a different and wrong request |
 | `git reset` is given a full object id, never a name | It means *paths follow* by `--` too, and as late as 2.43 it refuses `--end-of-options` |
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
+| `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
 | `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
-| Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration |
+| Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration. What reaches Git is listed in `process.rs`: the SSH agent and command, who asks for a password, where credential helpers keep theirs, proxies and certificates |
 | `stderr` surfaced to the user **verbatim** on failure | Git's error messages are good. Paraphrasing them destroys information |
 | Every invocation logged at `debug` with its full argument vector | Bug reports become diagnosable |
 | Arbitrary user text on **stdin**, or attached to its option as `--opt=value` | A commit message or a branch name can never become a separate argument, whatever it starts with |

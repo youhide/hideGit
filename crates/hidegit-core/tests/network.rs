@@ -5,8 +5,9 @@
 
 mod servers;
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
 use hidegit_core::error::GitError;
 use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, NoProgress};
-use servers::{Http, Place};
+use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
 /// Runs what may never come back, and gives up on it after a while.
 fn within<T: Send + 'static>(seconds: u64, work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -95,4 +96,189 @@ fn a_clone_that_is_cancelled_leaves_nothing_and_can_be_done_again() {
     assert!(!into.exists());
     clone(http.url("open"), CancelToken::new()).unwrap();
     assert!(into.join("big").is_file());
+}
+
+/// Not a test of its own: `elsewhere` starts it as a program, with an environment
+/// that is not that of the others.
+#[test]
+#[ignore = "run by the other tests"]
+fn fetches_for_the_others() {
+    let here = std::env::var_os("HIDEGIT_TEST_HERE").expect("where to fetch");
+    let backend = HybridBackend::open(Path::new(&here)).unwrap();
+    let opts = FetchOpts::default();
+    match backend.fetch("origin", &opts, &NoProgress, &CancelToken::new()) {
+        Ok(_) => println!("RESULT: it worked"),
+        Err(error) => println!("RESULT: {error}\n{error:?}"),
+    }
+}
+
+/// What a fetch says in a process with `env`, and in a terminal of its own or in
+/// none. `None` when no terminal can be made here.
+fn elsewhere(here: &Path, env: &[(&str, &str)], in_a_terminal: bool) -> Option<String> {
+    let program = std::env::current_exe().unwrap();
+    let arguments = [
+        "--exact",
+        "fetches_for_the_others",
+        "--ignored",
+        "--nocapture",
+    ];
+    let mut command = if in_a_terminal {
+        let line = format!("'{}' {}", program.display(), arguments.join(" "));
+        let mut script = Command::new("script");
+        if cfg!(target_os = "linux") {
+            script.args(["-qec", &line, "/dev/null"]);
+        } else {
+            script.args(["-q", "/dev/null", "sh", "-c", &line]);
+        }
+        script
+    } else {
+        let mut plain = Command::new(program);
+        plain.args(arguments);
+        plain
+    };
+    // What the machine this runs on has set is not what is tested.
+    for name in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "SSH_ASKPASS",
+        "GIT_ASKPASS",
+        "SSH_AUTH_SOCK",
+        "http_proxy",
+        "HTTP_PROXY",
+        "all_proxy",
+        "ALL_PROXY",
+        "no_proxy",
+        "NO_PROXY",
+    ] {
+        command.env_remove(name);
+    }
+    command
+        .envs(env.iter().copied())
+        .env("HIDEGIT_TEST_HERE", here)
+        .stdin(Stdio::null());
+    let out = match within(20, move || command.output()) {
+        Ok(out) => out,
+        Err(error) => {
+            eprintln!("skipped: no `script` to make a terminal with: {error}");
+            return None;
+        }
+    };
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("RESULT: "), "{said}");
+    Some(said)
+}
+
+/// A program that answers every question with `answer`.
+fn asker(place: &Place, answer: &str) -> String {
+    let path = place.path().join(format!("ask-{}", answer.len()));
+    std::fs::write(&path, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.display().to_string()
+}
+
+fn over_ssh(place: &Place, sshd: &Sshd, key: &str) {
+    let url = sshd.url(place);
+    let client = sshd.client(key);
+    place.sh(&format!(
+        "cd here && git remote remove origin 2> /dev/null || true
+         git remote add origin {url} && git config core.sshCommand '{client}'"
+    ));
+}
+
+/// Started from a terminal, `ssh` asked there for the passphrase or about the
+/// server, where nobody looks, and the fetch waited for an answer.
+#[test]
+fn ssh_never_asks_in_the_terminal_hidegit_was_started_from() {
+    let place = Place::new();
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    over_ssh(&place, &sshd, "locked");
+    let Some(said) = elsewhere(&place.here(), &[], true) else {
+        return;
+    };
+    assert!(!said.contains("it worked"), "{said}");
+    over_ssh(&place, &sshd, "plain");
+    sshd.knows("");
+    let said = elsewhere(&place.here(), &[], true).unwrap();
+    assert!(!said.contains("it worked"), "{said}");
+}
+
+#[test]
+fn an_ssh_key_with_a_passphrase_comes_from_the_agent_or_from_whoever_is_set_to_ask() {
+    let place = Place::new();
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    over_ssh(&place, &sshd, "locked");
+    let ask = asker(&place, PASSPHRASE);
+    let said = elsewhere(&place.here(), &[("SSH_ASKPASS", &ask)], false).unwrap();
+    assert!(said.contains("it worked"), "{said}");
+
+    let socket = place.path().join("agent");
+    let mut agent = Command::new("ssh-agent")
+        .args(["-D", "-a"])
+        .arg(&socket)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    while !socket.exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let added = Command::new("ssh-add")
+        .arg(sshd.key("locked"))
+        .env("SSH_AUTH_SOCK", &socket)
+        .env("SSH_ASKPASS", &ask)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let socket = socket.display().to_string();
+    let said = elsewhere(&place.here(), &[("SSH_AUTH_SOCK", &socket)], false);
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert!(added.unwrap().success());
+    assert!(said.as_ref().unwrap().contains("it worked"), "{said:?}");
+}
+
+/// Set for the whole session, they are how the network is reached. Git in a
+/// terminal goes by them.
+#[test]
+fn what_the_environment_says_about_the_network_reaches_git() {
+    let place = Place::new();
+    let http = Http::serving(place.path());
+    place.sh(&format!(
+        "git -C here remote add origin {}",
+        http.url("auth")
+    ));
+    let ask = place.path().join("ask");
+    let script = format!("#!/bin/sh\ncase $1 in User*) echo {USER};; *) echo {PASSWORD};; esac\n");
+    std::fs::write(&ask, script).unwrap();
+    std::fs::set_permissions(&ask, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ask = ask.display().to_string();
+    for name in ["GIT_ASKPASS", "SSH_ASKPASS"] {
+        let said = elsewhere(&place.here(), &[(name, &ask)], false).unwrap();
+        assert!(said.contains("it worked"), "{name}: {said}");
+    }
+
+    // Nobody listens there, so it only fails when it is gone by.
+    let nobody = "http://127.0.0.1:9";
+    place.sh(&format!(
+        "git -C here remote set-url origin {}",
+        http.url("open")
+    ));
+    let said = elsewhere(&place.here(), &[("http_proxy", nobody)], false).unwrap();
+    assert!(!said.contains("it worked"), "{said}");
+    let around = [("http_proxy", nobody), ("no_proxy", "127.0.0.1")];
+    let said = elsewhere(&place.here(), &around, false).unwrap();
+    assert!(said.contains("it worked"), "{said}");
+
+    let Some(sshd) = Sshd::serving(&place) else {
+        return;
+    };
+    over_ssh(&place, &sshd, "plain");
+    place.sh("git -C here config --unset core.sshCommand");
+    let client = sshd.client("plain");
+    let said = elsewhere(&place.here(), &[("GIT_SSH_COMMAND", &client)], false).unwrap();
+    assert!(said.contains("it worked"), "{said}");
 }

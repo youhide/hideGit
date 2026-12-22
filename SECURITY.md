@@ -74,7 +74,11 @@ security-sensitive boundary in the application, so it is constrained:
   2.43 refuses `--end-of-options`. The revision is resolved by `rev-parse` first, and an id cannot be
   read as an option.
 - **`GIT_TERMINAL_PROMPT=0`** — a subprocess must never silently block waiting on hidden input.
-- The environment passed to the subprocess is controlled, not inherited wholesale.
+  `SSH_ASKPASS_REQUIRE=force` says the same to `ssh`: a passphrase, or whether to trust a server, is asked
+  by the program in `SSH_ASKPASS` or not at all.
+- The environment passed to the subprocess is controlled, not inherited wholesale. `GIT_SSL_NO_VERIFY` is
+  left out on purpose. A repository that has to do without a verified certificate can say so with
+  `http.sslVerify`.
 
 A repository is untrusted input. Branch names, tag names, remote URLs, commit messages, author
 names and file paths all come from a repository that may have been cloned from anywhere. Any code

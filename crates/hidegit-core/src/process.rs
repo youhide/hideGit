@@ -55,12 +55,42 @@ const INHERITED_VARS: &[&str] = &[
     "TMPDIR",
     "TMP",
     "TEMP",
-    // Credential and SSH plumbing, needed from M3 onward.
+    "XDG_CONFIG_HOME",
+    // How to reach an SSH server, and with what.
     "SSH_AUTH_SOCK",
     "SSH_AGENT_PID",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    // Who asks for a password or a passphrase, and what it needs to be on screen.
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
     "DISPLAY",
-    "XDG_CONFIG_HOME",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    // Where credential helpers keep what they know: the keyring of the desktop,
+    // the store Git Credential Manager was told to use, `pass` and GnuPG.
     "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GCM_CREDENTIAL_STORE",
+    "PASSWORD_STORE_DIR",
+    "GNUPGHOME",
+    "KRB5CCNAME",
+    // The way out of this network, in the spellings that curl and Git LFS read.
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    // And whose certificates to believe there.
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
 ];
 
 /// What [`INHERITED_VARS`] hold here.
@@ -208,6 +238,11 @@ impl GitCommand {
         // A subprocess blocking on a hidden prompt is an app that appears to
         // hang, so prompting is off and a missing credential is an error.
         env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        // `ssh` does not go by that. It asks in the terminal hideGit was started
+        // from, where nobody looks, unless it is told to leave that to a program:
+        // the one in `SSH_ASKPASS`, or none, and then it gives up. OpenSSH before
+        // 8.4 does not know this, and Cancel is the way out there.
+        env.push(("SSH_ASKPASS_REQUIRE".into(), "force".into()));
         // Git's output must not shift under the user's locale.
         env.push(("LC_ALL".into(), "C".into()));
         env.push(("LANG".into(), "C".into()));
