@@ -35,6 +35,8 @@ pub struct Proposed {
     pub is_chosen: bool,
     /// Where it is on GitHub.
     pub repo: Option<RepoRef>,
+    /// The fork that the branch is in, if it is in one.
+    pub fork: Option<RepoRef>,
     /// The branch it would be merged into.
     pub into: Option<String>,
     /// Commits that were not pushed, and would be missing.
@@ -67,6 +69,7 @@ pub enum State {
 pub struct Read {
     pub published: Published,
     pub repo: Option<RepoRef>,
+    pub fork: Option<RepoRef>,
     pub state: State,
 }
 
@@ -140,6 +143,7 @@ impl Proposal {
             title: self.title.trim().to_owned(),
             body: self.text_for(&row.path, self.body.trim()),
             head: self.branch.clone(),
+            fork: row.fork.clone(),
             base: row.into.clone()?,
             draft: false,
         })
@@ -179,12 +183,16 @@ async fn read(client: Option<Arc<GitHub>>, path: PathBuf, branch: String) -> Res
     let (at, name) = (path, branch.clone());
     let known = super::read(move || hidegit_core::backend::published(&at, &name)).await?;
     let repo = forge::detect(&known.remotes);
+    let head = known.to.as_ref().and_then(forge::pushed_to);
     let done = |state| Read {
         published: known.clone(),
         repo: repo.clone(),
+        fork: repo
+            .as_ref()
+            .and_then(|repo| forge::fork_of(repo, head.clone())),
         state,
     };
-    let Some(there) = repo.as_ref() else {
+    let Some((there, head)) = repo.as_ref().zip(head.as_ref()) else {
         return Ok(done(State::Elsewhere));
     };
     if !known.is_there {
@@ -193,11 +201,16 @@ async fn read(client: Option<Arc<GitHub>>, path: PathBuf, branch: String) -> Res
     let Some(client) = client else {
         return Ok(done(State::InBrowser(String::new())));
     };
-    Ok(done(match client.pull_requests(there, None).await {
-        Ok(read) => {
-            let mut all = read.data.unwrap_or_default().into_iter();
-            all.find(|pull| pull.head == branch)
-                .map_or(State::Ready, State::There)
+    let found = client.pull_requests_from(there, head, &branch).await;
+    Ok(done(match found {
+        Ok(mut all) => {
+            // There can be one into each branch.
+            let into = known.into.as_ref();
+            let at = all.iter().position(|pull| Some(&pull.base) == into);
+            match all.is_empty() {
+                true => State::Ready,
+                false => State::There(all.swap_remove(at.unwrap_or(0))),
+            }
         }
         Err(ForgeError::NotInstalled { .. }) => State::InBrowser(String::new()),
         Err(ForgeError::NotPermitted { said, .. }) => State::InBrowser(said),
@@ -209,6 +222,7 @@ async fn read(client: Option<Arc<GitHub>>, path: PathBuf, branch: String) -> Res
 async fn open(client: Arc<GitHub>, repo: RepoRef, draft: NewPullRequest) -> State {
     match client.create_pull_request(&repo, draft).await {
         Ok(made) => State::Opened(made),
+        Err(ForgeError::AlreadyOpen(there)) => State::There(*there),
         Err(ForgeError::NotPermitted { said, .. }) => State::InBrowser(said),
         Err(error) => State::Failed(UiError::from(error)),
     }
@@ -274,6 +288,7 @@ impl Hidegit {
             name: workspace.name_of(&member.path),
             is_chosen: workspace.doing.takes(&member.path),
             repo: None,
+            fork: None,
             into: None,
             ahead: 0,
             state: State::Reading,
@@ -350,6 +365,7 @@ impl Hidegit {
                 row.ahead = read.published.ahead;
                 row.into = read.published.into;
                 row.repo = read.repo;
+                row.fork = read.fork;
                 row.state = read.state;
                 // There is no branch to say that it goes into.
                 if row.into.is_none() && row.state == State::Ready {

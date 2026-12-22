@@ -1019,6 +1019,8 @@
 "making.see-changes" = "See the changes"
 "toast.in-the-way" = "{path} is there already"
 "toast.bad-place" = "{name} cannot be the name of a folder in a workspace"
+"toast.pr-there.title" = "This pull request was there already"
+"toast.pr-there.body" = "There can be one between two branches. What you wrote was not added to it."
 "toast.pr-browser.title" = "Opened in your browser"
 "toast.pr-browser.body" = "The hideGit app may not open pull requests here, so the page is filled in for you to send."
 "toast.not-permitted.title" = "The hideGit app may not do this on {repository}"

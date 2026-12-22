@@ -4288,6 +4288,7 @@ impl Hidegit {
                     return Task::none();
                 };
 
+                let fork = forge::fork_of(&forge_repo, repo.pushes_to());
                 forge::create(
                     client,
                     index,
@@ -4296,6 +4297,7 @@ impl Hidegit {
                         title,
                         body,
                         head,
+                        fork,
                         base,
                         draft: false,
                     },
@@ -4306,6 +4308,16 @@ impl Hidegit {
                 let (title, body) = ("toast.pr-browser.title", "toast.pr-browser.body");
                 self.app.note(title, body, &[]);
                 Task::done(Message::OpenUrl(url))
+            }
+
+            // It is shown as one that was opened, and what was typed is not in it.
+            RepoMessage::PrFound(there) => {
+                let (title, body) = ("toast.pr-there.title", "toast.pr-there.body");
+                self.app.note(title, body, &[]);
+                Task::done(Message::Repo(
+                    index,
+                    RepoMessage::PrCreated(Box::new(Ok(*there))),
+                ))
             }
 
             RepoMessage::PrCreated(result) => match *result {
@@ -11021,6 +11033,7 @@ mod tests {
             url: format!("https://github.com/youhide/hideGit/pull/{number}"),
             author: "youhide".into(),
             head: "feat/x".into(),
+            head_repo: None,
             base: "main".into(),
             draft: false,
             updated: OffsetDateTime::UNIX_EPOCH,

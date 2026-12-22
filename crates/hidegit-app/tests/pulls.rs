@@ -78,6 +78,8 @@ fn node(repo: &str, number: u64, body: &str) -> Value {
         "updatedAt": "2026-07-30T12:00:00Z",
         "author": { "login": "ana" },
         "headRefName": "login",
+        "isCrossRepository": false,
+        "headRepository": { "nameWithOwner": format!("team/{repo}") },
         "baseRefName": "main",
         "mergeable": "MERGEABLE",
         "reviewDecision": "APPROVED",
@@ -120,7 +122,7 @@ async fn github(server: &MockServer) -> Arc<GitHub> {
             .and(path(format!("/repos/team/{name}/pulls")))
             .and(body_string_contains("Sign in"))
             .respond_with(ResponseTemplate::new(201).set_body_json(pull(name, number)))
-            .expect(1)
+            .expect(0..=1)
             .mount(server)
             .await;
     }
@@ -244,7 +246,7 @@ fn each_gets_a_pull_request_of_its_own_and_then_links_to_the_others() {
         .app
         .pull_of(workspace, &repo.path().join("web"), "login");
     assert_eq!(web.map(|pull| pull.checks), Some(CheckState::Passing));
-    // Going ahead again opens none twice: the server expects one of each.
+    // Going ahead again opens none twice: the server expects one of each at the most.
     settle(&mut app, &runtime, PullsMessage::Accepted.into());
 }
 
@@ -293,4 +295,180 @@ fn whoever_is_not_signed_in_gets_a_page_for_each() {
     );
     let page = settle(&mut app, &runtime, PullsMessage::PageOpened(1).into());
     assert!(page[0].starts_with("https://github.com/team/app/compare/main...login"));
+}
+
+/// What GitHub answers when it is asked for the pull requests from `login` on `api`.
+async fn api_has(server: &MockServer, nodes: Vec<Value>) {
+    let repository = json!({ "pullRequests": { "nodes": nodes } });
+    let data = json!({ "viewer": { "login": "ana" }, "repository": repository });
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("\"name\":\"api\""))
+        .and(body_string_contains("pullRequests("))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+        .mount(server)
+        .await;
+}
+
+fn from_fork(number: u64, owner: Option<&str>) -> Value {
+    let mut node = node("api", number, "Not yours.");
+    node["isCrossRepository"] = json!(true);
+    node["headRepository"] = owner.map_or(
+        Value::Null,
+        |owner| json!({ "nameWithOwner": format!("{owner}/api") }),
+    );
+    node
+}
+
+/// The numbers of the pull requests of `team/api` whose text was changed.
+fn changed(runtime: &Runtime, server: &MockServer) -> Vec<String> {
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let patches = sent.iter().filter(|one| one.method.as_str() == "PATCH");
+    let paths = patches.map(|one| one.url.path().to_owned());
+    let numbers =
+        paths.filter_map(|path| path.strip_prefix("/repos/team/api/pulls/")?.parse().ok());
+    numbers.collect()
+}
+
+#[test]
+fn a_pull_request_from_somebody_elses_fork_is_left_alone() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let theirs = vec![from_fork(90, Some("somebody")), from_fork(91, None)];
+    runtime.block_on(api_has(&server, theirs));
+    let client = runtime.block_on(github(&server));
+    let repo = product(&["api", "app"]);
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client.clone());
+
+    // Also where they come from the polling, as in a repository that is open.
+    let api = repo.path().join("api");
+    settle(&mut app, &runtime, Message::OpenRepository(api.clone()));
+    let at = app
+        .app
+        .repos
+        .iter()
+        .position(|one| one.path == api)
+        .unwrap();
+    let polled = {
+        use hidegit_forge::Forge as _;
+        let team = app.app.repos[at].prs.repo.clone().unwrap();
+        runtime.block_on(client.pull_requests(&team, None)).unwrap()
+    };
+    app.app.repos[at].prs.items = polled.data.unwrap();
+    assert_eq!(app.app.repos[at].prs.items.len(), 2);
+    assert_eq!(app.app.pull_of(&app.app.workspaces[0], &api, "login"), None);
+
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    let row = |app: &Hidegit| app.app.proposing.as_ref().unwrap().rows[0].clone();
+    assert_eq!(row(&app).state, State::Ready, "there is none of ours");
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    assert_eq!(row(&app).pull().map(|pull| pull.number), Some(11));
+    assert_eq!(row(&app).links, Some(Ok(())));
+    assert_eq!(changed(&runtime, &server), ["11"], "ours, and no other");
+}
+
+/// Members where `api` is pushed to the fork of whoever works here.
+fn with_a_fork() -> Repo {
+    let repo = product(&["api", "app"]);
+    let api = repo.path().join("api");
+    let url = "git@github.com:Ana/api.git";
+    Repo::git_in(&api, ["remote", "add", "me/fork", url]);
+    Repo::git_in(&api, ["config", "remote.pushDefault", "me/fork"]);
+    repo
+}
+
+#[test]
+fn a_branch_in_our_own_fork_is_ours() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let both = vec![from_fork(90, Some("somebody")), from_fork(92, Some("ana"))];
+    runtime.block_on(api_has(&server, both));
+    let client = runtime.block_on(github(&server));
+    let repo = with_a_fork();
+    let api = repo.path().join("api");
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+    let state = |app: &mut Hidegit| {
+        settle(app, &runtime, PullsMessage::Asked.into());
+        app.app.proposing.as_ref().unwrap().rows[0].state.clone()
+    };
+    // The other remote has the branch, and that is not where this one goes.
+    assert_eq!(state(&mut app), State::NotPushed);
+    Repo::git_in(&api, ["update-ref", "refs/remotes/me/fork/login", "HEAD"]);
+    let found = state(&mut app);
+    assert!(
+        matches!(&found, State::There(pull) if pull.number == 92),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn one_from_our_own_fork_is_opened_with_its_owner() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    runtime.block_on(api_has(&server, vec![from_fork(90, Some("somebody"))]));
+    let client = runtime.block_on(github(&server));
+    let repo = with_a_fork();
+    let api = repo.path().join("api");
+    Repo::git_in(&api, ["update-ref", "refs/remotes/me/fork/login", "HEAD"]);
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    let page = settle(&mut app, &runtime, PullsMessage::PageOpened(0).into());
+    assert!(page[0].starts_with("https://github.com/team/api/compare/main...Ana:login"));
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let mut opened = sent
+        .iter()
+        .filter(|one| one.url.path() == "/repos/team/api/pulls");
+    let body: Value = serde_json::from_slice(&opened.next().unwrap().body).unwrap();
+    assert_eq!(body["head"], "Ana:login");
+    assert_eq!(changed(&runtime, &server), ["11"]);
+}
+
+/// Opened by somebody between looking and going ahead.
+#[test]
+fn one_that_is_there_after_all_gets_its_links_and_is_not_opened_twice() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let why = json!({ "message": "A pull request already exists for team:login." });
+    let refused = json!({ "message": "Validation Failed", "errors": [why] });
+    runtime.block_on(
+        Mock::given(method("POST"))
+            .and(path("/repos/team/web/pulls"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(refused))
+            .expect(1)
+            .mount(&server),
+    );
+    let client = runtime.block_on(github(&server));
+    let repo = product(&["app", "web"]);
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    let row = |app: &Hidegit| app.app.proposing.as_ref().unwrap().rows[1].clone();
+    assert!(matches!(row(&app).state, State::There(_)));
+    app.app.proposing.as_mut().unwrap().rows[1].state = State::Ready;
+    settle(
+        &mut app,
+        &runtime,
+        PullsMessage::Titled("Sign in".to_owned()).into(),
+    );
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    let now = row(&app);
+    assert!(
+        matches!(&now.state, State::There(pull) if pull.number == 5),
+        "{now:?}"
+    );
+    assert_eq!(now.links, Some(Ok(())));
 }

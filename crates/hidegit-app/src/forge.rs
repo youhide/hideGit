@@ -150,6 +150,7 @@ pub fn create(
                 Err(ForgeError::NotPermitted { .. }) => {
                     RepoMessage::PrToBrowser(client.web_url(&repo, in_browser(draft)))
                 }
+                Err(ForgeError::AlreadyOpen(there)) => RepoMessage::PrFound(there),
                 created => RepoMessage::PrCreated(Box::new(created.map_err(UiError::from))),
             }
         },
@@ -161,6 +162,7 @@ pub fn create(
 pub fn in_browser(draft: NewPullRequest) -> WebTarget {
     WebTarget::NewPullRequest {
         head: draft.head,
+        fork: draft.fork,
         base: Some(draft.base),
         title: draft.title,
         body: draft.body,
@@ -214,6 +216,16 @@ pub fn detect(remotes: &[Remote]) -> Option<RepoRef> {
     named("origin")
         .or_else(|| named("upstream"))
         .or_else(|| remotes.iter().find_map(|r| GitHub::detect(&r.fetch_url)))
+}
+
+/// The repository that a push to `remote` ends up in, if that is one on the forge.
+pub fn pushed_to(remote: &Remote) -> Option<RepoRef> {
+    GitHub::detect(remote.push_url.as_ref().unwrap_or(&remote.fetch_url))
+}
+
+/// `head` as what a pull request on `repo` calls a fork: nothing if it is `repo` itself.
+pub fn fork_of(repo: &RepoRef, head: Option<RepoRef>) -> Option<RepoRef> {
+    head.filter(|head| !head.is(repo))
 }
 
 /// Whether an identity is the one a session already holds.

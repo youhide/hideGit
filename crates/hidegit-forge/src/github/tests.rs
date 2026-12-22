@@ -68,6 +68,8 @@ fn node(number: u64, author: &str) -> Value {
         "updatedAt": "2026-07-30T12:00:00Z",
         "author": { "login": author },
         "headRefName": "feat/graph",
+        "isCrossRepository": false,
+        "headRepository": { "nameWithOwner": "youhide/hideGit" },
         "baseRefName": "main",
         "mergeable": "MERGEABLE",
         "reviewDecision": "REVIEW_REQUIRED",
@@ -352,6 +354,7 @@ async fn every_web_target_builds_a_url_on_the_configured_host() {
             &repo,
             WebTarget::NewPullRequest {
                 head: "feat/graph".to_owned(),
+                fork: None,
                 base: Some("main".to_owned()),
                 title: String::new(),
                 body: String::new(),
@@ -715,6 +718,7 @@ fn draft_pr() -> NewPullRequest {
         title: "Lane colours".to_owned(),
         body: "Fixes the stain on light backgrounds.".to_owned(),
         head: "feat/lanes".to_owned(),
+        fork: None,
         base: "main".to_owned(),
         draft: false,
     }
@@ -1244,6 +1248,7 @@ async fn the_page_for_a_new_pull_request_has_all_of_it_and_opens() {
     let page = |body: &str| {
         let target = WebTarget::NewPullRequest {
             head: "feat/a&b".to_owned(),
+            fork: None,
             base: Some("main".to_owned()),
             title: "Ação: 1 + 1?".to_owned(),
             body: body.to_owned(),
@@ -1254,4 +1259,145 @@ async fn the_page_for_a_new_pull_request_has_all_of_it_and_opens() {
                  &title=A%C3%A7%C3%A3o%3A%201%20%2B%201%3F";
     assert_eq!(page("one\n#two"), format!("{start}&body=one%0A%23two"));
     assert_eq!(page(&"x".repeat(9_000)), start, "a server refuses more");
+}
+
+fn fork() -> RepoRef {
+    RepoRef {
+        owner: "somebody".to_owned(),
+        ..repo()
+    }
+}
+
+/// `node`, from a branch in the repository called `head_repo`, or in one that is gone.
+fn node_from(number: u64, head_repo: Option<&str>) -> Value {
+    let mut node = node(number, "somebody");
+    node["isCrossRepository"] = json!(true);
+    node["headRepository"] = head_repo.map_or(Value::Null, |name| json!({ "nameWithOwner": name }));
+    node
+}
+
+#[tokio::test]
+async fn a_branch_of_the_same_name_in_a_fork_is_another_branch() {
+    let server = responding(poll_body(vec![
+        node_from(50, Some("somebody/hideGit")),
+        node_from(51, None),
+        node(47, "youhide"),
+    ]))
+    .await;
+    let github = client(&server).await;
+    let polled = github.pull_requests(&repo(), None).await.unwrap();
+    let polled = polled.data.unwrap();
+    let repos: Vec<_> = polled.iter().map(|pull| pull.head_repo.clone()).collect();
+    assert_eq!(repos, [Some(fork()), None, Some(repo())]);
+
+    let from = async |head: &RepoRef| {
+        let found = github.pull_requests_from(&repo(), head, "feat/graph").await;
+        let numbers = found.unwrap().into_iter().map(|pull| pull.number);
+        numbers.collect::<Vec<_>>()
+    };
+    assert_eq!(from(&repo()).await, [47]);
+    assert_eq!(from(&fork()).await, [50]);
+    let written = RepoRef {
+        name: "HIDEGIT".to_owned(),
+        ..fork()
+    };
+    assert_eq!(from(&written).await, [50], "GitHub takes either");
+    let sent = server.received_requests().await.unwrap();
+    let asked: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
+    assert_eq!(asked["variables"]["branch"], "feat/graph");
+    let document = asked["query"].as_str().unwrap();
+    assert!(document.contains("headRefName: $branch"), "{document}");
+}
+
+#[tokio::test]
+async fn a_pull_request_after_a_rename_is_still_from_the_repository() {
+    // The remote has the old address, and GitHub answers with the new name.
+    let mut renamed = node(47, "youhide");
+    renamed["headRepository"]["nameWithOwner"] = json!("youhide/new-name");
+    let github = client(&responding(poll_body(vec![renamed])).await).await;
+    let repo = repo();
+    let found = github.pull_requests_from(&repo, &repo, "feat/graph").await;
+    assert_eq!(found.unwrap().len(), 1);
+}
+
+/// What GitHub answers when it does not open one, with `why`.
+async fn not_opening(why: &str, open: Vec<Value>) -> MockServer {
+    let server = responding(poll_body(open)).await;
+    let refused = json!({
+        "message": "Validation Failed",
+        "errors": [{ "resource": "PullRequest", "code": "custom", "message": why }],
+    });
+    Mock::given(method("POST"))
+        .and(path("/repos/youhide/hideGit/pulls"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(refused))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn one_that_is_there_already_is_found_and_not_a_failure() {
+    let draft = || NewPullRequest {
+        head: "feat/graph".to_owned(),
+        ..draft_pr()
+    };
+    let why = "A pull request already exists for youhide:feat/graph.";
+    let theirs = node_from(50, Some("somebody/hideGit"));
+    let server = not_opening(why, vec![theirs.clone(), node(47, "youhide")]).await;
+    let refused = client(&server)
+        .await
+        .create_pull_request(&repo(), draft())
+        .await;
+    assert!(
+        matches!(&refused, Err(ForgeError::AlreadyOpen(pull)) if pull.number == 47),
+        "{refused:?}"
+    );
+
+    // Refused for something else, with a pull request of somebody else beside it.
+    let server = not_opening("No commits between main and feat/graph", vec![theirs]).await;
+    let refused = client(&server)
+        .await
+        .create_pull_request(&repo(), draft())
+        .await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "422: Validation Failed: No commits between main and feat/graph"
+    );
+}
+
+#[tokio::test]
+async fn a_branch_in_a_fork_is_named_with_its_owner() {
+    let server = MockServer::start().await;
+    let made = json!({
+        "url": "https://api.github.com/repos/youhide/hideGit/pulls/48",
+        "id": 1,
+        "number": 48,
+        "head": { "ref": "feat/lanes", "sha": "0" },
+        "base": { "ref": "main", "sha": "0" },
+    });
+    Mock::given(method("POST"))
+        .and(path("/repos/youhide/hideGit/pulls"))
+        .and(body_string_contains("\"head\":\"somebody:feat/lanes\""))
+        .respond_with(ResponseTemplate::new(201).set_body_json(made))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let github = client(&server).await;
+    let draft = NewPullRequest {
+        fork: Some(fork()),
+        ..draft_pr()
+    };
+    let made = github.create_pull_request(&repo(), draft).await.unwrap();
+    assert!(made.is_from(&fork(), "feat/lanes") && !made.is_from(&repo(), "feat/lanes"));
+    let page = WebTarget::NewPullRequest {
+        head: "feat/lanes".to_owned(),
+        fork: Some(fork()),
+        base: Some("main".to_owned()),
+        title: String::new(),
+        body: String::new(),
+    };
+    assert_eq!(
+        github.web_url(&repo(), page),
+        "https://github.com/youhide/hideGit/compare/main...somebody:feat/lanes?expand=1"
+    );
 }

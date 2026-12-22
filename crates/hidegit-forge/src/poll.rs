@@ -351,6 +351,7 @@ mod tests {
             url: format!("https://github.com/youhide/hideGit/pull/{number}"),
             author: "youhide".to_owned(),
             head: "feat/x".to_owned(),
+            head_repo: None,
             base: "main".to_owned(),
             draft: false,
             updated: OffsetDateTime::UNIX_EPOCH,

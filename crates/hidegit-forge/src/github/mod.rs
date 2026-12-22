@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use crate::error::{ForgeError, Permission};
 use crate::model::{
     ForgeId, Identity, NewPullRequest, PollCursor, PollResult, PullRequest, PullRequestDetail,
-    RepoRef, WebTarget,
+    RateBudget, RepoRef, WebTarget,
 };
 use crate::token::{self, StoredToken, TokenStore};
 use crate::{AuthFlow, Forge, auth, detect};
@@ -336,6 +336,42 @@ impl GitHub {
         )
     }
 
+    /// The open pull requests on `repo` that `document` asks for, and what is left of the
+    /// budget.
+    async fn open_ones(
+        &self,
+        repo: &RepoRef,
+        document: &str,
+        mut variables: serde_json::Value,
+    ) -> Result<(Vec<PullRequest>, RateBudget), ForgeError> {
+        variables["owner"] = json!(repo.owner);
+        variables["name"] = json!(repo.name);
+        variables["page"] = json!(query::PAGE);
+        variables["nested"] = json!(query::NESTED);
+        let (data, refusals): (query::PollData, _) = match self.run(document, variables).await {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.about(repo, Permission::ReadPullRequests, error).await),
+        };
+
+        let budget = translate::budget(data.rate_limit.as_ref());
+        let repository = data
+            .repository
+            .ok_or_else(|| self.no_repository(repo, &refusals))?;
+        // It is there, and what is asked of it is not.
+        let Some(listed) = repository.pull_requests else {
+            return Err(self.not_permitted(repo, Permission::ReadPullRequests, refusals.said()));
+        };
+        let are_checks_hidden = refusals.is_of(CHECKS);
+        let pull_requests = listed
+            .nodes
+            .iter()
+            .flatten()
+            .map(|node| translate::pull_request(node, repo, &data.viewer.login))
+            .map(|pr| hiding(pr, are_checks_hidden))
+            .collect();
+        Ok((pull_requests, budget))
+    }
+
     /// Sends to `path`, and once more to where GitHub says that it is now.
     ///
     /// It says so for a repository that was renamed or moved. The HTTP client follows
@@ -390,9 +426,13 @@ impl GitHub {
                 if status == 403 && source.message.starts_with(REFUSED) {
                     return ForgeError::Forbidden(source.message.clone());
                 }
+                // "Validation Failed" alone helps nobody. What failed is beside it.
+                let details = source.errors.iter().flatten();
+                let details = details.filter_map(|one| one.get("message")?.as_str());
+                let said = std::iter::once(source.message.as_str()).chain(details);
                 ForgeError::Api {
                     status,
-                    message: source.message.clone(),
+                    message: said.collect::<Vec<_>>().join(": "),
                 }
             }
             other => ForgeError::Network {
@@ -545,40 +585,7 @@ impl Forge for GitHub {
         repo: &RepoRef,
         _since: Option<PollCursor>,
     ) -> Result<PollResult<Vec<PullRequest>>, ForgeError> {
-        let asked = self
-            .run(
-                query::POLL,
-                json!({
-                    "owner": repo.owner,
-                    "name": repo.name,
-                    "page": query::PAGE,
-                    "nested": query::NESTED,
-                }),
-            )
-            .await;
-        let (data, refusals): (query::PollData, _) = match asked {
-            Ok(answer) => answer,
-            Err(error) => return Err(self.about(repo, Permission::ReadPullRequests, error).await),
-        };
-
-        let budget = translate::budget(data.rate_limit.as_ref());
-        let repository = data
-            .repository
-            .ok_or_else(|| self.no_repository(repo, &refusals))?;
-        // It is there, and what is asked of it is not.
-        let Some(listed) = repository.pull_requests else {
-            return Err(self.not_permitted(repo, Permission::ReadPullRequests, refusals.said()));
-        };
-        let are_checks_hidden = refusals.is_of(CHECKS);
-
-        let pull_requests = listed
-            .nodes
-            .iter()
-            .flatten()
-            .map(|node| translate::pull_request(node, &data.viewer.login))
-            .map(|pr| hiding(pr, are_checks_hidden))
-            .collect();
-
+        let (pull_requests, budget) = self.open_ones(repo, query::POLL, json!({})).await?;
         Ok(PollResult {
             data: Some(pull_requests),
             // GraphQL has no conditional requests, so there is nothing to carry
@@ -586,6 +593,18 @@ impl Forge for GitHub {
             cursor: PollCursor::none(),
             budget,
         })
+    }
+
+    async fn pull_requests_from(
+        &self,
+        repo: &RepoRef,
+        head: &RepoRef,
+        branch: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let only = json!({ "branch": branch });
+        let (mut found, _) = self.open_ones(repo, query::FROM, only).await?;
+        found.retain(|pull| pull.is_from(head, branch));
+        Ok(found)
     }
 
     async fn pull_request(
@@ -621,7 +640,7 @@ impl Forge for GitHub {
                 },
             })?;
 
-        let mut detail = translate::detail(&node, &data.viewer.login);
+        let mut detail = translate::detail(&node, repo, &data.viewer.login);
         detail.pr = hiding(detail.pr, refusals.is_of(CHECKS));
         Ok(detail)
     }
@@ -639,7 +658,7 @@ impl Forge for GitHub {
                 format!("/repos/{}/{}/pulls", repo.owner, repo.name),
                 &json!({
                     "title": draft.title,
-                    "head": draft.head,
+                    "head": qualified(&draft.head, draft.fork.as_ref()),
                     "base": draft.base,
                     "body": draft.body,
                     "draft": draft.draft,
@@ -648,6 +667,17 @@ impl Forge for GitHub {
             .await;
         let created = match created {
             Ok(created) => created,
+            // It says so in words only. That there is one is looked up, and is news if
+            // it was opened since, or is older than what a poll reads.
+            Err(error @ ForgeError::Api { status: 422, .. }) => {
+                let head = draft.fork.as_ref().unwrap_or(repo);
+                let there = self.pull_requests_from(repo, head, &draft.head).await;
+                let mut there = there.unwrap_or_default().into_iter();
+                return Err(match there.find(|pull| pull.base == draft.base) {
+                    Some(pull) => ForgeError::AlreadyOpen(Box::new(pull)),
+                    None => error,
+                });
+            }
             Err(error) => return Err(self.about(repo, Permission::WritePullRequests, error).await),
         };
 
@@ -666,6 +696,7 @@ impl Forge for GitHub {
                 .as_ref()
                 .map_or_else(|| "ghost".to_owned(), |user| user.login.clone()),
             head: draft.head,
+            head_repo: Some(draft.fork.unwrap_or_else(|| repo.clone())),
             base: draft.base,
             draft: created.draft.unwrap_or(draft.draft),
             updated: time::OffsetDateTime::now_utc(),
@@ -702,6 +733,7 @@ impl Forge for GitHub {
             WebTarget::PullRequest(number) => format!("{root}/{owner}/{name}/pull/{number}"),
             WebTarget::NewPullRequest {
                 head,
+                fork,
                 base,
                 title,
                 body,
@@ -709,7 +741,7 @@ impl Forge for GitHub {
                 let base = base.map(|base| segment(&base) + "...").unwrap_or_default();
                 let mut url = format!(
                     "{root}/{owner}/{name}/compare/{base}{}?expand=1",
-                    segment(&head)
+                    qualified(&segment(&head), fork.as_ref())
                 );
                 for (key, value) in [("title", title), ("body", body)] {
                     if !value.is_empty() {
@@ -735,6 +767,14 @@ impl Forge for GitHub {
                 format!("{root}/apps/{}/installations/new", auth::APP_SLUG)
             }
         }
+    }
+}
+
+/// A branch as GitHub wants it said: with the owner before it if it is in a fork.
+fn qualified(branch: &str, fork: Option<&RepoRef>) -> String {
+    match fork {
+        Some(fork) => format!("{}:{branch}", fork.owner),
+        None => branch.to_owned(),
     }
 }
 

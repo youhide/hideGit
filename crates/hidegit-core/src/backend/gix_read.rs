@@ -1786,14 +1786,15 @@ pub(crate) fn raw_message(repo: &gix::Repository, id: ObjectId) -> Result<String
 /// The remote that a pull into the branch checked out comes from.
 pub(crate) fn upstream_remote(repo: &gix::Repository) -> String {
     let branch = repo.head_name().ok().flatten();
-    let set = branch.and_then(|branch| {
-        let key = format!("branch.{}.remote", branch.shorten());
-        repo.config_snapshot().string(key.as_str())
-    });
-    set.map_or_else(
-        || "origin".to_owned(),
-        |name| name.to_str_lossy().into_owned(),
-    )
+    let set = branch.and_then(|branch| followed_remote(repo, &branch.shorten().to_string()));
+    set.unwrap_or_else(|| "origin".to_owned())
+}
+
+/// The remote whose branch the local `branch` follows.
+pub(crate) fn followed_remote(repo: &gix::Repository, branch: &str) -> Option<String> {
+    let key = format!("branch.{branch}.remote");
+    let set = repo.config_snapshot().string(key.as_str())?;
+    Some(set.to_str_lossy().into_owned())
 }
 
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.

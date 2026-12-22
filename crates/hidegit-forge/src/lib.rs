@@ -110,12 +110,22 @@ pub trait Forge: Send + Sync + fmt::Debug {
         since: Option<PollCursor>,
     ) -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
 
+    /// The open pull requests from `branch` of `head`, which is `repo` itself or a fork
+    /// of it. Asked for by themselves, because a poll reads only the newest.
+    async fn pull_requests_from(
+        &self,
+        repo: &RepoRef,
+        head: &RepoRef,
+        branch: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError>;
+
     async fn pull_request(
         &self,
         repo: &RepoRef,
         number: u64,
     ) -> Result<PullRequestDetail, ForgeError>;
 
+    /// Opens one. [`ForgeError::AlreadyOpen`] if there is one between the two branches.
     async fn create_pull_request(
         &self,
         repo: &RepoRef,

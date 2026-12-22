@@ -692,7 +692,9 @@ its "still checking" answer would be a guess the user acts on.
 a path on disk has no pull requests to have, which is not the same as having none — and every remote
 in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins: in a fork
 configured with `origin` for your copy and `upstream` for the project, yours is the one you are
-working in.
+working in. A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
+`owner:branch`. If there is one between the two branches already, it is shown, and a note says that what was typed is
+not in it.
 
 **Five states that look alike as an absence, and mean opposite things**, so each gets its own
 words and its own next action: not signed in → Connect; signed in but the app is not installed on this

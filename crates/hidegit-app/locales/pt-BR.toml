@@ -1000,6 +1000,8 @@
 "making.see-changes" = "Ver as alterações"
 "toast.in-the-way" = "{path} já existe"
 "toast.bad-place" = "{name} não pode ser o nome de uma pasta de um workspace"
+"toast.pr-there.title" = "Este pull request já existia"
+"toast.pr-there.body" = "Só pode haver um entre dois branches. O que você escreveu não foi adicionado a ele."
 "toast.pr-browser.title" = "Aberto no seu navegador"
 "toast.pr-browser.body" = "O app do hideGit não pode abrir pull requests aqui, então a página está preenchida para você enviar."
 "toast.not-permitted.title" = "O app do hideGit não pode fazer isso em {repository}"

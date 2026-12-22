@@ -14,7 +14,7 @@ use time::format_description::well_known::Rfc3339;
 use super::query;
 use crate::model::{
     CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail,
-    RateBudget, Review, ReviewState, ReviewVerdict,
+    RateBudget, RepoRef, Review, ReviewState, ReviewVerdict,
 };
 
 /// Parses a GitHub timestamp, falling back to the epoch.
@@ -174,7 +174,27 @@ fn comment_count(node: &query::Node) -> u32 {
     count(&node.comments).saturating_add(count(&node.review_threads))
 }
 
-pub fn pull_request(node: &query::Node, viewer: &str) -> PullRequest {
+/// Where the branch of a pull request on `repo` is.
+///
+/// One that crosses nothing is in `repo` as it was asked for, and not as GitHub names it:
+/// after a rename the address of the remote still has the old name.
+fn head_repo(node: &query::Node, repo: &RepoRef) -> Option<RepoRef> {
+    if node.is_cross_repository == Some(false) {
+        return Some(repo.clone());
+    }
+    let (owner, name) = node
+        .head_repository
+        .as_ref()?
+        .name_with_owner
+        .split_once('/')?;
+    Some(RepoRef {
+        host: repo.host.clone(),
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+pub fn pull_request(node: &query::Node, repo: &RepoRef, viewer: &str) -> PullRequest {
     let rollup = node
         .commits
         .as_ref()
@@ -195,6 +215,7 @@ pub fn pull_request(node: &query::Node, viewer: &str) -> PullRequest {
             .as_ref()
             .map_or_else(|| "ghost".to_owned(), |a| a.login.clone()),
         head: node.head_ref_name.clone(),
+        head_repo: head_repo(node, repo),
         base: node.base_ref_name.clone(),
         draft: node.is_draft,
         updated: timestamp(&node.updated_at),
@@ -206,7 +227,7 @@ pub fn pull_request(node: &query::Node, viewer: &str) -> PullRequest {
     }
 }
 
-pub fn detail(node: &query::Node, viewer: &str) -> PullRequestDetail {
+pub fn detail(node: &query::Node, repo: &RepoRef, viewer: &str) -> PullRequestDetail {
     let reviews = node
         .latest_reviews
         .iter()
@@ -224,7 +245,7 @@ pub fn detail(node: &query::Node, viewer: &str) -> PullRequestDetail {
         .collect();
 
     PullRequestDetail {
-        pr: pull_request(node, viewer),
+        pr: pull_request(node, repo, viewer),
         lifecycle: lifecycle(node.state.as_deref()),
         body: node.body.clone().unwrap_or_default(),
         reviews,
@@ -301,6 +322,14 @@ mod tests {
         }
     }
 
+    fn repo() -> RepoRef {
+        RepoRef {
+            host: "github.com".to_owned(),
+            owner: "youhide".to_owned(),
+            name: "hideGit".to_owned(),
+        }
+    }
+
     fn node() -> query::Node {
         query::Node {
             number: 47,
@@ -310,6 +339,8 @@ mod tests {
             updated_at: "2026-07-30T12:00:00Z".to_owned(),
             author: Some(actor("youhide")),
             head_ref_name: "feat/graph".to_owned(),
+            is_cross_repository: Some(false),
+            head_repository: None,
             base_ref_name: "main".to_owned(),
             mergeable: Some("MERGEABLE".to_owned()),
             review_decision: Some("REVIEW_REQUIRED".to_owned()),
@@ -413,7 +444,7 @@ mod tests {
         let mut node = node();
         node.author = None;
 
-        let pr = pull_request(&node, "youhide");
+        let pr = pull_request(&node, &repo(), "youhide");
         assert_eq!(pr.author, "ghost");
         assert!(pr.roles.is_empty());
     }
@@ -429,7 +460,7 @@ mod tests {
             submitted_at: None,
         }]));
 
-        assert!(detail(&node, "youhide").reviews.is_empty());
+        assert!(detail(&node, &repo(), "youhide").reviews.is_empty());
     }
 
     #[test]
@@ -453,7 +484,7 @@ mod tests {
         node.updated_at = "not a date".to_owned();
 
         assert_eq!(
-            pull_request(&node, "youhide").updated,
+            pull_request(&node, &repo(), "youhide").updated,
             OffsetDateTime::UNIX_EPOCH
         );
     }

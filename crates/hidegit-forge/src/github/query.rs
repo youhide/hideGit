@@ -27,17 +27,18 @@ pub const PAGE: usize = 50;
 /// render a row.
 pub const NESTED: usize = 5;
 
-/// One poll: the viewer, the repository's open pull requests, and the budget.
-///
-/// `viewer` rides along rather than being a separate `current_user` call
-/// because roles are computed against the viewer's login, and a poll that
-/// learned who you are from a *different* request could grade a pull request
-/// against a stale identity.
-pub const POLL: &str = r"
-query($owner: String!, $name: String!, $page: Int!, $nested: Int!) {
+/// What is read of the open pull requests, with the arguments that say which.
+macro_rules! open_ones {
+    ($variables:literal, $only:literal) => {
+        concat!(
+            "query(",
+            $variables,
+            "$owner: String!, $name: String!, $page: Int!, $nested: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: $page, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(",
+            $only,
+            "states: OPEN, first: $page, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
         number
         title
@@ -46,6 +47,8 @@ query($owner: String!, $name: String!, $page: Int!, $nested: Int!) {
         updatedAt
         author { login }
         headRefName
+        isCrossRepository
+        headRepository { nameWithOwner }
         baseRefName
         mergeable
         reviewDecision
@@ -62,7 +65,23 @@ query($owner: String!, $name: String!, $page: Int!, $nested: Int!) {
   }
   rateLimit { limit cost remaining resetAt }
 }
-";
+"
+        )
+    };
+}
+
+/// One poll: the viewer, the repository's open pull requests, and the budget.
+///
+/// `viewer` rides along rather than being a separate `current_user` call
+/// because roles are computed against the viewer's login, and a poll that
+/// learned who you are from a *different* request could grade a pull request
+/// against a stale identity.
+pub const POLL: &str = open_ones!("", "");
+
+/// The open pull requests from the branches of one name, in whichever fork they are.
+///
+/// The schema has no way to ask for the fork, so that is for whoever reads the answer.
+pub const FROM: &str = open_ones!("$branch: String!, ", "headRefName: $branch, ");
 
 /// One pull request, with everything the detail pane adds.
 pub const DETAIL: &str = r"
@@ -82,6 +101,8 @@ query($owner: String!, $name: String!, $number: Int!, $nested: Int!) {
       changedFiles
       author { login }
       headRefName
+      isCrossRepository
+      headRepository { nameWithOwner }
       baseRefName
       mergeable
       reviewDecision
@@ -199,6 +220,11 @@ pub struct Node {
     pub author: Option<Actor>,
     #[serde(rename = "headRefName")]
     pub head_ref_name: String,
+    #[serde(rename = "isCrossRepository")]
+    pub is_cross_repository: Option<bool>,
+    /// `None` when the fork was deleted, or the token may not see it.
+    #[serde(rename = "headRepository")]
+    pub head_repository: Option<HeadRepository>,
     #[serde(rename = "baseRefName")]
     pub base_ref_name: String,
     pub mergeable: Option<String>,
@@ -221,6 +247,12 @@ pub struct Node {
     pub deletions: Option<u32>,
     #[serde(rename = "changedFiles")]
     pub changed_files: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HeadRepository {
+    #[serde(rename = "nameWithOwner")]
+    pub name_with_owner: String,
 }
 
 #[derive(Debug, Deserialize)]

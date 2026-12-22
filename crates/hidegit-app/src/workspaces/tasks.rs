@@ -227,11 +227,15 @@ impl App {
         member: &Path,
         branch: &str,
     ) -> Option<&'a PullRequest> {
-        let is_it = |pull: &&PullRequest| pull.head == branch;
         let mut open = self.repos.iter();
-        let polled = open.find(|repo| repo.path == *member);
-        let polled = polled.and_then(|repo| repo.prs.items.iter().find(is_it));
-        polled.or_else(|| workspace.doing.pulls.get(member).filter(is_it))
+        let polled = open.find(|repo| repo.path == *member).and_then(|repo| {
+            let from = repo.pushes_to()?;
+            let mut all = repo.prs.items.iter();
+            all.find(|pull| pull.is_from(&from, branch))
+        });
+        // Those were looked up by where the branch is.
+        let looked_up = workspace.doing.pulls.get(member);
+        polled.or_else(|| looked_up.filter(|pull| pull.head == branch))
     }
 }
 

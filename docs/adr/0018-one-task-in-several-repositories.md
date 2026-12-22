@@ -45,7 +45,8 @@ mails. A tool that promises all or nothing would keep that promise until the day
 **When it stops halfway**, what is done is done, and stays. The row of each says so: committed, refused by a hook with what
 the hook said, left alone and why. The message is kept, and those that did not go through are still chosen, so pressing the
 button again goes on with only them. The same holds for pushes and for pull requests: one that is there already is not opened
-twice, and gets its links.
+twice, and gets its links. It is one from this branch in the repository that it is pushed to. Somebody else's, from a
+fork with a branch of the same name, is not, and nothing is written into it.
 
 **What GitHub does not let hideGit do** is done in the browser, on a page with the branches, the title and the text filled
 in. One press for each, not a window for each at once.

@@ -1074,6 +1074,8 @@ pub enum RepoMessage {
     /// its state, and the browser is *not* opened on the user's behalf — that
     /// is an action, and it belongs to the row's own control.
     PrCreated(Box<Result<PullRequest, UiError>>),
+    /// There was one between the two branches already.
+    PrFound(Box<PullRequest>),
     /// hideGit may not open one here. The page to do it on is filled in.
     PrToBrowser(String),
 }

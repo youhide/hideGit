@@ -1500,6 +1500,14 @@ impl OpenRepo {
         })
     }
 
+    /// The repository on the forge that the branch which is checked out is pushed to. It
+    /// can be a fork of the one whose pull requests are polled.
+    pub fn pushes_to(&self) -> Option<RepoRef> {
+        let to = self.push_target()?.remote;
+        let remote = self.remotes.iter().find(|remote| remote.name == to)?;
+        crate::forge::pushed_to(remote)
+    }
+
     /// Every remote, as a fetch goes to them.
     pub fn remote_names(&self) -> String {
         let names: Vec<&str> = self.remotes.iter().map(|r| r.name.as_str()).collect();

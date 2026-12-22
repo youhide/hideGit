@@ -8,7 +8,7 @@
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::model::RepoRef;
+use crate::model::{PullRequest, RepoRef};
 
 #[derive(Debug, Error)]
 pub enum ForgeError {
@@ -51,6 +51,10 @@ pub enum ForgeError {
         /// sign in in its way.
         said: String,
     },
+
+    /// There is a pull request between these two branches, so there cannot be another.
+    #[error("there is a pull request already: #{}", .0.number)]
+    AlreadyOpen(Box<PullRequest>),
 
     /// The API budget ran out. Polling stops until `reset` rather than
     /// retrying, which is what would exhaust it further.

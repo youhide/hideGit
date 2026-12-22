@@ -6,7 +6,7 @@
 
 use hidegit_core::model::Head;
 use hidegit_core::ops::ForceMode;
-use hidegit_forge::PrRole;
+use hidegit_forge::{PrRole, PullRequest};
 
 use crate::i18n::Catalogue;
 use crate::message::RepoMessage;
@@ -156,9 +156,14 @@ pub fn pull_request_to_open(repo: &OpenRepo) -> Option<(String, String)> {
     let Head::Branch { name, .. } = &repo.head else {
         return None;
     };
-    let head = name.short.clone();
+    // It can have another name there.
+    let head = repo
+        .push_target()
+        .map_or_else(|| name.short.clone(), |target| target.on_remote);
     let published = !matches!(Sync::of(repo), Sync::Publish | Sync::NoRemote);
-    let open = repo.prs.items.iter().any(|pr| pr.head == head);
+    let from = repo.pushes_to();
+    let is_ours = |pr: &PullRequest| from.as_ref().is_some_and(|from| pr.is_from(from, &head));
+    let open = repo.prs.items.iter().any(is_ours);
     if !published || open || DEFAULT_BRANCHES.contains(&head.as_str()) {
         return None;
     }
@@ -191,7 +196,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use hidegit_core::model::{Branch, Divergence, ObjectId, RefKind, RefName, Remote};
-    use hidegit_forge::{CheckState, MergeState, PullRequest, ReviewState};
+    use hidegit_forge::{CheckState, MergeState, RepoRef, ReviewState};
     use time::OffsetDateTime;
 
     use super::*;
@@ -210,7 +215,7 @@ mod tests {
         let target = repo.graph.commits[0].id;
         repo.remotes = vec![Remote {
             name: "origin".to_owned(),
-            fetch_url: "https://example.invalid/r.git".to_owned(),
+            fetch_url: "https://github.com/team/r.git".to_owned(),
             push_url: None,
         }];
         repo.refs.locals = vec![Branch {
@@ -247,6 +252,14 @@ mod tests {
         Suggestion::of(app.app.active_repo().unwrap())
     }
 
+    fn repo_of(owner: &str) -> RepoRef {
+        RepoRef {
+            host: "github.com".to_owned(),
+            owner: owner.to_owned(),
+            name: "r".to_owned(),
+        }
+    }
+
     fn pull_request(number: u64, head: &str, role: PrRole) -> PullRequest {
         PullRequest {
             number,
@@ -254,6 +267,7 @@ mod tests {
             url: String::new(),
             author: "someone".to_owned(),
             head: head.to_owned(),
+            head_repo: Some(repo_of("team")),
             base: "main".to_owned(),
             draft: false,
             updated: OffsetDateTime::UNIX_EPOCH,
@@ -363,6 +377,37 @@ mod tests {
 
         app.app.repos[0].prs.items = vec![pull_request(1, "feature", PrRole::Author)];
         assert_eq!(suggestions(&app), [], "it has one");
+    }
+
+    #[test]
+    fn somebody_elses_branch_of_the_same_name_is_not_this_one() {
+        let mut app = on("feature", true);
+        app.app.repos[0].prs.state = PrState::Loaded;
+        let mut theirs = pull_request(1, "feature", PrRole::Assignee);
+        theirs.head_repo = Some(repo_of("somebody"));
+        app.app.repos[0].prs.items = vec![theirs];
+        let wanted = Suggestion::PullRequest {
+            head: "feature".to_owned(),
+            base: "main".to_owned(),
+        };
+        assert_eq!(suggestions(&app), [wanted]);
+
+        // It is, once that is where this one is pushed to.
+        let repo = &mut app.app.repos[0];
+        repo.remotes.push(Remote {
+            name: "fork".to_owned(),
+            fetch_url: "git@github.com:Somebody/r.git".to_owned(),
+            push_url: None,
+        });
+        repo.refs.locals[0].push.remote = Some("fork".to_owned());
+        assert_eq!(repo.pushes_to().unwrap().owner, "Somebody");
+        assert_eq!(suggestions(&app), [], "it has one");
+        app.app.repos[0].prs.items[0].head_repo = None;
+        assert_eq!(
+            suggestions(&app).len(),
+            1,
+            "a fork that is gone is nobody's"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use hidegit_core::backend::{Bases, bases, begin_one, commit_one, published, push_one};
+use hidegit_core::backend::{Bases, Published, bases, begin_one, commit_one, published, push_one};
 use hidegit_core::fixture::Repo;
 use hidegit_core::ops::{CancelToken, CommitOpts, Done, LeftAlone, NoProgress, ToCommit};
 use hidegit_core::{GitError, look_over, summary};
@@ -261,6 +261,39 @@ fn a_task_goes_out_under_its_own_name() {
     place.git("here", &["fetch", "-q"]);
     let left = place.push().unwrap();
     assert!(matches!(left, Done::Left(LeftAlone::Diverged(_))));
+}
+
+/// What is on another remote under the same name can be anybody's.
+#[test]
+fn a_branch_is_pushed_when_the_remote_it_goes_to_has_it() {
+    let place = Place::new();
+    place.begin("task").unwrap();
+    place.write("a.txt", "two\n");
+    place.commit(&place.what()).unwrap();
+    place.git("here", &["init", "-q", "--bare", "../fork.git"]);
+    place.git("here", &["remote", "add", "me/fork", "../fork.git"]);
+    place.git("here", &["push", "-q", "me/fork", "task"]);
+    let known = || published(&place.here(), "task").unwrap();
+    let to = |known: &Published| known.to.as_ref().unwrap().name.clone();
+    let now = known();
+    assert_eq!((to(&now).as_str(), now.is_there), ("origin", false));
+
+    // It goes there from now on, and so does the next push.
+    place.git("here", &["branch", "-q", "-u", "me/fork/task"]);
+    let now = known();
+    assert_eq!((to(&now).as_str(), now.is_there), ("me/fork", true));
+    place.write("a.txt", "three\n");
+    place.commit(&place.what()).unwrap();
+    assert_eq!((known().is_there, known().ahead), (true, 1));
+    assert_eq!(place.push().unwrap(), Done::Pushed);
+    assert_eq!(known().ahead, 0);
+    let refs = place.git("far.git", &["branch", "--list", "task"]);
+    assert_eq!(refs, "", "nothing went to the other");
+
+    // What is set for pushing comes before what it follows.
+    place.git("here", &["config", "remote.pushDefault", "origin"]);
+    let now = known();
+    assert_eq!((to(&now).as_str(), now.is_there), ("origin", false));
 }
 
 #[test]

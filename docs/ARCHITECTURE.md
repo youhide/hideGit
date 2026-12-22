@@ -634,6 +634,9 @@ pub trait Forge: Send + Sync + Debug {
     /// `since` carries the cursor from the previous poll.
     async fn pull_requests(&self, repo: &RepoRef, since: Option<PollCursor>)
         -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
+    /// Those from one branch, which a poll of the newest can miss.
+    async fn pull_requests_from(&self, repo: &RepoRef, head: &RepoRef, branch: &str)
+        -> Result<Vec<PullRequest>, ForgeError>;
     async fn pull_request(&self, repo: &RepoRef, number: u64)
         -> Result<PullRequestDetail, ForgeError>;
     async fn create_pull_request(&self, repo: &RepoRef, draft: NewPullRequest)
@@ -652,6 +655,13 @@ pub struct PollResult<T> {
 `PollResult` is shaped this way because rate limits are not a detail a provider can hide — the poll
 scheduler widens its interval on the budget, so it rides on every result rather than being asked
 for separately.
+
+**A pull request is told by its repository and its branch, never by the branch alone.** Anybody can open one from a
+fork with a branch called the same as yours, and hideGit writes into the text of those that it takes for yours. So
+`PullRequest::is_from` compares both, with the remote that a push of the branch goes to, which can be your own fork.
+One whose fork was deleted, or may not be read, is nobody's. Whether there is one is asked for by branch, because a poll
+reads only the fifty that changed last, and GitHub's refusal to open a second is looked up as well
+(`ForgeError::AlreadyOpen`).
 
 **`PollCursor` is opaque rather than an `ETag` string.** The GitHub implementation polls over
 GraphQL, which has no conditional requests, and always returns an empty cursor; a REST-based forge

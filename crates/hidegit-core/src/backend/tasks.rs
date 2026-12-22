@@ -8,7 +8,7 @@ use std::path::Path;
 use super::members::{Trust, begin, look_over, open};
 use super::{GitBackend as _, HybridBackend, gix_read};
 use crate::error::GitError;
-use crate::model::{Head, ObjectId, Remote, RepoState, both_names};
+use crate::model::{Head, ObjectId, Refs, Remote, RepoState, both_names};
 use crate::ops::{CancelToken, CheckoutTarget, CommitOpts, Done, ForceMode, Incoming, LeftAlone};
 use crate::ops::{ProgressSink, PushSpec, StartPoint, ToCommit};
 
@@ -41,6 +41,31 @@ fn home(repo: &gix::Repository) -> String {
     let origin = names.iter().find(|name| **name == "origin");
     let name = origin.or_else(|| names.iter().next());
     name.map_or_else(|| "origin".to_owned(), ToString::to_string)
+}
+
+/// The remote that a push of a task's `branch` goes to, and whether the branch follows
+/// itself there.
+///
+/// What is set for pushing comes first, which is how a fork is set up. Then the remote
+/// where it follows a branch of its own name: one that was made from `origin/main` can
+/// follow that, and it is not where it goes.
+fn goes_to(repo: &gix::Repository, refs: &Refs, branch: &str) -> (String, bool) {
+    let here = refs.locals.iter().find(|one| one.name.short == branch);
+    let follows = |remote: &str| {
+        let own = there(remote, branch);
+        here.is_some_and(|here| here.upstream.as_deref() == Some(own.as_str()))
+    };
+    let remote = here
+        .and_then(|here| here.push.remote.clone())
+        .or_else(|| gix_read::followed_remote(repo, branch).filter(|remote| follows(remote)))
+        .unwrap_or_else(|| home(repo));
+    let is_followed = follows(&remote);
+    (remote, is_followed)
+}
+
+/// `branch` of `remote`, as it was last seen from here.
+fn there(remote: &str, branch: &str) -> String {
+    format!("refs/remotes/{remote}/{branch}")
 }
 
 /// What a branch can start from in a repository.
@@ -208,29 +233,18 @@ pub fn push_one(
     if !matches!(&now.head, Head::Branch { name, .. } if name.short == branch) {
         return left(LeftAlone::OtherBranch);
     }
-    // One that was made from `origin/main` can follow that. It is not where it goes.
-    let own = now.upstream.as_ref().filter(|name| {
-        let (_, rest) = name.split_once('/').unwrap_or_default();
-        rest == branch
-    });
-    match (own, now.divergence) {
-        (Some(_), Some(apart)) if apart.ahead == 0 => return Ok(Done::UpToDate),
-        (Some(_), Some(apart)) if apart.behind > 0 => return left(LeftAlone::Diverged(apart)),
+    let handle = open(path, Trust::Settings)?;
+    let refs = gix_read::refs(&handle)?;
+    let (remote, is_followed) = goes_to(&handle, &refs, branch);
+    match now.divergence.filter(|_| is_followed) {
+        Some(apart) if apart.ahead == 0 => return Ok(Done::UpToDate),
+        Some(apart) if apart.behind > 0 => return left(LeftAlone::Diverged(apart)),
         _ => {}
     }
-    let handle = open(path, Trust::Settings)?;
-    // A fork is set up as where it goes, whatever it follows.
-    let refs = gix_read::refs(&handle)?;
-    let here = refs.locals.into_iter().find(|one| one.name.short == branch);
-    let remote = here.and_then(|here| here.push.remote);
-    let remote = remote.unwrap_or_else(|| match own {
-        Some(_) => gix_read::upstream_remote(&handle),
-        None => home(&handle),
-    });
     let spec = PushSpec {
         refspec: format!("refs/heads/{branch}:refs/heads/{branch}"),
         force: ForceMode::None,
-        set_upstream: own.is_none() || now.divergence.is_none(),
+        set_upstream: !is_followed || now.divergence.is_none(),
     };
     HybridBackend::open(path)?.push(&remote, &spec, progress, cancel)?;
     Ok(Done::Pushed)
@@ -240,7 +254,10 @@ pub fn push_one(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Published {
     pub remotes: Vec<Remote>,
-    /// Whether the remote has the branch, as far as is known here.
+    /// The one of them that a push of it goes to.
+    pub to: Option<Remote>,
+    /// Whether that one has the branch, as far as is known here. Another that has one of
+    /// the same name does not count: it can be anybody's.
     pub is_there: bool,
     /// How many commits it does not have.
     pub ahead: usize,
@@ -253,15 +270,15 @@ pub fn published(path: &Path, branch: &str) -> Result<Published, GitError> {
     let repo = open(path, Trust::Settings)?;
     let refs = gix_read::refs(&repo)?;
     let here = refs.locals.iter().find(|one| one.name.short == branch);
-    let below = |one: &&crate::model::Branch| {
-        let inside = one.name.short.split_once('/');
-        inside.is_some_and(|(_, inside)| inside == branch)
-    };
-    let there = refs.remotes.iter().find(below);
+    let (to, _) = goes_to(&repo, &refs, branch);
+    let own = there(&to, branch);
+    let there = refs.remotes.iter().find(|one| one.name.full == own);
     let apart = here.zip(there);
     let apart = apart.map(|(here, there)| gix_read::apart(&repo, here.target, there.target));
+    let remotes = gix_read::remotes(&repo)?;
     Ok(Published {
-        remotes: gix_read::remotes(&repo)?,
+        to: remotes.iter().find(|remote| remote.name == to).cloned(),
+        remotes,
         is_there: there.is_some(),
         ahead: apart.transpose()?.map_or(0, |apart| apart.ahead),
         into: trunk(&repo),
