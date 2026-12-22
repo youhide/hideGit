@@ -694,9 +694,68 @@ impl GraphView {
     /// Restores an anchor recorded by [`GraphView::anchor`].
     pub fn restore_anchor(&mut self, anchor: ObjectId) {
         if let Some(row) = self.commits.iter().position(|c| c.id == anchor) {
-            self.scroll = row as f32;
+            // How far into the row the viewport starts is kept as well, or
+            // every page that arrives would nudge the list.
+            self.scroll = row as f32 + self.scroll.max(0.0).fract();
             self.clamp_scroll();
         }
+    }
+
+    /// Where the scrollbar's thumb is on a track of `height`.
+    ///
+    /// `None` when everything fits, which is also when no scrollbar is drawn.
+    /// Measured against every reachable commit and not only the loaded ones, so
+    /// the thumb does not jump as pages arrive.
+    pub fn thumb(&self, viewport_rows: usize, height: f32) -> Option<Thumb> {
+        let total = self.total.max(self.commits.len()).max(1) as f32;
+        let visible = viewport_rows.max(1) as f32;
+        if visible >= total {
+            return None;
+        }
+
+        let thumb = (visible / total * height).max(Thumb::SHORTEST);
+        let travel = (height - thumb).max(0.0);
+        let progress = (self.scroll / (total - visible)).clamp(0.0, 1.0);
+        Some(Thumb {
+            top: progress * travel,
+            height: thumb,
+            travel,
+        })
+    }
+}
+
+/// The part of a scrollbar that moves, in pixels from the top of its track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thumb {
+    pub top: f32,
+    pub height: f32,
+    /// How far `top` can go, so a position maps back to a fraction.
+    travel: f32,
+}
+
+impl Thumb {
+    /// At a hundred thousand commits the proportional height is under a pixel,
+    /// and a thumb nobody can grab is the same as no thumb.
+    const SHORTEST: f32 = 24.0;
+
+    /// Where inside the thumb a press at `y` takes hold.
+    ///
+    /// A press on the track holds the middle: the thumb jumps under the pointer
+    /// and follows it from there.
+    pub fn grab(&self, y: f32) -> f32 {
+        if (self.top..self.top + self.height).contains(&y) {
+            y - self.top
+        } else {
+            self.height / 2.0
+        }
+    }
+
+    /// How far through history a thumb whose top is at `y` would be.
+    pub fn fraction_at(&self, y: f32) -> f32 {
+        if self.travel <= 0.0 {
+            return 0.0;
+        }
+        (y / self.travel).clamp(0.0, 1.0)
     }
 }
 
@@ -1519,6 +1578,49 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn long(total: usize, scroll: f32) -> GraphView {
+        GraphView {
+            total,
+            scroll,
+            ..GraphView::default()
+        }
+    }
+
+    #[test]
+    fn a_scrollbar_exists_only_when_there_is_something_to_scroll() {
+        assert!(long(10, 0.0).thumb(20, 400.0).is_none());
+        assert!(long(21, 0.0).thumb(20, 400.0).is_some());
+    }
+
+    #[test]
+    fn the_thumb_reaches_both_ends_and_maps_back_to_where_it_is() {
+        let top = long(100_000, 0.0).thumb(40, 800.0).unwrap();
+        assert_eq!((top.top, top.height), (0.0, Thumb::SHORTEST));
+
+        let end = long(100_000, 99_960.0).thumb(40, 800.0).unwrap();
+        assert_eq!(end.top + end.height, 800.0);
+        assert_eq!(end.fraction_at(end.top), 1.0);
+        assert_eq!(end.fraction_at(5_000.0), 1.0, "past the end is the end");
+    }
+
+    #[test]
+    fn a_press_on_the_track_takes_the_thumb_by_its_middle() {
+        let thumb = long(100, 0.0).thumb(20, 400.0).unwrap();
+        assert_eq!(thumb.grab(10.0), 10.0);
+        assert_eq!(thumb.grab(300.0), thumb.height / 2.0);
+    }
+
+    #[test]
+    fn a_page_that_arrives_does_not_nudge_a_list_scrolled_part_way_into_a_row() {
+        let mut view = long(50, 0.0);
+        view.append(crate::fixtures::commits(50));
+        view.viewport_rows = 10;
+        view.scroll = 20.5;
+        let anchor = view.anchor().unwrap();
+        view.restore_anchor(anchor);
+        assert_eq!(view.scroll, 20.5);
+    }
 
     #[test]
     fn tab_cycles_the_three_panes_and_wraps() {

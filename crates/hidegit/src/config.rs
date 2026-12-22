@@ -180,6 +180,8 @@ pub struct Panes {
     pub detail: f32,
     /// The file list's width inside the working directory, in pixels.
     pub files: f32,
+    /// Whether the history takes the whole window.
+    pub wide_history: bool,
 }
 
 impl Default for Panes {
@@ -188,6 +190,7 @@ impl Default for Panes {
             sidebar: hidegit_ui::layout::Layout::SIDEBAR,
             detail: hidegit_ui::layout::Layout::DETAIL,
             files: hidegit_ui::layout::Layout::FILES,
+            wide_history: false,
         }
     }
 }
@@ -198,13 +201,16 @@ impl From<hidegit_ui::layout::Layout> for Panes {
             sidebar: layout.sidebar(),
             detail: layout.detail(),
             files: layout.files(),
+            wide_history: layout.wide_history(),
         }
     }
 }
 
 impl From<Panes> for hidegit_ui::layout::Layout {
     fn from(panes: Panes) -> Self {
-        Self::restore(panes.sidebar, panes.detail, panes.files)
+        let mut layout = Self::restore(panes.sidebar, panes.detail, panes.files);
+        layout.widen_history(panes.wide_history);
+        layout
     }
 }
 
@@ -460,6 +466,7 @@ mod tests {
                 sidebar: 310.0,
                 detail: 0.55,
                 files: 240.0,
+                wide_history: true,
             },
         };
         save(&path, &state);
@@ -468,6 +475,7 @@ mod tests {
         assert_eq!(read.window.width, 1200.0);
         assert_eq!(read.recents.len(), 1);
         assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
+        assert!(hidegit_ui::layout::Layout::from(read.panes).wide_history());
         assert_eq!(
             read.panes.sidebar, 310.0,
             "a dragged divider survives a restart"

@@ -477,11 +477,14 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             // here it is one file write instead of one per pointer movement.
             let touched_panes = matches!(
                 message,
-                Message::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
-                    | Message::Repo(
-                        _,
-                        RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
-                    )
+                Message::Layout(
+                    LayoutMessage::Released
+                        | LayoutMessage::Reset(_)
+                        | LayoutMessage::HistoryWidened(_)
+                ) | Message::Repo(
+                    _,
+                    RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
+                )
             );
             let task = adapter::task(shell.ui.update(message)).map(ShellMessage::Ui);
             if touched_settings {
