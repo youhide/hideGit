@@ -168,6 +168,26 @@ pub fn title_bar(
         .children(captions(window, theme, text))
 }
 
+/// Where a title bar would be, in a window that has nothing to put there and can only be
+/// moved and closed. `None` where the system draws one.
+pub fn closing_bar(window: &Window, theme: Theme, text: &Catalogue) -> Option<impl IntoElement> {
+    if !draws_captions(window) {
+        return None;
+    }
+    let close = SharedString::from(text.get("window.close").to_owned());
+    let bar = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(32.))
+        .flex();
+    let bar = bar
+        .child(drag_area("closing-bar", div().flex_1().h_full()))
+        .child(caption(Caption::Close, Icon::CaptionClose, close, theme));
+    Some(bar.debug_selector(|| "closing-bar".into()))
+}
+
 /// The edges and corners that resize a window drawing its own frame.
 pub fn resize_edges() -> impl IntoElement {
     let margin = px(RESIZE_MARGIN);

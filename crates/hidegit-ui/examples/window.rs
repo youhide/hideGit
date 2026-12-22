@@ -30,6 +30,7 @@ use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
 use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
 use hidegit_forge::DeviceCode;
+use hidegit_ui::about::{self, About};
 use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
 use hidegit_ui::layers::settings::Settings;
@@ -535,6 +536,24 @@ fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std:
             cx.run_until_parked();
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("settings-{name}-{theme}.png")))?;
+        }
+        for (name, state) in [
+            ("about", sample::changed()),
+            ("about-pt", in_portuguese(sample::changed())),
+        ] {
+            if !wanted(name) {
+                continue;
+            }
+            let mut cx = headless(palette);
+            let (width, height) = about::SIZE;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let model = cx.new(|cx| Model::fixed(state, cx));
+                let licences = Some("LICENSES.txt".to_owned());
+                cx.new(|cx| About::new(model, licences, window, cx))
+            })?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into())?
+                .save(folder.join(format!("window-{name}-{theme}.png")))?;
         }
     }
     Ok(())

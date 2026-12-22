@@ -765,8 +765,6 @@
 "menu.window" = "Janela"
 "menu.help" = "Ajuda"
 "menu.about" = "Sobre o hideGit"
-"menu.about.detail" = "Versão {version}. Um cliente Git para desktop, software livre sob MIT ou Apache-2.0."
-"menu.about.close" = "Fechar"
 "menu.services" = "Serviços"
 "menu.hide" = "Ocultar o hideGit"
 "menu.hide-others" = "Ocultar outros"
@@ -869,3 +867,15 @@
 "menu.why.deleted" = "excluído"
 "menu.why.new" = "sem versão anterior"
 "selector.busy" = "Conclua ou aborte a operação em andamento para trocar de branch."
+
+# ---- A janela Sobre ----
+
+"about.version" = "Versão {version}"
+"about.copies" = "Copia a versão"
+"about.copied" = "Copiado"
+"about.what" = "Um cliente Git para macOS, Windows e Linux."
+"about.made-by" = "Feito com carinho por"
+"about.docs" = "Docs"
+"about.sponsor" = "Apoiar"
+"about.licence" = "Livre e de código aberto · MIT ou Apache-2.0"
+"about.licences" = "Licenças de terceiros"

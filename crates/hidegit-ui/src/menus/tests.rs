@@ -1,6 +1,6 @@
 //! The button with the menus, by keyboard and pointer, and what macOS is given.
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 use hidegit_app::Hidegit;
 use hidegit_app::message::{Message, RepoMessage};
 
@@ -156,14 +156,30 @@ fn nothing_runs_behind_what_has_to_be_answered(cx: &mut TestAppContext) {
     assert_eq!(bench.sent().len(), before);
 }
 
+fn about_window(cx: &VisualTestContext) -> Option<gpui::WindowHandle<about::About>> {
+    let mut windows = cx.windows().into_iter();
+    windows.find_map(|window| window.downcast())
+}
+
 #[gpui::test]
-#[cfg_attr(target_os = "macos", ignore = "the system asks there")]
-fn about_says_the_version_and_escape_closes_it(cx: &mut TestAppContext) {
+fn about_opens_once_and_leaves_this_window_working(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.run(&About);
-    assert!(bench.cx.debug_bounds("prompt").is_some());
-    press_keys(bench.cx, "escape");
-    assert!(bench.cx.debug_bounds("prompt").is_none());
+    assert_eq!(bench.cx.windows().len(), 2);
+    bench.run(&About);
+    assert_eq!(bench.cx.windows().len(), 2, "the same one");
+
+    let window = about_window(bench.cx).expect("it is one of them");
+    let mut about = VisualTestContext::from_window(window.into(), bench.cx);
+    about.simulate_keystrokes("escape");
+    about.run_until_parked();
+    assert_eq!(bench.cx.windows().len(), 1);
+    assert!(about_window(bench.cx).is_none());
+    bench.run(&Choose("push".into()));
+    assert!(!bench.sent().is_empty(), "the main window is still there");
+
+    bench.run(&About);
+    assert_eq!(bench.cx.windows().len(), 2, "and it opens again");
 }
 
 /// macOS prints the first chord bound to an entry's action, and turns off an
@@ -223,6 +239,9 @@ fn what_needs_no_field_is_there_whatever_has_the_keyboard(cx: &mut TestAppContex
         }
         bench.click("bar-menus");
         press_keys(bench.cx, "down right enter");
-        assert!(bench.cx.debug_bounds("prompt").is_some(), "{blurred}");
+        let about = about_window(bench.cx);
+        let about = about.unwrap_or_else(|| panic!("blurred: {blurred}"));
+        let closed = about.update(bench.cx, |_, window, _| window.remove_window());
+        closed.expect("it is open");
     }
 }

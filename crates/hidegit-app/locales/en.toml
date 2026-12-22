@@ -784,8 +784,6 @@
 "menu.window" = "Window"
 "menu.help" = "Help"
 "menu.about" = "About hideGit"
-"menu.about.detail" = "Version {version}. A desktop Git client, free software under MIT or Apache-2.0."
-"menu.about.close" = "Close"
 "menu.services" = "Services"
 "menu.hide" = "Hide hideGit"
 "menu.hide-others" = "Hide Others"
@@ -888,3 +886,15 @@
 "menu.why.deleted" = "deleted"
 "menu.why.new" = "no earlier version"
 "selector.busy" = "Finish or abort what is in progress to check out another branch."
+
+# ---- The About window ----
+
+"about.version" = "Version {version}"
+"about.copies" = "Copies the version"
+"about.copied" = "Copied"
+"about.what" = "A Git client for macOS, Windows and Linux."
+"about.made-by" = "Made with care by"
+"about.docs" = "Docs"
+"about.sponsor" = "Sponsor"
+"about.licence" = "Free and open source · MIT or Apache-2.0"
+"about.licences" = "Third-party licenses"
