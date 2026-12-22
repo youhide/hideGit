@@ -1,5 +1,7 @@
 //! The layers, driven by the keyboard and the pointer.
 
+#[cfg(target_os = "linux")]
+use gpui::{Decorations, Tiling};
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, WindowAppearance};
 use std::sync::mpsc::Receiver;
 
@@ -451,6 +453,24 @@ fn settings(cx: &mut TestAppContext, state: Hidegit, section: usize) -> Bench<'_
     view.update(cx, |settings, cx| settings.show(section, cx));
     cx.run_until_parked();
     Bench { model, cx }
+}
+
+/// GNOME draws no frame on Wayland, and this window had none there either: no title, no
+/// way to move or to close it with the mouse.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn the_settings_draw_a_frame_where_the_system_does_not(cx: &mut TestAppContext) {
+    let bench = settings(cx, sample::changed(), 0);
+    let framed = |cx: &mut VisualTestContext, decorations| {
+        let window = cx.window_handle();
+        cx.simulate_window_decorations_change(window, decorations);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("title-bar").is_some()
+    };
+    assert!(!framed(bench.cx, Decorations::Server));
+    let tiling = Tiling::default();
+    assert!(framed(bench.cx, Decorations::Client { tiling }));
 }
 
 #[gpui::test]

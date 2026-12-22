@@ -12,6 +12,7 @@ use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 
+use crate::chrome;
 use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, prose};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -52,7 +53,8 @@ pub(super) fn open(
             title: Some(title.into()),
             ..TitlebarOptions::default()
         }),
-        app_id: Some("hidegit".into()),
+        app_id: Some(crate::window::APPLICATION_ID.into()),
+        icon: crate::window::icon(),
         ..WindowOptions::default()
     };
     cx.open_window(options, |window, cx| {
@@ -563,10 +565,11 @@ fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
+        let own_frame = chrome::draws_frame(window);
         // Whether what was just changed will still be so next time.
         let (note, color) = match &app.settings_error {
             None => (text.get("settings.saved").to_owned(), theme.muted),
@@ -584,45 +587,57 @@ impl Render for Settings {
             .on_action(|_: &Close, window, _| window.remove_window())
             .size_full()
             .flex()
+            .flex_col()
             .bg(theme.window)
             .text_sm()
             .text_color(theme.text)
-            .child(self.sections(app, &theme, cx))
+            .when(own_frame, |frame| {
+                let title = text.get("settings.title").to_owned();
+                frame.child(chrome::title_bar(title, window, theme, text))
+            })
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_h_0()
                     .flex()
-                    .flex_col()
+                    .child(self.sections(app, &theme, cx))
                     .child(
                         div()
-                            .id("settings-body")
                             .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .p_4()
-                            .child(super::heading(text.get(self.section.key())))
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
                             .child(
                                 div()
-                                    .pt_3()
-                                    .flex()
-                                    .flex_col()
-                                    .children(self.body(app, &theme, cx)),
+                                    .id("settings-body")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .p_4()
+                                    .child(super::heading(text.get(self.section.key())))
+                                    .child(
+                                        div()
+                                            .pt_3()
+                                            .flex()
+                                            .flex_col()
+                                            .children(self.body(app, &theme, cx)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "settings-note".into())
+                                    .flex_none()
+                                    .px_4()
+                                    .py_2()
+                                    .border_t_1()
+                                    .border_color(theme.border)
+                                    .text_xs()
+                                    .text_color(color)
+                                    .reads("settings-saved", note)
+                                    .announced(),
                             ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "settings-note".into())
-                            .flex_none()
-                            .px_4()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .text_xs()
-                            .text_color(color)
-                            .reads("settings-saved", note)
-                            .announced(),
                     ),
             )
+            .when(own_frame, |frame| frame.child(chrome::resize_edges()))
     }
 }

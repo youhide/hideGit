@@ -148,6 +148,26 @@ pub fn drag_area(id: impl Into<ElementId>, area: Div) -> Stateful<Div> {
         })
 }
 
+/// The title bar of a window that has nothing of its own to put there.
+pub fn title_bar(
+    title: String,
+    window: &Window,
+    theme: Theme,
+    text: &Catalogue,
+) -> impl IntoElement {
+    drag_area("title-bar", div())
+        .debug_selector(|| "title-bar".into())
+        .flex_none()
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .bg(theme.bar)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().flex_1().min_w_0().px_4().truncate().child(title))
+        .children(captions(window, theme, text))
+}
+
 /// The edges and corners that resize a window drawing its own frame.
 pub fn resize_edges() -> impl IntoElement {
     let margin = px(RESIZE_MARGIN);
