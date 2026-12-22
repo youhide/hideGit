@@ -14,10 +14,11 @@ use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
+use hidegit_app::workspaces::folder_name;
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
-use crate::bar::{Bar, branch_caption, folder_name, sends};
+use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
@@ -33,6 +34,7 @@ use crate::model::Model;
 use crate::outside;
 use crate::resolver::{Resolver, WholeFile};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::workspace;
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
 /// that covers the window it reports on.
@@ -300,6 +302,7 @@ impl Shell {
         let theme = cx.theme();
         let text = &state.text;
         let suggestions = Suggestion::of(repo);
+        let around = state.overview();
         let body = if matches!(repo.head, Head::Unborn { .. }) {
             "suggest.body.unborn"
         } else if suggestions.is_empty() {
@@ -362,24 +365,30 @@ impl Shell {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(520.))
+                    .max_w(px(if around.is_some() { 760. } else { 520. }))
                     .my_auto()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .text_sm()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .reads("suggest-title", text.get("suggest.title").to_owned()),
-                    )
-                    .child(
-                        div()
-                            .pb_2()
-                            .text_color(theme.muted)
-                            .reads("suggest-body", text.get(body).to_owned()),
-                    )
+                    .map(|page| match around {
+                        Some(around) => {
+                            page.child(workspace::overview(&self.model, around, state, cx))
+                        }
+                        None => page
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .reads("suggest-title", text.get("suggest.title").to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .pb_2()
+                                    .text_color(theme.muted)
+                                    .reads("suggest-body", text.get(body).to_owned()),
+                            ),
+                    })
                     .children(cards)
                     .child(div().pt_1().flex().flex_wrap().gap_2().children(
                         outside::ways(state).into_iter().map(|way| {

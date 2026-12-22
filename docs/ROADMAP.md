@@ -512,9 +512,9 @@ a terminal. **That is 1.0.**
 
 | Part | State |
 |---|---|
-| A workspace is found: a repository and those in its folders ([ADR-0016](./adr/0016-workspaces-are-found.md)) | The core reads it |
-| An overview of its members, and the list in the bar | Next |
-| Fetch all, and Pull all where it is simple | Planned |
+| A workspace is found: a repository and those in its folders ([ADR-0016](./adr/0016-workspaces-are-found.md)) | Landed |
+| An overview of its members, and the list in the bar | Landed |
+| Fetch all, and Pull all where it is simple | Next |
 | Areas of a monorepo: changes and history by package | Planned |
 | Make a workspace, and add a repository to one | Planned |
 | Save the list of repositories, and clone those that are missing | Planned |

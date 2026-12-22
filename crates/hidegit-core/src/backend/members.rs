@@ -117,6 +117,7 @@ pub fn summary(path: &Path) -> Result<MemberSummary, GitError> {
         head,
         state: status.state,
         changes: status.change_count(),
+        has_remote: !repo.remote_names().is_empty(),
         upstream,
         divergence,
         fetched: fetched

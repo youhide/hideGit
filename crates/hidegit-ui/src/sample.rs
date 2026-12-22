@@ -1,6 +1,7 @@
 //! A repository with something of everything in it, for tests and pictures.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use hidegit_app::Hidegit;
 use hidegit_app::conflicts::{self, OnDisk, Whole};
@@ -621,6 +622,68 @@ pub fn pull_requests() -> Hidegit {
     };
     repo.selection = Some(Selection::PullRequest(41));
     repo.detail = DetailPane::PullRequest(Box::new(detail));
+    app
+}
+
+/// The repository around `api`, `app` and others, each in a state of its own.
+pub fn workspace() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::Workspace;
+    use hidegit_core::GitError;
+    use hidegit_core::model::MemberSummary;
+
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let target = repo.graph.commits[0].id;
+    repo.path = "/work/product".into();
+    repo.head = Head::Branch {
+        name: local("main"),
+        target,
+    };
+    repo.prs.items.clear();
+    drift(&mut app, "main", 0, 0);
+
+    let now = OffsetDateTime::now_utc();
+    let on = |branch: &str, changes, apart: Option<(usize, usize)>, hours| MemberSummary {
+        head: Head::Branch {
+            name: local(branch),
+            target,
+        },
+        state: RepoState::Clean,
+        changes,
+        has_remote: true,
+        upstream: apart.map(|_| format!("origin/{branch}")),
+        divergence: apart.map(|(ahead, behind)| Divergence { ahead, behind }),
+        fetched: Some(now - time::Duration::hours(hours)),
+    };
+    let rebasing = MemberSummary {
+        state: RepoState::Rebasing,
+        ..on("main", 1, Some((0, 0)), 30)
+    };
+    let gone = MemberSummary {
+        divergence: None,
+        fetched: None,
+        ..on("fix/old-links", 0, Some((0, 0)), 0)
+    };
+    let not_owned = GitError::NotOwned("/work/product/tools".into());
+    let read = [
+        ("api", Some(Ok(on("feature/login", 3, Some((2, 0)), 1)))),
+        ("app", Some(Ok(on("main", 0, Some((0, 4)), 1)))),
+        ("docs", Some(Ok(on("main", 0, Some((0, 0)), 1)))),
+        ("infra", Some(Ok(rebasing))),
+        ("site", Some(Ok(gone))),
+        ("site-search", Some(Ok(on("feature/facets", 12, None, 200)))),
+        ("tools", Some(Err(UiError::from(not_owned)))),
+        ("worker", None),
+    ];
+    let folder = |name: &str| PathBuf::from("/work/product").join(name);
+    let members = read.iter().map(|(name, _)| folder(name)).collect();
+    let mut found = Workspace::new("/work/product".into(), members);
+    for (member, (_, summary)) in found.members.iter_mut().zip(read) {
+        member.summary = summary;
+    }
+    found.root.summary = Some(Ok(on("main", 0, Some((0, 0)), 1)));
+    app.app.workspaces = vec![found];
     app
 }
 

@@ -612,6 +612,8 @@ pub struct MemberSummary {
     pub state: RepoState,
     /// How many files the staging view would list.
     pub changes: usize,
+    /// Whether there is anywhere to fetch from or push to.
+    pub has_remote: bool,
     /// What the branch follows, such as `origin/main`.
     pub upstream: Option<String>,
     /// `None` without an upstream, and for one that is gone.

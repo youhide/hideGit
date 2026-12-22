@@ -39,6 +39,7 @@ pub mod theme;
 pub mod tools;
 pub mod updates;
 pub mod watcher;
+pub mod workspaces;
 
 pub use app::Hidegit;
 pub use message::{Message, RepoMessage};

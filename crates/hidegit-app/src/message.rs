@@ -67,6 +67,10 @@ pub enum ErrorKind {
     FileChanged,
     /// The folder, or what it is in, is not a repository.
     NotARepository,
+    /// It belongs to another user.
+    NotOwned,
+    /// Its own configuration has its files in another folder.
+    FilesElsewhere,
     /// The forge does not accept the token.
     SignedOut,
     /// A commit or a tag had to be signed, and could not be.
@@ -101,6 +105,8 @@ impl From<GitError> for UiError {
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
             GitError::NotARepository(_) => ErrorKind::NotARepository,
+            GitError::NotOwned(_) => ErrorKind::NotOwned,
+            GitError::FilesElsewhere(_) => ErrorKind::FilesElsewhere,
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
@@ -531,6 +537,8 @@ pub enum Message {
     /// hideGit polls. A minimised window asking every minute is exactly what
     /// the interval table exists to prevent.
     WindowFocused(bool),
+    /// The repositories around the ones that are open.
+    Workspace(Box<crate::workspaces::WorkspaceMessage>),
     /// Hearing of a newer hideGit, and getting it.
     Update(Box<crate::updates::UpdateMessage>),
 }

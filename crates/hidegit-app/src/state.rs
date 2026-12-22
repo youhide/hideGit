@@ -1328,13 +1328,7 @@ impl OpenRepo {
 
     /// The branch name to show in the toolbar.
     pub fn head_label(&self, text: &Catalogue) -> String {
-        match &self.head {
-            Head::Branch { name, .. } => name.short.clone(),
-            Head::Unborn { name } => text.fill("head.unborn", &[("branch", &name.short)]),
-            Head::Detached { target } => {
-                text.fill("head.detached", &[("commit", &target.short(7))])
-            }
-        }
+        head_label(&self.head, text)
     }
 
     /// The conflicted file to show, while the working directory is what is
@@ -1549,6 +1543,15 @@ impl OpenRepo {
     }
 }
 
+/// What is checked out, in few words.
+pub fn head_label(head: &Head, text: &Catalogue) -> String {
+    match head {
+        Head::Branch { name, .. } => name.short.clone(),
+        Head::Unborn { name } => text.fill("head.unborn", &[("branch", &name.short)]),
+        Head::Detached { target } => text.fill("head.detached", &[("commit", &target.short(7))]),
+    }
+}
+
 /// The whole application.
 #[derive(Debug)]
 pub struct App {
@@ -1596,6 +1599,8 @@ pub struct App {
     /// survives them.
     pub unproven: Vec<(u64, PathBuf)>,
     next_opening: u64,
+    /// What the open repositories are part of, where they are part of something.
+    pub workspaces: Vec<crate::workspaces::Workspace>,
     /// A chord prefix waiting for the key that completes it.
     ///
     /// `G` on its own means nothing; `G` then `W` goes to the working
@@ -1679,6 +1684,7 @@ impl Default for App {
             follows_system: true,
             opening: Vec::new(),
             unproven: Vec::new(),
+            workspaces: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
             chord: None,

@@ -475,6 +475,15 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
+        ("workspace", sample::workspace(), |_, _, _| {}),
+        (
+            "workspace-pt",
+            in_portuguese(sample::workspace()),
+            |_, _, _| {},
+        ),
+        ("workspace-list", sample::workspace(), |bar, window, cx| {
+            bar.open_repositories(window, cx);
+        }),
         ("committed", sample::committed(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
         ("history-wide", wide, |_, _, _| {}),

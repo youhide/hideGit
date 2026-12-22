@@ -12,6 +12,7 @@ Layout sketches are structural, not visual design.
 - [Screen inventory](#screen-inventory)
 - [Application state](#application-state)
 - [Main window](#main-window)
+- [Workspaces](#workspaces)
 - [Changes](#changes)
 - [History](#history)
 - [Commit composer](#commit-composer)
@@ -134,6 +135,10 @@ close, hideGit does, and gives the settings a title bar too.
 clones another. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
+In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
+members under it, each with its branch, how far it is from its upstream, and a dot when something is not committed.
+The ones that are not open are there too, and open when they are chosen.
+
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
 gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last
 is on screen. When the last run ended while it was opening that repository, or within three seconds of it, hideGit
@@ -190,7 +195,23 @@ out of existence.
 size and position — written when the drag ends, and clamped again on the way back in, so a hand-edited file
 cannot open hideGit with a column wider than the window.
 
-### Branch selector
+### Workspaces
+
+A repository with others in its folders is a [workspace](./adr/0016-workspaces-are-found.md). Nothing has to be set up,
+and a repository without any looks as it always did.
+
+**Where the outer repository has nothing to commit, it shows its members**: a row for each, with its branch or the
+operation that is not finished, how many files are not committed, commits to push and to pull, and when it was last
+fetched. A click goes there. The line above counts repositories, not commits: how many have changes, how many have
+something to push and how many something to pull. A branch the remote does not know counts as something to push.
+
+- What is not known is said to be: *Unknown* where nothing tells when it was fetched, *Gone* for a branch whose
+  upstream was deleted, *No remote* where there is nowhere to push to.
+- A member that cannot be read says why in its row. The others are not affected.
+- The rows are read again when the window gets the focus, and that of a member after a fetch, a pull or a push. A
+  member that is open is shown as it is open.
+
+## Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
 worktrees and submodules of a repository that has any. The keyboard stays in the field: `↑` and `↓` move

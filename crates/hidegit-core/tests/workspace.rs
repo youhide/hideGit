@@ -107,6 +107,7 @@ fn a_summary_says_what_is_uncommitted_and_unpushed() {
     assert!(matches!(&before.head, Head::Branch { name, .. } if name.short == "main"));
     assert_eq!((before.changes, before.state), (0, RepoState::Clean));
     assert_eq!((before.upstream, before.divergence), (None, None));
+    assert!(before.has_remote);
     assert_eq!(before.fetched, None);
 
     repo.git(["fetch", "origin"]);
@@ -132,7 +133,7 @@ fn a_summary_says_what_is_uncommitted_and_unpushed() {
 
     let empty = fixture().build();
     let empty = summary(empty.path()).unwrap();
-    assert!(matches!(empty.head, Head::Unborn { .. }));
+    assert!(matches!(empty.head, Head::Unborn { .. }) && !empty.has_remote);
 }
 
 #[test]

@@ -443,6 +443,8 @@ impl Picker {
             Line::Row(row) => &self.rows()[*row],
         };
         let has_menu = row.menu.is_some();
+        // What is at the end stays in one column when only some have one.
+        let is_apart = !has_menu && self.rows().iter().any(|row| row.menu.is_some());
         let group = SharedString::from(format!("row-{line}"));
 
         div()
@@ -529,6 +531,7 @@ impl Picker {
                     ))
                     .into_any_element()
             }))
+            .when(is_apart, |this| this.child(div().flex_none().w(px(20.))))
             .when(has_menu, |this| {
                 this.child(
                     div()

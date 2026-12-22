@@ -750,7 +750,8 @@ impl Hidegit {
                 if index >= self.app.repos.len() {
                     return Task::none();
                 }
-                self.app.repos.remove(index);
+                let closed = self.app.repos.remove(index).path;
+                self.leave_workspaces();
 
                 // The neighbour, not the last tab. Closing the first of three
                 // and landing on the third is the kind of jump that makes you
@@ -760,7 +761,7 @@ impl Hidegit {
                     len => Some(index.min(len - 1)),
                 };
                 self.app.remember_active();
-                Task::none()
+                self.sum_up_again(&closed)
             }
 
             Message::ToastDismissed(id) => {
@@ -935,9 +936,14 @@ impl Hidegit {
 
             Message::WindowFocused(focused) => {
                 self.app.focused = focused;
-                Task::none()
+                // Others may have worked there meanwhile, and nobody watches it.
+                match focused {
+                    true => self.look_around_again(),
+                    false => Task::none(),
+                }
             }
 
+            Message::Workspace(message) => self.update_workspace(*message),
             Message::Update(message) => self.update_updates(*message),
 
             Message::ConfirmationAccepted => match self.app.confirming.take() {
@@ -1118,7 +1124,12 @@ impl Hidegit {
                 // have been saved.
                 let again = matches!(message, RepoMessage::StatusLoaded(_));
                 let serial = self.app.repos.get(index).map(|repo| repo.serial);
+                let fetched = matches!(message, RepoMessage::OperationFinished(..));
                 let task = self.update_repo(index, message);
+                let task = match self.app.repos.get(index) {
+                    Some(repo) if fetched => Task::batch([task, self.sum_up_again(&repo.path)]),
+                    _ => task,
+                };
                 let task = match self.preview_task(index, again) {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
@@ -1275,7 +1286,8 @@ impl Hidegit {
             self.app.note("toast.lfs.title", "toast.lfs.body", &[]);
         }
 
-        self.app.remember(opened.path.clone());
+        let path = opened.path.clone();
+        self.app.remember(path.clone());
         self.app.repos.push(OpenRepo {
             path: opened.path,
             backend: opened.backend,
@@ -1321,6 +1333,7 @@ impl Hidegit {
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
+            self.look_around(path),
             Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
         ]);
         Self::begun(Some(serial), tasks)

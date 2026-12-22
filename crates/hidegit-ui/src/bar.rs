@@ -2,8 +2,6 @@
 //! cells answer three questions: which repository, which branch, and what to do
 //! next.
 
-use std::path::Path;
-
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, FontWeight,
     IntoElement, MouseButton, Render, Role, SharedString, Stateful, Subscription, Window, anchored,
@@ -13,6 +11,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
+use hidegit_app::workspaces::folder_name;
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::ForceMode;
 use hidegit_forge::PrRole;
@@ -27,6 +26,7 @@ use crate::menus;
 use crate::model::Model;
 use crate::picker::{Action, List, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
+use crate::workspace;
 
 /// How tall the bar is. The window's traffic lights are centred in it.
 pub const HEIGHT: f32 = 52.;
@@ -256,73 +256,90 @@ impl Bar {
         })
     }
 
+    /// Those of a workspace together, then the others that are open, then the recent
+    /// ones. A repository is in it once.
     fn repositories(&self, cx: &App) -> Vec<List> {
         let state = &self.model.read(cx).state().app;
         let text = &state.text;
-        let mut rows: Vec<Row> = state
-            .repos
-            .iter()
-            .enumerate()
-            .map(|(index, repo)| {
-                let (model, close) = (
-                    self.model.clone(),
-                    text.get("repositories.close").to_owned(),
-                );
-                Row::new(
-                    Icon::Folder,
-                    repo.name(),
-                    self.sends(Message::RepositorySelected(index)),
-                )
+        let mut rows: Vec<Row> = Vec::new();
+        for workspace in &state.workspaces {
+            let section = match state.workspaces.len() {
+                1 => text.get("bar.workspace").to_owned(),
+                _ => text.fill("bar.workspace.of", &[("workspace", &workspace.name())]),
+            };
+            let section = SharedString::from(section);
+            rows.extend(workspace.all().map(|member| {
+                let name = workspace.name_of(&member.path);
+                let summary = state.summary_of(member);
+                let row = self.repository(&member.path, name, state);
+                let row = match summary {
+                    Some(Ok(summary)) => row
+                        .detail(workspace::whereabouts(&summary, text))
+                        .marks([workspace::mark(&summary, text)]),
+                    Some(Err(error)) => row.detail(workspace::trouble(&error, text)),
+                    None => row,
+                };
+                row.section(section.clone())
+            }));
+        }
+        let is_apart = |path: &std::path::Path| state.workspace_of(path).is_none();
+        let open = state.repos.iter().filter(|repo| is_apart(&repo.path));
+        rows.extend(open.map(|repo| {
+            self.repository(&repo.path, repo.name(), state)
                 .detail(repo.head_label(text))
                 .section(text.get("repositories.section.open").to_owned())
-                .current(state.active == Some(index))
-                .menu(move |menu| {
-                    menu.item(
-                        MenuItem::new(
-                            close.clone(),
-                            sends(&model, Message::CloseRepository(index)),
-                        )
-                        .icon(Icon::Close),
-                    )
-                })
-            })
-            .collect();
-        rows.extend(
-            state
-                .recents
-                .iter()
-                .filter(|path| !state.repos.iter().any(|repo| repo.path == **path))
-                .map(|path| {
-                    let name = folder_name(path);
-                    let (model, forget, gone) = (
-                        self.model.clone(),
-                        text.get("repositories.forget").to_owned(),
-                        path.clone(),
-                    );
-                    let folder = path
-                        .parent()
-                        .map(|parent| parent.display().to_string())
-                        .unwrap_or_default();
-                    Row::new(
-                        Icon::History,
-                        name,
-                        self.sends(Message::OpenRepository(path.clone())),
-                    )
-                    .detail(folder)
-                    .section(text.get("repositories.section.recent").to_owned())
-                    .menu(move |menu| {
-                        let gone = Message::RepositoryForgotten(gone.clone());
-                        menu.item(
-                            MenuItem::new(forget.clone(), sends(&model, gone)).icon(Icon::Close),
-                        )
-                    })
-                }),
-        );
+        }));
+        let is_open = |path: &std::path::Path| state.repos.iter().any(|repo| repo.path == path);
+        let recents = state.recents.iter();
+        let recents = recents.filter(|path| !is_open(path) && is_apart(path));
+        rows.extend(recents.map(|path| {
+            let folder = path.parent().map(|parent| parent.display().to_string());
+            self.repository(path, folder_name(path), state)
+                .detail(folder.unwrap_or_default())
+                .section(text.get("repositories.section.recent").to_owned())
+        }));
         vec![List::new(
             String::new(),
             text.get("repositories.none").to_owned(),
             rows,
         )]
+    }
+
+    /// A repository in the list: goes to it, opening it if it is not open. Its menu
+    /// closes it, or takes it off the list.
+    fn repository(&self, path: &std::path::Path, name: String, state: &State) -> Row {
+        let text = &state.text;
+        let open = state.repos.iter().position(|repo| repo.path == path);
+        let (icon, chosen, menu) = match open {
+            Some(index) => (
+                Icon::Folder,
+                Message::RepositorySelected(index),
+                Some(("repositories.close", Message::CloseRepository(index))),
+            ),
+            None => {
+                let icon = match state.workspace_of(path) {
+                    Some(_) => Icon::Folder,
+                    None => Icon::History,
+                };
+                let is_recent = state.recents.iter().any(|recent| recent == path);
+                let forget = Message::RepositoryForgotten(path.to_path_buf());
+                (
+                    icon,
+                    Message::OpenRepository(path.to_path_buf()),
+                    is_recent.then_some(("repositories.forget", forget)),
+                )
+            }
+        };
+        let row = Row::new(icon, name, self.sends(chosen));
+        let row = row.current(open.is_some() && state.active == open);
+        let Some((label, message)) = menu else {
+            return row;
+        };
+        let (model, label) = (self.model.clone(), text.get(label).to_owned());
+        row.menu(move |menu| {
+            let item = MenuItem::new(label.clone(), sends(&model, message.clone()));
+            menu.item(item.icon(Icon::Close))
+        })
     }
 
     /// The panel hanging from a cell, over something that takes the press that
@@ -376,14 +393,6 @@ pub(crate) fn sends(
         let message = message.clone();
         model.update(cx, |model, cx| model.send(message, window, cx));
     }
-}
-
-/// What a repository is called before it has been read.
-pub(crate) fn folder_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 fn active(state: &State) -> Option<(usize, &OpenRepo)> {
@@ -525,6 +534,15 @@ impl Bar {
         let theme = cx.theme();
         let state = &self.model.read(cx).state().app;
         let text = &state.text;
+        let around =
+            active(state).and_then(|(_, repo)| Some((state.workspace_of(&repo.path)?, repo)));
+        let above = match around {
+            Some((workspace, repo)) if workspace.root.path != repo.path => {
+                text.fill("bar.repository.in", &[("workspace", &workspace.name())])
+            }
+            Some(_) => text.get("bar.workspace").to_owned(),
+            None => text.get("bar.repository").to_owned(),
+        };
         let name = match (active(state), state.opening.last()) {
             (Some((_, repo)), _) => repo.name(),
             (None, Some(opening)) => folder_name(&opening.path),
@@ -546,7 +564,7 @@ impl Bar {
                 cell(
                     "bar-repository",
                     Icon::Folder,
-                    text.get("bar.repository").to_owned().into(),
+                    above.into(),
                     name.into(),
                     theme,
                 )
