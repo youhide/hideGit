@@ -186,6 +186,9 @@
 "operation.pull" = "Pulling"
 "operation.fetch-from" = "Fetching from {remote}"
 "operation.pull-from" = "Pulling from {remote}"
+"operation.checkout" = "Checking out"
+"operation.worktree" = "Making the worktree"
+"operation.reset" = "Resetting to {commit}"
 "operation.commit" = "Committing"
 "operation.tag" = "Creating the tag {name}"
 "operation.merge" = "Merging {branch}"
@@ -367,6 +370,7 @@
 
 "head.unborn" = "{branch} (no commits yet)"
 "head.detached" = "detached at {commit}"
+"operation.working" = "Working…"
 "operation.starting" = "starting…"
 
 # ---- What goes over the window -------------------------------------------

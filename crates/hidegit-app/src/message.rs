@@ -737,6 +737,8 @@ pub enum RepoMessage {
     /// Tagged because a cancelled operation's last report can arrive after the one
     /// that replaced it has started, and it must not redraw that banner.
     OperationProgress(u64, ProgressUpdate),
+    /// What is being done on this machine, or that it is over.
+    Working(Option<String>),
     /// The operation ended, tagged with which one.
     OperationFinished(u64, Box<Result<OperationOutcome, UiError>>),
     /// The Cancel button on the progress banner.

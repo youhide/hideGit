@@ -787,6 +787,8 @@ pub struct OpenRepo {
     pub divergence: HashMap<String, Divergence>,
     /// The network operation in flight, if any.
     pub pending: Option<Operation>,
+    /// What is being done on this machine, once it has taken long enough to say so.
+    pub working: Option<String>,
     pub graph: GraphView,
     pub selection: Option<Selection>,
     pub detail: DetailPane,

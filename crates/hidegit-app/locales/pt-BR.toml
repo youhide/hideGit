@@ -167,6 +167,9 @@
 "operation.pull" = "Fazendo pull"
 "operation.fetch-from" = "Fetch de {remote}"
 "operation.pull-from" = "Pull de {remote}"
+"operation.checkout" = "Fazendo checkout"
+"operation.worktree" = "Criando a worktree"
+"operation.reset" = "Fazendo reset para {commit}"
 "operation.commit" = "Fazendo o commit"
 "operation.tag" = "Criando a tag {name}"
 "operation.merge" = "Merge de {branch}"
@@ -348,6 +351,7 @@
 
 "head.unborn" = "{branch} (sem commits ainda)"
 "head.detached" = "detached em {commit}"
+"operation.working" = "Em andamento…"
 "operation.starting" = "começando…"
 
 # ---- O que fica por cima da janela ----------------------------------------
@@ -687,8 +691,8 @@
 "resolver.take.both" = "Usar os dois"
 "resolver.again" = "Recomeçar"
 "resolver.mark" = "Marcar como resolvido"
-"resolver.others.one" = "{count} outro arquivo ainda está em conflito."
-"resolver.others.other" = "{count} outros arquivos ainda estão em conflito."
+"resolver.others.one" = "{count} outro arquivo em conflito."
+"resolver.others.other" = "{count} outros arquivos em conflito."
 "resolver.last" = "Este é o último arquivo. Depois dele, dá para continuar."
 "resolver.whole" = "Arquivo inteiro…"
 "whole.both-modified" = "Os dois lados alteraram isto. Fique com a versão de um deles."

@@ -569,7 +569,7 @@ impl HybridBackend {
             .operands(ids.iter().map(|id| id.to_hex()))
             .cwd(&self.workdir)
             .takes_locks()
-            .signs()
+            .may_ask()
             .run();
         self.invalidate();
 
@@ -962,7 +962,7 @@ impl GitBackend for HybridBackend {
                 .env("GIT_AUTHOR_DATE", format!("@{}", next()));
         }
 
-        let command = command.cwd(&self.workdir).takes_locks().signs();
+        let command = command.cwd(&self.workdir).takes_locks().may_ask();
         while let Err(error) = command.run_with_stdin(Some(message.as_bytes())) {
             // Nothing is taken out of the index: it is what somebody has staged.
             let error = classify_signing_failure(self.is_set("commit.gpgSign"), error);
@@ -1023,7 +1023,7 @@ impl GitBackend for HybridBackend {
         // Local changes that would be overwritten make this fail, and Git's own
         // message says which files. hideGit does not stash on the user's behalf:
         // that moves their work somewhere they never asked for.
-        self.write(command)
+        self.write(command.may_ask())
     }
 
     fn create_branch(&self, name: &str, from: &StartPoint) -> Result<(), GitError> {
@@ -1074,7 +1074,7 @@ impl GitBackend for HybridBackend {
                     .operands([spec.name.clone(), start])
                     .cwd(&self.workdir)
                     .takes_locks()
-                    .signs();
+                    .may_ask();
                 while let Err(error) = self.signed_tag(&spec.name, &tag, message) {
                     if !Self::may_sign_again(&error) {
                         return Err(error);
@@ -1116,7 +1116,9 @@ impl GitBackend for HybridBackend {
         // `worktree add` takes a path and then a commit-ish, and it does accept
         // `--` before them — checked against `git` rather than assumed. Both
         // come from the user, so both belong after the separator.
-        self.write(command.operands([path.as_os_str(), Self::start_point(&spec.start).as_ref()]))
+        let start = Self::start_point(&spec.start);
+        let operands = [path.as_os_str(), start.as_ref()];
+        self.write(command.may_ask().operands(operands))
     }
 
     fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
@@ -1529,7 +1531,7 @@ impl GitBackend for HybridBackend {
             .operands([from])
             .cwd(&self.workdir)
             .takes_locks()
-            .signs()
+            .may_ask()
             .run();
         self.invalidate();
 
@@ -1623,7 +1625,7 @@ impl GitBackend for HybridBackend {
 
         self.dropped.store(0, Ordering::Relaxed);
         let stash = self.newest_stash()?;
-        let result = command.cwd(&self.workdir).takes_locks().signs().run();
+        let result = command.cwd(&self.workdir).takes_locks().may_ask().run();
         self.invalidate();
         self.count_dropped(&result);
 
@@ -1682,6 +1684,7 @@ impl GitBackend for HybridBackend {
         // exactly that reason.
         self.write(
             GitCommand::new("reset")
+                .may_ask()
                 .arg(mode.flag())
                 .arg(id.to_hex())
                 .arg("--"),
@@ -1740,7 +1743,7 @@ impl GitBackend for HybridBackend {
             .env("GIT_EDITOR", "true")
             .cwd(&self.workdir)
             .takes_locks()
-            .signs()
+            .may_ask()
             .run();
         self.invalidate();
         if state == RepoState::Rebasing {

@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use hidegit_core::ask::{self, Answer, Conversation, Person, Question, Secret, Wanted};
 use hidegit_core::error::{AuthProblem, GitError};
-use hidegit_core::ops::{CancelToken, FetchOpts, ProgressSink, ProgressUpdate, PullOpts};
+use hidegit_core::ops::{
+    CancelToken, CheckoutTarget, FetchOpts, ProgressSink, ProgressUpdate, PullOpts,
+};
 use hidegit_core::{GitBackend as _, HybridBackend, clone_repository};
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
@@ -585,4 +587,54 @@ fn no_passphrase_is_no_commit_and_no_tag_and_no_change() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Git LFS fetches what is checked out, from a server of its own, and that can want a
+/// password. The filter here asks the way that Git LFS does.
+#[test]
+fn a_checkout_asks_what_a_filter_needs() {
+    if ran_without_own() {
+        return;
+    }
+    let place = Place::new();
+    let work = place.path().join("filtered");
+    std::fs::create_dir(&work).unwrap();
+    let sh = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-ec", script])
+            .current_dir(&work)
+            .output();
+        let out = out.unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    sh(
+        "git init -q -b main . && git config user.name T && git config user.email t@example.invalid
+        git commit -q --allow-empty -m first && git switch -q -c other
+        echo '* filter=far' > .gitattributes && echo pointer > f && git add . && git commit -qm f
+        git switch -q main && git config credential.helper '' && git config filter.far.required true
+        cat > .git/fetch <<'END'
+cat > /dev/null
+said=$(printf 'protocol=https\nhost=far.invalid\nusername=u\n\n' | git credential fill) || exit 1
+echo \"$said\" | sed -n s/^password=//p
+END
+        git config filter.far.smudge 'sh .git/fetch'",
+    );
+    let backend = HybridBackend::open(&work).unwrap();
+    let other = CheckoutTarget::Branch("other".to_owned());
+
+    let nobody = Started::by(|_, _| Answer::Cancelled);
+    let refused = ask::during(nobody.0, || backend.checkout(&other)).unwrap_err();
+    assert!(matches!(refused, GitError::Cancelled { .. }), "{refused:?}");
+    sh("git reset -q --hard main && git switch -q main");
+
+    let somebody = Started::by(|_, _| given("the content"));
+    ask::during(somebody.0, || backend.checkout(&other)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.join("f")).unwrap(),
+        "the content\n"
+    );
 }

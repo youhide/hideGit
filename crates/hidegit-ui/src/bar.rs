@@ -379,6 +379,27 @@ fn then_push(ahead: usize) -> &'static str {
 }
 
 /// Two lines beside an icon, the whole height of the bar.
+/// What the third cell says instead of the next step.
+fn under_way(how_far: String, what: String, theme: Theme) -> Div {
+    let how_far = div().truncate().text_xs().child(how_far);
+    let what_it_is = div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD);
+    div()
+        .debug_selector(|| "bar-running".into())
+        .relative()
+        .h_full()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(how_far.text_color(theme.muted))
+                .child(what_it_is.child(what)),
+        )
+}
+
 fn cell(
     id: impl Into<ElementId>,
     glyph: Icon,
@@ -541,6 +562,10 @@ impl Bar {
             Some(operation) => self
                 .running(index, operation, text, theme)
                 .into_any_element(),
+            None if repo.working.is_some() => {
+                let what = repo.working.as_deref().unwrap_or_default();
+                Self::working(what, text, theme).into_any_element()
+            }
             None => self
                 .next_step(index, repo, text, theme, cx)
                 .into_any_element(),
@@ -555,6 +580,12 @@ impl Bar {
             .border_color(theme.border)
             .child(cell)
             .children(self.panel(|open| matches!(open, Open::Sync(_)), window))
+    }
+
+    /// Something that is done here, takes a while, and is not stopped half way.
+    fn working(what: &str, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
+        let above = text.get("operation.working").to_owned();
+        under_way(above, what.to_owned(), theme)
     }
 
     /// The one thing to do next, and a menu with the others.
@@ -639,33 +670,7 @@ impl Bar {
         theme: Theme,
     ) -> impl IntoElement + use<> {
         let cancel = self.sends(Message::Repo(index, RepoMessage::OperationCancelled));
-        div()
-            .debug_selector(|| "bar-running".into())
-            .relative()
-            .h_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted)
-                            .child(operation.detail(text)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(operation.label.clone()),
-                    ),
-            )
+        under_way(operation.detail(text), operation.label.clone(), theme)
             .child(
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

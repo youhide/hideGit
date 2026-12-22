@@ -39,7 +39,8 @@ Layout sketches are structural, not visual design.
 4. **Destructive actions are distinguishable.** Discard, hard reset and force push are visually and
    textually distinct from everything else, and say exactly what will be lost.
 5. **Keyboard-complete.** Every action reachable by mouse is reachable by keyboard.
-6. **Never block on I/O.** Anything slow shows progress and can be cancelled.
+6. **Never block on I/O.** What takes a while says that it is under way. What talks to a remote says how far it is,
+   and can be cancelled.
 
 ## Screen inventory
 
@@ -54,7 +55,7 @@ Layout sketches are structural, not visual design.
 | Conflict resolver | Ours, theirs, and the result between them |
 | Rebase plan | The commits an interactive rebase would replay |
 | Pull request | One pull request, as the forge has it |
-| Settings | A window of its own: everything that is otherwise in TOML |
+| Settings | A window of its own: what `config.toml` keeps, except the shortcuts |
 | Device-flow dialog | The code, the way to the browser, and progress |
 
 ## Application state
@@ -408,13 +409,11 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 - Hunk headers carry a stage/unstage action; the file header carries one for the whole file
 - Clicking a changed line picks it out; the file header then offers those lines instead, because
   acting on the whole hunk would silently include what was left out
-- A chosen line is marked twice: a bar in the margin and a brighter background. The background is
-  *brightened*, not tinted toward the accent — the accent is a bright blue and the line backgrounds
-  are very dark, so blending turns a removal purple and an addition teal, trading the added/removed
-  reading away rather than adding to it
+- A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
+  text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
 - Word-level intra-line highlighting on modified lines
-- Whitespace-change toggle; large-file and binary-file placeholders rather than a hang
+- Large-file and binary-file placeholders rather than a hang. There is no way to leave out changes of whitespace
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a
   diff of the plumbing. hideGit recognises the pointer and reports the size instead: `1.0 KiB →
@@ -558,7 +557,8 @@ and nothing to dismiss, so it is not a toast — the list says so where somebody
 requests, which is where the question comes up.
 
 Notifications are native OS notifications, individually toggleable, with per-repository enable and
-quiet hours. Clicking one focuses hideGit with that PR selected.
+quiet hours. A click on one does nothing of hideGit's own: it is sent and not listened to, so the pull request
+is found in the list.
 
 Preferences live in `config.toml` under `[alerts]`, and every value has a working default, so the
 section need not exist:
@@ -657,7 +657,7 @@ command palette, or from a control on screen.
 | `PageUp` / `PageDown` | Move by twenty |
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
-| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is fifteen rows |
+| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is short |
 | `G` then `W` | Go to the working directory |
 | **Working directory** | |
 | `Space` | Stage / unstage the open file |
@@ -855,7 +855,8 @@ What an update of a submodule would replace *inside the submodule* is not looked
 refuses anywhere, and replaces an ignored file without a word.
 
 **What Git and `ssh` would ask in a terminal is asked in a dialog**: a user name, a password or token, the
-passphrase of a key, whether to trust a server, and anything else that wants a text. Its title is the operation
+passphrase of a key, whether to trust a server, and anything else that wants a text. That goes for a checkout too,
+when Git LFS has to fetch the files. Its title is the operation
 that somebody started, with the remote. hideGit's own words are above the field, and what Git or `ssh` says is
 below it, monospaced and in a box, because part of that can come from the server.
 
@@ -885,11 +886,14 @@ something the user chose.
 **An action that cannot work is absent, or off with the reason beside it.** Delete is not offered for the branch
 you are standing on, nor for the only branch in the repository. Checking out is off in the middle of a rebase.
 
-**Long operations.** Anything that may exceed roughly 300ms shows progress with a real unit
-(objects, commits, bytes) and a cancel button. Cancellation kills the subprocess and then reports
-honestly if the repository was left mid-operation — including a stale `index.lock`, which is
-reported rather than silently removed. See
-[ADR-0005](./adr/0005-progress-and-cancellation.md).
+**Long operations.** What talks to a remote shows its progress with a real unit (objects, commits, bytes) and a
+cancel button, in the third cell of the bar. Cancellation kills the subprocess and then reports honestly if the
+repository was left mid-operation — including a stale `index.lock`, which is reported rather than silently
+removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
+
+A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
+cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
+one that is stopped half way leaves files of both sides behind.
 
 **Anything whose length nobody chose scrolls, and is capped before it does.** A commit message takes at most
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as

@@ -114,7 +114,7 @@ pub struct GitCommand {
     /// Read-adjacent commands set `GIT_OPTIONAL_LOCKS=0` so a background
     /// refresh never contends with something the user started.
     takes_locks: bool,
-    signs: bool,
+    may_ask: bool,
     /// Variables set deliberately for this invocation, on top of the
     /// allowlist. Used for the `GIT_*` knobs a specific command needs.
     extra_env: Vec<(OsString, OsString)>,
@@ -128,7 +128,7 @@ impl GitCommand {
             args: vec![OsString::from(subcommand)],
             cwd: None,
             takes_locks: false,
-            signs: false,
+            may_ask: false,
             extra_env: Vec::new(),
         }
     }
@@ -156,11 +156,12 @@ impl GitCommand {
         self
     }
 
-    /// Marks a command that makes commits or a tag, which can have to be signed: it may
-    /// ask for the passphrase of the key, if somebody is there.
+    /// Marks a local command that can want something from somebody, if there is one:
+    /// the passphrase of the key that signs a commit or a tag, or what the server of
+    /// Git LFS asks for when files are checked out.
     #[must_use]
-    pub fn signs(mut self) -> Self {
-        self.signs = true;
+    pub fn may_ask(mut self) -> Self {
+        self.may_ask = true;
         self
     }
 
@@ -284,7 +285,7 @@ impl GitCommand {
     /// file: patches go to `git apply --cached` this way, which is what makes
     /// hunk- and line-level staging one code path.
     pub fn run_with_stdin(&self, input: Option<&[u8]>) -> Result<GitOutput, GitError> {
-        let present = self.signs.then(crate::ask::present).flatten();
+        let present = self.may_ask.then(crate::ask::present).flatten();
         let Some(conversation) = present else {
             return self.run_to_the_end(input, Vec::new());
         };

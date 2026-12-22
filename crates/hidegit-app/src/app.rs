@@ -102,10 +102,15 @@ where
     )
 }
 
-/// The same for something that somebody has just started and that makes commits or a
-/// tag. The key that signs them can be locked, and then whoever is there is asked, for
-/// the `operation` that this is.
-fn signing<T, F>(
+/// How long something takes before the window says that it is under way.
+const NOTICED: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The same for something that somebody has just started, on this machine.
+///
+/// They are asked what the `operation` needs: the key that signs a commit can be
+/// locked, and the server of Git LFS can want a password. If it takes a while, the
+/// window says what it is doing.
+fn started<T, F>(
     operation: String,
     f: F,
     done: fn(usize, Result<T, UiError>) -> Message,
@@ -118,12 +123,14 @@ where
     // Spawned on the stream's first poll, for the reason `streaming` gives.
     let start = async move {
         let (window, questions) = mpsc::unbounded();
-        let worker = tokio::task::spawn_blocking(move || {
+        let label = operation.clone();
+        let mut worker = tokio::task::spawn_blocking(move || {
             let person = AtTheWindow { window, operation };
             ask::during(Conversation::with(person), f)
         });
-        let finish = async move {
-            let result = match worker.await {
+        let working = move |what| Message::Repo(index, RepoMessage::Working(what));
+        let finished = move |joined: Result<Result<T, GitError>, tokio::task::JoinError>| {
+            let result = match joined {
                 Ok(result) => result.map_err(UiError::from),
                 Err(join) => Err(UiError::new(
                     "a background Git operation panicked",
@@ -132,7 +139,22 @@ where
             };
             done(index, result)
         };
-        questions.chain(stream::once(finish))
+        let progress = async move {
+            match tokio::time::timeout(NOTICED, &mut worker).await {
+                Ok(joined) => stream::iter([finished(joined)]).left_stream(),
+                Err(_) => {
+                    let ends = async move {
+                        let last = finished(worker.await);
+                        stream::iter([working(None), last])
+                    };
+                    let begins = stream::iter([working(Some(label))]);
+                    begins.chain(stream::once(ends).flatten()).right_stream()
+                }
+            }
+        };
+        // The questions first: all of them were asked before the end.
+        let first = |_: &mut ()| stream::PollNext::Left;
+        stream::select_with_strategy(questions, stream::once(progress).flatten(), first)
     };
     Task::stream(stream::once(start).flatten())
 }
@@ -1220,6 +1242,7 @@ impl Hidegit {
             worktrees: opened.worktrees,
             divergence: HashMap::new(),
             pending: None,
+            working: None,
             graph,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
@@ -2043,7 +2066,8 @@ impl Hidegit {
                     return Task::none();
                 }
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.checkout(&target))
+                let label = self.app.text.get("operation.checkout").to_owned();
+                started(label, move || backend.checkout(&target), written, index)
             }
 
             RepoMessage::BranchCreateRequested { name, from } => {
@@ -2167,7 +2191,9 @@ impl Hidegit {
                 };
 
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.add_worktree(&into, &spec))
+                let label = self.app.text.get("operation.worktree").to_owned();
+                let work = move || backend.add_worktree(&into, &spec);
+                started(label, work, written, index)
             }
 
             // A cancelled picker is not an event worth reporting.
@@ -2309,6 +2335,11 @@ impl Hidegit {
                         .push(&remote, &spec, progress, cancel)
                         .map(OperationOutcome::Pushed)
                 })
+            }
+
+            RepoMessage::Working(what) => {
+                repo.working = what;
+                Task::none()
             }
 
             RepoMessage::OperationProgress(id, update) => {
@@ -2757,7 +2788,7 @@ impl Hidegit {
             RepoMessage::MergeRequested(from) => {
                 let backend = Arc::clone(&repo.backend);
                 let operation = self.app.text.fill("operation.merge", &[("branch", &from)]);
-                signing(
+                started(
                     operation,
                     move || backend.merge(&from, &MergeOpts::default()),
                     |index, result| {
@@ -2874,7 +2905,7 @@ impl Hidegit {
                     RebasePlan::Ordinary
                 };
                 let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
-                signing(
+                started(
                     operation,
                     move || backend.rebase(&onto, &plan),
                     |index, result| {
@@ -2991,7 +3022,7 @@ impl Hidegit {
                 repo.rewords.clone_from(&messages);
                 let backend = Arc::clone(&repo.backend);
                 let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
-                signing(
+                started(
                     operation,
                     move || reword::rebase(&*backend, &onto, &plan, &messages),
                     |index, result| {
@@ -3021,7 +3052,7 @@ impl Hidegit {
                     .app
                     .text
                     .fill("operation.cherry-pick", &[("commit", &id.short(7))]);
-                signing(
+                started(
                     operation,
                     move || backend.cherry_pick(&[id]),
                     |index, result| {
@@ -3037,7 +3068,7 @@ impl Hidegit {
                     .app
                     .text
                     .fill("operation.revert", &[("commit", &id.short(7))]);
-                signing(
+                started(
                     operation,
                     move || backend.revert(&[id]),
                     |index, result| {
@@ -3104,7 +3135,13 @@ impl Hidegit {
 
             RepoMessage::ResetConfirmed { to, mode } => {
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.reset(&StartPoint::Commit(to), mode))
+                let commit = to.short(7);
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.reset", &[("commit", &commit)]);
+                let work = move || backend.reset(&StartPoint::Commit(to), mode);
+                started(label, work, written, index)
             }
 
             // ---- the conflict resolver ----
@@ -3314,7 +3351,7 @@ impl Hidegit {
                     "operation.continue",
                     &[("operation", &operation_verb(repo.state))],
                 );
-                signing(
+                started(
                     operation,
                     move || reword::control(&*backend, control, &messages),
                     |index, result| {
@@ -3425,7 +3462,7 @@ impl Hidegit {
                 let backend = Arc::clone(&repo.backend);
                 let spec = TagSpec { name, at, message };
                 let operation = self.app.text.fill("operation.tag", &[("name", &spec.name)]);
-                signing(
+                started(
                     operation,
                     move || backend.create_tag(&spec),
                     |index, result| {
@@ -3619,7 +3656,7 @@ impl Hidegit {
                 let backend = Arc::clone(&repo.backend);
 
                 let operation = self.app.text.get("operation.commit").to_owned();
-                signing(
+                started(
                     operation,
                     move || backend.create_commit(&message, opts),
                     |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
@@ -3674,7 +3711,7 @@ impl Hidegit {
                     made
                 };
                 let operation = self.app.text.get("operation.commit").to_owned();
-                signing(
+                started(
                     operation,
                     work,
                     |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
@@ -4850,12 +4887,15 @@ fn ask_how_to_pull(
         )
 }
 
+fn written(index: usize, result: Result<(), UiError>) -> Message {
+    Message::Repo(index, RepoMessage::WriteFinished(Box::new(result)))
+}
+
 fn write_task<F>(index: usize, f: F) -> Task<Message>
 where
     F: FnOnce() -> Result<(), GitError> + Send + 'static,
 {
-    blocking(f)
-        .map(move |result| Message::Repo(index, RepoMessage::WriteFinished(Box::new(result))))
+    blocking(f).map(move |result| written(index, result))
 }
 
 /// The path the staging view currently has open, and which list it is in.
