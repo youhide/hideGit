@@ -43,6 +43,6 @@
 		</dict>
 	</array>
 	<key>NSHumanReadableCopyright</key>
-	<string>GPL-3.0-only © hideGit contributors</string>
+	<string>MIT OR Apache-2.0 © hideGit contributors</string>
 </dict>
 </plist>

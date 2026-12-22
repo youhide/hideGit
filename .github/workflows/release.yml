@@ -81,7 +81,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive `
-            -Path target/release/hidegit.exe, target/release/git, LICENSE, README.md `
+            -Path target/release/hidegit.exe, target/release/git, LICENSE-MIT, LICENSE-APACHE, README.md `
             -DestinationPath "dist/hidegit-$env:VERSION-windows-x86_64.zip"
 
       # Fetched at one version and checked against its hash, because the runner's
@@ -162,7 +162,7 @@ jobs:
           cp packaging/linux/install.sh "$stage/"
           cp packaging/linux/com.youhide.hidegit.desktop "$stage/"
           cp -R assets/generated/hicolor "$stage/"
-          cp LICENSE README.md assets/fonts/LICENSE-DejaVu.txt "$stage/"
+          cp LICENSE-MIT LICENSE-APACHE README.md assets/fonts/LICENSE-DejaVu.txt "$stage/"
           tar -czf "dist/${stage}.tar.gz" "$stage"
 
       - name: .deb and .rpm

@@ -5,7 +5,7 @@ Guidance for Claude Code and other AI assistants working in this repository.
 ## What this project is
 
 hideGit is a cross-platform desktop Git client written in Rust with [GPUI](https://gpui.rs), licensed
-GPL-3.0. Alongside the usual repository operations it provides pull request
+MIT OR Apache-2.0. Alongside the usual repository operations it provides pull request
 alerts: native desktop notifications for review requests, CI status changes and newly conflicting
 PRs.
 

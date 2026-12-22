@@ -740,7 +740,7 @@
 "menu.window" = "Janela"
 "menu.help" = "Ajuda"
 "menu.about" = "Sobre o hideGit"
-"menu.about.detail" = "Versão {version}. Um cliente Git para desktop, software livre sob a GPL-3.0."
+"menu.about.detail" = "Versão {version}. Um cliente Git para desktop, software livre sob MIT ou Apache-2.0."
 "menu.about.close" = "Fechar"
 "menu.services" = "Serviços"
 "menu.hide" = "Ocultar o hideGit"

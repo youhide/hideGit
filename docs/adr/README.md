@@ -12,7 +12,7 @@ and re-litigated every six months.
 | [0001](./0001-gui-toolkit-iced.md) | Use iced as the GUI toolkit | Superseded by 0010 |
 | [0002](./0002-git-backend-hybrid.md) | Hybrid Git backend: gitoxide for reads, `git` CLI for writes | Accepted, amended by 0011 |
 | [0003](./0003-forge-github-first.md) | GitHub first, behind a `Forge` trait; device flow, no embedded secret | Accepted |
-| [0004](./0004-license-gpl3.md) | License under GPL-3.0 | Accepted |
+| [0004](./0004-license-gpl3.md) | License under GPL-3.0 | Superseded by 0014 |
 | [0005](./0005-progress-and-cancellation.md) | Progress and cancellation by parsing stderr and killing the child | Accepted |
 | [0006](./0006-poll-pull-requests-over-graphql.md) | Poll pull request state over GraphQL, not conditional REST | Accepted |
 | [0007](./0007-rebase-plan-through-the-environment.md) | Drive interactive rebase by handing the plan through the environment | Accepted |
@@ -22,6 +22,7 @@ and re-litigated every six months.
 | [0011](./0011-a-git-of-our-own-in-reserve.md) | A Git of our own, in reserve on macOS and Windows | Accepted |
 | [0012](./0012-menus-drawn-by-gpui.md) | The same menus on every platform, through GPUI | Accepted |
 | [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
+| [0014](./0014-mit-or-apache-license.md) | License under MIT or Apache-2.0, like the rest of the family | Accepted |
 
 ## Conventions
 
