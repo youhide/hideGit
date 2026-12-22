@@ -972,6 +972,15 @@ pub(crate) fn is_ancestor(
     Ok(count_excluding(repo, ancestor, descendant)? == 0)
 }
 
+/// How many of `commits` are merges.
+pub(crate) fn merges_of(repo: &gix::Repository, commits: &[ObjectId]) -> Result<usize, GitError> {
+    let mut merges = 0;
+    for id in commits {
+        merges += usize::from(parent_count(repo, *id)? > 1);
+    }
+    Ok(merges)
+}
+
 /// The commits `from` reaches that `hidden` does not.
 pub(crate) fn only_in(
     repo: &gix::Repository,

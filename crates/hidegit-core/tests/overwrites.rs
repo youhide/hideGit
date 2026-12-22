@@ -141,6 +141,15 @@ fn a_rebase() {
         onto("HEAD~1", true),
         "git rebase HEAD~1",
     );
+    // Onto its own past, there is something to do when there is a merge to flatten.
+    let merged = "echo m > m; git add m; git commit -qm m; git merge -q side
+                  git rm -q -r --cached u i.log logs d; rm -rf u i.log logs d; git commit -qm gone";
+    compare(
+        "over a merge",
+        merged,
+        onto("HEAD~2", true),
+        "git rebase HEAD~2",
+    );
     // The files come and go in the middle, and are in neither end.
     let passing = "git merge -q side; git rm -q -r --cached u i.log logs d
                    rm -rf u i.log logs d; git commit -qm gone

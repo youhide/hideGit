@@ -584,9 +584,14 @@ impl GitBackend for HybridBackend {
                 let (onto, Some(head)) = (self.commit_of(onto)?, head) else {
                     return Ok(Vec::new());
                 };
-                if !(*ordinary && gix_read::is_ancestor(&repo, onto, head)?) {
+                let own = gix_read::only_in(&repo, head, onto)?;
+                // On top of it already, unless there is a merge to flatten.
+                let done = *ordinary
+                    && gix_read::is_ancestor(&repo, onto, head)?
+                    && gix_read::merges_of(&repo, &own)? == 0;
+                if !done {
                     plan.checkouts.push(onto);
-                    for id in gix_read::only_in(&repo, head, onto)? {
+                    for id in own {
                         plan.replay(&repo, id, false)?;
                     }
                 }
