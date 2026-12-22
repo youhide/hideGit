@@ -27,6 +27,10 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > [GPUI](https://gpui.rs) and with the look it shares with its sibling
 > [hideTerm](https://github.com/youhide/hideTerm). It is not in a release yet: 0.0.3 has the old one.
 > [The plan](./docs/GPUI_MIGRATION.md) says what is left.
+>
+> **Known problem in 0.0.3:** showing the diff of some files stops the window from answering and uses up
+> memory. A block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. It is
+> fixed in the code, and the next release has the fix.
 
 ## Why hideGit
 
