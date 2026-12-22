@@ -48,9 +48,14 @@ pub fn clone_repository(
         .arg("--progress")
         .operands([OsStr::new(url), into.as_os_str()]);
 
-    command
-        .run_streaming(progress, cancel)
-        .map_err(|error| classify_remote_failure(url, error))?;
+    command.run_streaming(progress, cancel).map_err(|error| {
+        // Git takes this away itself when it is asked to stop, but not when it had
+        // to be killed. It was not there before, so nothing in it is anybody's.
+        if matches!(error, GitError::Cancelled { .. }) && into.exists() {
+            let _ = std::fs::remove_dir_all(into);
+        }
+        classify_remote_failure(url, error)
+    })?;
 
     Ok(into.to_path_buf())
 }

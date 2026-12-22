@@ -51,6 +51,8 @@ gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] 
 # The filesystem watcher behind automatic status refresh. Debounced: an editor
 # save is several events, and a `git` command is hundreds.
 notify-debouncer-full = "0.6"
+# Stops a whole group of processes, which the standard library cannot.
+rustix = { version = "1", features = ["process"] }
 thiserror = "2"
 time = "0.3"
 tracing = "0.1"

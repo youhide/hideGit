@@ -4032,6 +4032,7 @@ dependencies = [
  "gix",
  "hidegit-core",
  "notify-debouncer-full",
+ "rustix",
  "tempfile",
  "thiserror 2.0.19",
  "time",

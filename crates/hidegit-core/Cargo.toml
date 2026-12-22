@@ -19,6 +19,9 @@ thiserror.workspace = true
 time.workspace = true
 tracing.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 # A self dev-dependency, so integration tests and benchmarks — which link the
 # library as an ordinary crate and therefore never see `cfg(test)` — still get

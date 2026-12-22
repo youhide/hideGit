@@ -814,10 +814,11 @@ Stated plainly, because a reader should meet these here rather than discover the
    stderr, which has no machine form, and the fetch and push summaries, where
    [ADR-0005](./adr/0005-progress-and-cancellation.md) records why. All three fail soft — an
    unrecognised line costs a summary entry, never the operation.
-3. **Cancelling a network operation on Windows may leave a helper process behind.** Killing a process
-   there does not kill its children, and `git` spawns `git-remote-https` or an SSH client. Nothing in
-   a hermetic test suite is slow enough to exercise this, so it is a known gap rather than a solved
-   problem. ([ADR-0005](./adr/0005-progress-and-cancellation.md))
+3. **Cancelling a network operation is only tested on Linux and macOS.** `git` starts others for the
+   connection, and they are stopped with it: on Unix as one group, which is asked first so that `git`
+   takes away its locks and half-written packs, and killed after three seconds. Windows has no such
+   request, so there `taskkill` ends them all at once, and nothing in the suite runs that.
+   ([ADR-0005](./adr/0005-progress-and-cancellation.md))
 4. **Credential helpers and SSH passphrases are not covered by the test suite.** Every remote in it
    is a bare repository on a local path, which needs no authentication. `GIT_TERMINAL_PROMPT=0` makes
    a missing credential fail fast rather than hang, and the failure is classified into `AuthError` —

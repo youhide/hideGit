@@ -17,8 +17,8 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::error::{GitError, Version};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
@@ -344,6 +344,10 @@ impl GitCommand {
             command.current_dir(cwd);
         }
 
+        // `git` starts others for the connection, and they are stopped with it.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -391,12 +395,9 @@ impl GitCommand {
 
         loop {
             if cancel.is_cancelled() {
-                // Killing the child closes both pipes, which is what lets the
-                // reader threads finish rather than blocking for ever.
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stderr_reader.join();
-                let _ = stdout_reader.join();
+                stop(&mut child, &incoming);
+                // The threads that read are not waited for. They end with the pipes,
+                // and those are open for as long as anybody down the line holds them.
                 return Err(self.cancelled());
             }
 
@@ -451,6 +452,62 @@ impl GitCommand {
             .and_then(index_lock);
 
         GitError::Cancelled { stale_lock }
+    }
+}
+
+/// How long `git` has to clean up after itself.
+const TIME_TO_CLEAN_UP: Duration = Duration::from_secs(3);
+
+/// Stops `git` and everything it started: the program behind the connection, the
+/// one that unpacks. They hold its pipes, and one that waits for a server that says
+/// nothing does not notice that `git` is gone.
+///
+/// Asked first and killed after a while. Asked, `git` takes away its locks, the
+/// packs it was writing and the folder of a clone.
+fn stop(child: &mut Child, output: &std::sync::mpsc::Receiver<Vec<u8>>) {
+    signal_all(child, false);
+    let end = Instant::now() + TIME_TO_CLEAN_UP;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match output.recv_timeout(left) {
+            Ok(_) => {}
+            // Every one of them has let go of the pipe.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            // Somebody is there still, so the group is, and is this one.
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                signal_all(child, true);
+                break;
+            }
+        }
+    }
+    // Without its pipe it is as good as gone.
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn signal_all(child: &Child, at_once: bool) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let signal = if at_once { Signal::KILL } else { Signal::TERM };
+    // It leads a group of its own, by its own number.
+    if let Err(error) = kill_process_group(Pid::from_child(child), signal) {
+        tracing::debug!(%error, "nothing left to stop");
+    }
+}
+
+/// There is no asking on Windows: a program without a window has nothing to be
+/// asked through. So the first time already takes them all.
+#[cfg(not(unix))]
+fn signal_all(child: &Child, _at_once: bool) {
+    let stopped = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if let Err(error) = stopped {
+        tracing::warn!(%error, "could not stop what git had started");
     }
 }
 
