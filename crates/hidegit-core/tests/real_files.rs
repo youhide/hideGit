@@ -341,3 +341,23 @@ fn discarding_never_deletes_what_took_the_place_of_the_file() {
     backend.discard(&both).unwrap();
     assert_eq!(repo.sh("cat folder/x"), "1");
 }
+
+/// `git status` lists it and hideGit did not, so it could be neither staged nor
+/// seen; and discarding it emptied the file and left it there.
+#[test]
+fn a_file_added_by_name_only_is_a_new_file() {
+    let repo = Repo::holding("echo 1 > other");
+    repo.sh("echo one > new && echo two > gone && git add --intent-to-add new gone");
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    assert_eq!(status.untracked, [Path::new("gone"), Path::new("new")]);
+    assert!(status.unstaged.is_empty() && status.staged.is_empty());
+
+    backend.discard(&[Path::new("gone")]).unwrap();
+    assert!(!repo.path().join("gone").exists());
+    backend.stage(&[Path::new("new")]).unwrap();
+    assert_eq!(
+        repo.sh("git status --porcelain; git show :new"),
+        "A  new\none"
+    );
+}

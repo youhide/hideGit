@@ -506,6 +506,15 @@ impl GitBackend for HybridBackend {
             }
         }
 
+        // `git clean` leaves alone what the index has the name of, and `git restore`
+        // would put back the nothing that goes with it.
+        let named = |path: &&Path| gix_read::is_only_named(&self.repo(), path);
+        let named: Vec<&Path> = untracked.iter().copied().filter(named).collect();
+        if !named.is_empty() {
+            let forget = GitCommand::new("rm").args(["--cached", "--quiet"]);
+            self.write(forget.paths(&named))?;
+        }
+
         if !untracked.is_empty() {
             // `-d` because an untracked entry may be a whole directory: the
             // status walk collapses one into a single row.

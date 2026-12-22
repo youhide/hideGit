@@ -1651,6 +1651,14 @@ fn index_entry<'a>(index: &'a gix::index::File, path: &Path) -> Option<&'a gix::
     index.entry_by_path(name.as_ref())
 }
 
+/// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
+pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
+    repo.index_or_empty().is_ok_and(|index| {
+        let named = gix::index::entry::Flags::INTENT_TO_ADD;
+        index_entry(&index, path).is_some_and(|entry| entry.flags.contains(named))
+    })
+}
+
 /// Whether the index has a submodule at `path`.
 pub(crate) fn is_submodule(repo: &gix::Repository, path: &Path) -> bool {
     repo.index_or_empty()
@@ -2210,11 +2218,11 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
                     status: ChangeStatus::Modified,
                 })
             }
-            // A file staged with `--intent-to-add` has an index entry that
-            // promises content the object database does not have yet. Nothing
-            // has changed relative to that promise, so there is nothing to
-            // report. `NeedsUpdate` is a cache hint, not a change at all.
-            EntryStatus::IntentToAdd | EntryStatus::NeedsUpdate(_) => {}
+            // `git add --intent-to-add` puts the name in the index and nothing of
+            // the content, so this is still a new file that no `git add` has seen.
+            EntryStatus::IntentToAdd => status.untracked.push(path_from(rela_path.as_ref())),
+            // A cache hint, not a change at all.
+            EntryStatus::NeedsUpdate(_) => {}
         },
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {
