@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Builds the website's documentation from the Markdown in the repository.
+"""Builds the website's documentation from the guide in docs/guide/.
 
-The Markdown stays the one source: README's sections about installing and the documents
-in docs/ become pages under docs/ on the website, with links between them
-kept on the site and every other link sent to the file on GitHub.
+It is for the people who use hideGit. How hideGit is made (architecture, decisions,
+roadmap) stays in the repository, for the people who work on it. Links between pages
+and pictures stay on the site, and every other link goes to the file on GitHub.
 
 Usage: scripts/build-docs.py <output directory>
 Needs the `markdown` package (pip install markdown).
@@ -23,20 +23,19 @@ SPONSOR = "https://github.com/sponsors/youhide"
 
 # (page, title, what it is about, source file)
 PAGES = [
-    ("index", "Getting started", "What hideGit needs, how to install it and how to build it.", "README.md"),
-    ("architecture", "Architecture", "How the code is split and how data flows through it.", "docs/ARCHITECTURE.md"),
-    ("commit-graph", "Commit graph", "How the lanes are laid out, and how fast.", "docs/COMMIT_GRAPH.md"),
-    ("roadmap", "Roadmap", "Where hideGit is going, milestone by milestone.", "docs/ROADMAP.md"),
+    ("index", "Getting started", "Install hideGit, open a repository and make your first commit.", "docs/guide/getting-started.md"),
+    ("committing", "Committing changes", "Choose what goes in, by file or by line, and undo it.", "docs/guide/committing.md"),
+    ("branches", "Branches and syncing", "Branches, pull, push, merge, tags and worktrees.", "docs/guide/branches.md"),
+    ("history", "History", "Find a commit, read it, and undo or copy it.", "docs/guide/history.md"),
+    ("rebase-and-conflicts", "Rebase and conflicts", "Tidy up your commits and settle conflicts without a terminal.", "docs/guide/rebase-and-conflicts.md"),
+    ("pull-requests", "Pull requests", "Your pull requests on GitHub, and notifications about them.", "docs/guide/pull-requests.md"),
+    ("settings", "Settings and themes", "Editor, terminal, themes and the settings file.", "docs/guide/settings.md"),
+    ("shortcuts", "Keyboard shortcuts", "Every shortcut, and how to use your own.", "docs/guide/shortcuts.md"),
+    ("troubleshooting", "Troubleshooting", "Passwords, SSH keys, missing pull requests and Linux.", "docs/guide/troubleshooting.md"),
 ]
 PAGE_OF = {source: page for page, _, _, source in PAGES}
 
 LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
-
-
-def getting_started() -> str:
-    """README from "Requirements" to "Built with", as a page of its own."""
-    text = (ROOT / "README.md").read_text()
-    return "# Getting started\n\n" + text[text.index("## Requirements") : text.index("## Built with")]
 
 
 def rewrite_links(text: str, source: str) -> str:
@@ -50,9 +49,8 @@ def rewrite_links(text: str, source: str) -> str:
         path, _, anchor = target.partition("#")
         resolved = posixpath.normpath(posixpath.join(base, path)) if path else source
         anchor = f"#{anchor}" if anchor else ""
-        # Only README's sections about installing are on the site.
-        if resolved == "README.md" and anchor[1:] not in ("requirements", "installing", "building-from-source", "installing-locally"):
-            return f"{label}({GITHUB}/blob/main/README.md{anchor})"
+        if resolved.startswith("site/"):
+            return f"{label}(../{resolved.removeprefix('site/')})"
         if resolved in PAGE_OF:
             return f"{label}({PAGE_OF[resolved]}.html{anchor})"
         return f"{label}({GITHUB}/blob/main/{resolved}{anchor})"
@@ -160,7 +158,7 @@ TEMPLATE = """<!DOCTYPE html>
 def build(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     for index, (page, title, about, source) in enumerate(PAGES):
-        text = getting_started() if source == "README.md" else (ROOT / source).read_text()
+        text = (ROOT / source).read_text()
         text = rewrite_links(text, source)
         md = markdown.Markdown(
             extensions=["extra", "sane_lists", "toc"],

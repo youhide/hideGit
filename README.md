@@ -81,7 +81,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - **There is no list of the reflog, and no way to leave changes of whitespace out of a diff.**
 - **The Windows build is not signed.**
 
-The [roadmap](./docs/ROADMAP.md) has the detail, milestone by milestone.
+How to use it all is in [the guide](https://youhide.github.io/hideGit/docs/). The
+[roadmap](./docs/ROADMAP.md) has the detail, milestone by milestone.
 
 ## What it looks like
 
