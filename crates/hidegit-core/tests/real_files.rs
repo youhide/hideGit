@@ -656,3 +656,52 @@ fn a_sparse_index_is_read_like_any_other() {
     let paths: Vec<_> = staged.iter().map(|change| &*change.path).collect();
     assert_eq!(paths, [Path::new("out/more")], "{staged:?}");
 }
+
+/// A merge brought `theirs` into `main`, and `other` has neither.
+fn with_a_merge() -> Repo {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git branch other
+         git switch -q -c side && echo 1 > theirs && git add . && git commit -qm theirs
+         git switch -q main && echo 1 > ours && git add . && git commit -qm ours
+         git merge -q --no-ff -m joined side");
+    repo
+}
+
+/// Git wants to be told which parent the change is against, and refused.
+#[test]
+fn a_merge_is_reverted_and_picked_against_its_first_parent() {
+    let repo = with_a_merge();
+    let merge = ObjectId::from_hex(&repo.sh("git rev-parse HEAD")).unwrap();
+    let backend = repo.backend();
+    assert_eq!(
+        backend.revert(&[merge]).unwrap(),
+        SequenceOutcome::Completed
+    );
+    assert_eq!(repo.sh("git ls-files"), "f\nours");
+    repo.sh("git switch -q other");
+    let picked = backend.cherry_pick(&[merge]).unwrap();
+    assert_eq!(picked, SequenceOutcome::Completed);
+    assert_eq!(repo.sh("git ls-files"), "f\ntheirs");
+}
+
+/// It was refused only when Git came to it, with the ones before it applied.
+#[test]
+fn several_commits_with_a_merge_among_them_are_refused_before_the_first() {
+    let repo = with_a_merge();
+    let id = |name: &str| ObjectId::from_hex(&repo.sh(&format!("git rev-parse {name}"))).unwrap();
+    let (theirs, merge) = (id("side"), id("main"));
+    repo.sh("git switch -q other");
+    let (backend, before) = (repo.backend(), id("HEAD"));
+    let ids = [theirs, merge];
+    for refused in [backend.cherry_pick(&ids), backend.revert(&ids)] {
+        assert!(
+            matches!(refused, Err(GitError::MergeAmongSeveral(which)) if which == merge),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(id("HEAD"), before);
+    assert_eq!(
+        repo.sh("git status --porcelain; ls .git | grep sequencer || true"),
+        ""
+    );
+}

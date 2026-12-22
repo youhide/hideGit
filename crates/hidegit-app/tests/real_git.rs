@@ -297,3 +297,26 @@ fn a_pull_asks_before_it_replaces_an_ignored_file() {
     app.until("it pulled", |app| app.app.repos[0].pending.is_none());
     assert_eq!(repo.sh("cat i.log; git log --format=%s -1"), "1\nlog");
 }
+
+#[test]
+fn reverting_a_merge_says_what_that_takes_back_and_from_where() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git switch -q -c side && echo 1 > theirs && git add . && git commit -qm theirs
+         git switch -q main && echo 1 > ours && git add . && git commit -qm 'my own'
+         git merge -q --no-ff -m joined side",
+    );
+    let merge = ObjectId::from_hex(&repo.sh("git rev-parse HEAD")).unwrap();
+    let mut app = repo.opened();
+    app.until("the history is there", |app| {
+        !app.app.repos[0].graph.commits.is_empty()
+    });
+    app.send(RepoMessage::RevertRequested(merge));
+    app.until("it asks", |app| app.app.confirming.is_some());
+    let asked = app.app.app.confirming.as_ref().unwrap();
+    let parent = repo.sh("git rev-parse --short=7 HEAD^1");
+    let named = format!("{parent} “my own”");
+    assert!(asked.body.contains(&named), "{}", asked.body);
+    app.confirm();
+    app.until("it is reverted", |_| repo.sh("git ls-files") == "f\nours");
+}

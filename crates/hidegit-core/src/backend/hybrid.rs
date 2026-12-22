@@ -329,7 +329,21 @@ impl HybridBackend {
             return Ok(SequenceOutcome::Completed);
         }
 
-        let result = GitCommand::new(subcommand)
+        let mut command = GitCommand::new(subcommand);
+        for id in ids {
+            if !self.is_merge_commit(*id)? {
+                continue;
+            }
+            // Git would refuse it when it comes to it, after the ones before.
+            if ids.len() > 1 {
+                return Err(GitError::MergeAmongSeveral(*id));
+            }
+            // The first parent is the branch that was merged into, so this is what
+            // the merge brought.
+            command = command.arg("--mainline=1");
+        }
+
+        let result = command
             // Without this, a multi-commit sequence opens an editor per commit.
             .env("GIT_EDITOR", "true")
             .operands(ids.iter().map(|id| id.to_hex()))

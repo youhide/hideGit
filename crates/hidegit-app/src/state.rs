@@ -549,6 +549,12 @@ impl GraphView {
         self.commits.is_empty()
     }
 
+    /// Whether a commit is a merge, as far as it is loaded.
+    pub fn is_merge(&self, id: ObjectId) -> bool {
+        let commit = self.commits.iter().find(|commit| commit.id == id);
+        commit.is_some_and(Commit::is_merge)
+    }
+
     /// The page to request next.
     pub fn next_page(&self) -> LogPage {
         LogPage {

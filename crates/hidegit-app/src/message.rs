@@ -783,6 +783,9 @@ pub enum RepoMessage {
     PlanDismissed,
     CherryPickRequested(ObjectId),
     RevertRequested(ObjectId),
+    /// The commit is a merge, and that it means all of it was accepted.
+    MergePickConfirmed(ObjectId),
+    MergeRevertConfirmed(ObjectId),
     /// Asks to reset. A hard reset confirms first; the other two do not, because
     /// they keep the work as changes.
     ResetRequested {

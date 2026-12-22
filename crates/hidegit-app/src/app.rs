@@ -2792,13 +2792,27 @@ impl Hidegit {
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
-            RepoMessage::CherryPickRequested(id) => {
+            RepoMessage::CherryPickRequested(id) if repo.graph.is_merge(id) => {
+                let go = RepoMessage::MergePickConfirmed(id);
+                let ask = ask_about_merge(repo, id, true, &self.app.text, index, go);
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::RevertRequested(id) if repo.graph.is_merge(id) => {
+                let go = RepoMessage::MergeRevertConfirmed(id);
+                let ask = ask_about_merge(repo, id, false, &self.app.text, index, go);
+                self.app.confirming = Some(ask);
+                Task::none()
+            }
+
+            RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.cherry_pick(&[id]))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
             }
 
-            RepoMessage::RevertRequested(id) => {
+            RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.revert(&[id]))
                     .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
@@ -4585,8 +4599,18 @@ fn incoming(repo: &OpenRepo, message: &RepoMessage) -> Option<Incoming> {
             Incoming::Checkout(target.clone())
         }
         RepoMessage::MergeRequested(from) => Incoming::Merge(from.clone()),
-        RepoMessage::CherryPickRequested(id) => Incoming::CherryPick(vec![*id]),
-        RepoMessage::RevertRequested(id) => Incoming::Revert(vec![*id]),
+        // A merge is asked about first, and looked up when that is accepted.
+        RepoMessage::CherryPickRequested(id) | RepoMessage::RevertRequested(id)
+            if repo.graph.is_merge(*id) =>
+        {
+            return None;
+        }
+        RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
+            Incoming::CherryPick(vec![*id])
+        }
+        RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
+            Incoming::Revert(vec![*id])
+        }
         RepoMessage::StashRequested(StashOp::Apply(id) | StashOp::Pop(id)) => Incoming::Stash(*id),
         RepoMessage::PlanStarted => {
             let plan = repo.plan.as_ref().filter(|plan| plan.blocked().is_none())?;
@@ -4644,6 +4668,43 @@ fn with_overwritten(body: String, files: &[PathBuf], text: &Catalogue) -> String
     let files = some_of(files, text);
     let also = text.fill("dialog.overwrite.also", &[("files", &files)]);
     format!("{body}\n\n{also}")
+}
+
+/// Asks whether to pick or revert a merge, which takes everything that it brought
+/// into its first parent.
+fn ask_about_merge(
+    repo: &OpenRepo,
+    merge: ObjectId,
+    picks: bool,
+    text: &Catalogue,
+    index: usize,
+    go: RepoMessage,
+) -> Confirmation {
+    let commit = |id: ObjectId| repo.graph.commits.iter().find(|commit| commit.id == id);
+    let parent = commit(merge).and_then(|merge| merge.parents.first().copied());
+    let parent = parent.map_or_else(String::new, |id| match commit(id) {
+        Some(parent) => format!("{} “{}”", id.short(7), parent.summary),
+        None => id.short(7),
+    });
+    let (title, body, confirm) = if picks {
+        (
+            "dialog.pick-merge.title",
+            "dialog.pick-merge.body",
+            "dialog.pick-merge.confirm",
+        )
+    } else {
+        (
+            "dialog.revert-merge.title",
+            "dialog.revert-merge.body",
+            "dialog.revert-merge.confirm",
+        )
+    };
+    Confirmation {
+        title: text.fill(title, &[("commit", &merge.short(7))]),
+        body: text.fill(body, &[("parent", &parent)]),
+        confirm_label: text.get(confirm).to_owned(),
+        action: Box::new(Message::Repo(index, go)),
+    }
 }
 
 fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirmation {
