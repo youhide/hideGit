@@ -10,7 +10,7 @@
 use hidegit_core::backend::GitBackend;
 use hidegit_core::fixture::fixture;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::patch::{Selection, serialize};
+use hidegit_core::patch::{Selection, serialize, serialize_reverse};
 use hidegit_core::process::GitCommand;
 
 /// Applies `patch` to the index of the repository at `path`.
@@ -540,9 +540,14 @@ use hidegit_core::ops::Patch;
 /// Builds the patch the UI would build for `selection`, ready to apply.
 fn patch_for(diff: &hidegit_core::model::Diff, selection: &Selection, reverse: bool) -> Patch {
     let file = only_file(diff);
+    let text = if reverse {
+        serialize_reverse(file, selection)
+    } else {
+        serialize(file, selection)
+    };
     Patch {
         file: file.path.clone(),
-        text: serialize(file, selection).expect("a patch"),
+        text: text.expect("a patch"),
         reverse,
     }
 }
@@ -808,4 +813,165 @@ fn committing_refuses_while_the_index_is_locked() {
         backend.create_commit("Subject", CommitOpts::default()),
         Err(hidegit_core::GitError::IndexLocked(_))
     ));
+}
+
+// ---- part of a file, in reverse ---------------------------------------
+
+/// The line that reads `text`, as a selection of only it.
+fn only_line(diff: &hidegit_core::model::Diff, text: &str) -> Selection {
+    let FileDiffContent::Text { hunks } = &only_file(diff).content else {
+        panic!("a text diff");
+    };
+    hunks
+        .iter()
+        .enumerate()
+        .find_map(|(h, hunk)| {
+            let line = hunk.lines.iter().position(|line| line.text == text)?;
+            Some(Selection::lines(h, [line]))
+        })
+        .expect("the line is in the diff")
+}
+
+fn numbered(count: usize) -> String {
+    (1..=count).map(|i| format!("line {i}\n")).collect()
+}
+
+fn read(repo: &hidegit_core::fixture::Repo, path: &str) -> String {
+    std::fs::read_to_string(repo.path().join(path)).unwrap()
+}
+
+#[test]
+fn unstaging_one_line_of_several_leaves_the_others_staged() {
+    let repo = fixture()
+        .edit("f.txt", "one\ntwo\nthree\n", "base")
+        .stage("f.txt", "one\nADDED A\nADDED B\nthree\n")
+        .build();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Staged).unwrap();
+    let patch = patch_for(&diff, &only_line(&diff, "ADDED A"), true);
+    backend.stage_patch(&patch).expect("git takes the patch");
+
+    let staged = staged_patch(repo.path());
+    assert!(!staged.contains("ADDED A"), "{staged}");
+    assert!(staged.contains("+ADDED B\n"), "{staged}");
+    assert!(staged.contains("-two\n"), "{staged}");
+}
+
+#[test]
+fn unstaging_one_line_of_a_new_file_leaves_the_file_staged() {
+    let repo = fixture()
+        .commit("base")
+        .stage("new.txt", "one\ntwo\nthree\n")
+        .build();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Staged).unwrap();
+    let patch = patch_for(&diff, &only_line(&diff, "two"), true);
+    backend.stage_patch(&patch).expect("git takes the patch");
+
+    let staged = staged_patch(repo.path());
+    assert!(staged.contains("+one\n+three\n"), "{staged}");
+}
+
+#[test]
+fn staging_one_line_of_a_deleted_file_keeps_the_rest_of_it() {
+    let repo = fixture().edit("f.txt", "one\ntwo\nthree\n", "base").build();
+    std::fs::remove_file(repo.path().join("f.txt")).unwrap();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Unstaged).unwrap();
+    let patch = patch_for(&diff, &only_line(&diff, "two"), false);
+    backend.stage_patch(&patch).expect("git takes the patch");
+
+    let staged = staged_patch(repo.path());
+    assert!(staged.contains(" one\n-two\n three\n"), "{staged}");
+}
+
+#[test]
+fn a_later_hunk_is_found_when_an_earlier_one_stays_staged() {
+    // The first hunk moves everything after it, so the second is only where
+    // the new side of the diff says it is.
+    let original = numbered(60);
+    let edited = original
+        .replace("line 2\n", "line 2\nextra 1\nextra 2\nextra 3\n")
+        .replace("line 50\n", "FIFTY\n");
+    let repo = fixture()
+        .edit("f.txt", &original, "base")
+        .stage("f.txt", &edited)
+        .build();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Staged).unwrap();
+    let patch = patch_for(&diff, &Selection::hunk(1), true);
+    backend.stage_patch(&patch).expect("git takes the patch");
+
+    let staged = staged_patch(repo.path());
+    assert!(staged.contains("+extra 2\n"), "{staged}");
+    assert!(!staged.contains("FIFTY"), "{staged}");
+}
+
+#[test]
+fn discarding_a_hunk_leaves_the_rest_of_the_file_and_the_index_alone() {
+    let original = numbered(60);
+    let edited = original
+        .replace("line 2\n", "TWO\n")
+        .replace("line 50\n", "FIFTY\n");
+    let repo = fixture()
+        .edit("f.txt", &original, "base")
+        .write("f.txt", &edited)
+        .build();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Unstaged).unwrap();
+    let patch = patch_for(&diff, &Selection::hunk(0), true);
+    backend.discard_patch(&patch).expect("git takes the patch");
+
+    assert_eq!(
+        read(&repo, "f.txt"),
+        original.replace("line 50\n", "FIFTY\n")
+    );
+    assert!(backend.status().unwrap().staged.is_empty());
+}
+
+#[test]
+fn discarding_keeps_what_is_already_staged() {
+    let original = numbered(60);
+    let staged = original.replace("line 2\n", "TWO\n");
+    let repo = fixture()
+        .edit("f.txt", &original, "base")
+        .stage("f.txt", &staged)
+        .write("f.txt", &staged.replace("line 50\n", "FIFTY\n"))
+        .build();
+    let backend = repo.backend();
+
+    let diff = backend.diff(&DiffTarget::Unstaged).unwrap();
+    let patch = patch_for(&diff, &Selection::hunk(0), true);
+    backend.discard_patch(&patch).expect("git takes the patch");
+
+    assert_eq!(read(&repo, "f.txt"), staged);
+    assert!(staged_patch(repo.path()).contains("+TWO\n"));
+}
+
+#[test]
+fn a_users_whitespace_setting_does_not_rewrite_or_refuse_their_file() {
+    for setting in ["fix", "error-all"] {
+        let repo = fixture()
+            .edit("f.txt", "one\ntwo\n", "base")
+            .write("f.txt", "one\ntrailing   \n")
+            .build();
+        GitCommand::new("config")
+            .args(["apply.whitespace", setting])
+            .cwd(repo.path())
+            .run()
+            .unwrap();
+        let backend = repo.backend();
+
+        let diff = backend.diff(&DiffTarget::Unstaged).unwrap();
+        let patch = patch_for(&diff, &Selection::hunk(0), false);
+        backend.stage_patch(&patch).expect("git takes the patch");
+
+        let staged = staged_patch(repo.path());
+        assert!(staged.contains("+trailing   \n"), "{setting}: {staged}");
+    }
 }

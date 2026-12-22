@@ -185,6 +185,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError>;
 
+    /// Applies a patch to the working directory and leaves the index alone:
+    /// discarding part of a file, when the patch is a reversed one.
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError>;
+
     /// Returns the new commit's id, read back rather than assumed: a hook or a
     /// signature can change what was actually recorded.
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError>;

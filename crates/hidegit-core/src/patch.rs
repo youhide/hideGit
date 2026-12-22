@@ -102,6 +102,26 @@ impl Selection {
 /// file's content — and a selection that resolves to no changed lines at all — in each case there is no patch to
 /// hand to `git apply`, and an empty one is an error rather than a no-op.
 pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
+    build(file, selection, Direction::Forward)
+}
+
+/// The same, for a patch that will be applied in reverse: to unstage, or to
+/// discard.
+///
+/// Not the same text. `git apply --reverse` looks for the *new* side of the
+/// patch, so it is what was left out of the selection on that side that has to
+/// be there as context.
+pub fn serialize_reverse(file: &FileDiff, selection: &Selection) -> Option<String> {
+    build(file, selection, Direction::Reverse)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Forward,
+    Reverse,
+}
+
+fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option<String> {
     let FileDiffContent::Text { hunks } = &file.content else {
         return None;
     };
@@ -109,15 +129,16 @@ pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
         return None;
     }
 
-    // How far the new side has drifted from the old one across the hunks
-    // already emitted. Skipping a hunk means the ones after it start somewhere
-    // other than where the original diff said they did.
+    // How far the side being produced has drifted from the one the patch is
+    // applied to, across the hunks already emitted. Skipping a hunk means the
+    // ones after it start somewhere other than where the original diff said
+    // they did.
     let mut drift: i64 = 0;
     let mut body = String::new();
 
     for (index, hunk) in hunks.iter().enumerate() {
         let rendered = if selection.includes_hunk(index) {
-            render_hunk(hunk, index, selection, drift)
+            render_hunk(hunk, index, selection, direction, drift)
         } else {
             None
         };
@@ -127,9 +148,9 @@ pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
                 drift += rendered.drift;
                 body.push_str(&rendered.text);
             }
-            // A hunk left out of the patch does not happen at all, so the new
-            // side keeps the old side's line numbering across it.
-            None => drift -= i64::from(hunk.new_lines) - i64::from(hunk.old_lines),
+            // A hunk left out of the patch does not happen at all, so the side
+            // being produced keeps the other's line numbering across it.
+            None => drift -= growth(hunk.old_lines, hunk.new_lines, direction),
         }
     }
 
@@ -137,9 +158,51 @@ pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
         return None;
     }
 
-    let mut patch = header(file);
+    let mut patch = if stays_in_place(file, hunks, selection, direction) {
+        let path = quote(&file.path);
+        format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n")
+    } else {
+        header(file)
+    };
     patch.push_str(&body);
     Some(patch)
+}
+
+/// How many lines the side being produced gains over the one it is made from.
+fn growth(old: u32, new: u32, direction: Direction) -> i64 {
+    let growth = i64::from(new) - i64::from(old);
+    match direction {
+        Direction::Forward => growth,
+        Direction::Reverse => -growth,
+    }
+}
+
+/// Whether the patch only edits a file that the diff creates, deletes or moves.
+///
+/// Taking one line back out of a new file leaves the file, one line shorter,
+/// and `git apply` refuses a patch that says otherwise. Taking one back out of a
+/// renamed file must not undo the rename with it.
+fn stays_in_place(
+    file: &FileDiff,
+    hunks: &[Hunk],
+    selection: &Selection,
+    direction: Direction,
+) -> bool {
+    let whole = || {
+        hunks.iter().enumerate().all(|(h, hunk)| {
+            (hunk.lines.iter().enumerate())
+                .all(|(l, line)| line.kind == LineKind::Context || selection.includes_line(h, l))
+        })
+    };
+    match (&file.status, direction) {
+        (ChangeStatus::Added, Direction::Reverse) | (ChangeStatus::Deleted, Direction::Forward) => {
+            !whole()
+        }
+        (ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. }, Direction::Reverse) => {
+            !selection.everything
+        }
+        _ => false,
+    }
 }
 
 /// The `diff --git` preamble, including the `---`/`+++` pair.
@@ -191,7 +254,7 @@ fn quote(path: &Path) -> String {
 
 struct RenderedHunk {
     text: String,
-    /// How much this hunk moves everything after it on the new side.
+    /// How much this hunk moves everything after it on the side being produced.
     drift: i64,
 }
 
@@ -199,6 +262,7 @@ fn render_hunk(
     hunk: &Hunk,
     index: usize,
     selection: &Selection,
+    direction: Direction,
     drift: i64,
 ) -> Option<RenderedHunk> {
     let mut lines = String::new();
@@ -220,22 +284,29 @@ fn render_hunk(
                 old_count += 1;
                 changed = true;
             }
-            // Leaving a removal out means the line stays where it is, so the
-            // patch has to carry it as context rather than drop it: `git apply`
-            // would otherwise not find its place.
-            (LineKind::Removed, false) => {
-                emit(&mut lines, ' ', line);
-                old_count += 1;
-                new_count += 1;
-            }
             (LineKind::Added, true) => {
                 emit(&mut lines, '+', line);
                 new_count += 1;
                 changed = true;
             }
-            // An addition left out simply does not happen yet. It is absent
-            // from both sides, so it is absent from the patch.
-            (LineKind::Added, false) => {}
+            // Leaving a change out where the patch is applied to a file that
+            // has the line means the line stays where it is, so the patch has to
+            // carry it as context rather than drop it: `git apply` would
+            // otherwise not find its place. Going forward that is a removal, and
+            // in reverse an addition.
+            (LineKind::Removed, false) if direction == Direction::Forward => {
+                emit(&mut lines, ' ', line);
+                old_count += 1;
+                new_count += 1;
+            }
+            (LineKind::Added, false) if direction == Direction::Reverse => {
+                emit(&mut lines, ' ', line);
+                old_count += 1;
+                new_count += 1;
+            }
+            // The other kind simply does not happen. The line is on neither
+            // side, so it is not in the patch.
+            (LineKind::Removed | LineKind::Added, false) => {}
         }
     }
 
@@ -245,19 +316,22 @@ fn render_hunk(
         return None;
     }
 
-    let new_start = (i64::from(hunk.new_start) + drift).max(0) as u32;
+    let moved = |start: u32| (i64::from(start) + drift).max(0) as u32;
+    let (old_start, new_start) = match direction {
+        Direction::Forward => (hunk.old_start, moved(hunk.new_start)),
+        Direction::Reverse => (moved(hunk.old_start), hunk.new_start),
+    };
     let mut text = format!(
         "@@ -{} +{} @@\n",
-        range(hunk.old_start, old_count),
+        range(old_start, old_count),
         range(new_start, new_count)
     );
     text.push_str(&lines);
 
     Some(RenderedHunk {
         text,
-        drift: i64::from(new_count)
-            - i64::from(old_count)
-            - (i64::from(hunk.new_lines) - i64::from(hunk.old_lines)),
+        drift: growth(old_count, new_count, direction)
+            - growth(hunk.old_lines, hunk.new_lines, direction),
     })
 }
 

@@ -114,6 +114,29 @@ impl HybridBackend {
         Ok(())
     }
 
+    /// Applies a patch with `command`, which is `git apply` and where to.
+    fn apply(&self, command: GitCommand, patch: &Patch) -> Result<(), GitError> {
+        // A user who has told Git to fix whitespace, or to refuse it, meant the
+        // patches they receive. This one is their own file, given back as it is.
+        let mut command = command.arg("--whitespace=nowarn");
+        if patch.reverse {
+            command = command.arg("--reverse");
+        }
+
+        // The patch arrives on stdin rather than through a temporary file:
+        // nothing to name, nothing to clean up, and no window in which a path
+        // built from repository content reaches the filesystem. `-` is the
+        // operand meaning stdin, and it goes after `--` like any other so a
+        // patch can never be mistaken for a flag.
+        command
+            .operands(["-"])
+            .cwd(&self.workdir)
+            .takes_locks()
+            .run_with_stdin(Some(patch.text.as_bytes()))?;
+        self.invalidate();
+        Ok(())
+    }
+
     /// A start point as the single operand `git` takes for one.
     ///
     /// `HEAD` is spelled out rather than omitted so every command that takes a
@@ -399,24 +422,7 @@ impl GitBackend for HybridBackend {
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
         self.guard_index()?;
-
-        // The patch arrives on stdin rather than through a temporary file:
-        // nothing to name, nothing to clean up, and no window in which a path
-        // built from repository content reaches the filesystem.
-        let mut command = GitCommand::new("apply").arg("--cached");
-        if patch.reverse {
-            command = command.arg("--reverse");
-        }
-        // `-` is the operand meaning stdin, and it goes after `--` like any
-        // other so a patch can never be mistaken for a flag.
-        command = command.operands(["-"]);
-
-        command
-            .cwd(&self.workdir)
-            .takes_locks()
-            .run_with_stdin(Some(patch.text.as_bytes()))?;
-        self.invalidate();
-        Ok(())
+        self.apply(GitCommand::new("apply").arg("--cached"), patch)
     }
 
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError> {
@@ -476,6 +482,10 @@ impl GitBackend for HybridBackend {
         }
 
         Ok(())
+    }
+
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {
+        self.apply(GitCommand::new("apply"), patch)
     }
 
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError> {

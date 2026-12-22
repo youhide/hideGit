@@ -70,6 +70,7 @@ pub enum WriteCall {
     StagePatch(Patch),
     Unstage(Vec<PathBuf>),
     Discard(Vec<PathBuf>),
+    DiscardPatch(Patch),
     Commit {
         message: String,
         opts: CommitOpts,
@@ -539,6 +540,10 @@ impl GitBackend for FakeBackend {
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError> {
         self.record(WriteCall::Discard(owned(paths)))
+    }
+
+    fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {
+        self.record(WriteCall::DiscardPatch(patch.clone()))
     }
 
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError> {

@@ -24,7 +24,8 @@ pub struct CommitOpts {
     pub allow_empty: bool,
 }
 
-/// A patch to apply to the index, for hunk- and line-level staging.
+/// A patch to apply to part of a file: to the index, for hunk- and line-level
+/// staging, or to the working directory, to discard.
 ///
 /// Staging part of a file is done by feeding `git apply --cached` a patch
 /// rather than by rewriting the index directly: the same code path handles
@@ -34,10 +35,12 @@ pub struct Patch {
     pub file: PathBuf,
     /// The patch text, in unified diff format.
     ///
-    /// Built by [`crate::patch::serialize`] from the diff the staging view is
-    /// already showing, so what is applied is what was on screen.
+    /// Built by [`crate::patch::serialize`], or by
+    /// [`crate::patch::serialize_reverse`] when `reverse` is set, from the diff
+    /// the staging view is already showing, so what is applied is what was on
+    /// screen.
     pub text: String,
-    /// Apply in reverse — how unstaging is expressed.
+    /// Apply in reverse — how unstaging and discarding are expressed.
     pub reverse: bool,
 }
 
