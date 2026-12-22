@@ -1,0 +1,144 @@
+//! The window over a made-up repository, for looking at a screen without Git.
+//!
+//! `cargo run -p hidegit-gpui --features fixtures --example window` opens it.
+//! Adding `-- --shot <folder>` writes a picture of each state in each theme
+//! instead.
+
+use std::sync::Arc;
+
+use gpui::{
+    App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, point, prelude::*, px, size,
+};
+use hidegit_app::Hidegit;
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::state::{Operation, Selection, Toast};
+use hidegit_core::model::RepoState;
+use hidegit_core::ops::CancelToken;
+use hidegit_core::ops::ProgressUpdate;
+use hidegit_gpui::bar::Bar;
+use hidegit_gpui::icons::Assets;
+use hidegit_gpui::model::Model;
+use hidegit_gpui::sample;
+use hidegit_gpui::shell::Shell;
+use hidegit_gpui::theme::{Palette, Theme};
+
+fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    cx.new(|cx| Shell::new(model, window, cx))
+}
+
+type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
+
+/// Each state worth a picture: its name, the repository, and what is open.
+fn states() -> Vec<(&'static str, Hidegit, Pose)> {
+    let mut pushing = sample::repository();
+    pushing.app.repos[0].pending = Some(Operation {
+        id: 1,
+        label: "Pushing to origin".to_owned(),
+        cancel: CancelToken::new(),
+        progress: Some(ProgressUpdate {
+            phase: "Writing objects".to_owned(),
+            done: 6,
+            total: Some(10),
+        }),
+    });
+    let mut history = sample::repository();
+    let repo = &mut history.app.repos[0];
+    repo.selection = Some(Selection::Commit(repo.graph.commits[0].id));
+    let mut merging = sample::changed();
+    merging.app.repos[0].state = RepoState::Rebasing;
+    merging.app.toasts = vec![Toast {
+        id: 1,
+        summary: "Push was refused by origin".to_owned(),
+        details: "! [rejected] main -> main (fetch first)\nerror: failed to push some refs"
+            .to_owned(),
+    }];
+    let mut welcome = sample::repository();
+    welcome.app.repos.clear();
+    welcome.app.active = None;
+    let mut portuguese = sample::changed();
+    portuguese.app.text = Catalogue::for_locale("pt-BR");
+    vec![
+        ("branches", sample::repository(), |bar, window, cx| {
+            bar.open_branches(0, window, cx);
+        }),
+        ("repositories", sample::repository(), |bar, window, cx| {
+            bar.open_repositories(window, cx);
+        }),
+        ("sync", portuguese, |bar, window, cx| {
+            bar.open_sync(window, cx);
+        }),
+        ("pushing", pushing, |_, _, _| {}),
+        ("changes", sample::changed(), |_, _, _| {}),
+        ("next", sample::repository(), |_, _, _| {}),
+        ("history", history, |_, _, _| {}),
+        ("rebasing", merging, |_, _, _| {}),
+        ("welcome", welcome, |_, _, _| {}),
+    ]
+}
+
+fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(folder)?;
+    for (theme, palette) in [
+        ("dracula", &Palette::DRACULA),
+        ("alucard", &Palette::ALUCARD),
+    ] {
+        for (name, state, pose) in states() {
+            let mut cx = HeadlessAppContext::with_platform(
+                gpui_platform::current_platform(true).text_system(),
+                Arc::new(Assets),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(|cx| {
+                hidegit_gpui::init(cx);
+                cx.set_global(Theme::new(palette));
+            });
+            let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
+                let shell = shell(state, window, cx);
+                let bar = shell.read(cx).bar().clone();
+                bar.update(cx, |bar, cx| pose(bar, window, cx));
+                shell
+            })?;
+            cx.run_until_parked();
+            cx.capture_screenshot(window.into())?
+                .save(folder.join(format!("window-{name}-{theme}.png")))?;
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--shot") {
+        let folder = args.next().unwrap_or_else(|| ".".into());
+        if let Err(error) = shoot(folder.as_ref()) {
+            eprintln!("could not draw the window: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(|cx: &mut App| {
+            hidegit_gpui::init(cx);
+            cx.set_global(Theme::new(&Palette::DRACULA));
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("hideGit".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(18.), px(19.))),
+                    }),
+                    ..Default::default()
+                },
+                |window, cx| shell(sample::changed(), window, cx),
+            )
+            .detach();
+            cx.activate(true);
+        });
+}

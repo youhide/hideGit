@@ -15,6 +15,7 @@ use iced::widget::{Space, button, column, container, row, scrollable, stack, tex
 use iced::{Center, Fill, Font, Length, Padding};
 
 use crate::Element;
+use crate::i18n::Catalogue;
 use crate::message::Message;
 use crate::metrics;
 use crate::state::{ActionSheet, Confirmation, PROMPT_FIELD_IDS, Prompt, SheetItem, Toast};
@@ -117,6 +118,7 @@ fn device_code_dialog<'a>(code: &'a DeviceCode, palette: &'a Palette) -> Element
 /// clone runs before there is a repository to put it in.
 pub fn clone_banner<'a>(
     cloning: &'a crate::state::Operation,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
     let palette = *palette;
@@ -131,7 +133,7 @@ pub fn clone_banner<'a>(
                     weight: iced::font::Weight::Semibold,
                     ..Font::DEFAULT
                 }),
-            text(cloning.detail())
+            text(cloning.detail(strings))
                 .size(metrics::text::CODE)
                 .color(palette.muted),
             Space::new().width(Fill),
@@ -166,6 +168,7 @@ pub fn clone_banner<'a>(
 /// off the UI thread and stopping it would leave the tab half open.
 pub fn opening_banner<'a>(
     opening: &'a [crate::state::Opening],
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
     let accent = palette.accent;
@@ -175,7 +178,7 @@ pub fn opening_banner<'a>(
     for open in opening {
         rows = rows.push(
             row![
-                text(open.phase.label())
+                text(strings.get(open.phase.key()))
                     .size(metrics::text::CODE)
                     .color(accent)
                     .font(Font {

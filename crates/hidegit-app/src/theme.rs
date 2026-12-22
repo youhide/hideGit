@@ -14,6 +14,7 @@
 //!   roots and boundaries independently of hue.
 
 use crate::colour::Rgb;
+use crate::i18n::Catalogue;
 
 /// Everything the UI paints with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -254,10 +255,10 @@ impl Theme {
     /// The two that ship have a config name nobody chose — `hidegit-dark` is a
     /// key, not a label. A custom theme is named by its file, which somebody did
     /// choose, so it is shown as written.
-    pub fn label(&self) -> &str {
+    pub fn label<'a>(&'a self, text: &'a Catalogue) -> &'a str {
         match self.name.as_str() {
-            Self::DARK_NAME => "Dark",
-            Self::LIGHT_NAME => "Light",
+            Self::DARK_NAME => text.get("theme.dark"),
+            Self::LIGHT_NAME => text.get("theme.light"),
             other => other,
         }
     }
@@ -633,9 +634,14 @@ pub(crate) mod tests {
         // `hidegit-dark` is a config key nobody chose. A custom theme's name is
         // a file name somebody did choose, so it is shown as written.
         let built_in = Theme::built_in();
-        assert_eq!(built_in[0].label(), "Dark");
-        assert_eq!(built_in[1].label(), "Light");
-        assert_eq!(Theme::from_toml("zinc", TWO_LINES).unwrap().label(), "zinc");
+        assert_eq!(built_in[0].label(&Catalogue::default()), "Dark");
+        assert_eq!(built_in[1].label(&Catalogue::default()), "Light");
+        assert_eq!(
+            Theme::from_toml("zinc", TWO_LINES)
+                .unwrap()
+                .label(&Catalogue::default()),
+            "zinc"
+        );
     }
 
     /// Both shipped palettes.

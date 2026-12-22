@@ -62,10 +62,14 @@ pub fn view<'a>(state: &'a Hidegit, graphs: &Graphs) -> Element<'a, Message> {
     // whole screen — including the welcome screen it was started from.
     let mut banners = column![].spacing(0);
     if let Some(cloning) = state.cloning() {
-        banners = banners.push(widget::overlay::clone_banner(cloning, palette));
+        banners = banners.push(widget::overlay::clone_banner(cloning, &app.text, palette));
     }
     if !app.opening.is_empty() {
-        banners = banners.push(widget::overlay::opening_banner(&app.opening, palette));
+        banners = banners.push(widget::overlay::opening_banner(
+            &app.opening,
+            &app.text,
+            palette,
+        ));
     }
 
     let base: Element<'_, Message> = if state.cloning().is_some() || !app.opening.is_empty() {
@@ -83,7 +87,7 @@ pub fn view<'a>(state: &'a Hidegit, graphs: &Graphs) -> Element<'a, Message> {
     let base = match &app.palette {
         Some(commands) => stack![
             base,
-            widget::palette::view(commands, app.active, &app.keymap, palette)
+            widget::palette::view(commands, app.active, &app.keymap, &app.text, palette)
         ]
         .into(),
         None => base,
@@ -93,7 +97,11 @@ pub fn view<'a>(state: &'a Hidegit, graphs: &Graphs) -> Element<'a, Message> {
     // it and the answer to "what was that key" should not be behind
     // anything.
     let base = if app.shortcuts_open {
-        stack![base, widget::shortcuts::view(&app.keymap, palette)].into()
+        stack![
+            base,
+            widget::shortcuts::view(&app.keymap, &app.text, palette)
+        ]
+        .into()
     } else {
         base
     };
@@ -116,7 +124,7 @@ fn screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> {
     let palette = theme::painted(&app.theme.palette);
 
     let body = repository_screen(app, graphs);
-    match widget::tabs::view(&app.repos, app.active, palette) {
+    match widget::tabs::view(&app.repos, app.active, &app.text, palette) {
         Some(tabs) => column![tabs, body].into(),
         None => body,
     }
@@ -138,7 +146,9 @@ fn repository_screen<'a>(app: &'a App, graphs: &Graphs) -> Element<'a, Message> 
             // closed, and nothing behind them can be acted on meaningfully
             // in the meantime.
             let base: Element<'_, Message> = match &repo.plan {
-                Some(plan) => stack![base, widget::plan::view(plan, index, palette)].into(),
+                Some(plan) => {
+                    stack![base, widget::plan::view(plan, index, &app.text, palette)].into()
+                }
                 None => base,
             };
 

@@ -169,14 +169,14 @@ pub fn open_url(url: String) -> Task<Message> {
         },
         |(url, joined)| match joined {
             Ok(Ok(())) => Message::ToastDismissed(u64::MAX),
-            Ok(Err(error)) => Message::OpenUrlFailed(Box::new(UiError {
-                summary: format!("could not open {url}"),
-                details: error.to_string(),
-            })),
-            Err(error) => Message::OpenUrlFailed(Box::new(UiError {
-                summary: format!("could not open {url}"),
-                details: error.to_string(),
-            })),
+            Ok(Err(error)) => Message::OpenUrlFailed(Box::new(UiError::new(
+                format!("could not open {url}"),
+                error.to_string(),
+            ))),
+            Err(error) => Message::OpenUrlFailed(Box::new(UiError::new(
+                format!("could not open {url}"),
+                error.to_string(),
+            ))),
         },
     )
 }

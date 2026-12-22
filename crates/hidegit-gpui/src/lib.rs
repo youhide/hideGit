@@ -18,16 +18,33 @@ macro_rules! secondary {
     };
 }
 
+pub mod bar;
+pub mod branches;
+#[cfg(test)]
+mod bridge_tests;
+pub mod changes;
+pub mod chrome;
 pub mod components;
+pub mod history;
 pub mod icons;
+pub mod keys;
 pub mod menu;
+pub mod model;
+pub mod picker;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod sample;
+pub mod shell;
 pub mod text_field;
 pub mod theme;
+pub mod window;
 
 pub use icons::{Assets, Icon, icon};
+pub use model::Model;
 pub use theme::{ActiveTheme, Theme};
+pub use window::run;
 
 /// Registers what the controls need. Call it once, when the application starts.
 pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
+    menu::bind_keys(cx);
 }

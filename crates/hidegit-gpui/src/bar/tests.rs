@@ -1,0 +1,257 @@
+//! The bar, driven by the pointer and the keyboard, and what it sent.
+
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use hidegit_app::Hidegit;
+use hidegit_app::state::Selection;
+use hidegit_core::model::Head;
+use hidegit_core::ops::CancelToken;
+use hidegit_core::ops::{CheckoutTarget, ProgressUpdate};
+
+use super::*;
+use crate::sample;
+
+struct Bench<'a> {
+    bar: Entity<Bar>,
+    model: Entity<Model>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(crate::init);
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (bar, cx) = cx.add_window_view({
+        let model = model.clone();
+        |_, cx| Bar::new(model, cx)
+    });
+    Bench { bar, model, cx }
+}
+
+impl Bench<'_> {
+    fn press(&mut self, selector: &'static str, button: MouseButton) {
+        self.cx.run_until_parked();
+        let at = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center();
+        self.cx
+            .simulate_mouse_down(at, button, Modifiers::default());
+        self.cx.simulate_mouse_up(at, button, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        self.press(selector, MouseButton::Left);
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn sent(&mut self) -> Vec<Message> {
+        self.model
+            .read_with(self.cx, |model, _| model.sent().to_vec())
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.bar.read_with(self.cx, |bar, _| bar.open.is_some())
+    }
+}
+
+#[gpui::test]
+fn the_sync_cell_does_the_next_thing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::PushRequested {
+                force: ForceMode::None
+            }
+        )]
+    ));
+}
+
+#[gpui::test]
+fn the_sync_cell_of_a_repository_with_no_remote_offers_to_add_one(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].remotes.clear();
+    state.app.repos[0].refs.remotes.clear();
+    let mut bench = bench(cx, state);
+    bench.click("bar-sync");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::PromptRequested(prompt)] if prompt.kind == PromptKind::AddRemote
+    ));
+}
+
+#[gpui::test]
+fn an_operation_under_way_can_be_cancelled(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].pending = Some(Operation {
+        id: 1,
+        label: "Pushing to origin".to_owned(),
+        cancel: CancelToken::new(),
+        progress: Some(ProgressUpdate {
+            phase: "Writing objects".to_owned(),
+            done: 3,
+            total: Some(10),
+        }),
+    });
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("bar-sync"), "one at a time");
+    bench.click("bar-cancel");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(0, RepoMessage::OperationCancelled)]
+    ));
+}
+
+#[gpui::test]
+fn typing_and_enter_switch_to_a_branch(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.cx.simulate_input("windows");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::CheckoutRequested(CheckoutTarget::TrackRemote { remote_ref, local })
+        )] if remote_ref == "origin/fix/windows-paths" && local == "fix/windows-paths"
+    ));
+    assert!(!bench.is_open());
+}
+
+/// Heading, the branch you are on, `main`, heading, the one on the remote.
+#[gpui::test]
+fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    assert!(bench.drawn("picker-row-4"));
+    assert!(
+        !bench.drawn("picker-row-5"),
+        "tracked branches are not repeated"
+    );
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::CheckoutRequested(CheckoutTarget::Branch(name))
+        )] if name == "main"
+    ));
+}
+
+#[gpui::test]
+fn no_branch_can_be_switched_to_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Rebasing;
+    let mut bench = bench(cx, state);
+    bench.click("bar-branch");
+    bench.click("picker-row-2");
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn pressing_the_cell_again_or_escape_closes_the_panel(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    for close in ["cell", "escape"] {
+        bench.click("bar-branch");
+        assert!(bench.is_open());
+        if close == "cell" {
+            bench.click("bar-branch");
+        } else {
+            bench.cx.simulate_keystrokes("escape");
+        }
+        assert!(!bench.is_open(), "{close}");
+    }
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.press("picker-row-2", MouseButton::Right);
+    // The last entry is the one that deletes it.
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::BranchDeleteRequested { name })] if name == "main"
+    ));
+    assert!(!bench.is_open(), "the selector closes with its menu");
+}
+
+#[gpui::test]
+fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.press("picker-row-2", MouseButton::Right);
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.run_until_parked();
+    assert!(bench.is_open());
+    bench.cx.simulate_keystrokes("down enter");
+    assert_eq!(bench.sent().len(), 1, "and the keyboard went back with it");
+}
+
+#[gpui::test]
+fn the_pull_request_button_opens_the_selector_on_them(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-pull-requests");
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(matches!(
+        bench.sent()[..],
+        [Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::PullRequest(41))
+        )]
+    ));
+}
+
+#[gpui::test]
+fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-repository");
+    bench.cx.simulate_input("term");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::OpenRepository(path)] if path.ends_with("hideterm")
+    ));
+}
+
+#[gpui::test]
+fn a_force_push_is_only_offered_where_there_is_something_to_replace(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].refs.locals[0].upstream = None;
+    let mut bench = bench(cx, state);
+    bench.click("bar-sync-more");
+    bench.click("menu-item-3");
+    assert!(bench.sent().is_empty());
+
+    bench.cx.simulate_keystrokes("escape");
+    bench.model.update(bench.cx, |_, cx| cx.notify());
+    assert!(!bench.is_open());
+}
+
+#[gpui::test]
+fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let target = state.app.repos[0].graph.commits[0].id;
+    state.app.repos[0].head = Head::Detached { target };
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("bar-branch"));
+
+    bench.click("bar-repository");
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(bench.sent()[..], [Message::CloseRepository(0)]));
+    assert!(bench.drawn("bar-repository"));
+    assert!(!bench.drawn("bar-branch"), "nothing is open any more");
+}

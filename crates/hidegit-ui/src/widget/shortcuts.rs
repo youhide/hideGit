@@ -8,17 +8,22 @@ use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
+use crate::i18n::Catalogue;
 use crate::message::Message;
 use crate::shortcuts::{REFERENCE, chord_label};
 use crate::theme::Palette;
 use crate::widget::common;
 
-pub fn view<'a>(keymap: &'a crate::keymap::Keymap, palette: &'a Palette) -> Element<'a, Message> {
+pub fn view<'a>(
+    keymap: &'a crate::keymap::Keymap,
+    strings: &'a Catalogue,
+    palette: &'a Palette,
+) -> Element<'a, Message> {
     let panel = container(
         column![
             header(palette),
             common::divider(palette),
-            container(scrollable(body(keymap, palette)).height(Fill))
+            container(scrollable(body(keymap, strings, palette)).height(Fill))
                 .height(Fill)
                 .padding([10, 16]),
             common::divider(palette),
@@ -62,13 +67,17 @@ fn header<'a>(palette: &'a Palette) -> Element<'a, Message> {
     .into()
 }
 
-fn body<'a>(keymap: &'a crate::keymap::Keymap, palette: &'a Palette) -> Element<'a, Message> {
+fn body<'a>(
+    keymap: &'a crate::keymap::Keymap,
+    strings: &'a Catalogue,
+    palette: &'a Palette,
+) -> Element<'a, Message> {
     let mut sections = column![].spacing(4);
 
     for group in REFERENCE {
         sections = sections.push(Space::new().height(8));
         sections = sections.push(
-            text(group.title)
+            text(strings.get(group.title))
                 .size(11.0)
                 .color(palette.muted)
                 .font(Font {
@@ -93,7 +102,9 @@ fn body<'a>(keymap: &'a crate::keymap::Keymap, palette: &'a Palette) -> Element<
                         .font(Font::MONOSPACE)
                     )
                     .width(Length::Fixed(170.0)),
-                    text(binding.what).size(12.0).color(palette.text),
+                    text(strings.get(binding.what))
+                        .size(12.0)
+                        .color(palette.text),
                 ]
                 .align_y(Center)
                 .spacing(10),

@@ -191,6 +191,7 @@ impl Render for MenuBench {
 }
 
 fn menu_bench(cx: &mut TestAppContext) -> (Entity<MenuBench>, &mut VisualTestContext) {
+    cx.update(hidegit_gpui::init);
     cx.add_window_view(|window, cx| {
         let this: Entity<MenuBench> = cx.entity();
         let choose = |what: &'static str| {
@@ -309,6 +310,15 @@ fn typing_lands_at_the_caret(cx: &mut TestAppContext) {
     cx.simulate_input("helo");
     cx.simulate_keystrokes("left");
     cx.simulate_input("l");
+    assert_eq!(text(&view, cx), "hello");
+}
+
+/// The placeholder is drawn where the text would be, and has places of its own.
+#[gpui::test]
+fn typing_after_a_press_on_the_placeholder(cx: &mut TestAppContext) {
+    let (view, cx) = field_bench(cx, false);
+    cx.simulate_click(point(px(150.), px(10.)), Modifiers::default());
+    cx.simulate_input("hello");
     assert_eq!(text(&view, cx), "hello");
 }
 

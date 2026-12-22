@@ -411,13 +411,13 @@ fn a_toast_with_a_long_stderr_keeps_its_summary_on_screen() {
     // dismiss button — off the top of the window, on exactly the failures
     // somebody needs to read.
     let mut app = app_with(2);
-    app.app.toast(&crate::message::UiError {
-        summary: "The push was rejected".to_owned(),
-        details: (1..=40)
+    app.app.toast(&crate::message::UiError::new(
+        "The push was rejected",
+        (1..=40)
             .map(|n| format!(" ! [rejected] branch-{n} -> branch-{n} (fetch first)"))
             .collect::<Vec<_>>()
             .join("\n"),
-    });
+    ));
 
     // Laid out in a window somebody might actually have, rather than the
     // harness's roomy default: the bug is about a toast outgrowing its window,

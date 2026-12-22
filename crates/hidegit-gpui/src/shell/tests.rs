@@ -1,0 +1,259 @@
+//! The window, driven by the pointer, and what it sent.
+
+use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
+use hidegit_app::Hidegit;
+use hidegit_app::fixtures::conflicted;
+use hidegit_app::keymap::Keymap;
+use hidegit_app::layout::Layout;
+
+use super::*;
+use crate::sample;
+
+struct Bench<'a> {
+    model: Entity<Model>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (_, cx) = cx.add_window_view({
+        let model = model.clone();
+        |window, cx| Shell::new(model, window, cx)
+    });
+    Bench { model, cx }
+}
+
+impl Bench<'_> {
+    fn at(&mut self, selector: &'static str) -> Point<Pixels> {
+        self.cx.run_until_parked();
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center()
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let at = self.at(selector);
+        self.cx.simulate_click(at, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn sent(&mut self) -> Vec<Message> {
+        self.model
+            .read_with(self.cx, |model, _| model.sent().to_vec())
+    }
+
+    fn last(&mut self) -> Message {
+        self.sent().pop().expect("nothing was sent")
+    }
+}
+
+#[gpui::test]
+fn the_two_views_follow_what_is_selected(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    assert!(bench.drawn("changes") && !bench.drawn("history"));
+
+    bench.click("view-1");
+    assert!(bench.drawn("history") && !bench.drawn("changes"));
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::Selected(Selection::Commit(_)))
+    ));
+
+    bench.click("view-0");
+    assert!(bench.drawn("changes"));
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::Selected(Selection::WorkingDirectory))
+    ));
+}
+
+#[gpui::test]
+fn pressing_a_commit_selects_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    let second = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].graph.commits[1].id
+    });
+    bench.click("view-1");
+    bench.click("commit-1");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::Selected(Selection::Commit(id))) if id == second
+    ));
+}
+
+/// Two commits to push, and a review somebody asked for.
+#[gpui::test]
+fn with_nothing_to_commit_it_says_what_to_do_next(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    assert!(bench.drawn("what-next"));
+    bench.click("suggestion-0");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::PushRequested { .. })
+    ));
+}
+
+#[gpui::test]
+fn a_review_that_was_asked_for_opens(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("suggestion-1");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::Selected(Selection::PullRequest(38)))
+    ));
+}
+
+#[gpui::test]
+fn with_something_to_commit_it_suggests_nothing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    assert!(!bench.drawn("what-next"));
+}
+
+#[gpui::test]
+fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].state = RepoState::Rebasing;
+    let mut bench = bench(cx, state);
+    for (button, wanted) in [
+        ("banner-continue", SequenceControl::Continue),
+        ("banner-skip", SequenceControl::Skip),
+        ("banner-abort", SequenceControl::Abort),
+    ] {
+        bench.click(button);
+        assert!(
+            matches!(
+                bench.last(),
+                Message::Repo(0, RepoMessage::SequenceControlRequested(control))
+                    if control == wanted
+            ),
+            "{button}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_merge_in_conflict_cannot_continue_and_has_nothing_to_skip(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Merging;
+    state.app.repos[0].status = conflicted();
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("banner-skip"));
+    bench.click("banner-continue");
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn bisecting_is_said_and_not_driven(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Bisecting;
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("banner") && !bench.drawn("banner-continue"));
+}
+
+#[gpui::test]
+fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.layout = Layout::restore(400., Layout::DETAIL, Layout::FILES);
+    let mut bench = bench(cx, state);
+    let at = bench.at("column-divider");
+    // Beside the line, not on it: one pixel is not a target.
+    let near = at + point(px(2.), px(0.));
+    bench
+        .cx
+        .simulate_mouse_down(near, MouseButton::Left, Modifiers::default());
+    assert!(matches!(
+        bench.last(),
+        Message::Layout(LayoutMessage::Grabbed(Split::Sidebar, _))
+    ));
+
+    bench.cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: near,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    bench.cx.run_until_parked();
+    let width = bench.cx.debug_bounds("column").unwrap().size.width;
+    assert_eq!(width, px(Layout::SIDEBAR));
+}
+
+#[gpui::test]
+fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.toasts = vec![Toast {
+        id: 7,
+        summary: "Push was refused".to_owned(),
+        details: "fetch first".to_owned(),
+    }];
+    let mut bench = bench(cx, state);
+    bench.click("toast-copy-7");
+    assert!(matches!(bench.last(), Message::ToastCopied(7)));
+    bench.click("toast-dismiss-7");
+    assert!(!bench.drawn("toast-7"));
+}
+
+#[gpui::test]
+fn with_no_repository_open_it_offers_to_open_one(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos.clear();
+    state.app.active = None;
+    let mut bench = bench(cx, state);
+    bench.click("welcome-open");
+    assert!(matches!(bench.last(), Message::OpenDialogRequested));
+    bench.click("recent-0");
+    assert!(matches!(bench.last(), Message::OpenRepository(path)
+        if path.ends_with("hideterm")));
+}
+
+/// The window binds the arrows, Enter and Escape, and an open menu needs them.
+#[gpui::test]
+fn an_open_menu_has_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync-more");
+    assert!(bench.drawn("menu"));
+    bench.cx.simulate_keystrokes("down down up");
+    assert!(bench.sent().is_empty(), "{:?}", bench.sent());
+    bench.cx.simulate_keystrokes("escape");
+    assert!(!bench.drawn("menu"));
+
+    bench.cx.simulate_keystrokes("j");
+    assert_eq!(
+        bench.sent().len(),
+        1,
+        "the window hears its shortcuts again"
+    );
+}
+
+/// `s` stages and `j` moves; in a field they are letters, the first one included.
+#[gpui::test]
+fn what_is_typed_in_the_message_is_not_a_shortcut(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let composer = bench.cx.debug_bounds("composer").expect("it is drawn");
+    let subject = point(composer.center().x, composer.top() + px(24.));
+    bench.cx.simulate_click(subject, Modifiers::default());
+    bench.cx.simulate_keystrokes("j s space j");
+    bench.cx.run_until_parked();
+    assert!(
+        bench
+            .sent()
+            .iter()
+            .all(|message| matches!(message, Message::Repo(0, RepoMessage::SubjectChanged(_)))),
+        "{:?}",
+        bench.sent()
+    );
+    let subject = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].draft.subject.clone()
+    });
+    assert_eq!(subject, "js j");
+}

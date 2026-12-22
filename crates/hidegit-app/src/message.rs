@@ -36,12 +36,46 @@ use crate::state::{ActionSheet, Pane, Prompt, Selection, StagingRow};
 /// than a paraphrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiError {
+    pub kind: ErrorKind,
     pub summary: String,
     pub details: String,
 }
 
+/// What `update` has to know about a failure besides how to show it.
+///
+/// A decision is made on this and never on `summary`: that is prose, and prose
+/// gets reworded and translated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    /// Nothing depends on which failure it was.
+    #[default]
+    Other,
+    /// The user stopped it. `left_a_lock` when killing `git` left an
+    /// `index.lock` behind, which hideGit names rather than deletes.
+    Cancelled { left_a_lock: bool },
+    /// This machine has nowhere to keep a token.
+    NoKeychain,
+}
+
+impl UiError {
+    /// A failure nothing but the user has to tell from any other.
+    pub fn new(summary: impl Into<String>, details: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Other,
+            summary: summary.into(),
+            details: details.into(),
+        }
+    }
+}
+
 impl From<GitError> for UiError {
     fn from(error: GitError) -> Self {
+        let kind = match &error {
+            GitError::Cancelled { stale_lock } => ErrorKind::Cancelled {
+                left_a_lock: stale_lock.is_some(),
+            },
+            _ => ErrorKind::Other,
+        };
         let details = match &error {
             GitError::Command {
                 argv,
@@ -56,6 +90,7 @@ impl From<GitError> for UiError {
         };
 
         Self {
+            kind,
             summary: error.to_string(),
             details,
         }
@@ -70,6 +105,10 @@ impl From<GitError> for UiError {
 /// words shown verbatim.
 impl From<ForgeError> for UiError {
     fn from(error: ForgeError) -> Self {
+        let kind = match &error {
+            ForgeError::NoKeychain => ErrorKind::NoKeychain,
+            _ => ErrorKind::Other,
+        };
         let details = match &error {
             // The one family where the `Debug` form says nothing a person can
             // act on: `DeviceFlow(Disabled)` on a clipboard is not a bug
@@ -85,6 +124,7 @@ impl From<ForgeError> for UiError {
         };
 
         Self {
+            kind,
             summary: error.to_string(),
             details,
         }
@@ -133,19 +173,19 @@ impl AlertToggle {
         Self::PrClosed,
     ];
 
-    /// The label the screen shows, in the second person: these are things that
+    /// The catalogue key of its label, which is in the second person: these are things that
     /// happen to *you*, which is why they are worth a notification at all.
-    pub fn label(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
-            Self::Enabled => "Show desktop notifications",
-            Self::ReviewRequested => "A review is requested from you",
-            Self::ReviewSubmitted => "Someone reviews your pull request",
-            Self::PrCommented => "Someone comments on your pull request",
-            Self::ChecksFailed => "CI fails on your pull request",
-            Self::ChecksPassed => "CI passes on your pull request",
-            Self::PrConflicting => "Your pull request starts conflicting",
-            Self::PrMerged => "Your pull request is merged",
-            Self::PrClosed => "Your pull request is closed",
+            Self::Enabled => "alert.enabled",
+            Self::ReviewRequested => "alert.review-requested",
+            Self::ReviewSubmitted => "alert.review-submitted",
+            Self::PrCommented => "alert.commented",
+            Self::ChecksFailed => "alert.checks-failed",
+            Self::ChecksPassed => "alert.checks-passed",
+            Self::PrConflicting => "alert.conflicting",
+            Self::PrMerged => "alert.merged",
+            Self::PrClosed => "alert.closed",
         }
     }
 
@@ -261,6 +301,9 @@ pub enum Message {
     /// `Enter` in a sheet: choose the highlighted row, if one is highlighted.
     SheetAccepted,
     SheetDismissed,
+    /// `Cmd+Shift+O`: ask what to clone. A message of its own because its prompt
+    /// has text in it, which only `update` can look up.
+    ClonePromptRequested,
     /// Raises a modal that collects text before acting.
     PromptRequested(Box<Prompt>),
     /// A prompt field changed, by index.
@@ -394,6 +437,17 @@ pub enum Message {
     WindowFocused(bool),
 }
 
+impl Message {
+    /// Whether this is the message that says nothing happened.
+    ///
+    /// Dismissing a toast that was never raised is how a key bound to nothing
+    /// answers, and a view has to be able to tell, to leave the key to whatever
+    /// else might want it.
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Self::ToastDismissed(u64::MAX))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum RepoMessage {
     // ---- user intent ----
@@ -468,6 +522,11 @@ pub enum RepoMessage {
     CommitAndPushRequested,
     /// `Cmd+Enter`, or the Commit button.
     CommitRequested,
+    /// The Commit button when nothing is staged: stage every change, then commit.
+    ///
+    /// Its own message because `CommitRequested` must keep meaning *what is
+    /// staged*. Only a button that says "all" sends this one.
+    CommitAllRequested,
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),
@@ -891,4 +950,37 @@ pub struct StatusLoad {
     pub status: WorktreeStatus,
     pub staged: Diff,
     pub unstaged: Diff,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_keeps_its_kind_whatever_its_words_become() {
+        let kind = |error: GitError| UiError::from(error).kind;
+        assert_eq!(
+            kind(GitError::Cancelled { stale_lock: None }),
+            ErrorKind::Cancelled { left_a_lock: false }
+        );
+        assert_eq!(
+            kind(GitError::Cancelled {
+                stale_lock: Some("/repo/.git/index.lock".into()),
+            }),
+            ErrorKind::Cancelled { left_a_lock: true }
+        );
+        assert_eq!(
+            UiError::from(ForgeError::NoKeychain).kind,
+            ErrorKind::NoKeychain
+        );
+
+        // Git's own words can say anything, and used to be able to pass for a
+        // cancellation: a branch can be called that.
+        let refused = GitError::Command {
+            argv: vec!["push".to_owned()],
+            status: Some(1),
+            stderr: "! [rejected] cancelled -> cancelled".to_owned(),
+        };
+        assert_eq!(kind(refused), ErrorKind::Other);
+    }
 }

@@ -16,6 +16,7 @@ default-members = [
     "crates/hidegit-app",
     "crates/hidegit-core",
     "crates/hidegit-forge",
+    "crates/hidegit-gpui",
     "crates/hidegit-ui",
 ]
 resolver = "3"
@@ -35,6 +36,7 @@ authors = ["The hideGit contributors"]
 [workspace.dependencies]
 hidegit-app = { path = "crates/hidegit-app", version = "0.0.3" }
 hidegit-core = { path = "crates/hidegit-core", version = "0.0.3" }
+hidegit-gpui = { path = "crates/hidegit-gpui", version = "0.0.3" }
 hidegit-forge = { path = "crates/hidegit-forge", version = "0.0.3" }
 hidegit-ui = { path = "crates/hidegit-ui", version = "0.0.3" }
 

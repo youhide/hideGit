@@ -12,8 +12,14 @@ authors.workspace = true
 name = "hidegit"
 path = "src/main.rs"
 
+[features]
+# The interface in GPUI, beside the one that ships. With it, `HIDEGIT_UI=gpui`
+# chooses it when hideGit starts.
+gpui = ["dep:hidegit-gpui"]
+
 [dependencies]
 hidegit-core.workspace = true
+hidegit-gpui = { workspace = true, optional = true }
 hidegit-ui.workspace = true
 directories = "6"
 iced.workspace = true

@@ -246,6 +246,16 @@ impl Theme {
 
 impl Global for Theme {}
 
+/// What code, and whatever Git printed, is written in: a font each system comes
+/// with.
+pub const MONOSPACE: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
+
 /// Reads the theme in use, from anywhere GPUI hands out an [`App`].
 pub trait ActiveTheme {
     fn theme(&self) -> Theme;

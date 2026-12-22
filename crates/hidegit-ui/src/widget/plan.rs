@@ -16,6 +16,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, scrollable
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
+use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
 use crate::state::RebaseEditor;
 use crate::theme::Palette;
@@ -62,6 +63,7 @@ pub fn label(action: RebaseAction) -> &'static str {
 pub fn view<'a>(
     editor: &'a RebaseEditor,
     index: usize,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
     let repo_message = move |m: RepoMessage| Message::Repo(index, m);
@@ -75,7 +77,7 @@ pub fn view<'a>(
                     .height(Fill)
                     .padding([4, 0]),
                 common::divider(palette),
-                footer(editor, palette),
+                footer(editor, strings, palette),
             ]
             .height(Fill),
         )
@@ -263,7 +265,11 @@ fn hinted<'a>(
     .into()
 }
 
-fn footer<'a>(editor: &'a RebaseEditor, palette: &'a Palette) -> Element<'a, RepoMessage> {
+fn footer<'a>(
+    editor: &'a RebaseEditor,
+    strings: &'a Catalogue,
+    palette: &'a Palette,
+) -> Element<'a, RepoMessage> {
     let can_move = !editor.steps.is_empty();
     let blocked = editor.blocked();
 
@@ -287,7 +293,10 @@ fn footer<'a>(editor: &'a RebaseEditor, palette: &'a Palette) -> Element<'a, Rep
     // A disabled Start says why. Two quite different things disable it, and a
     // greyed button that explains neither is a dead end.
     let reason: Element<'_, RepoMessage> = match blocked {
-        Some(why) => text(why).size(11.0).color(palette.warning).into(),
+        Some(why) => text(strings.get(why))
+            .size(11.0)
+            .color(palette.warning)
+            .into(),
         None => Space::new().width(0).into(),
     };
 

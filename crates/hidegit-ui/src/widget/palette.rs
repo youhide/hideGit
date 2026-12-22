@@ -14,7 +14,8 @@ use iced::widget::{Space, column, container, row, scrollable, text, text_input};
 use iced::{Center, Fill, Font, Length};
 
 use crate::Element;
-pub use crate::commands::{COMMANDS, Command, clone_prompt, matching};
+pub use crate::commands::{COMMANDS, Command, matching};
+use crate::i18n::Catalogue;
 use crate::message::Message;
 use crate::state::{COMMAND_FIELD_ID, CommandPalette};
 use crate::theme::Palette;
@@ -24,9 +25,10 @@ pub fn view<'a>(
     state: &'a CommandPalette,
     active: Option<usize>,
     keymap: &'a crate::keymap::Keymap,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
-    let matches = matching(&state.query, active);
+    let matches = matching(&state.query, active, strings);
 
     let panel = container(
         column![
@@ -40,7 +42,7 @@ pub fn view<'a>(
             )
             .padding([8, 10]),
             common::divider(palette),
-            container(results(&matches, state.selected, keymap, palette)).height(Fill),
+            container(results(&matches, state.selected, keymap, strings, palette)).height(Fill),
         ]
         .height(Fill),
     )
@@ -69,6 +71,7 @@ fn results<'a>(
     matches: &[&'static Command],
     selected: usize,
     keymap: &'a crate::keymap::Keymap,
+    strings: &'a Catalogue,
     palette: &'a Palette,
 ) -> Element<'a, Message> {
     if matches.is_empty() {
@@ -89,18 +92,27 @@ fn results<'a>(
             section = command.section;
             list = list.push(Space::new().height(6));
             list = list.push(
-                container(text(section).size(10.0).color(palette.muted).font(Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..Font::DEFAULT
-                }))
+                container(
+                    text(strings.get(section))
+                        .size(10.0)
+                        .color(palette.muted)
+                        .font(Font {
+                            weight: iced::font::Weight::Semibold,
+                            ..Font::DEFAULT
+                        }),
+                )
                 .padding([0, 8]),
             );
         }
 
         let chosen = at == selected;
-        let mut line = row![text(command.title).size(13.0).color(palette.text)]
-            .align_y(Center)
-            .spacing(8);
+        let mut line = row![
+            text(strings.get(command.title))
+                .size(13.0)
+                .color(palette.text)
+        ]
+        .align_y(Center)
+        .spacing(8);
 
         // The chord it answers to now, which is not its default if the file
         // moved it — or gave it one it never had.

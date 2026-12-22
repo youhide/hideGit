@@ -1,0 +1,739 @@
+//! The bar across the top of the window, which is also its title bar. Three
+//! cells answer three questions: which repository, which branch, and what to do
+//! next.
+
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, FontWeight,
+    IntoElement, MouseButton, Render, Role, SharedString, Stateful, Subscription, Window, anchored,
+    deferred, div, point, prelude::*, px,
+};
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::next::Sync;
+use hidegit_app::state::{App as State, OpenRepo, Operation, Prompt, PromptField, PromptKind};
+use hidegit_core::model::RepoState;
+use hidegit_core::ops::{ForceMode, StartPoint};
+use hidegit_forge::PrRole;
+
+use crate::branches;
+use crate::chrome::{self, TRAFFIC_LIGHTS};
+use crate::components::{Badge, IconButton};
+use crate::icons::{Icon, icon};
+use crate::menu::{Menu, MenuItem};
+use crate::model::Model;
+use crate::picker::{Action, List, Picker, Row};
+use crate::theme::{ActiveTheme, Theme};
+
+/// How tall the bar is. The window's traffic lights are centred in it.
+pub const HEIGHT: f32 = 52.;
+
+/// Where the repository's cell ends, which is where the left column does.
+const REPOSITORY_END: f32 = 300.;
+const BRANCH_WIDTH: f32 = 230.;
+const SYNC_WIDTH: f32 = 210.;
+
+type Dismiss = Box<dyn Fn(&mut App)>;
+
+/// Which of the bar's panels is open.
+enum Open {
+    Repositories(Entity<Picker>),
+    Branches(Entity<Picker>),
+    Sync(Entity<Menu>),
+}
+
+pub struct Bar {
+    model: Entity<Model>,
+    open: Option<(Open, Subscription)>,
+    _model: Subscription,
+}
+
+impl std::fmt::Debug for Bar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Bar").finish_non_exhaustive()
+    }
+}
+
+impl Bar {
+    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        let changed = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        Self {
+            model,
+            open: None,
+            _model: changed,
+        }
+    }
+
+    /// Brings an open panel up to date with the repository.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some((open, _)) = &self.open else {
+            return;
+        };
+        let (picker, lists) = match open {
+            Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
+            Open::Branches(picker) => (picker.clone(), self.branches(cx)),
+            Open::Sync(_) => return,
+        };
+        if lists.is_empty() {
+            self.open = None;
+            return;
+        }
+        // Later, because it may be the panel's own message that got here.
+        cx.defer(move |cx| picker.update(cx, |picker, cx| picker.set_lists(lists, cx)));
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+    }
+
+    /// Opens the list of repositories: the open ones, then the recent ones.
+    pub fn open_repositories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lists = self.repositories(cx);
+        let text = self.model.read(cx).state().app.text.clone();
+        let (open, clone) = (
+            self.sends(Message::OpenDialogRequested),
+            self.sends(Message::ClonePromptRequested),
+        );
+        let picker = cx.new(|cx| {
+            Picker::new(
+                text.get("repositories.search").to_owned(),
+                text.get("selector.no-match").to_owned(),
+                lists,
+                window,
+                cx,
+            )
+            .action(Action::new(
+                Icon::Folder,
+                text.get("repositories.open").to_owned(),
+                open,
+            ))
+            .action(Action::new(
+                Icon::Remote,
+                text.get("repositories.clone").to_owned(),
+                clone,
+            ))
+        });
+        self.show(picker, Open::Repositories, window, cx);
+    }
+
+    /// Opens the branch selector on one of its lists.
+    pub fn open_branches(&mut self, list: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let lists = self.branches(cx);
+        if lists.is_empty() {
+            return;
+        }
+        let text = self.model.read(cx).state().app.text.clone();
+        let new = self.sends(Message::PromptRequested(Box::new(branches::new_branch(
+            StartPoint::Head,
+            &text,
+        ))));
+        let picker = cx.new(|cx| {
+            let mut picker = Picker::new(
+                text.get("selector.search").to_owned(),
+                text.get("selector.no-match").to_owned(),
+                lists,
+                window,
+                cx,
+            )
+            .action(Action::new(
+                Icon::Plus,
+                text.get("branch.new").to_owned(),
+                new,
+            ));
+            picker.show_list(list, cx);
+            picker
+        });
+        self.show(picker, Open::Branches, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        picker: Entity<Picker>,
+        what: fn(Entity<Picker>) -> Open,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        picker.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe(&picker, |this, _, _: &DismissEvent, cx| this.close(cx));
+        self.open = Some((what(picker), closed));
+        cx.notify();
+    }
+
+    /// Opens the menu with every way to sync.
+    pub fn open_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.model.read(cx).state().app;
+        let Some((index, repo)) = active(state) else {
+            return;
+        };
+        let text = state.text.clone();
+        let has_remote = repo.default_remote().is_some();
+        let can_push = repo.push_target().is_some();
+        let tracks = repo.push_target().is_some_and(|to| !to.set_upstream);
+        let push = |force| self.sends(Message::Repo(index, RepoMessage::PushRequested { force }));
+        let say = |key: &str| text.get(key).to_owned();
+
+        let mut items = vec![
+            MenuItem::new(
+                say("sync.fetch"),
+                self.sends(Message::Repo(index, RepoMessage::FetchRequested)),
+            )
+            .icon(Icon::Refresh)
+            .disabled(!has_remote),
+            MenuItem::new(
+                say("sync.pull"),
+                self.sends(Message::Repo(index, RepoMessage::PullRequested)),
+            )
+            .icon(Icon::ArrowDown)
+            .disabled(!tracks),
+            MenuItem::new(say("sync.push"), push(ForceMode::None))
+                .icon(Icon::ArrowUp)
+                .disabled(!can_push),
+            MenuItem::new(say("sync.push.lease"), push(ForceMode::WithLease))
+                .icon(Icon::Warning)
+                .danger()
+                .disabled(!tracks),
+        ];
+        let add = MenuItem::new(
+            say("remote.add"),
+            self.sends(Message::PromptRequested(Box::new(add_remote(&text)))),
+        )
+        .icon(Icon::Plus);
+
+        let menu = cx.new(|cx| {
+            items
+                .drain(..)
+                .fold(Menu::new(cx), Menu::item)
+                .separator()
+                .item(add)
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
+        self.open = Some((Open::Sync(menu), closed));
+        cx.notify();
+    }
+
+    fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+        sends(&self.model, message)
+    }
+
+    fn branches(&self, cx: &App) -> Vec<List> {
+        let state = &self.model.read(cx).state().app;
+        active(state).map_or_else(Vec::new, |(index, repo)| {
+            branches::lists(&self.model, index, repo, &state.text)
+        })
+    }
+
+    fn repositories(&self, cx: &App) -> Vec<List> {
+        let state = &self.model.read(cx).state().app;
+        let text = &state.text;
+        let mut rows: Vec<Row> = state
+            .repos
+            .iter()
+            .enumerate()
+            .map(|(index, repo)| {
+                let (model, close) = (
+                    self.model.clone(),
+                    text.get("repositories.close").to_owned(),
+                );
+                Row::new(
+                    Icon::Folder,
+                    repo.name(),
+                    self.sends(Message::RepositorySelected(index)),
+                )
+                .detail(repo.head_label(text))
+                .section(text.get("repositories.section.open").to_owned())
+                .current(state.active == Some(index))
+                .menu(move |menu| {
+                    menu.item(
+                        MenuItem::new(
+                            close.clone(),
+                            sends(&model, Message::CloseRepository(index)),
+                        )
+                        .icon(Icon::Close),
+                    )
+                })
+            })
+            .collect();
+        rows.extend(
+            state
+                .recents
+                .iter()
+                .filter(|path| !state.repos.iter().any(|repo| repo.path == **path))
+                .map(|path| {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+                    let folder = path
+                        .parent()
+                        .map(|parent| parent.display().to_string())
+                        .unwrap_or_default();
+                    Row::new(
+                        Icon::History,
+                        name,
+                        self.sends(Message::OpenRepository(path.clone())),
+                    )
+                    .detail(folder)
+                    .section(text.get("repositories.section.recent").to_owned())
+                }),
+        );
+        vec![List::new(
+            String::new(),
+            text.get("repositories.none").to_owned(),
+            rows,
+        )]
+    }
+
+    /// The panel hanging from a cell, over something that takes the press that
+    /// closes it: without that, pressing the cell again would close the panel and
+    /// open it anew.
+    fn panel(&self, which: fn(&Open) -> bool, window: &Window) -> Option<AnyElement> {
+        let (open, _) = self.open.as_ref().filter(|(open, _)| which(open))?;
+        let (panel, dismiss): (AnyElement, Dismiss) = match open {
+            Open::Repositories(picker) | Open::Branches(picker) => {
+                let this = picker.clone();
+                (
+                    picker.clone().into_any_element(),
+                    Box::new(move |cx| this.update(cx, |_, cx| cx.emit(DismissEvent))),
+                )
+            }
+            // A menu closes itself.
+            Open::Sync(menu) => (menu.clone().into_any_element(), Box::new(|_| {})),
+        };
+        let all = window.viewport_size();
+        Some(
+            div()
+                .absolute()
+                .top(px(HEIGHT - 4.))
+                .left_0()
+                .child(deferred(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .w(all.width)
+                            .h(all.height)
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| dismiss(cx)),
+                    ),
+                ))
+                .child(
+                    deferred(anchored().snap_to_window_with_margin(px(8.)).child(panel))
+                        .priority(1),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+pub(crate) fn sends(
+    model: &Entity<Model>,
+    message: Message,
+) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+    let model = model.clone();
+    move |window, cx| {
+        let message = message.clone();
+        model.update(cx, |model, cx| model.send(message, window, cx));
+    }
+}
+
+fn active(state: &State) -> Option<(usize, &OpenRepo)> {
+    let index = state.active?;
+    Some((index, state.repos.get(index)?))
+}
+
+fn add_remote(text: &Catalogue) -> Prompt {
+    let say = |key: &str| text.get(key).to_owned();
+    Prompt {
+        kind: PromptKind::AddRemote,
+        title: say("remote.add.title"),
+        confirm_label: say("remote.add.confirm"),
+        fields: vec![
+            PromptField::new(say("remote.name"), "origin"),
+            PromptField::new("URL", "https://example.com/repo.git"),
+        ],
+    }
+}
+
+/// What the branch cell calls itself: Git's own word for an operation that owns
+/// the branch until it is finished.
+pub(crate) fn branch_caption(state: RepoState) -> &'static str {
+    match state {
+        RepoState::Clean => "bar.branch",
+        RepoState::Merging => "bar.merging",
+        RepoState::Rebasing => "bar.rebasing",
+        RepoState::CherryPicking => "bar.cherry-picking",
+        RepoState::Reverting => "bar.reverting",
+        RepoState::Bisecting => "bar.bisecting",
+    }
+}
+
+fn then_push(ahead: usize) -> &'static str {
+    if ahead == 1 {
+        "sync.then-push.one"
+    } else {
+        "sync.then-push.other"
+    }
+}
+
+/// Two lines beside an icon, the whole height of the bar.
+fn cell(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    above: SharedString,
+    name: SharedString,
+    theme: Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(|| selector)
+        .role(Role::Button)
+        .aria_label(format!("{above}: {name}"))
+        .tab_index(0)
+        .h_full()
+        .min_w_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(theme.accent))
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.hover))
+        // A press on a cell is not a press on the title bar.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(icon(glyph, px(16.), theme.muted))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.muted)
+                        .child(above),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                ),
+        )
+}
+
+impl Bar {
+    fn repository_cell(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let state = &self.model.read(cx).state().app;
+        let text = &state.text;
+        let name = active(state).map_or_else(
+            || text.get("bar.repository.none").to_owned(),
+            |(_, repo)| repo.name(),
+        );
+        let lights = if chrome::keeps_traffic_lights(window) {
+            TRAFFIC_LIGHTS
+        } else {
+            0.
+        };
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(REPOSITORY_END - lights))
+            .child(
+                cell(
+                    "bar-repository",
+                    Icon::Folder,
+                    text.get("bar.repository").to_owned().into(),
+                    name.into(),
+                    theme,
+                )
+                .child(icon(Icon::ChevronDown, px(12.), theme.muted))
+                .on_click(cx.listener(|this, _, window, cx| this.open_repositories(window, cx))),
+            )
+            .children(self.panel(|open| matches!(open, Open::Repositories(_)), window))
+    }
+
+    fn branch_cell(
+        &self,
+        repo: &OpenRepo,
+        text: &Catalogue,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(BRANCH_WIDTH))
+            .border_l_1()
+            .border_color(theme.border)
+            .child(
+                cell(
+                    "bar-branch",
+                    Icon::Branch,
+                    text.get(branch_caption(repo.state)).to_owned().into(),
+                    repo.head_label(text).into(),
+                    theme,
+                )
+                .child(icon(Icon::ChevronDown, px(12.), theme.muted))
+                .on_click(cx.listener(|this, _, window, cx| this.open_branches(0, window, cx))),
+            )
+            .children(self.panel(|open| matches!(open, Open::Branches(_)), window))
+    }
+
+    fn sync_cell(
+        &self,
+        index: usize,
+        repo: &OpenRepo,
+        text: &Catalogue,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let cell = match &repo.pending {
+            Some(operation) => self
+                .running(index, operation, text, theme)
+                .into_any_element(),
+            None => self
+                .next_step(index, repo, text, theme, cx)
+                .into_any_element(),
+        };
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(SYNC_WIDTH))
+            .border_x_1()
+            .border_color(theme.border)
+            .child(cell)
+            .children(self.panel(|open| matches!(open, Open::Sync(_)), window))
+    }
+
+    /// The one thing to do next, and a menu with the others.
+    fn next_step(
+        &self,
+        index: usize,
+        repo: &OpenRepo,
+        text: &Catalogue,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let sync = Sync::of(repo);
+        let glyph = match sync {
+            Sync::NoRemote => Icon::Remote,
+            Sync::Fetch => Icon::Refresh,
+            Sync::Pull { .. } => Icon::ArrowDown,
+            Sync::Push { .. } | Sync::Publish => Icon::ArrowUp,
+        };
+        // What the next step is about: the commits waiting behind a pull, or
+        // where the branch goes.
+        let above = match sync {
+            Sync::NoRemote => text.get("sync.only-here").to_owned(),
+            Sync::Pull { ahead, .. } if ahead > 0 => {
+                text.fill(then_push(ahead), &[("count", &ahead)])
+            }
+            _ => repo
+                .push_target()
+                .map(|target| target.remote)
+                .or_else(|| repo.default_remote())
+                .unwrap_or_default(),
+        };
+        let act = match sync.message() {
+            Some(message) => self.sends(Message::Repo(index, message)),
+            None => self.sends(Message::PromptRequested(Box::new(add_remote(text)))),
+        };
+        div()
+            .h_full()
+            .flex()
+            .child(
+                cell(
+                    "bar-sync",
+                    glyph,
+                    above.into(),
+                    sync.label(text).into(),
+                    theme,
+                )
+                .flex_1()
+                .on_click(move |_, window, cx| act(window, cx)),
+            )
+            .child(
+                div()
+                    .id("bar-sync-more")
+                    .debug_selector(|| "bar-sync-more".into())
+                    .role(Role::Button)
+                    .aria_label(text.get("sync.more").to_owned())
+                    .tab_index(0)
+                    .flex_none()
+                    .h_full()
+                    .w(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |style| style.border_color(theme.accent))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.hover))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, window, cx| this.open_sync(window, cx)))
+                    .child(icon(Icon::ChevronDown, px(12.), theme.muted)),
+            )
+    }
+
+    /// A fetch, pull or push under way: how far it is, and the way out.
+    fn running(
+        &self,
+        index: usize,
+        operation: &Operation,
+        text: &Catalogue,
+        theme: Theme,
+    ) -> impl IntoElement + use<> {
+        let cancel = self.sends(Message::Repo(index, RepoMessage::OperationCancelled));
+        div()
+            .debug_selector(|| "bar-running".into())
+            .relative()
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(operation.detail(text)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(operation.label.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        IconButton::new(
+                            "bar-cancel",
+                            Icon::Close,
+                            text.get("sync.cancel").to_owned(),
+                        )
+                        .on_click(move |_, window, cx| cancel(window, cx)),
+                    ),
+            )
+            .children(operation.fraction().map(|done| {
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .h(px(2.))
+                    .w(gpui::relative(done.clamp(0., 1.)))
+                    .bg(theme.accent)
+            }))
+    }
+
+    fn right_side(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let text = &state.text;
+        let button = |id, glyph, key: &str, message| {
+            let act = self.sends(message);
+            IconButton::new(id, glyph, text.get(key).to_owned())
+                .on_click(move |_, window, cx| act(window, cx))
+        };
+        let waiting = active(state).map_or(0, |(_, repo)| {
+            repo.prs
+                .items
+                .iter()
+                .filter(|pr| pr.primary_role() == Some(PrRole::Reviewer))
+                .count()
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button(
+                "bar-search",
+                Icon::Search,
+                "bar.search",
+                Message::PaletteRequested,
+            ))
+            .when(active(state).is_some(), |row| {
+                row.child(
+                    IconButton::new(
+                        "bar-pull-requests",
+                        Icon::PullRequest,
+                        text.get("selector.pull-requests").to_owned(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_branches(branches::PULL_REQUESTS, window, cx);
+                    })),
+                )
+            })
+            .when(waiting > 0, |row| {
+                row.child(Badge::new(waiting.to_string()))
+            })
+            .child(button(
+                "bar-settings",
+                Icon::Settings,
+                "settings.title",
+                Message::SettingsRequested,
+            ))
+    }
+}
+
+impl Render for Bar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((Open::Repositories(picker) | Open::Branches(picker), _)) = &self.open {
+            let handle = picker.focus_handle(cx);
+            self.model.update(cx, |model, cx| {
+                model.field("hidegit-picker-field", &handle, window, cx);
+            });
+        }
+        let theme = cx.theme();
+        let state = &self.model.read(cx).state().app;
+        let repo = active(state);
+
+        chrome::drag_area("bar", div())
+            .debug_selector(|| "bar".into())
+            .flex_none()
+            .w_full()
+            .h(px(HEIGHT))
+            .flex()
+            .items_center()
+            .bg(theme.bar)
+            .border_b_1()
+            .border_color(theme.border)
+            .text_color(theme.text)
+            .when(chrome::keeps_traffic_lights(window), |bar| {
+                bar.child(div().flex_none().w(px(TRAFFIC_LIGHTS)))
+            })
+            .child(self.repository_cell(window, cx))
+            .children(repo.map(|(_, repo)| self.branch_cell(repo, &state.text, window, cx)))
+            .children(
+                repo.map(|(index, repo)| self.sync_cell(index, repo, &state.text, window, cx)),
+            )
+            .child(div().flex_1())
+            .child(self.right_side(state, cx))
+            .children(chrome::captions(window, theme, &state.text))
+    }
+}
+
+#[cfg(test)]
+mod tests;

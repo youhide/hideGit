@@ -85,7 +85,7 @@ fn body<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
             // A radio in behaviour if not in widget: exactly one theme is
             // active, and picking one is what unpicks the other.
             checkbox(chosen)
-                .label(theme.label())
+                .label(theme.label(&app.text))
                 .size(15.0)
                 .text_size(13.0)
                 .on_toggle(move |_| Message::ThemeChosen(name.clone())),
@@ -157,7 +157,7 @@ fn body<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
         // than a default: they go unavailable rather than being cleared.
         let live = master || enabled;
         let row = checkbox(on)
-            .label(which.label())
+            .label(app.text.get(which.key()))
             .size(15.0)
             .text_size(13.0)
             .on_toggle_maybe(live.then_some(move |_| Message::AlertToggled(which)));
@@ -199,13 +199,10 @@ fn muted<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
     names.dedup();
 
     if names.is_empty() {
-        return text(
-            "Repositories appear here once one is open with a GitHub remote, \
-             or is muted in config.toml.",
-        )
-        .size(11.0)
-        .color(palette.muted)
-        .into();
+        return text(app.text.get("settings.muted.none"))
+            .size(11.0)
+            .color(palette.muted)
+            .into();
     }
 
     let live = app.alerts.enabled;
@@ -337,10 +334,13 @@ fn footer<'a>(app: &'a App, palette: &'a Palette) -> Element<'a, Message> {
         None => (
             // Named so the file can be found and edited directly, which is
             // still the way to reach everything this screen does not cover.
-            "Saved to config.toml as you change it.".to_owned(),
+            app.text.get("settings.saved").to_owned(),
             palette.muted,
         ),
-        Some(reason) => (format!("Not saved — {reason}"), palette.warning),
+        Some(reason) => (
+            format!("{}{reason}", app.text.get("settings.not-saved")),
+            palette.warning,
+        ),
     };
 
     container(
