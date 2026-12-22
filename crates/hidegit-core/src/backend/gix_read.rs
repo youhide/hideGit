@@ -1288,7 +1288,14 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
                 .map_err(|e| GitError::gix("reading a commit", e))?;
             // A root commit diffs against nothing, so every file reads as
             // added — which is what `git show` does too.
+            // So does the commit a shallow clone ends at. It names a parent that
+            // was not fetched.
+            let shallow = repo
+                .shallow_commits()
+                .map_err(|e| GitError::gix("reading where a shallow clone ends", e))?;
+            let is_last = shallow.is_some_and(|commits| commits.contains(&oid));
             let parent = commit.parent_ids().next().map(|p| p.detach());
+            let parent = parent.filter(|_| !is_last);
             (parent, Some(commit.id().detach()))
         }
         DiffTarget::Range { from, to } => {

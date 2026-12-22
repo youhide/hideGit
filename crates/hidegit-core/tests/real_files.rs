@@ -592,3 +592,18 @@ fn changing_a_commit_in_a_rebase_keeps_its_message() {
     assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
     assert_eq!(repo.sh("git show --format= --name-only HEAD~2"), "f\nmore");
 }
+
+/// The oldest commit of a shallow clone names a parent that was not fetched, and
+/// could not be opened. Git shows it as a first commit.
+#[test]
+fn the_last_commit_of_a_shallow_clone_opens_as_the_first_there_is() {
+    let origin = Repo::holding("echo 1 > a");
+    origin.sh("echo 1 > b && git add b && git commit -qm second");
+    origin.sh("git clone -q --depth 1 \"file://$PWD\" ../shallow");
+    let shallow = HybridBackend::open(&origin.dir.path().join("shallow")).unwrap();
+    let head = shallow.head().unwrap().target().unwrap();
+    let mut files: Vec<_> = shallow.commit(head).unwrap().changes;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let names: Vec<_> = files.iter().map(|file| &*file.path).collect();
+    assert_eq!(names, [Path::new("a"), Path::new("b")]);
+}
