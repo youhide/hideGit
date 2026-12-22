@@ -120,7 +120,7 @@ impl Schedule {
 
 /// Something worth telling the user about.
 ///
-/// Names match `docs/UI_SPEC.md#pr-panel`, which is also where the defaults
+/// Names match `docs/UI_SPEC.md#pull-requests`, which is also where the defaults
 /// live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AlertEvent {

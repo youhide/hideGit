@@ -88,7 +88,7 @@ not interpret them as markup and does not follow links found in them without exp
 
 ## Out of scope
 
-- Vulnerabilities in `git`, gitoxide, iced or other dependencies — report those upstream. If a
+- Vulnerabilities in `git`, gitoxide, GPUI or other dependencies — report those upstream. If a
   dependency vulnerability is exploitable *specifically because of how hideGit uses it*, that is
   in scope and we want to hear about it.
 - Anything requiring an attacker to already have local code execution as the user.

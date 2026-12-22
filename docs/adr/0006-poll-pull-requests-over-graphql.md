@@ -6,7 +6,7 @@
 ## Context
 
 M4 sends a desktop notification when a pull request needs attention. The events it has to detect
-are listed in [UI_SPEC.md](../UI_SPEC.md#pr-panel), and two of them are about CI:
+are listed in [UI_SPEC.md](../UI_SPEC.md#pull-requests), and two of them are about CI:
 `ChecksFailed` when a build starts failing, `ChecksPassed` when it starts passing.
 
 [ARCHITECTURE.md](../ARCHITECTURE.md#polling) originally specified how to poll for all of them:

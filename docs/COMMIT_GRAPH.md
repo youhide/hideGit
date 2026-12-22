@@ -1,6 +1,6 @@
 # Commit Graph
 
-The commit graph is the centre of the application and the highest-risk component: the one most
+The commit graph is what hideGit draws that no control draws for it, and the highest-risk component: the one most
 likely to regress subtly, and the one users notice first when it does.
 
 Ships in [M1](./ROADMAP.md#m1--scaffold--read-only-viewer).
@@ -21,7 +21,7 @@ Ships in [M1](./ROADMAP.md#m1--scaffold--read-only-viewer).
 | | Where | What |
 |---|---|---|
 | **Layout** | `hidegit-core` | Commits in, geometry out. Pure function. No I/O, no colours, no pixels. |
-| **Rendering** | `hidegit-ui` | Geometry in, iced `canvas` out. Theme, colours, interaction. |
+| **Rendering** | `hidegit-ui` | Geometry in, painted lanes out. Theme, colours, interaction. |
 
 The boundary is what makes this testable. Layout is compared against handwritten expected output
 in unit tests that read as descriptions of a history — no window, no GPU, no screenshots.
@@ -159,22 +159,21 @@ pass-throughs.
 
 ## Rendering
 
-An iced `canvas` widget in `hidegit-ui`.
+`history` and `graph` in `hidegit-ui`. Rows are elements placed by arithmetic, and the lanes behind them are
+painted in one pass, so GPUI answers which row or badge the pointer is on.
 
 | Concern | Approach |
 |---|---|
 | Virtualisation | Only rows intersecting the viewport, plus overscan, are laid out and drawn |
 | Row height | Fixed, so scroll position maps to a row index arithmetically |
-| Ref badges | Branch and tag labels render to the right of the node, truncated with the full name on hover |
-| Hit testing | Row index from the y coordinate; no per-node geometry search |
-| Caching | The canvas re-renders only when the viewport or the underlying commit list changes |
+| Ref badges | Branches and tags are badges on their commit, truncated, with a count of the ones that do not fit |
+| Hit testing | GPUI's, on the rows on screen; no per-node geometry search |
+| Text | Hashes and dates are painted out of letters that are shaped once, and names are kept whole |
 
-`hidegit-gpui` draws the same layout in two forms: in the left column with two lines to a commit, and
-over the whole window with one. Rows there are elements placed by arithmetic and the lanes behind them
-are painted in one pass, so GPUI answers which row or badge the pointer is on. What the two views
-share stays in `hidegit-app`: which rows are visible, the scroll position, counted in rows because the
-forms differ in height, and the scrollbar's thumb. Lanes that do not fit share the last column, drawn
-dashed and grey.
+The layout is drawn in two forms: in the left column with two lines to a commit, and over the whole window
+with one. What the two share is in `hidegit-app`: which rows are visible, the scroll position, counted in
+rows because the forms differ in height, and the scrollbar's thumb. Lanes that do not fit share the last
+column, drawn dashed and grey.
 
 A fixed row height is a deliberate constraint. Variable heights would allow richer rows but would
 cost the arithmetic scroll mapping, which is what keeps scrolling a 100,000-commit history cheap.
@@ -184,7 +183,7 @@ cost the arithmetic scroll mapping, which is what keeps scrolling a 100,000-comm
 **Target: 60fps scrolling on a 100,000-commit repository.**
 
 The GPUI window meets it on a Mac, in a release build: 600 frames of scrolling through 100,000 commits
-with `cargo run --release -p hidegit-gpui --features fixtures --example scroll`.
+with `cargo run --release -p hidegit-ui --features fixtures --example scroll`.
 
 | Form | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
 |---|---|---|---|
@@ -244,11 +243,11 @@ depends on the whole graph, so the first page cannot be ordered without walking 
 is real, it is paid once per invalidation, and it is the repository-open latency above rather than a
 per-page one.
 
-**What a frame of the GPUI view costs** is measured by an example, which scrolls 100,000 commits from
+**What a frame costs** is measured by an example, which scrolls 100,000 commits from
 end to end in both forms:
 
 ```sh
-cargo run --release -p hidegit-gpui --features fixtures --example scroll
+cargo run --release -p hidegit-ui --features fixtures --example scroll
 ```
 
 *Work* is what describing a frame takes. *Between frames* is what somebody sees, and only means

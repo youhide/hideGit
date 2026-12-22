@@ -1,8 +1,10 @@
-//! hideGit drawn with [GPUI](https://gpui.rs): design tokens, icons and the
-//! controls the screens are built from.
+//! The window of hideGit, drawn with [GPUI](https://gpui.rs): its views, the
+//! controls they are built from, the icons and the colours.
 //!
-//! `cargo run -p hidegit-ui --example gallery` shows all of it in one window.
-//! See `docs/GPUI_MIGRATION.md` for how the rest of the interface gets here.
+//! What it shows is described in `docs/UI_SPEC.md`, and what hideGit is and does
+//! is in `hidegit-app`. `cargo run -p hidegit-ui --example gallery` shows every
+//! control, and `--features fixtures --example window` the window over a made-up
+//! repository.
 
 /// A keystroke with the platform's own command key: Command on macOS, Control
 /// elsewhere. GPUI's `secondary-` says the same, but only for keys parsed at run
