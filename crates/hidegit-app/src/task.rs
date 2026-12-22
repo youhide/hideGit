@@ -6,6 +6,7 @@
 //! runtime, feeds each [`Item::Message`] back into `update`, and does what each
 //! [`Item::Request`] says.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 use futures::channel::oneshot;
@@ -84,8 +85,15 @@ impl<T: Send + 'static> Task<T> {
     }
 
     /// Runs a stream to its end, producing each item.
+    ///
+    /// A panic is an end too. Without that it would take along everything that runs
+    /// beside it: what talks to the forge starts together with the repository that
+    /// is being opened. The panic hook has written its report by then.
     pub fn stream(stream: impl Stream<Item = T> + Send + 'static) -> Self {
-        Self(Some(stream.map(Item::Message).boxed()))
+        let contained = AssertUnwindSafe(stream)
+            .catch_unwind()
+            .filter_map(|item| future::ready(item.ok()));
+        Self(Some(contained.map(Item::Message).boxed()))
     }
 
     /// Asks the view to do something that has no answer.
@@ -188,6 +196,15 @@ mod tests {
         got.sort_unstable();
 
         assert_eq!(got, [1, 2]);
+    }
+
+    #[test]
+    fn a_task_that_panics_ends_alone() {
+        let broken = Task::perform(async { panic!("on purpose") }, |(): ()| 1);
+        assert_eq!(run(Task::batch([broken, Task::done(2)]), unasked), [2]);
+
+        let broken = Task::future(async { panic!("on purpose") });
+        assert_eq!(run(broken.chain(Task::done(3)), unasked), [3]);
     }
 
     #[test]

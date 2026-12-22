@@ -83,8 +83,9 @@ pub struct GitHub {
     client_id: String,
     store: Arc<dyn TokenStore>,
     /// Swapped when a token is issued or refreshed, so the credential lives in
-    /// exactly one place and every request picks up the current one.
-    crab: RwLock<Octocrab>,
+    /// exactly one place and every request picks up the current one. `None` when none
+    /// could be made, as on a machine without root certificates.
+    crab: RwLock<Option<Octocrab>>,
     /// The token `crab` sends, to know when it runs out.
     held: RwLock<Option<StoredToken>>,
     /// A refresh token is good once, so only one request at a time may use it. The
@@ -103,7 +104,7 @@ impl GitHub {
         client_id: impl Into<String>,
         store: Arc<dyn TokenStore>,
     ) -> Self {
-        let crab = build(&endpoint.api, None, PATIENCE);
+        let crab = made(build(&endpoint.api, None, PATIENCE));
         Self {
             endpoint,
             client_id: client_id.into(),
@@ -178,7 +179,7 @@ impl GitHub {
                 self.refresh(&token).await?;
             }
         }
-        Ok(self.crab())
+        self.crab()
     }
 
     /// Exchanges a refresh token, and adopts and stores what came back.
@@ -189,7 +190,7 @@ impl GitHub {
             .ok_or(ForgeError::NotAuthenticated(ForgeId::GitHub))?;
 
         let issued = auth::refresh(
-            &self.oauth_client(),
+            &self.oauth_client()?,
             &self.endpoint.oauth,
             &self.client_id,
             refresh,
@@ -206,7 +207,7 @@ impl GitHub {
 
     /// A client for the OAuth endpoints, which are unauthenticated and live on
     /// the website rather than the API host.
-    fn oauth_client(&self) -> Octocrab {
+    fn oauth_client(&self) -> Result<Octocrab, ForgeError> {
         builder(self.patience)
             .base_uri(&self.endpoint.oauth)
             .and_then(|builder| {
@@ -216,12 +217,7 @@ impl GitHub {
                     .add_header(http::header::ACCEPT, "application/json".to_owned())
                     .build()
             })
-            .unwrap_or_else(|error| {
-                // The base URI came from `Endpoint`, not from user input, so
-                // this is a programming error rather than something to surface.
-                tracing::error!(%error, "the OAuth base URI is not a URI");
-                Octocrab::default()
-            })
+            .map_err(|error| self.transport(error))
     }
 
     fn adopt(&self, token: &StoredToken) {
@@ -234,7 +230,7 @@ impl GitHub {
 
     fn put(&self, token: Option<StoredToken>) {
         *self.crab.write().unwrap_or_else(PoisonError::into_inner) =
-            build(&self.endpoint.api, token.as_ref(), self.patience);
+            made(build(&self.endpoint.api, token.as_ref(), self.patience));
         *self.held.write().unwrap_or_else(PoisonError::into_inner) = token;
     }
 
@@ -251,11 +247,16 @@ impl GitHub {
     /// Honouring a poison would mean one panicked request turns every later call
     /// into a panic for the life of the process — sign-in included, so there
     /// would be no way back short of a restart.
-    fn crab(&self) -> Octocrab {
-        self.crab
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    ///
+    /// One that could not be made is tried again, because what was missing may have
+    /// been installed meanwhile.
+    fn crab(&self) -> Result<Octocrab, ForgeError> {
+        let crab = self.crab.read().unwrap_or_else(PoisonError::into_inner);
+        match &*crab {
+            Some(crab) => Ok(crab.clone()),
+            None => build(&self.endpoint.api, self.held().as_ref(), self.patience)
+                .map_err(|error| self.transport(error)),
+        }
     }
 
     /// `https://github.com`, or `https://<host>` for another instance.
@@ -401,7 +402,7 @@ impl Forge for GitHub {
         let issued = match flow {
             AuthFlow::Device(announce) => {
                 auth::device_flow(
-                    &self.oauth_client(),
+                    &self.oauth_client()?,
                     &self.endpoint.oauth,
                     &self.client_id,
                     announce,
@@ -609,21 +610,25 @@ pub(crate) fn builder(
 /// but the first is what a GitHub App's user-to-server token is, and naming it
 /// correctly is what keeps the next reader from concluding the App path was
 /// never implemented.
-fn build(api: &str, token: Option<&StoredToken>, patience: Duration) -> Octocrab {
+///
+/// It fails where the system has no root certificates to check a server against.
+fn build(
+    api: &str,
+    token: Option<&StoredToken>,
+    patience: Duration,
+) -> Result<Octocrab, octocrab::Error> {
     let builder = builder(patience);
     let builder = match token {
         Some(token) => builder.user_access_token(token.access.expose().to_owned()),
         None => builder,
     };
 
-    builder
-        .base_uri(api)
-        .and_then(|builder| builder.build())
-        .unwrap_or_else(|error| {
-            // The base URI comes from `Endpoint`, never from user input.
-            tracing::error!(%error, "the API base URI is not a URI");
-            Octocrab::default()
-        })
+    builder.base_uri(api)?.build()
+}
+
+fn made(crab: Result<Octocrab, octocrab::Error>) -> Option<Octocrab> {
+    crab.inspect_err(|error| tracing::error!(?error, "there is no client for GitHub"))
+        .ok()
 }
 
 #[cfg(test)]
