@@ -81,6 +81,9 @@ for size in 16 24 32 48 64 128 256 512; do
 	icons="$icons --icon-file=$icon"
 done
 
+# Whoever is given the file is given the licences, also when it is this one alone.
+"$here/copyright.sh" "$appdir/usr/share/doc/hidegit/copyright"
+
 version_suffix=""
 if [ -n "${VERSION:-}" ]; then
 	version_suffix="-$VERSION"
