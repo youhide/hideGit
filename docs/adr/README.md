@@ -24,6 +24,7 @@ and re-litigated every six months.
 | [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
 | [0014](./0014-mit-or-apache-license.md) | License under MIT or Apache-2.0, like the rest of the family | Accepted |
 | [0015](./0015-hidegit-replaces-itself.md) | hideGit replaces itself, when its user says so | Accepted |
+| [0016](./0016-workspaces-are-found.md) | A workspace is found, not declared, and its members are summed up | Accepted |
 
 ## Conventions
 
