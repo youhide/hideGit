@@ -14,6 +14,7 @@ use std::time::Duration;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
 use hidegit_core::error::{AuthProblem, GitError};
+use hidegit_core::model::RevSpec;
 use hidegit_core::ops::{
     CancelToken, FetchOpts, FetchOutcome, ForceMode, NoProgress, PushSpec, SubmoduleUpdate,
 };
@@ -449,4 +450,27 @@ fn a_submodule_that_cannot_be_reached_is_told_like_any_remote() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// One of two could not be reached, and what the other sent was not shown.
+#[test]
+fn what_a_fetch_that_failed_did_bring_is_read() {
+    let place = Place::new();
+    place.sh(
+        "cp -r far.git other.git && git clone -q other.git second && cd second
+         git config user.name T && git config user.email t@example.invalid
+         git commit -q --allow-empty -m theirs && git push -q origin HEAD:theirs
+         cd ../here && git remote remove origin 2> /dev/null || true
+         cd ../here && git remote add free ../other.git && git remote add gone ../gone.git",
+    );
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let count = || backend.commit_count(&RevSpec::All).unwrap();
+    let before = count();
+    let all = FetchOpts {
+        all_remotes: true,
+        ..FetchOpts::default()
+    };
+    let outcome = backend.fetch("", &all, &NoProgress, &CancelToken::new());
+    assert!(outcome.is_err());
+    assert_eq!(count(), before + 1);
 }

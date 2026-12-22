@@ -1077,13 +1077,14 @@ impl GitBackend for HybridBackend {
 
         // A fetch does not take the index lock, so it is not routed through
         // `write` — but it does move refs, so the memoised walk and the config
-        // snapshot still have to be dropped afterwards.
+        // snapshot still have to be dropped afterwards. Also when it failed: of all
+        // remotes one is enough for that, and the others have been fetched.
         let output = command
             .cwd(&self.workdir)
             .takes_locks()
-            .run_streaming(progress, cancel)
-            .map_err(|error| classify_remote_failure(remote, error))?;
+            .run_streaming(progress, cancel);
         self.invalidate();
+        let output = output.map_err(|error| classify_remote_failure(remote, error))?;
 
         Ok(parse_fetch(&output.stderr))
     }
@@ -1263,12 +1264,11 @@ impl GitBackend for HybridBackend {
         // "every submodule" — the same answer as omitting the separator, and
         // uniform argument vectors are worth more than saving one element.
         // Paths, not revisions, so it is `operands` rather than `revisions`.
-        command
+        let updated = command
             .operands(paths)
             .cwd(&self.workdir)
             .takes_locks()
-            .run_streaming(progress, cancel)
-            .map_err(|error| classify_remote_failure("", error))?;
+            .run_streaming(progress, cancel);
 
         // `--init` writes `submodule.<name>.url` into `.git/config`, and
         // gitoxide answers from the snapshot it took when the repository was
@@ -1281,6 +1281,7 @@ impl GitBackend for HybridBackend {
         // snapshot is invisible *here*. It is not invisible to the next caller,
         // and this is the rule that exists because the symptom is quiet.
         self.invalidate();
+        updated.map_err(|error| classify_remote_failure("", error))?;
 
         // Read back, because success here does not mean anything happened.
         gix_read::submodules(&self.repo())
