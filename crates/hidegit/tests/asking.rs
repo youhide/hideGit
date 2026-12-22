@@ -397,8 +397,9 @@ fn a_fetch_in_the_application_asks_and_goes_on() {
         log += &format!("{message:?}\n");
         let was_open = !app.app.repos.is_empty();
         let is_over = matches!(
-            message,
-            Message::Repo(_, RepoMessage::OperationFinished(..))
+            &message,
+            Message::Begun(_, message)
+                if matches!(**message, Message::Repo(_, RepoMessage::OperationFinished(..)))
         );
         run(app.update(message));
         if !was_open && !app.app.repos.is_empty() {
