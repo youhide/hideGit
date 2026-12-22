@@ -80,6 +80,8 @@
 "picker.open" = "Abrir um repositório"
 "picker.clone" = "Clonar em…"
 "picker.worktree" = "Fazer checkout em…"
+"picker.none.title" = "O seletor de pastas não abriu"
+"picker.none.body" = "Instale o xdg-desktop-portal com um backend para o seu desktop, como o xdg-desktop-portal-gtk. Enquanto isso, dá para abrir um repositório pelo terminal: hidegit /caminho/dele."
 
 # ---- Conexão com o GitHub ----
 

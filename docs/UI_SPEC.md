@@ -231,7 +231,9 @@ branch stays.
 
 **A worktree is made from a branch**, because it is made *out of* one. hideGit asks for a folder with the
 platform's own picker and checks out into a new one inside it, named after the branch's last segment:
-checking out straight into a folder chosen for other reasons is how a home folder acquires a `.git`.
+checking out straight into a folder chosen for other reasons is how a home folder acquires a `.git`. Where the
+system has no picker, as a Linux without `xdg-desktop-portal`, a toast says so and how to open a repository
+without one.
 
 **A tag is made at the current commit.** Under the list of tags are *New tag…*, which asks for a name, and
 *New annotated tag…*, which asks for a name and a message and needs both. Which of the two it is gets decided
