@@ -7,7 +7,7 @@ use std::process::Command;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::ops::{MergeOpts, Patch};
+use hidegit_core::ops::{MergeOpts, Patch, StartPoint, TagSpec};
 use hidegit_core::patch::{self, Selection};
 
 struct Repo {
@@ -404,4 +404,20 @@ fn a_refusal_git_prints_on_stdout_is_shown() {
         panic!("there was nothing to commit");
     };
     assert!(stderr.contains("nothing to commit"), "{stderr:?}");
+}
+
+/// With `tag.gpgSign`, Git takes every tag for one with a message, and asks for
+/// it in an editor that is not there.
+#[test]
+fn a_lightweight_tag_stays_one_where_tags_are_signed() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git config tag.gpgSign true");
+    let backend = repo.backend();
+    let spec = TagSpec {
+        name: "v1".to_owned(),
+        at: StartPoint::Head,
+        message: None,
+    };
+    backend.create_tag(&spec).unwrap();
+    assert_eq!(repo.sh("git cat-file -t v1"), "commit");
 }

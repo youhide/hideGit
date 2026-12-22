@@ -689,7 +689,12 @@ impl GitBackend for HybridBackend {
                 Ok(())
             }
             // Lightweight: just a ref.
-            None => self.write(GitCommand::new("tag").operands([spec.name.clone(), start])),
+            // Said so, because `tag.gpgSign` would make it an annotated one, and
+            // Git would ask for its message in an editor.
+            None => {
+                let tag = GitCommand::new("tag").arg("--no-sign");
+                self.write(tag.operands([spec.name.clone(), start]))
+            }
         }
     }
 
