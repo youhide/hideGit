@@ -616,3 +616,12 @@ fn discarding_a_renamed_file_brings_the_old_name_back() {
     repo.backend().discard(&[Path::new("new")]).unwrap();
     assert_eq!(repo.sh("git status --porcelain; ls"), "old");
 }
+
+#[test]
+fn a_part_of_a_new_folder_can_be_discarded() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("mkdir -p new/part && echo 1 > new/part/x && echo 1 > new/y");
+    let backend = repo.backend();
+    backend.discard(&[Path::new("new/part")]).unwrap();
+    assert_eq!(repo.sh("find new -type f"), "new/y");
+}

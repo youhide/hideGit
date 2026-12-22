@@ -565,7 +565,8 @@ impl GitBackend for HybridBackend {
                 // The index has the file under the name it had before.
                 Some(ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. }) => true,
                 Some(_) => false,
-                None => status.untracked.iter().any(|new| new == path),
+                // A folder that is new as a whole is one entry, and this may be in it.
+                None => status.untracked.iter().any(|new| path.starts_with(new)),
             }
         };
         let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
