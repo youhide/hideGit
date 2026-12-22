@@ -7,6 +7,7 @@ use gpui::{
     WindowDecorations, WindowOptions, point, px, size,
 };
 use hidegit_app::{Hidegit, Message, Task};
+use hidegit_forge::notify::{Desktop, Notifier as _};
 
 use crate::model::{Keeper, Placement};
 use crate::shell::Shell;
@@ -21,6 +22,13 @@ pub const TRAFFIC_LIGHT: (f32, f32) = (18., 19.);
 /// file called this, so it has to be the name of the one in `packaging/linux`.
 /// The bundle on macOS and the configuration's directory are called it too.
 pub const APPLICATION_ID: &str = "com.youhide.hidegit";
+
+/// What to say when the window cannot open.
+const NO_WINDOW: &str = if cfg!(target_os = "linux") {
+    "start.no-window.linux"
+} else {
+    "start.no-window.other"
+};
 
 /// The icon of the window, which `cargo run -p xtask -- icons` draws.
 const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
@@ -70,6 +78,8 @@ fn reachable(window: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
 pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn Keeper>) {
     let application = gpui_platform::application().with_assets(Assets);
     application.run(move |cx: &mut App| {
+        #[cfg(target_os = "linux")]
+        crate::fonts::lend(cx);
         crate::init(cx);
         cx.set_global(Theme::chosen(&app.app, cx.window_appearance()));
         keys::bind(&app.app.keymap, cx);
@@ -94,7 +104,10 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
             ..WindowOptions::default()
         };
 
+        let closed = app.app.text.get(NO_WINDOW).to_owned();
         let opening = cx.open_window(options, |window, cx| {
+            #[cfg(target_os = "linux")]
+            crate::drawing::prefer_opengl(window);
             let model = cx.new(|cx| {
                 // Without its threads hideGit cannot open a repository, fetch or
                 // answer a click, so there is nothing to carry on with.
@@ -120,7 +133,12 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
                 }),
                 Err(error) => {
                     tracing::error!(%error, "the window could not be opened");
-                    cx.update(|cx| cx.quit());
+                    #[cfg(target_os = "linux")]
+                    crate::drawing::give_vulkan_back();
+                    // Whoever started it from an icon sees no terminal.
+                    eprintln!("{closed}");
+                    Desktop.notify("hideGit", &closed);
+                    std::process::exit(1);
                 }
             }
         })

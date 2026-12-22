@@ -29,6 +29,22 @@ Four formats rather than one because no single mechanism covers the platforms:
 - **Wayland also ignores window icons**, and matches the window's `app_id` against an installed
   `.desktop` file instead. X11 is the one place the runtime window icon is what you see.
 
+## Fonts
+
+`fonts/` holds DejaVu Sans and DejaVu Sans Mono 2.37, regular and bold, cut down to Latin with its
+accents, punctuation, arrows and the lines tables are drawn with. Only the Linux binary carries them,
+165 KB in all, and hideGit uses them only where the system has nothing in their place. They are
+made from the release it names by:
+
+```sh
+pip install fonttools
+./scripts/subset-fonts.sh
+```
+
+They are under the licence of Bitstream Vera, in
+[`LICENSE-DejaVu.txt`](./fonts/LICENSE-DejaVu.txt): free to change and to pass on, inside other software
+too, as long as the notice goes with every copy. It does, in the files' own name tables.
+
 ## The drawing
 
 A commit graph: two commits on a line, and a branch leaving it for the commit `HEAD` is on, in green.

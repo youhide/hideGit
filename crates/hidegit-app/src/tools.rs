@@ -411,6 +411,17 @@ fn run(mut command: Command) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // hideGit may have turned Vulkan off for itself, as `hidegit_ui::drawing` says.
+    // That is no choice to make for an editor.
+    if std::env::var_os("HIDEGIT_SOFTWARE_DRIVER").is_some_and(|driver| driver == "opengl") {
+        for name in [
+            "HIDEGIT_SOFTWARE_DRIVER",
+            "VK_DRIVER_FILES",
+            "VK_ICD_FILENAMES",
+        ] {
+            command.env_remove(name);
+        }
+    }
     let named = command.get_program().to_string_lossy().into_owned();
     let mut child = command.spawn().map_err(|why| format!("{named}: {why}"))?;
     if named == OPEN {

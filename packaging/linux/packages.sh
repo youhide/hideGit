@@ -32,7 +32,12 @@ mkdir -p "$out"
 files=$stage/files
 DESTDIR="$files" PREFIX=/usr "$here/install.sh" install >/dev/null
 mkdir -p "$files/usr/share/doc/hidegit"
-install -m 644 "$root/LICENSE" "$files/usr/share/doc/hidegit/copyright"
+{
+	cat "$root/LICENSE"
+	printf '\n\nThe fonts inside /usr/bin/hidegit are under a licence of their own:\n\n'
+	cat "$root/assets/fonts/LICENSE-DejaVu.txt"
+} > "$files/usr/share/doc/hidegit/copyright"
+chmod 644 "$files/usr/share/doc/hidegit/copyright"
 
 summary="A desktop Git client with pull request alerts built in"
 homepage="https://github.com/youhide/hideGit"
@@ -46,11 +51,8 @@ package_version=$(printf %s "$version" | tr - '~')
 # ones are opened at run time and no tool sees them. git has an epoch in Debian,
 # and 2.30 is the oldest version hideGit accepts.
 #
-# GPUI stops at the first line of text when none of the families it looks for is
-# installed, so one of them is required.
-#
-# Recommended rather than required: libegl1 draws where there is no Vulkan driver,
-# and xdg-utils opens links and folders.
+# Recommended rather than required: libegl1 draws where there is no GPU, xdg-utils
+# opens links and folders, and the fonts are fuller than the ones hideGit carries.
 deb=$stage/deb
 mkdir -p "$deb/DEBIAN"
 cp -R "$files/usr" "$deb/"
@@ -61,8 +63,8 @@ Section: vcs
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: git (>= 1:2.30), libc6 (>= 2.35), libgcc-s1, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0, fonts-dejavu-core | fonts-noto-core | fonts-cantarell | fonts-ubuntu
-Recommends: libegl1, xdg-utils
+Depends: git (>= 1:2.30), libc6 (>= 2.35), libgcc-s1, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+Recommends: fonts-dejavu-core, libegl1, xdg-utils
 Maintainer: hideGit contributors <noreply@github.com>
 Homepage: $homepage
 Description: $summary
@@ -87,14 +89,14 @@ Name: hidegit
 Version: $package_version
 Release: 1
 Summary: $summary
-License: GPL-3.0-only
+License: GPL-3.0-only AND Bitstream-Vera
 URL: $homepage
 Requires: git-core >= 2.30
 Requires: hicolor-icon-theme
-Requires: (font(dejavusans) or font(notosans) or font(adwaitasans) or font(cantarell))
 Requires: libvulkan.so.1()(64bit)
 Requires: libwayland-client.so.0()(64bit)
 Recommends: libEGL.so.1()(64bit)
+Recommends: dejavu-sans-fonts
 Recommends: dejavu-sans-mono-fonts
 Recommends: xdg-utils
 

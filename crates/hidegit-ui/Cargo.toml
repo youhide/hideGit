@@ -44,6 +44,9 @@ hidegit-app = { workspace = true, features = ["fixtures"] }
 hidegit-core = { workspace = true, features = ["fake"] }
 time.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ttf-parser = "0.25"
+
 [[example]]
 name = "window"
 required-features = ["fixtures"]

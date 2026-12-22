@@ -382,6 +382,8 @@
 "window.restore" = "Restore"
 "window.close" = "Close"
 "window.quit" = "Quit hideGit"
+"start.no-window.linux" = "hideGit found no Vulkan or OpenGL driver to draw its window with: install the one for your graphics card, or Mesa's (mesa-vulkan-drivers and libegl1 on Debian and Ubuntu, mesa-vulkan-drivers and mesa-libEGL on Fedora)."
+"start.no-window.other" = "hideGit could not open its window: update the driver of your graphics card and try again."
 
 # ---- Finding a repository or a branch ------------------------------------
 
