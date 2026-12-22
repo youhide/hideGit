@@ -6,6 +6,7 @@
 //! toolchain from the build. See `docs/adr/0002-git-backend-hybrid.md`.
 
 use std::collections::{BinaryHeap, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use gix::bstr::ByteSlice;
@@ -1388,26 +1389,27 @@ fn to_file_diff(
 ) -> Result<FileDiff, GitError> {
     use gix::diff::tree_with_rewrites::Change as C;
 
-    let (path, status, old_id, new_id) = match change {
+    let (path, status, old, new) = match change {
         C::Addition {
             location,
             entry_mode,
             id,
             ..
-        } => {
-            // A new symlink or submodule has no text to show.
-            let _ = entry_mode;
-            (
-                path_from(location.as_ref()),
-                ChangeStatus::Added,
-                None,
-                Some(id),
-            )
-        }
-        C::Deletion { location, id, .. } => (
+        } => (
+            path_from(location.as_ref()),
+            ChangeStatus::Added,
+            None,
+            Some((id, entry_mode)),
+        ),
+        C::Deletion {
+            location,
+            entry_mode,
+            id,
+            ..
+        } => (
             path_from(location.as_ref()),
             ChangeStatus::Deleted,
-            Some(id),
+            Some((id, entry_mode)),
             None,
         ),
         C::Modification {
@@ -1425,14 +1427,16 @@ fn to_file_diff(
             (
                 path_from(location.as_ref()),
                 status,
-                Some(previous_id),
-                Some(id),
+                Some((previous_id, previous_entry_mode)),
+                Some((id, entry_mode)),
             )
         }
         C::Rewrite {
             source_location,
+            source_entry_mode,
             source_id,
             location,
+            entry_mode,
             id,
             copy,
             ..
@@ -1446,8 +1450,8 @@ fn to_file_diff(
             (
                 path_from(location.as_ref()),
                 status,
-                Some(source_id),
-                Some(id),
+                Some((source_id, source_entry_mode)),
+                Some((id, entry_mode)),
             )
         }
     };
@@ -1456,8 +1460,8 @@ fn to_file_diff(
         repo,
         path,
         status,
-        load_side(repo, old_id)?,
-        load_side(repo, new_id)?,
+        load_side(repo, old)?,
+        load_side(repo, new)?,
     )
 }
 
@@ -1583,7 +1587,7 @@ fn tree_side(
         .map_err(|e| GitError::gix("looking a path up in a tree", e))?;
 
     match entry {
-        Some(entry) => load_side(repo, Some(entry.object_id())),
+        Some(entry) => load_side(repo, Some((entry.object_id(), entry.mode()))),
         None => Ok(Side::Text(Vec::new())),
     }
 }
@@ -1596,31 +1600,28 @@ fn index_side(
 ) -> Result<Side, GitError> {
     let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
     match index.entry_by_path(rela.as_ref()) {
-        Some(entry) => load_side(repo, Some(entry.id)),
+        Some(entry) => {
+            let mode = entry.mode.to_tree_entry_mode();
+            load_side(repo, mode.map(|mode| (entry.id, mode)))
+        }
         None => Ok(Side::Text(Vec::new())),
     }
 }
 
-/// The content a path has on disk, or nothing if it is no longer there.
+/// The content a path has on disk, or nothing if there is no file there any more.
 fn disk_side(repo: &gix::Repository, path: &Path) -> Result<Side, GitError> {
-    let absolute = repo
-        .workdir()
-        .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
-        .join(path);
-
-    match std::fs::read(&absolute) {
-        Ok(data) => Ok(classify(data)),
-        // A deleted file has no content, which is exactly an empty new side.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Side::Text(Vec::new())),
-        Err(e) => Err(GitError::Io(e)),
+    match on_disk(repo, path, MAX_DIFF_BYTES) {
+        Ok(data) => Ok(classify(data.unwrap_or_default())),
+        Err(GitError::TooLarge { bytes }) => Ok(Side::TooLarge(bytes)),
+        Err(error) => Err(error),
     }
 }
 
 /// The largest file that is handed over whole.
 const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
 
-fn whole(bytes: u64) -> Result<(), GitError> {
-    if bytes > MAX_WHOLE_BYTES {
+fn at_most(most: u64, bytes: u64) -> Result<(), GitError> {
+    if bytes > most {
         return Err(GitError::TooLarge { bytes });
     }
     Ok(())
@@ -1680,7 +1681,7 @@ pub(crate) fn sides(
             };
             (old, staged(path)?)
         }
-        DiffTarget::Unstaged => (staged(from)?, on_disk(repo, path)?),
+        DiffTarget::Unstaged => (staged(from)?, on_disk(repo, path, MAX_WHOLE_BYTES)?),
     };
     Ok(Sides { old, new })
 }
@@ -1705,7 +1706,7 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
     if header.kind() != gix::object::Kind::Blob {
         return Ok(None);
     }
-    whole(header.size())?;
+    at_most(MAX_WHOLE_BYTES, header.size())?;
     let object = repo
         .find_object(id)
         .map_err(|e| GitError::gix("reading a blob", e))?;
@@ -1714,14 +1715,17 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
 
 /// What a file in the working directory holds. A link is not followed: it may
 /// lead out of the repository, and what Git would add is the link itself.
-fn on_disk(repo: &gix::Repository, path: &Path) -> Result<Option<Vec<u8>>, GitError> {
+fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<Vec<u8>>, GitError> {
     let absolute = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
         .join(path);
     let about = match std::fs::symlink_metadata(&absolute) {
         Ok(about) => about,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // The other one is a file where a folder of the path used to be.
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
         Err(e) => return Err(GitError::Io(e)),
     };
     if about.is_symlink() {
@@ -1732,12 +1736,12 @@ fn on_disk(repo: &gix::Repository, path: &Path) -> Result<Option<Vec<u8>>, GitEr
     if !about.is_file() {
         return Ok(None);
     }
-    whole(about.len())?;
+    at_most(most, about.len())?;
     Ok(Some(std::fs::read(&absolute)?))
 }
 
 pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<FileDiff>, GitError> {
-    let new = match on_disk(repo, path) {
+    let new = match on_disk(repo, path, MAX_DIFF_BYTES) {
         Ok(Some(data)) => classify(data),
         Ok(None) => return Ok(None),
         Err(GitError::TooLarge { bytes }) => Side::TooLarge(bytes),
@@ -1755,10 +1759,18 @@ enum Side {
     TooLarge(u64),
 }
 
-fn load_side(repo: &gix::Repository, id: Option<gix::ObjectId>) -> Result<Side, GitError> {
-    let Some(id) = id else {
+fn load_side(
+    repo: &gix::Repository,
+    entry: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
+) -> Result<Side, GitError> {
+    let Some((id, mode)) = entry else {
         return Ok(Side::Text(Vec::new()));
     };
+    if mode.is_commit() {
+        // A submodule. Its commit is in a repository of its own, and there is no
+        // text either way.
+        return Ok(Side::Binary);
+    }
 
     let object = repo
         .find_object(id)

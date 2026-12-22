@@ -1,0 +1,117 @@
+//! What real repositories hold and tidy fixtures do not, written to with hideGit
+//! and read back with Git itself.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use hidegit_core::backend::{GitBackend, HybridBackend};
+use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
+
+struct Repo {
+    dir: tempfile::TempDir,
+}
+
+impl Repo {
+    /// A repository with one commit, of what `script` leaves behind.
+    fn holding(script: &str) -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir(repo.path()).unwrap();
+        repo.sh("git init -q -b main . && git config core.autocrlf false");
+        repo.sh(script);
+        repo.sh("git add --all && git commit -q --allow-empty -m first");
+        repo
+    }
+
+    /// Inside the temporary folder, so that a script has room beside it.
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("repo")
+    }
+
+    fn backend(&self) -> HybridBackend {
+        HybridBackend::open(&self.path()).unwrap()
+    }
+
+    /// Runs a script there and gives what it printed.
+    fn sh(&self, script: &str) -> String {
+        let out = Command::new("sh")
+            .args(["-ec", script])
+            .current_dir(self.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs([
+                ("GIT_AUTHOR_NAME", "T"),
+                ("GIT_AUTHOR_EMAIL", "t@example.invalid"),
+                ("GIT_COMMITTER_NAME", "T"),
+                ("GIT_COMMITTER_EMAIL", "t@example.invalid"),
+            ])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{script}\n{said}");
+        String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
+    }
+}
+
+fn file(backend: &HybridBackend, target: &DiffTarget, path: &str) -> FileDiff {
+    let diff = backend.diff(target).expect("the diff can be read");
+    let found = diff.files.into_iter().find(|f| f.path == Path::new(path));
+    found.unwrap_or_else(|| panic!("{path} is not in the diff"))
+}
+
+/// A commit of the submodule is not in the repository around it, and looking for
+/// it there lost every other file in the working directory.
+#[test]
+fn a_submodule_that_moved_leaves_the_other_files_readable() {
+    let repo = Repo::holding(
+        "git init -q -b main ../lib && cd ../lib && echo 1 > f && git add f && git commit -qm one \
+         && cd ../repo && git -c protocol.file.allow=always submodule --quiet add ../lib lib \
+         && echo 1 > a",
+    );
+    repo.sh("cd lib && echo 2 > f && git commit -qam two && cd .. && echo 2 > a");
+
+    let backend = repo.backend();
+    let submodule = file(&backend, &DiffTarget::Unstaged, "lib");
+    assert_eq!(submodule.content, FileDiffContent::Binary);
+    let text = file(&backend, &DiffTarget::Unstaged, "a");
+    assert!(matches!(text.content, FileDiffContent::Text { .. }));
+
+    backend.stage(&[Path::new("lib")]).unwrap();
+    file(&backend, &DiffTarget::Staged, "lib");
+    let id = backend.create_commit("bump", Default::default()).unwrap();
+    file(&backend, &DiffTarget::Commit(id), "lib");
+    assert_eq!(backend.commit(id).unwrap().changes.len(), 1);
+}
+
+/// Each of these made the whole working directory unreadable, or showed what a
+/// link leads to as if it were the link.
+#[cfg(unix)]
+#[test]
+fn a_folder_or_a_link_where_there_was_a_file_is_read_as_what_it_is() {
+    let repo = Repo::holding(
+        "echo 1 > file; echo 1 > gone; mkdir one two dir; echo 1 > one/x; echo 1 > two/x; \
+         echo 1 > dir/x; ln -s one link; echo 1 > other",
+    );
+    repo.sh(
+        "rm file && mkdir file && echo in > file/in; ln -sfn two link; \
+         rm -r dir && echo now a file > dir; echo 2 > other",
+    );
+    let backend = repo.backend();
+    let lines = |path| {
+        let FileDiffContent::Text { hunks } = file(&backend, &DiffTarget::Unstaged, path).content
+        else {
+            panic!("{path} has no text");
+        };
+        let lines = hunks.into_iter().flat_map(|hunk| hunk.lines);
+        lines.map(|line| line.text).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("file"), ["1"], "gone, whatever is there instead");
+    assert_eq!(lines("dir/x"), ["1"]);
+    assert_eq!(
+        lines("link"),
+        ["one", "two"],
+        "where it leads, as Git has it"
+    );
+    assert_eq!(lines("other"), ["1", "2"]);
+}
