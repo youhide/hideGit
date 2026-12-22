@@ -2,7 +2,10 @@
 //!
 //! `cargo run --release -p hidegit-gpui --features fixtures --example scroll`
 //! opens the window over 100,000 commits, scrolls each form of the history from
-//! end to end, prints the numbers and closes. Another count can follow `--`.
+//! end to end, prints the numbers and closes. Another count can follow `--`, and
+//! after it `distinct`, for a history in which no two summaries are the same: the
+//! sample has eight of them, and GPUI keeps the text it has shaped while it is on
+//! screen.
 //!
 //! Two are printed. *Work* is what hideGit and GPUI do to describe a frame, and
 //! says how much room is left. *Between frames* is what somebody sees: it cannot
@@ -127,7 +130,9 @@ fn summary(mut times: Vec<Duration>) -> String {
 fn main() {
     let commits = std::env::args().nth(1).and_then(|count| count.parse().ok());
     let commits = commits.unwrap_or(100_000);
-    println!("{commits} commits, {FRAMES} frames a line");
+    let distinct = std::env::args().nth(2).is_some_and(|arg| arg == "distinct");
+    let which = if distinct { ", none alike" } else { "" };
+    println!("{commits} commits{which}, {FRAMES} frames a line");
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -140,7 +145,14 @@ fn main() {
                 ..Default::default()
             };
             cx.open_window(options, move |window, cx| {
-                let model = cx.new(|cx| Model::fixed(sample::history(commits), cx));
+                let mut state = sample::history(commits);
+                if distinct {
+                    let commits = &mut state.app.repos[0].graph.commits;
+                    for (at, commit) in commits.iter_mut().enumerate() {
+                        commit.summary = format!("{at} {}", commit.summary);
+                    }
+                }
+                let model = cx.new(|cx| Model::fixed(state, cx));
                 let run = Run {
                     model: model.clone(),
                     pass: 0,

@@ -193,6 +193,14 @@ with `cargo run --release -p hidegit-gpui --features fixtures --example scroll`.
 
 The whole-window form has little room left: a slower machine would drop frames there first.
 
+**Those are from before the columns were painted together, and have to be taken again.** What the
+whole-window form did more of was shape text: GPUI keeps a string it has shaped while the string is on
+screen, and in a history that scrolls every hash and date is new. They are painted now out of letters
+that are shaped once, and the author's name out of names that are. On Linux, software rendering, that
+took the work in a frame from 3.90 to 2.65 ms, beside 2.4 to 2.7 ms for the column. With `distinct`
+after the count no two summaries are alike either, as in a real history: 5.35 to 4.09 ms, and what is
+left there is the summaries.
+
 Measured, not assumed. `cargo bench -p hidegit-core` builds a 100,000-commit repository with
 `git fast-import` and times the layout against it. On an Apple M4 Max, macOS 15, release build:
 

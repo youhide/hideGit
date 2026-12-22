@@ -277,3 +277,19 @@ fn the_keyboard_keeps_the_selection_on_screen(cx: &mut TestAppContext) {
     let row = bench.bounds("commit-30");
     assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
 }
+
+/// What a commit says of its author goes into the columns as it is.
+#[gpui::test]
+fn any_name_can_be_drawn(cx: &mut TestAppContext) {
+    let mut state = wide(40);
+    let commits = &mut state.app.repos[0].graph.commits;
+    let long = "a name that takes much more than its column".repeat(9);
+    for (commit, name) in commits
+        .iter_mut()
+        .zip(["", "two\nlines\r\n", "👩‍💻 Zoë", "محمد", &long])
+    {
+        commit.author.name = name.to_owned();
+    }
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("commit-4"));
+}

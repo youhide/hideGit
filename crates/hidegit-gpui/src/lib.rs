@@ -34,6 +34,7 @@ pub mod history;
 pub mod icons;
 pub mod keys;
 pub mod layers;
+mod letters;
 pub mod menu;
 mod menus;
 pub mod model;
