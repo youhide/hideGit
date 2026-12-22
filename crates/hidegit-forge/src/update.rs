@@ -268,9 +268,15 @@ fn reason(error: &octocrab::Error) -> String {
         return source.message.clone();
     }
     let causes = std::iter::successors(Some(error as &dyn std::error::Error), |e| e.source());
-    let mut said: Vec<String> = causes.map(ToString::to_string).collect();
-    said.dedup();
-    said.join(": ")
+    let mut said = String::new();
+    for cause in causes.map(ToString::to_string) {
+        // Some end with their own cause.
+        if !said.ends_with(&cause) {
+            let between = if said.is_empty() { "" } else { ": " };
+            said = said + between + &cause;
+        }
+    }
+    said
 }
 
 #[cfg(test)]
@@ -401,6 +407,12 @@ mod tests {
         let error = check(&server.uri(), REPOSITORY, "0.1.0", None).await;
         let error = error.unwrap_err().to_string();
         assert_eq!(error, "API rate limit exceeded for 203.0.113.7.");
+
+        // Port 9 of this machine, where nobody listens.
+        let error = check("http://127.0.0.1:9", REPOSITORY, "0.1.0", None).await;
+        let error = error.unwrap_err().to_string();
+        assert_eq!(error.matches("client error").count(), 1, "{error}");
+        assert!(error.contains("tcp connect"), "{error}");
     }
 
     /// What `download` makes of a file that says it is `size` long and `sha256`.

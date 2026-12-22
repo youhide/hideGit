@@ -230,6 +230,19 @@ fn noting() -> Hidegit {
     state
 }
 
+/// An update that did not arrive, with as many buttons as a toast can have.
+fn not_updated() -> Hidegit {
+    let mut state = in_portuguese(sample::history(2_000));
+    let (title, body) = ("toast.update.failed.title", "toast.update.failed.body");
+    state.app.complain(title, body, &[]);
+    if let Some(toast) = state.app.toasts.last_mut() {
+        "the network is unreachable".clone_into(&mut toast.details);
+        let page = Offer::Page("https://example.invalid".to_owned());
+        toast.offers = vec![page, Offer::Retry];
+    }
+    state
+}
+
 /// What Git or `ssh` wants to know. Nobody waits for the answer.
 fn wants_to_know(wanted: Wanted, said: &str, again: bool) -> Message {
     let question = Question {
@@ -409,6 +422,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("confirming", over(confirming()), |_, _, _| {}),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
+        ("not-updated", not_updated(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("password", over(password), |_, _, _| {}),
         ("new-server", over(new_server()), |_, _, _| {}),
