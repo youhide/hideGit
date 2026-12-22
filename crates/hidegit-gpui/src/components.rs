@@ -53,6 +53,7 @@ pub struct Button {
     kind: Kind,
     disabled: bool,
     full_width: bool,
+    compact: bool,
     on_click: Option<OnClick>,
 }
 
@@ -65,6 +66,7 @@ impl Button {
             kind: Kind::default(),
             disabled: false,
             full_width: false,
+            compact: false,
             on_click: None,
         }
     }
@@ -93,6 +95,12 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Six pixels shorter, for a button inside a row of text.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -144,8 +152,13 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .gap_1p5()
-            .h(px(28.))
-            .px_3()
+            .map(|button| {
+                if self.compact {
+                    button.h(px(22.)).px_2()
+                } else {
+                    button.h(px(28.)).px_3()
+                }
+            })
             .rounded_md()
             .border_1()
             .border_color(border)

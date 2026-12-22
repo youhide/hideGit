@@ -12,14 +12,14 @@ use std::sync::Arc;
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
-    DiffTarget, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
+    DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
     ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebasePlan, ResetMode, SearchQuery,
     SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
-use hidegit_core::patch::Selection as PatchSelection;
+use hidegit_core::patch::{self, Selection as PatchSelection};
 use hidegit_core::watch::Change;
 use hidegit_core::{GitBackend, GitError, HybridBackend};
 
@@ -1215,7 +1215,12 @@ impl Hidegit {
         // A binary file, or a selection that resolves to nothing: there is no
         // patch to build, and an empty one is an error to `git apply` rather
         // than a no-op.
-        let Some(text) = hidegit_core::patch::serialize(file, &selection) else {
+        let text = if reverse {
+            patch::serialize_reverse(file, &selection)
+        } else {
+            patch::serialize(file, &selection)
+        };
+        let Some(text) = text else {
             return Task::none();
         };
 
@@ -1226,6 +1231,54 @@ impl Hidegit {
         };
         let backend = Arc::clone(&repo.backend);
         write_task(index, move || backend.stage_patch(&patch))
+    }
+
+    /// Asks before throwing away part of the open file. Only what is not staged
+    /// can be thrown away: what is staged has to be unstaged first.
+    fn ask_to_discard(&mut self, index: usize, selection: &PatchSelection) {
+        let Some(repo) = self.app.repos.get(index) else {
+            return;
+        };
+        let DetailPane::WorkingDirectory {
+            selected: Some(row),
+            ..
+        } = &repo.detail
+        else {
+            return;
+        };
+        let Some(file) = crate::diff::open(&repo.detail) else {
+            return;
+        };
+        if row.section != Section::Unstaged {
+            return;
+        }
+        let Some(text) = patch::serialize_reverse(file, selection) else {
+            return;
+        };
+        let changed = |line: &&str| line.starts_with(['+', '-']);
+        // After the header, whose own lines start with the same signs.
+        let body = text.split_once("\n@@").map_or("", |(_, body)| body);
+        let count = body.lines().filter(changed).count();
+
+        let say = &self.app.text;
+        let what = if count == 1 {
+            "dialog.discard.lines.one"
+        } else {
+            "dialog.discard.lines.other"
+        };
+        self.app.confirming = Some(Confirmation {
+            title: say.get("dialog.discard.title").to_owned(),
+            body: say.fill(what, &[("count", &count), ("path", &file.path.display())]),
+            confirm_label: say.get("dialog.discard.confirm").to_owned(),
+            action: Box::new(Message::Repo(
+                index,
+                RepoMessage::PatchDiscardConfirmed(Box::new(Patch {
+                    file: file.path.clone(),
+                    text,
+                    reverse: true,
+                })),
+            )),
+        });
     }
 
     /// Rebuilds the lane-state checkpoints for everything loaded so far.
@@ -1372,8 +1425,13 @@ impl Hidegit {
                         })
                     }
                     Selection::WorkingDirectory => {
-                        repo.detail = DetailPane::Loading;
-                        repo.hunk = 0;
+                        // Selected again to be read again, after every write.
+                        // What is on screen stays until the new one arrives:
+                        // blanking it would close the file being worked through.
+                        if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
+                            repo.detail = DetailPane::Loading;
+                            repo.hunk = 0;
+                        }
 
                         let backend = Arc::clone(&repo.backend);
                         blocking(move || load_status(backend.as_ref())).map(move |result| {
@@ -1495,8 +1553,10 @@ impl Hidegit {
             }
 
             RepoMessage::HunkStepped(delta) => {
-                if let DetailPane::Commit { detail, .. } = &repo.detail {
-                    let last = detail.changes.len().saturating_sub(1);
+                if let Some(FileDiffContent::Text { hunks }) =
+                    crate::diff::open(&repo.detail).map(|file| &file.content)
+                {
+                    let last = hunks.len().saturating_sub(1);
                     repo.hunk = (repo.hunk as i64 + delta as i64).clamp(0, last as i64) as usize;
                 }
                 Task::none()
@@ -1505,6 +1565,7 @@ impl Hidegit {
             RepoMessage::FileSelected(file) => {
                 if let DetailPane::Commit { file: current, .. } = &mut repo.detail {
                     *current = file;
+                    repo.hunk = 0;
                 }
                 // Clicking a row means the next keystroke is a shortcut again,
                 // the way clicking the staging lists does. Without this, using
@@ -1612,26 +1673,45 @@ impl Hidegit {
             RepoMessage::StatusLoaded(result) => {
                 match *result {
                     Ok(load) => {
+                        // By path, and read before the status it is an index
+                        // into is replaced: the lists move under it.
+                        let was = selected_path(repo);
                         repo.status = load.status;
                         // The same guard the commit detail uses: a status that
                         // finished after the user moved on to a commit must not
                         // replace what they are looking at now.
                         if matches!(repo.selection, Some(Selection::WorkingDirectory)) {
-                            // The open row is kept across a refresh so staging
-                            // one hunk does not close the file the user is
-                            // working through. Line indices do not survive:
-                            // they meant something about a diff that no longer
-                            // exists.
-                            let previous = match &repo.detail {
-                                DetailPane::WorkingDirectory { selected, .. } => *selected,
-                                _ => None,
-                            };
-                            repo.detail = DetailPane::WorkingDirectory {
+                            // The open file stays open, so staging one hunk
+                            // does not close what the user is working through.
+                            // The lines picked survive only where the diff they
+                            // are indices into did.
+                            let row = crate::changes::reopen(
+                                &repo.status,
+                                was.as_ref()
+                                    .map(|(section, path)| (*section, path.as_path())),
+                            );
+                            let mut detail = DetailPane::WorkingDirectory {
                                 staged: Box::new(load.staged),
                                 unstaged: Box::new(load.unstaged),
-                                selected: previous,
+                                selected: row,
                                 lines: BTreeSet::new(),
                             };
+                            let now = crate::diff::open(&detail);
+                            let same = now.is_some() && now == crate::diff::open(&repo.detail);
+                            let hunks = match now.map(|file| &file.content) {
+                                Some(FileDiffContent::Text { hunks }) => hunks.len(),
+                                _ => 0,
+                            };
+                            repo.hunk = repo.hunk.min(hunks.saturating_sub(1));
+                            if let (
+                                true,
+                                DetailPane::WorkingDirectory { lines, .. },
+                                DetailPane::WorkingDirectory { lines: picked, .. },
+                            ) = (same, &mut detail, &mut repo.detail)
+                            {
+                                *lines = std::mem::take(picked);
+                            }
+                            repo.detail = detail;
                         }
                     }
                     Err(error) => repo.detail = DetailPane::Failed(error),
@@ -3138,6 +3218,35 @@ impl Hidegit {
                 Task::none()
             }
 
+            RepoMessage::LinesPicked(places, picked) => {
+                if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
+                    for place in places {
+                        if picked {
+                            lines.insert(place);
+                        } else {
+                            lines.remove(&place);
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            RepoMessage::HunkDiscardRequested(hunk) => {
+                self.ask_to_discard(index, &PatchSelection::hunk(hunk));
+                Task::none()
+            }
+
+            RepoMessage::SelectedLinesDiscardRequested => {
+                let selection = picked_lines(repo);
+                self.ask_to_discard(index, &selection);
+                Task::none()
+            }
+
+            RepoMessage::PatchDiscardConfirmed(patch) => {
+                let backend = Arc::clone(&repo.backend);
+                write_task(index, move || backend.discard_patch(&patch))
+            }
+
             RepoMessage::HunkStageRequested(hunk) => {
                 self.apply_patch(index, PatchSelection::hunk(hunk))
             }
@@ -3147,13 +3256,7 @@ impl Hidegit {
             }
 
             RepoMessage::SelectedLinesStageRequested => {
-                let DetailPane::WorkingDirectory { lines, .. } = &repo.detail else {
-                    return Task::none();
-                };
-                let mut selection = PatchSelection::default();
-                for (hunk, line) in lines {
-                    selection = selection.with_lines(*hunk, [*line]);
-                }
+                let selection = picked_lines(repo);
                 self.apply_patch(index, selection)
             }
 
@@ -3193,7 +3296,12 @@ impl Hidegit {
                 repo.head = refreshed.head;
                 repo.refs = refreshed.refs;
                 repo.state = refreshed.state;
-                repo.status = refreshed.status;
+                // The view of the working directory is about to be read again,
+                // status and diffs together. Until then its open row is an index
+                // into the status it came with.
+                if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
+                    repo.status = refreshed.status;
+                }
                 repo.stashes = refreshed.stashes;
                 // A remote may have been added, removed or repointed, so which
                 // forge repository this is can change without the app
@@ -4068,6 +4176,18 @@ fn selected_path(repo: &OpenRepo) -> Option<(Section, PathBuf)> {
     Some((row.section, path))
 }
 
+/// The lines picked out of the open file, as part of a patch.
+fn picked_lines(repo: &OpenRepo) -> PatchSelection {
+    let DetailPane::WorkingDirectory { lines, .. } = &repo.detail else {
+        return PatchSelection::default();
+    };
+    lines
+        .iter()
+        .fold(PatchSelection::default(), |selection, (hunk, line)| {
+            selection.with_lines(*hunk, [*line])
+        })
+}
+
 /// The folder name a clone of `url` should land in.
 ///
 /// The last path segment with any `.git` suffix removed, which is what `git clone`
@@ -4162,7 +4282,8 @@ mod tests {
     use crate::fixtures::*;
     use hidegit_core::FakeBackend;
     use hidegit_core::model::{
-        ChangeStatus, Commit, Diff, Head, RefKind, RefName, Refs, RepoState, WorktreeStatus,
+        ChangeStatus, Commit, Diff, DiffLine, FileDiff, Head, Hunk, LineKind, RefKind, RefName,
+        Refs, RepoState, WorktreeStatus,
     };
     use hidegit_core::ops::RebaseAction;
     use time::OffsetDateTime;
@@ -7037,7 +7158,10 @@ mod tests {
         assert_eq!(repo.status.change_count(), 3);
         assert!(matches!(
             repo.detail,
-            DetailPane::WorkingDirectory { selected: None, .. }
+            DetailPane::WorkingDirectory {
+                selected: Some(_),
+                ..
+            }
         ));
     }
 
@@ -7492,6 +7616,175 @@ mod tests {
             panic!("the staging view is open");
         };
         assert!(lines.is_empty());
+    }
+
+    /// A one-hunk edit of `path`, with `lines` of `(kind, text)`.
+    fn edited(path: &str, lines: &[(LineKind, &str)]) -> FileDiff {
+        let count = |skip| lines.iter().filter(|(kind, _)| *kind != skip).count() as u32;
+        FileDiff {
+            path: path.into(),
+            status: ChangeStatus::Modified,
+            content: FileDiffContent::Text {
+                hunks: vec![Hunk {
+                    old_start: 1,
+                    old_lines: count(LineKind::Added),
+                    new_start: 1,
+                    new_lines: count(LineKind::Removed),
+                    header: String::new(),
+                    lines: lines
+                        .iter()
+                        .map(|(kind, text)| DiffLine {
+                            kind: *kind,
+                            old_lineno: None,
+                            new_lineno: None,
+                            text: (*text).to_owned(),
+                            no_newline: false,
+                        })
+                        .collect(),
+                }],
+            },
+        }
+    }
+
+    /// A status in which every file is edited, `staged` or not.
+    fn status_of(staged: Vec<FileDiff>, unstaged: Vec<FileDiff>) -> Message {
+        let changes = |files: &[FileDiff]| {
+            files
+                .iter()
+                .map(|file| change(&file.path.to_string_lossy(), file.status.clone()))
+                .collect()
+        };
+        let load = StatusLoad {
+            status: WorktreeStatus {
+                staged: changes(&staged),
+                unstaged: changes(&unstaged),
+                ..WorktreeStatus::default()
+            },
+            staged: Diff {
+                files: staged,
+                ..Diff::default()
+            },
+            unstaged: Diff {
+                files: unstaged,
+                ..Diff::default()
+            },
+        };
+        Message::Repo(0, RepoMessage::StatusLoaded(Box::new(Ok(load))))
+    }
+
+    fn open_file(app: &Hidegit) -> Option<(Section, PathBuf)> {
+        selected_path(app.app.active_repo().unwrap())
+    }
+
+    #[test]
+    fn the_open_file_is_remembered_by_name_when_the_lists_move() {
+        use LineKind::{Added, Removed};
+        let lines = [(Removed, "a"), (Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("a.rs", &lines), edited("b.rs", &lines)],
+        ));
+        assert_eq!(
+            open_file(&app),
+            Some((Section::Unstaged, "a.rs".into())),
+            "the first file opens by itself"
+        );
+
+        // `a.rs` is staged whole. What was the first row is now `b.rs`, and the
+        // next button pressed would have acted on it.
+        let _ = app.update(status_of(
+            vec![edited("a.rs", &lines)],
+            vec![edited("b.rs", &lines)],
+        ));
+        assert_eq!(open_file(&app), Some((Section::Staged, "a.rs".into())));
+
+        // Committed, so there is no such file any more.
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        assert_eq!(open_file(&app), Some((Section::Unstaged, "b.rs".into())));
+    }
+
+    #[test]
+    fn picked_lines_survive_a_refresh_that_changed_nothing_about_the_file() {
+        use LineKind::{Added, Removed};
+        let lines = [(Removed, "a"), (Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::LinesPicked(vec![(0, 0), (0, 1)], true),
+        ));
+        let picked = |app: &Hidegit| match &app.app.active_repo().unwrap().detail {
+            DetailPane::WorkingDirectory { lines, .. } => lines.len(),
+            _ => panic!("the working directory is open"),
+        };
+
+        // Another file was saved, and sorts before this one.
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("a.rs", &lines), edited("b.rs", &lines)],
+        ));
+        assert_eq!(open_file(&app).unwrap().1, PathBuf::from("b.rs"));
+        assert_eq!(picked(&app), 2);
+
+        // This one was, so the places mean something else.
+        let _ = app.update(status_of(
+            vec![],
+            vec![edited("b.rs", &[(Added, "new"), (Added, "b")])],
+        ));
+        assert_eq!(picked(&app), 0);
+    }
+
+    #[test]
+    fn discarding_a_hunk_asks_first_and_says_how_much_goes() {
+        use LineKind::{Added, Context, Removed};
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        // A line that starts with dashes of its own is still one line.
+        let lines = [
+            (Context, "x"),
+            (Removed, "-- old"),
+            (Added, "new"),
+            (Added, ""),
+        ];
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        let _ = app.update(Message::Repo(0, RepoMessage::HunkDiscardRequested(0)));
+
+        let asked = app.app.confirming.take().expect("nothing was asked");
+        assert!(
+            asked.body.contains("3 changed lines in b.rs"),
+            "{}",
+            asked.body
+        );
+        let Message::Repo(0, RepoMessage::PatchDiscardConfirmed(patch)) = *asked.action else {
+            panic!("the dialog does something else");
+        };
+        assert!(patch.reverse);
+        assert!(patch.text.contains("--- old\n+new\n+\n"), "{}", patch.text);
+    }
+
+    #[test]
+    fn what_is_staged_cannot_be_discarded() {
+        let lines = [(LineKind::Added, "b")];
+        let mut app = app_with(1);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let _ = app.update(status_of(vec![edited("b.rs", &lines)], vec![]));
+        let _ = app.update(Message::Repo(0, RepoMessage::HunkDiscardRequested(0)));
+        assert!(app.app.confirming.is_none());
     }
 
     #[test]

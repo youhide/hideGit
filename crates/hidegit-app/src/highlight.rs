@@ -39,6 +39,7 @@ use std::sync::LazyLock;
 use hidegit_core::model::LineKind;
 use two_face::re_exports::syntect::highlighting::{self, FontStyle, StyleModifier, ThemeSet};
 use two_face::re_exports::syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
+use two_face::theme::{EmbeddedLazyThemeSet, EmbeddedThemeName};
 
 use crate::colour::Rgb;
 use crate::theme::Palette;
@@ -48,6 +49,18 @@ use crate::theme::Palette;
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
 
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+
+/// The themes `two-face` adds. Dracula is one, so code is coloured by the same
+/// palette as everything around it.
+static EXTRA_THEMES: LazyLock<EmbeddedLazyThemeSet> = LazyLock::new(two_face::theme::extra);
+
+/// Reads the grammars and the themes, which takes tens of milliseconds the first
+/// time. Called off the UI thread, before the first diff needs them.
+pub fn warm_up() {
+    LazyLock::force(&SYNTAXES);
+    LazyLock::force(&THEMES);
+    LazyLock::force(&EXTRA_THEMES);
+}
 
 /// Above this many lines in one file's diff, the file is rendered plain.
 ///
@@ -97,7 +110,7 @@ impl Side {
         Self {
             parser: ParseState::new(syntax),
             scopes: ScopeStack::new(),
-            theme: highlighting::Highlighter::new(&THEMES.themes[theme.key()]),
+            theme: highlighting::Highlighter::new(theme.theme()),
         }
     }
 
@@ -252,7 +265,7 @@ impl Painter {
 /// dark answers for every theme, including the ones that do not exist yet.
 fn theme_for(palette: &Palette) -> SyntaxTheme {
     if palette.background.luminance() < 0.5 {
-        SyntaxTheme::Base16Ocean
+        SyntaxTheme::Dracula
     } else {
         SyntaxTheme::InspiredGitHub
     }
@@ -261,16 +274,15 @@ fn theme_for(palette: &Palette) -> SyntaxTheme {
 /// The syntect themes hideGit colours with, one for each kind of background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SyntaxTheme {
-    Base16Ocean,
+    Dracula,
     InspiredGitHub,
 }
 
 impl SyntaxTheme {
-    /// The name syntect knows it by.
-    const fn key(self) -> &'static str {
+    fn theme(self) -> &'static highlighting::Theme {
         match self {
-            Self::Base16Ocean => "base16-ocean.dark",
-            Self::InspiredGitHub => "InspiredGitHub",
+            Self::Dracula => EXTRA_THEMES.get(EmbeddedThemeName::Dracula),
+            Self::InspiredGitHub => &THEMES.themes["InspiredGitHub"],
         }
     }
 }
@@ -410,7 +422,7 @@ mod tests {
     #[test]
     fn the_syntax_theme_follows_the_palette_rather_than_its_name() {
         let is_dark = |palette| {
-            let theme = &THEMES.themes[theme_for(palette).key()];
+            let theme = theme_for(palette).theme();
             let page = theme.settings.background.expect("both themes have a page");
             Rgb::from_rgba8(page.r, page.g, page.b, 1.0).luminance() < 0.5
         };

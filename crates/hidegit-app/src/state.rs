@@ -450,6 +450,10 @@ pub const COMMAND_FIELD_ID: &str = "hidegit-command-field";
 /// binding can find out it has focus; see [`COMPOSER_FIELD_IDS`].
 pub const FILE_FILTER_ID: &str = "hidegit-file-filter";
 
+/// The box that narrows the files of the working directory, which is on screen
+/// at the same time as [`FILE_FILTER_ID`].
+pub const CHANGES_FILTER_ID: &str = "hidegit-changes-filter";
+
 pub const COMPOSER_FIELD_IDS: [&str; 2] = ["hidegit-composer-subject", "hidegit-composer-body"];
 
 /// What a [`Prompt`] is collecting text for.

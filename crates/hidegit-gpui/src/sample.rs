@@ -1,10 +1,13 @@
 //! A repository with something of everything in it, for tests and pictures.
 
+use std::collections::BTreeSet;
+
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change};
-use hidegit_app::state::{PrState, Selection};
+use hidegit_app::state::{DetailPane, PrState, Section, Selection, StagingRow};
 use hidegit_core::model::{
-    Branch, ChangeStatus, Divergence, Head, RefKind, RefName, Remote, StashEntry, Tag,
+    Branch, ChangeStatus, CommitDetail, Diff, DiffLine, DiffStats, Divergence, FileDiff,
+    FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote, StashEntry, Tag,
     WorktreeStatus,
 };
 use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
@@ -88,19 +91,184 @@ pub fn repository() -> Hidegit {
 }
 
 /// The same repository with changes: `README.md` staged, `src/graph.rs` staged in
-/// part, and `notes.txt` untracked.
+/// part and open, and `notes.txt` untracked.
 pub fn changed() -> Hidegit {
     let mut app = repository();
-    app.app.repos[0].status = WorktreeStatus {
-        staged: vec![
-            change("README.md", ChangeStatus::Modified),
-            change("src/graph.rs", ChangeStatus::Modified),
-        ],
-        unstaged: vec![change("src/graph.rs", ChangeStatus::Modified)],
+    let repo = &mut app.app.repos[0];
+    let modified = |path| change(path, ChangeStatus::Modified);
+    repo.status = WorktreeStatus {
+        staged: vec![modified("README.md"), modified("src/graph.rs")],
+        unstaged: vec![modified("src/graph.rs")],
         untracked: vec!["notes.txt".into()],
         ..WorktreeStatus::default()
     };
+    let staged = Diff {
+        files: vec![
+            diff_of("README.md", ChangeStatus::Modified, README),
+            diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH_STAGED),
+        ],
+        ..Diff::default()
+    };
+    let unstaged = Diff {
+        files: vec![diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH)],
+        ..Diff::default()
+    };
+    repo.detail = DetailPane::WorkingDirectory {
+        staged: Box::new(staged),
+        unstaged: Box::new(unstaged),
+        selected: Some(StagingRow {
+            section: Section::Unstaged,
+            index: 0,
+        }),
+        lines: BTreeSet::new(),
+    };
     app
+}
+
+/// The same repository with its last commit open: a message with a body, applied
+/// by somebody else than its author, and four files.
+pub fn commit() -> Hidegit {
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let mut commit = repo.graph.commits[0].clone();
+    commit.summary = "Draw merges without crossing lanes".to_owned();
+    commit.body = Some(
+        "A merge used to take the first free lane, which sent its edge across every branch\n\
+         that was open. It now takes the lane of the parent that ends there.\n\n\
+         Closes 41."
+            .to_owned(),
+    );
+    commit.author.name = "Ana Reis".to_owned();
+    commit.committer.name = "Bruno Costa".to_owned();
+    let renamed = ChangeStatus::Renamed {
+        from: "src/lane.rs".into(),
+    };
+    let files = vec![
+        diff_of("src/graph.rs", ChangeStatus::Modified, GRAPH),
+        diff_of("src/graph/lanes.rs", renamed, GRAPH_STAGED),
+        diff_of("docs/graph/merges.md", ChangeStatus::Added, NEW),
+        FileDiff {
+            content: FileDiffContent::Binary,
+            ..diff_of("docs/graph/merges.png", ChangeStatus::Added, "")
+        },
+    ];
+    let stats = DiffStats {
+        files_changed: files.len(),
+        insertions: 14,
+        deletions: 6,
+    };
+    repo.selection = Some(Selection::Commit(commit.id));
+    repo.detail = DetailPane::Commit {
+        detail: Box::new(CommitDetail {
+            commit,
+            changes: files
+                .iter()
+                .map(|file| change(&file.path.to_string_lossy(), file.status.clone()))
+                .collect(),
+            stats,
+        }),
+        diff: Box::new(Diff { files, stats }),
+        file: 0,
+    };
+    app
+}
+
+const README: &str = "\
+@@ -1,4 +1,5 @@
+ # hideGit
+ 
+-A Git client.
++A simple, native Git client.
++It starts before you let go of the mouse.
+ ";
+
+const GRAPH: &str = "\
+@@ -18,9 +18,10 @@ impl Lanes {
+     /// The lane a commit is drawn in.
+     pub fn place(&mut self, commit: &Commit) -> usize {
+-        let lane = self.free.pop().unwrap_or(self.count);
++        let lane = self.reserved(commit.id).unwrap_or_else(|| self.next());
+         for parent in &commit.parents {
+-            self.edges.push((lane, *parent));
++            // An edge ends in the lane its parent is drawn in, however far.
++            self.edges.push(Edge { from: lane, to: *parent });
+         }
+         lane
+     }
+@@ -52,6 +53,4 @@ impl Lanes {
+     fn close(&mut self, lane: usize) {
+         self.open.remove(&lane);
+-        if self.open.is_empty() {
+-            self.count = 0;
+-        }
++        self.count = self.open.len();
+     }
+";
+
+const GRAPH_STAGED: &str = "\
+@@ -1,4 +1,5 @@
+ //! Which lane each commit is drawn in.
+ 
++use std::collections::BTreeMap;
+ use crate::model::Commit;
+ ";
+
+const NEW: &str = "\
+@@ -0,0 +1,3 @@
++# Merges
++
++A merge takes the lane of the parent that ends there.
+";
+
+/// A file's diff, from the hunks as Git prints them.
+pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
+    let mut parsed: Vec<Hunk> = Vec::new();
+    let (mut old, mut new) = (0, 0);
+    for line in hunks.lines() {
+        if let Some(ranges) = line.strip_prefix("@@ -") {
+            let mut numbers = ranges
+                .split([',', ' ', '+'])
+                .filter_map(|number| number.parse().ok());
+            let mut next = || numbers.next().unwrap_or_default();
+            let (old_start, old_lines, new_start, new_lines) = (next(), next(), next(), next());
+            (old, new) = (old_start, new_start);
+            parsed.push(Hunk {
+                old_start,
+                old_lines,
+                new_start,
+                new_lines,
+                header: line.to_owned(),
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        let kind = match line.as_bytes().first() {
+            Some(b'+') => LineKind::Added,
+            Some(b'-') => LineKind::Removed,
+            _ => LineKind::Context,
+        };
+        let number = |count: &mut u32, absent| {
+            (kind != absent).then(|| {
+                *count += 1;
+                *count - 1
+            })
+        };
+        let line = DiffLine {
+            kind,
+            old_lineno: number(&mut old, LineKind::Added),
+            new_lineno: number(&mut new, LineKind::Removed),
+            text: line.get(1..).unwrap_or_default().to_owned(),
+            no_newline: false,
+        };
+        if let Some(hunk) = parsed.last_mut() {
+            hunk.lines.push(line);
+        }
+    }
+    FileDiff {
+        path: path.into(),
+        status,
+        content: FileDiffContent::Text { hunks: parsed },
+    }
 }
 
 /// Sets how far `branch` is from its upstream.

@@ -244,6 +244,29 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// What the syntax highlighter needs to know: which kind of page this is,
+    /// and what a line is drawn on.
+    ///
+    /// The words that changed sit on a stronger colour than the line around
+    /// them, so that is the one code has to be readable against.
+    pub fn code(&self) -> hidegit_app::theme::Palette {
+        hidegit_app::theme::Palette {
+            background: colour(self.window),
+            surface: colour(self.window),
+            text: colour(self.text),
+            added: colour(self.added_word),
+            removed: colour(self.removed_word),
+            ..hidegit_app::theme::Palette::DARK
+        }
+    }
+}
+
+fn colour(color: Hsla) -> hidegit_app::colour::Rgb {
+    let color = gpui::Rgba::from(color);
+    hidegit_app::colour::Rgb::from_rgb(color.r, color.g, color.b)
+}
+
 impl Global for Theme {}
 
 /// What code, and whatever Git printed, is written in: a font each system comes

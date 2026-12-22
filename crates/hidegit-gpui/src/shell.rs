@@ -23,6 +23,7 @@ use crate::bar::{Bar, branch_caption, sends};
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{Button, IconButton, Segmented, caption};
+use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
@@ -38,6 +39,7 @@ pub struct Shell {
     bar: Entity<Bar>,
     changes: Entity<Changes>,
     history: Entity<History>,
+    detail: Entity<Detail>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -86,6 +88,7 @@ impl Shell {
             bar: cx.new(|cx| Bar::new(model.clone(), cx)),
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
+            detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -226,7 +229,7 @@ impl Shell {
         if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
             return self.what_next(state, index, repo, cx).into_any_element();
         }
-        div().into_any_element()
+        self.detail.clone().into_any_element()
     }
 
     /// Says what to do when there is nothing to commit.

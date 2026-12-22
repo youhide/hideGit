@@ -19,12 +19,16 @@ macro_rules! secondary {
 }
 
 pub mod bar;
+pub mod blame;
 pub mod branches;
 #[cfg(test)]
 mod bridge_tests;
 pub mod changes;
 pub mod chrome;
+pub mod code;
 pub mod components;
+pub mod detail;
+pub mod diff;
 pub mod history;
 pub mod icons;
 pub mod keys;
