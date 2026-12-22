@@ -210,6 +210,7 @@ impl DiffView {
 
     fn can_pick(&self) -> bool {
         matches!(self.section, Some(Section::Staged | Section::Unstaged))
+            && self.file.as_ref().is_some_and(FileDiff::is_divisible)
     }
 
     /// The changed lines of a row, on the side the pointer is on.
@@ -505,7 +506,7 @@ impl DiffView {
         let stage = RepoMessage::HunkStageRequested(at);
         let discard = RepoMessage::HunkDiscardRequested(at);
         let actions = match self.section {
-            _ if partly => vec![],
+            _ if partly || !self.can_pick() => vec![],
             Some(Section::Unstaged) => vec![
                 button("discard-hunk", "diff.discard-hunk", discard).quiet(),
                 button("stage-hunk", "diff.stage-hunk", stage),

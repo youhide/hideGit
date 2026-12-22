@@ -265,6 +265,8 @@ fn every_kind_of_conflict_offers_what_git_would_do(cx: &mut TestAppContext) {
     let broken = OnDisk::Broken("line 3".to_owned());
     let broken = offered(cx, BothAdded, [FILE, FILE], broken);
     assert_eq!(broken, ["whole-ours", "whole-theirs"]);
+    let latin = offered(cx, BothModified, [FILE, FILE], OnDisk::Encoded);
+    assert_eq!(latin, ["whole-ours", "whole-theirs"]);
     let deleted = offered(cx, DeletedByUs, [None, FILE], OnDisk::Ready);
     assert_eq!(deleted, ["whole-theirs", "whole-disk", "whole-delete"]);
     // Taking ours would stage the markers Git put into it.

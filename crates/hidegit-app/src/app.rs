@@ -13,6 +13,7 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
+    both_names,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, MergeOpts, Patch, ProgressSink,
@@ -1309,7 +1310,8 @@ impl Hidegit {
         };
         let changed = |line: &&str| line.starts_with(['+', '-']);
         // After the header, whose own lines start with the same signs.
-        let body = text.split_once("\n@@").map_or("", |(_, body)| body);
+        let shown = String::from_utf8_lossy(&text);
+        let body = shown.split_once("\n@@").map_or("", |(_, body)| body);
         let count = body.lines().filter(changed).count();
 
         let say = &self.app.text;
@@ -1781,11 +1783,13 @@ impl Hidegit {
             }
 
             RepoMessage::StageRequested(paths) => {
+                let paths = both_names(&paths, &repo.status.unstaged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.stage(&borrowed(&paths)))
             }
 
             RepoMessage::UnstageRequested(paths) => {
+                let paths = both_names(&paths, &repo.status.staged);
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.unstage(&borrowed(&paths)))
             }
@@ -1819,7 +1823,11 @@ impl Hidegit {
                     )),
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -2226,11 +2234,10 @@ impl Hidegit {
             }
 
             RepoMessage::StashDropRequested(at) => {
-                let describe = repo
-                    .stashes
-                    .get(at)
-                    .map(|entry| entry.message.clone())
-                    .unwrap_or_else(|| format!("stash@{{{at}}}"));
+                let Some(entry) = repo.stashes.get(at) else {
+                    return Task::none();
+                };
+                let (id, describe) = (entry.id, entry.message.clone());
 
                 self.app.confirming = Some(Confirmation {
                     title: self.app.text.get("dialog.drop-stash.title").to_owned(),
@@ -2239,21 +2246,24 @@ impl Hidegit {
                         .text
                         .fill("dialog.drop-stash.body", &[("message", &describe)]),
                     confirm_label: self.app.text.get("dialog.drop-stash.confirm").to_owned(),
-                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(at))),
+                    action: Box::new(Message::Repo(index, RepoMessage::StashDropConfirmed(id))),
                 });
                 Task::none()
             }
 
-            RepoMessage::StashDropConfirmed(at) => {
+            RepoMessage::StashDropConfirmed(id) => {
                 // The selection is cleared first: dropping shifts every later
                 // entry down by one, so `Stash(at)` would then be showing a
                 // different stash's diff under the same heading.
-                if repo.selection == Some(Selection::Stash(at)) {
+                let dropped = repo.stashes.iter().position(|entry| entry.id == id);
+                if let (Some(Selection::Stash(open)), Some(dropped)) = (&repo.selection, dropped)
+                    && *open >= dropped
+                {
                     repo.selection = None;
                     repo.detail = DetailPane::Empty;
                 }
                 let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.stash(&StashOp::Drop(at)).map(|_| ()))
+                write_task(index, move || backend.stash(&StashOp::Drop(id)).map(|_| ()))
             }
 
             RepoMessage::SearchRequested => {
@@ -2550,7 +2560,11 @@ impl Hidegit {
                 }
                 Err(error) => {
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
@@ -3010,7 +3024,11 @@ impl Hidegit {
                     }
                     Err(error) => {
                         self.app.toast(&error);
-                        Task::none()
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
                     }
                 }
             }
@@ -3181,16 +3199,37 @@ impl Hidegit {
             RepoMessage::AmendToggled(on) => {
                 repo.draft.amend = on;
                 // Amending starts from the message being replaced, the way
-                // `git commit --amend` opens an editor already holding it.
-                if on
-                    && repo.draft.subject.trim().is_empty()
-                    && let Some(head) = repo.graph.commits.first()
-                {
-                    repo.draft.subject = head.summary.clone();
-                    repo.draft.body = head.body.clone().unwrap_or_default();
+                // `git commit --amend` opens an editor already holding it. Read
+                // from `HEAD`: the graph is of every branch, and may begin with
+                // the commit of another.
+                if !on || !repo.draft.subject.trim().is_empty() {
+                    return Task::none();
                 }
-                Task::none()
+                let backend = Arc::clone(&repo.backend);
+                let read = move || match backend.head()?.target() {
+                    Some(id) => backend.commit(id).map(Some),
+                    None => Ok(None),
+                };
+                blocking(read).map(move |result| {
+                    Message::Repo(index, RepoMessage::AmendedRead(Box::new(result)))
+                })
             }
+
+            RepoMessage::AmendedRead(result) => match *result {
+                Ok(Some(head)) => {
+                    // Something may have been typed since, or the box cleared.
+                    if repo.draft.amend && repo.draft.subject.trim().is_empty() {
+                        repo.draft.subject = head.commit.summary;
+                        repo.draft.body = head.commit.body.unwrap_or_default();
+                    }
+                    Task::none()
+                }
+                Ok(None) => Task::none(),
+                Err(error) => {
+                    self.app.toast(&error);
+                    Task::none()
+                }
+            },
 
             RepoMessage::SignOffToggled(on) => {
                 repo.draft.sign_off = on;
@@ -3235,6 +3274,7 @@ impl Hidegit {
                 }
                 let unstaged = repo.status.unstaged.iter().map(|change| &change.path);
                 let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
+                let paths = both_names(&paths, &repo.status.unstaged);
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -3295,7 +3335,11 @@ impl Hidegit {
                     // never made is not what was asked for.
                     repo.draft.push_after_commit = false;
                     self.app.toast(&error);
-                    Task::none()
+                    // It may have got part of the way.
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
                 }
             },
 
@@ -8024,6 +8068,7 @@ mod tests {
     fn edited(path: &str, lines: &[(LineKind, &str)]) -> FileDiff {
         let count = |skip| lines.iter().filter(|(kind, _)| *kind != skip).count() as u32;
         FileDiff {
+            modes: Default::default(),
             path: path.into(),
             status: ChangeStatus::Modified,
             content: FileDiffContent::Text {
@@ -8040,6 +8085,7 @@ mod tests {
                             old_lineno: None,
                             new_lineno: None,
                             text: (*text).to_owned(),
+                            bytes: None,
                             no_newline: false,
                         })
                         .collect(),
@@ -8173,7 +8219,8 @@ mod tests {
             panic!("the dialog does something else");
         };
         assert!(patch.reverse);
-        assert!(patch.text.contains("--- old\n+new\n+\n"), "{}", patch.text);
+        let text = String::from_utf8(patch.text).unwrap();
+        assert!(text.contains("--- old\n+new\n+\n"), "{text}");
     }
 
     #[test]
@@ -9286,7 +9333,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::Stash(0));
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(0)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(0, "").id),
+        ));
 
         assert_eq!(app.app.repos[0].selection, None);
         assert!(matches!(app.app.repos[0].detail, DetailPane::Empty));
@@ -9298,7 +9348,10 @@ mod tests {
         app.app.repos[0].stashes = vec![stash_entry(0, "first"), stash_entry(1, "second")];
         app.app.repos[0].selection = Some(Selection::WorkingDirectory);
 
-        let _ = app.update(Message::Repo(0, RepoMessage::StashDropConfirmed(1)));
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::StashDropConfirmed(stash_entry(1, "").id),
+        ));
 
         assert_eq!(
             app.app.repos[0].selection,

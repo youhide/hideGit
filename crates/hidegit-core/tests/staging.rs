@@ -10,8 +10,12 @@
 use hidegit_core::backend::GitBackend;
 use hidegit_core::fixture::fixture;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::patch::{Selection, serialize, serialize_reverse};
+use hidegit_core::patch::{self, Selection};
 use hidegit_core::process::GitCommand;
+
+fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
+    patch::serialize(file, selection).map(|patch| String::from_utf8(patch).unwrap())
+}
 
 /// Applies `patch` to the index of the repository at `path`.
 ///
@@ -587,9 +591,9 @@ use hidegit_core::ops::Patch;
 fn patch_for(diff: &hidegit_core::model::Diff, selection: &Selection, reverse: bool) -> Patch {
     let file = only_file(diff);
     let text = if reverse {
-        serialize_reverse(file, selection)
+        patch::serialize_reverse(file, selection)
     } else {
-        serialize(file, selection)
+        patch::serialize(file, selection)
     };
     Patch {
         file: file.path.clone(),
@@ -662,7 +666,10 @@ fn a_patch_that_does_not_apply_reports_gits_own_words() {
     let diff = backend.diff(&DiffTarget::Unstaged).unwrap();
     let mut patch = patch_for(&diff, &Selection::everything(), false);
     // Corrupt the context so the patch cannot possibly apply.
-    patch.text = patch.text.replace("-before", "-something else entirely");
+    let text = String::from_utf8(patch.text).unwrap();
+    patch.text = text
+        .replace("-before", "-something else entirely")
+        .into_bytes();
 
     match backend.stage_patch(&patch) {
         Err(hidegit_core::GitError::Command { stderr, .. }) => {

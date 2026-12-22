@@ -364,6 +364,7 @@
 "window.close" = "Fechar"
 "window.quit" = "Sair do hideGit"
 "start.no-window.linux" = "O hideGit não encontrou um driver Vulkan ou OpenGL para desenhar a janela: instale o da sua placa de vídeo, ou os do Mesa (mesa-vulkan-drivers e libegl1 no Debian e no Ubuntu, mesa-vulkan-drivers e mesa-libEGL no Fedora)."
+"start.no-display" = "O hideGit não encontrou uma tela para abrir a janela: inicie-o em uma sessão gráfica (nem WAYLAND_DISPLAY nem DISPLAY está definida)."
 "start.no-window.other" = "O hideGit não conseguiu abrir a janela: atualize o driver da sua placa de vídeo e tente de novo."
 
 # ---- Encontrar um repositório ou uma branch ------------------------------
@@ -642,6 +643,7 @@
 "whole.added-by-them" = "Só o lado deles tem um arquivo com este nome. O nosso renomeou ou apagou. Mantenha ou apague. Se houver um nome novo, ele aparece como outro conflito."
 "whole.both-deleted" = "Nenhum dos lados tem mais um arquivo com este nome. Apagar resolve o nome antigo. Se ele foi renomeado, os nomes novos aparecem como outros conflitos."
 "whole.broken" = "Os marcadores de conflito do arquivo não batem: {why}. Corrija em um editor e selecione o arquivo de novo, ou escolha um lado."
+"whole.encoded" = "O arquivo tem marcadores de conflito e não está em UTF-8, então não dá para escolher as linhas aqui. Resolva em um editor e selecione o arquivo de novo, ou escolha um lado."
 "whole.nothing" = "O arquivo não existe deste lado."
 "whole.marked" = "O Git também pôs marcadores de conflito neste lado, então não há uma versão limpa dele."
 "whole.marked.parts" = "O Git pôs as marcas de conflito neste lado também, então não há uma versão limpa dele. Para manter o arquivo, escolha por conflito."

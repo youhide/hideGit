@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry, Submodule,
-    Worktree, WorktreeStatus,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
+    LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
+    StashEntry, Submodule, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -141,9 +141,31 @@ impl HybridBackend {
             .operands(["-"])
             .cwd(&self.workdir)
             .takes_locks()
-            .run_with_stdin(Some(patch.text.as_bytes()))?;
+            .run_with_stdin(Some(&patch.text))?;
         self.invalidate();
         Ok(())
+    }
+
+    /// Where a stash is in the list now, which is how Git wants it named.
+    fn stash_position(&self, id: ObjectId) -> Result<usize, GitError> {
+        let stashes = gix_read::stashes(&self.repo())?;
+        let entry = stashes.iter().find(|entry| entry.id == id);
+        Ok(entry.ok_or(GitError::NoSuchStash)?.index)
+    }
+
+    /// What Git would delete to put a file at `path`.
+    fn in_the_way(&self, path: &Path) -> Option<PathBuf> {
+        let kind = |path: &Path| std::fs::symlink_metadata(self.workdir.join(path)).ok();
+        let above = path.ancestors().skip(1);
+        let instead = above
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .find(|folder| kind(folder).is_some_and(|what| !what.is_dir()));
+        if let Some(instead) = instead {
+            return Some(instead.to_path_buf());
+        }
+        let is_folder = kind(path).is_some_and(|what| what.is_dir());
+        // A submodule is a folder, and is where it belongs.
+        (is_folder && !gix_read::is_submodule(&self.repo(), path)).then(|| path.to_path_buf())
     }
 
     /// A start point as the single operand `git` takes for one.
@@ -215,6 +237,61 @@ impl HybridBackend {
             }
         }
         Ok(None)
+    }
+
+    /// Commits what was resolved, where `--continue` would spoil the message.
+    ///
+    /// Git takes the lines that begin with `#` out of it, and "#42 fix" is a
+    /// subject. That is meant for the names of the files in conflict, which it
+    /// added itself, and there is no option to keep the rest.
+    fn commit_as_written(&self, state: RepoState) -> Result<bool, GitError> {
+        if !matches!(state, RepoState::CherryPicking | RepoState::Rebasing) {
+            return Ok(false);
+        }
+        // Several messages in one, which Git divides with comments of its own.
+        let squashes = std::fs::read(self.git_dir.join("rebase-merge/current-fixups"));
+        if squashes.is_ok_and(|squashes| !squashes.is_empty()) {
+            return Ok(false);
+        }
+        let status = self.status()?;
+        if !status.conflicted.is_empty() || status.staged.is_empty() {
+            return Ok(false);
+        }
+
+        let paused = self.rebase_paused()?;
+        let amend = paused.is_some_and(|paused| paused.applied);
+        let mark = gix_read::comment_mark(&self.repo());
+        let message = if amend {
+            // Something was committed on top since, which is for Git to refuse.
+            let stopped_at = std::fs::read_to_string(self.git_dir.join("rebase-merge/amend"))?;
+            if stopped_at.trim() != self.head_id()?.to_hex() {
+                return Ok(false);
+            }
+            let show = GitCommand::new("show").args(["--no-patch", "--format=%B", "HEAD"]);
+            show.cwd(&self.workdir).run()?.stdout
+        } else {
+            match std::fs::read(self.git_dir.join("MERGE_MSG")) {
+                Ok(message) => message,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let Ok(message) = String::from_utf8(message) else {
+            return Ok(false);
+        };
+        let message = without_conflicts(&message, &mark);
+        if !message.lines().any(|line| line.starts_with(&mark)) {
+            return Ok(false);
+        }
+
+        let author_of = paused.filter(|_| !amend).map(|paused| paused.at);
+        let opts = CommitOpts {
+            amend,
+            author_of,
+            ..CommitOpts::default()
+        };
+        self.create_commit(message, opts)?;
+        Ok(true)
     }
 
     /// Whether a sequence that just ran is finished or stopped part-way.
@@ -454,7 +531,9 @@ impl GitBackend for HybridBackend {
         if matches!(gix_read::head(&self.repo())?, Head::Unborn { .. }) {
             return self.write(
                 GitCommand::new("rm")
-                    .args(["--cached", "--quiet", "-r"])
+                    // Git refuses a file that was edited again after it was
+                    // staged, and only the index is touched either way.
+                    .args(["--cached", "--quiet", "--force", "-r"])
                     .paths(paths),
             );
         }
@@ -477,13 +556,42 @@ impl GitBackend for HybridBackend {
         // and has to be deleted outright. `git restore` fails on the latter,
         // so they are separated first rather than discovered by failure.
         let status = gix_read::status(&self.repo())?;
+        // A renamed file goes back to the name it had, and is not just deleted.
+        let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+        let paths = both_names(&owned, &status.unstaged);
+        let is_new = |path: &Path| {
+            let change = status.unstaged.iter().find(|change| change.path == path);
+            match change.map(|change| &change.status) {
+                // The index has the file under the name it had before.
+                Some(ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. }) => true,
+                Some(_) => false,
+                // A folder that is new as a whole is one entry, and this may be in it.
+                None => status.untracked.iter().any(|new| path.starts_with(new)),
+            }
+        };
         let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
-            .partition(|p| status.untracked.iter().any(|u| u == *p));
+            .map(PathBuf::as_path)
+            .partition(|path| is_new(path));
 
-        if !tracked.is_empty() {
-            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
+        // Before anything is touched.
+        for path in &tracked {
+            if let Some(there) = self.in_the_way(path)
+                && !untracked.contains(&there.as_path())
+            {
+                return Err(GitError::InTheWay(there));
+            }
         }
+
+        // `git clean` leaves alone what the index has the name of, and `git restore`
+        // would put back the nothing that goes with it.
+        let named = |path: &&Path| gix_read::is_only_named(&self.repo(), path);
+        let named: Vec<&Path> = untracked.iter().copied().filter(named).collect();
+        if !named.is_empty() {
+            let forget = GitCommand::new("rm").args(["--cached", "--quiet"]);
+            self.write(forget.paths(&named))?;
+        }
+
         if !untracked.is_empty() {
             // `-d` because an untracked entry may be a whole directory: the
             // status walk collapses one into a single row.
@@ -492,6 +600,9 @@ impl GitBackend for HybridBackend {
                     .args(["--force", "-d", "--quiet"])
                     .paths(&untracked),
             )?;
+        }
+        if !tracked.is_empty() {
+            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
         }
 
         Ok(())
@@ -646,7 +757,12 @@ impl GitBackend for HybridBackend {
                 Ok(())
             }
             // Lightweight: just a ref.
-            None => self.write(GitCommand::new("tag").operands([spec.name.clone(), start])),
+            // Said so, because `tag.gpgSign` would make it an annotated one, and
+            // Git would ask for its message in an editor.
+            None => {
+                let tag = GitCommand::new("tag").arg("--no-sign");
+                self.write(tag.operands([spec.name.clone(), start]))
+            }
         }
     }
 
@@ -934,6 +1050,12 @@ impl GitBackend for HybridBackend {
                 message,
                 include_untracked,
             } => {
+                let newest = || -> Result<Option<ObjectId>, GitError> {
+                    let stashes = gix_read::stashes(&self.repo())?;
+                    Ok(stashes.first().map(|entry| entry.id))
+                };
+                let before = newest()?;
+
                 let mut command = GitCommand::new("stash").arg("push");
                 if *include_untracked {
                     command = command.arg("--include-untracked");
@@ -954,13 +1076,14 @@ impl GitBackend for HybridBackend {
                 // Read back rather than assumed: `git stash push` with nothing to
                 // stash succeeds and creates nothing, and claiming an entry that
                 // does not exist would leave the sidebar pointing at nothing.
-                match gix_read::stashes(&self.repo())?.first() {
-                    Some(entry) => Ok(StashOutcome::Created(entry.id)),
-                    None => Ok(StashOutcome::Applied),
-                }
+                Ok(match newest()? {
+                    Some(id) if Some(id) != before => StashOutcome::Created(id),
+                    _ => StashOutcome::Nothing,
+                })
             }
 
-            StashOp::Apply(index) | StashOp::Pop(index) => {
+            StashOp::Apply(id) | StashOp::Pop(id) => {
+                let index = self.stash_position(*id)?;
                 let verb = if matches!(op, StashOp::Apply(_)) {
                     "apply"
                 } else {
@@ -988,7 +1111,8 @@ impl GitBackend for HybridBackend {
                 Ok(StashOutcome::Applied)
             }
 
-            StashOp::Drop(index) => {
+            StashOp::Drop(id) => {
+                let index = self.stash_position(*id)?;
                 self.write(
                     GitCommand::new("stash")
                         .arg("drop")
@@ -1002,7 +1126,8 @@ impl GitBackend for HybridBackend {
     fn merge(&self, from: &str, opts: &MergeOpts) -> Result<MergeOutcome, GitError> {
         self.guard_index()?;
 
-        let before = self.head_id()?;
+        // On a branch with no commit yet, Git takes the other one as it is.
+        let before = gix_read::head(&self.repo())?.target();
 
         let mut command = GitCommand::new("merge");
         match opts.fast_forward {
@@ -1040,10 +1165,10 @@ impl GitBackend for HybridBackend {
         // repository rather than parsed out of `git merge`'s human summary,
         // whose wording is localised and has changed between versions.
         let after = self.head_id()?;
-        if after == before {
+        if before == Some(after) {
             return Ok(MergeOutcome::UpToDate);
         }
-        if self.is_merge_commit(after)? {
+        if before.is_some() && self.is_merge_commit(after)? {
             Ok(MergeOutcome::Merged(after))
         } else {
             Ok(MergeOutcome::FastForwarded(after))
@@ -1185,6 +1310,13 @@ impl GitBackend for HybridBackend {
             return Err(GitError::NotSkippable);
         }
 
+        if control == SequenceControl::Continue && self.commit_as_written(state)? {
+            // That was all, unless there are more to come.
+            if !self.repo_state()?.is_in_progress() {
+                return Ok(SequenceOutcome::Completed);
+            }
+        }
+
         let result = GitCommand::new(subcommand)
             .arg(flag)
             // `--continue` opens an editor for the commit message unless told
@@ -1240,7 +1372,7 @@ impl GitBackend for HybridBackend {
         if stage.kind() != StageKind::Submodule
             && std::fs::symlink_metadata(&there).is_ok_and(|what| what.is_dir())
         {
-            return Err(GitError::FolderInTheWay(path.to_owned()));
+            return Err(GitError::InTheWay(path.to_owned()));
         }
 
         // The index first, by id. `git checkout --ours` and an `add` would do for
@@ -1281,6 +1413,22 @@ impl GitBackend for HybridBackend {
 
     fn reflog(&self, ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {
         gix_read::reflog(&self.repo(), ref_name, limit)
+    }
+}
+
+/// A message without the list of files in conflict that Git puts at its end.
+fn without_conflicts<'a>(message: &'a str, mark: &str) -> &'a str {
+    let Some(at) = message.rfind(&format!("{mark} Conflicts:\n")) else {
+        return message;
+    };
+    let is_name = |line: &str| {
+        line.strip_prefix(mark)
+            .is_some_and(|name| name.starts_with('\t'))
+    };
+    if (at == 0 || message[..at].ends_with('\n')) && message[at..].lines().skip(1).all(is_name) {
+        &message[..at]
+    } else {
+        message
     }
 }
 

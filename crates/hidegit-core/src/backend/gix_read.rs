@@ -5,7 +5,9 @@
 //! path fast enough to lay out a 100,000-commit graph and what removes the C
 //! toolchain from the build. See `docs/adr/0002-git-backend-hybrid.md`.
 
+use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap};
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use gix::bstr::ByteSlice;
@@ -16,7 +18,7 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
-    LfsPointer, LineKind, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
+    LfsPointer, LineKind, Modes, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
     RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
 };
 use crate::ops::{
@@ -994,7 +996,16 @@ pub(crate) fn repo_state(repo: &gix::Repository) -> RepoState {
     use gix::state::InProgress;
 
     match repo.state() {
-        None => RepoState::Clean,
+        // A `git commit` of the one that stopped takes its `HEAD` away, and the
+        // rest are still listed.
+        None => {
+            let todo = std::fs::read_to_string(repo.git_dir().join("sequencer/todo"));
+            match todo.unwrap_or_default().split_whitespace().next() {
+                Some("pick" | "p") => RepoState::CherryPicking,
+                Some("revert") => RepoState::Reverting,
+                _ => RepoState::Clean,
+            }
+        }
         Some(state) => match state {
             InProgress::Merge => RepoState::Merging,
             InProgress::Rebase | InProgress::RebaseInteractive => RepoState::Rebasing,
@@ -1277,7 +1288,14 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
                 .map_err(|e| GitError::gix("reading a commit", e))?;
             // A root commit diffs against nothing, so every file reads as
             // added — which is what `git show` does too.
+            // So does the commit a shallow clone ends at. It names a parent that
+            // was not fetched.
+            let shallow = repo
+                .shallow_commits()
+                .map_err(|e| GitError::gix("reading where a shallow clone ends", e))?;
+            let is_last = shallow.is_some_and(|commits| commits.contains(&oid));
             let parent = commit.parent_ids().next().map(|p| p.detach());
+            let parent = parent.filter(|_| !is_last);
             (parent, Some(commit.id().detach()))
         }
         DiffTarget::Range { from, to } => {
@@ -1328,7 +1346,11 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
 }
 
 fn path_from(location: &gix::bstr::BStr) -> PathBuf {
-    PathBuf::from(location.to_str_lossy().into_owned())
+    // A name is bytes to Git, and to every system but Windows: one that is not
+    // UTF-8 has to come out as it is, or nothing can be done to the file.
+    gix::path::try_from_bstr(location)
+        .map(Cow::into_owned)
+        .unwrap_or_else(|_| PathBuf::from(location.to_str_lossy().into_owned()))
 }
 
 /// What kind of thing a path holds, coarsely enough to answer "did the type
@@ -1388,26 +1410,27 @@ fn to_file_diff(
 ) -> Result<FileDiff, GitError> {
     use gix::diff::tree_with_rewrites::Change as C;
 
-    let (path, status, old_id, new_id) = match change {
+    let (path, status, old, new) = match change {
         C::Addition {
             location,
             entry_mode,
             id,
             ..
-        } => {
-            // A new symlink or submodule has no text to show.
-            let _ = entry_mode;
-            (
-                path_from(location.as_ref()),
-                ChangeStatus::Added,
-                None,
-                Some(id),
-            )
-        }
-        C::Deletion { location, id, .. } => (
+        } => (
+            path_from(location.as_ref()),
+            ChangeStatus::Added,
+            None,
+            Some((id, entry_mode)),
+        ),
+        C::Deletion {
+            location,
+            entry_mode,
+            id,
+            ..
+        } => (
             path_from(location.as_ref()),
             ChangeStatus::Deleted,
-            Some(id),
+            Some((id, entry_mode)),
             None,
         ),
         C::Modification {
@@ -1425,14 +1448,16 @@ fn to_file_diff(
             (
                 path_from(location.as_ref()),
                 status,
-                Some(previous_id),
-                Some(id),
+                Some((previous_id, previous_entry_mode)),
+                Some((id, entry_mode)),
             )
         }
         C::Rewrite {
             source_location,
+            source_entry_mode,
             source_id,
             location,
+            entry_mode,
             id,
             copy,
             ..
@@ -1446,19 +1471,25 @@ fn to_file_diff(
             (
                 path_from(location.as_ref()),
                 status,
-                Some(source_id),
-                Some(id),
+                Some((source_id, source_entry_mode)),
+                Some((id, entry_mode)),
             )
         }
     };
 
-    assemble(
+    let modes = Modes {
+        old: old.map(|(_, mode)| mode.value().into()),
+        new: new.map(|(_, mode)| mode.value().into()),
+    };
+    let mut diff = assemble(
         repo,
         path,
         status,
-        load_side(repo, old_id)?,
-        load_side(repo, new_id)?,
-    )
+        load_side(repo, old)?,
+        load_side(repo, new)?,
+    )?;
+    diff.modes = modes;
+    Ok(diff)
 }
 
 /// Turns two loaded sides into a file's diff, or into the placeholder that
@@ -1497,6 +1528,7 @@ fn assemble(
     Ok(FileDiff {
         path,
         status,
+        modes: Modes::default(),
         content,
     })
 }
@@ -1535,6 +1567,7 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
         .index_or_empty()
         .map_err(|e| GitError::gix("reading the index", e))?;
 
+    let mut filters = (half == Half::Unstaged).then(|| Filters::new(repo));
     let mut files = Vec::with_capacity(changes.len());
     for change in changes {
         // A rename's old content lives under its old path.
@@ -1543,24 +1576,33 @@ fn worktree_diff(repo: &gix::Repository, half: Half) -> Result<Diff, GitError> {
             _ => change.path.as_path(),
         };
 
-        let (old, new) = match half {
-            Half::Staged => (
+        let (old, new) = match &mut filters {
+            None => (
                 tree_side(repo, head_tree.as_ref(), old_path)?,
                 index_side(repo, &index, &change.path)?,
             ),
-            Half::Unstaged => (
+            Some(filters) => (
                 index_side(repo, &index, old_path)?,
-                disk_side(repo, &change.path)?,
+                disk_side(repo, filters, &change.path)?,
             ),
         };
 
-        files.push(assemble(
-            repo,
-            change.path.clone(),
-            change.status.clone(),
-            old,
-            new,
-        )?);
+        let in_index = |path: &Path| index_entry(&index, path).map(|entry| entry.mode.bits());
+        let modes = match half {
+            Half::Staged => Modes {
+                old: tree_mode(head_tree.as_ref(), old_path)?,
+                new: in_index(&change.path),
+            },
+            Half::Unstaged => {
+                let old = in_index(old_path);
+                let new = disk_mode(repo, &change.path, old);
+                Modes { old, new }
+            }
+        };
+        let (path, status) = (change.path.clone(), change.status.clone());
+        let mut diff = assemble(repo, path, status, old, new)?;
+        diff.modes = modes;
+        files.push(diff);
     }
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1583,9 +1625,73 @@ fn tree_side(
         .map_err(|e| GitError::gix("looking a path up in a tree", e))?;
 
     match entry {
-        Some(entry) => load_side(repo, Some(entry.object_id())),
+        Some(entry) => load_side(repo, Some((entry.object_id(), entry.mode()))),
         None => Ok(Side::Text(Vec::new())),
     }
+}
+
+fn tree_mode(tree: Option<&gix::Tree<'_>>, path: &Path) -> Result<Option<u32>, GitError> {
+    let Some(tree) = tree else { return Ok(None) };
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(|e| GitError::gix("looking a path up in a tree", e))?;
+    Ok(entry.map(|entry| entry.mode().value().into()))
+}
+
+/// The mode Git would give what is on disk. Where the file system does not keep
+/// whether a file can be run, or Git was told not to look, that is as it was.
+fn disk_mode(repo: &gix::Repository, path: &Path, was: Option<u32>) -> Option<u32> {
+    const FILE: u32 = 0o100_644;
+
+    let about = std::fs::symlink_metadata(repo.workdir()?.join(path)).ok()?;
+    if about.is_symlink() {
+        return Some(0o120_000);
+    }
+    if !about.is_file() {
+        return None;
+    }
+    let looks = repo.config_snapshot().boolean("core.fileMode");
+    #[cfg(unix)]
+    if looks.unwrap_or(true) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let runs = about.permissions().mode() & 0o100 != 0;
+        return Some(if runs { 0o100_755 } else { FILE });
+    }
+    let _ = looks;
+    Some(was.unwrap_or(FILE))
+}
+
+fn index_entry<'a>(index: &'a gix::index::File, path: &Path) -> Option<&'a gix::index::Entry> {
+    let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+    index.entry_by_path(name.as_ref())
+}
+
+/// What a line of a message begins with to be a comment to Git.
+pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
+    let config = repo.config_snapshot();
+    let set = ["core.commentString", "core.commentChar"]
+        .into_iter()
+        .find_map(|key| config.string(key));
+    match set {
+        // With `auto`, what Git adds itself still begins with this.
+        Some(mark) if !mark.is_empty() && **mark != *b"auto" => mark.to_str_lossy().into_owned(),
+        _ => "#".to_owned(),
+    }
+}
+
+/// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
+pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
+    repo.index_or_empty().is_ok_and(|index| {
+        let named = gix::index::entry::Flags::INTENT_TO_ADD;
+        index_entry(&index, path).is_some_and(|entry| entry.flags.contains(named))
+    })
+}
+
+/// Whether the index has a submodule at `path`.
+pub(crate) fn is_submodule(repo: &gix::Repository, path: &Path) -> bool {
+    repo.index_or_empty()
+        .is_ok_and(|index| index_entry(&index, path).is_some_and(|entry| entry.mode.is_submodule()))
 }
 
 /// The content a path has in the index, or nothing if it is absent from it.
@@ -1594,33 +1700,89 @@ fn index_side(
     index: &gix::index::File,
     path: &Path,
 ) -> Result<Side, GitError> {
-    let rela = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
-    match index.entry_by_path(rela.as_ref()) {
-        Some(entry) => load_side(repo, Some(entry.id)),
+    match index_entry(index, path) {
+        Some(entry) => {
+            let mode = entry.mode.to_tree_entry_mode();
+            load_side(repo, mode.map(|mode| (entry.id, mode)))
+        }
         None => Ok(Side::Text(Vec::new())),
     }
 }
 
-/// The content a path has on disk, or nothing if it is no longer there.
-fn disk_side(repo: &gix::Repository, path: &Path) -> Result<Side, GitError> {
-    let absolute = repo
-        .workdir()
-        .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
-        .join(path);
+/// The content a path has on disk, as Git would store it, or nothing if there is
+/// no file there any more.
+fn disk_side(
+    repo: &gix::Repository,
+    filters: &mut Filters<'_>,
+    path: &Path,
+) -> Result<Side, GitError> {
+    match on_disk(repo, path, MAX_DIFF_BYTES) {
+        Ok(None) => Ok(Side::Text(Vec::new())),
+        Ok(Some(OnDisk::Link(to))) => Ok(classify(to)),
+        Ok(Some(OnDisk::File(data))) => Ok(classify(filters.stored(path, data))),
+        Err(GitError::TooLarge { bytes }) => Ok(Side::TooLarge(bytes)),
+        Err(error) => Err(error),
+    }
+}
 
-    match std::fs::read(&absolute) {
-        Ok(data) => Ok(classify(data)),
-        // A deleted file has no content, which is exactly an empty new side.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Side::Text(Vec::new())),
-        Err(e) => Err(GitError::Io(e)),
+/// What Git does to a file on its way into the repository: line endings, an
+/// encoding, a `clean` command.
+///
+/// Both sides of a diff have to be what is stored. With `core.autocrlf`, which
+/// Git for Windows turns on, a file on disk ends its lines in CRLF and the index
+/// does not, so comparing the two as they are changes every line, and staging one
+/// of them stores the CRLF.
+struct Filters<'repo> {
+    /// `None` when they could not be read, which is said once.
+    pipeline: Option<(
+        gix::filter::Pipeline<'repo>,
+        gix::worktree::IndexPersistedOrInMemory,
+    )>,
+}
+
+impl<'repo> Filters<'repo> {
+    fn new(repo: &'repo gix::Repository) -> Self {
+        let pipeline = repo.filter_pipeline(None);
+        if let Err(error) = &pipeline {
+            tracing::warn!(%error, "files are compared as they are on disk");
+        }
+        Self {
+            pipeline: pipeline.ok(),
+        }
+    }
+
+    /// `data` as it would be stored. As it is, when Git would refuse to store it
+    /// or the command for it is not there: that is for staging it to say.
+    fn stored(&mut self, path: &Path, data: Vec<u8>) -> Vec<u8> {
+        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+
+        let Some((pipeline, index)) = &mut self.pipeline else {
+            return data;
+        };
+        let converted = match pipeline.convert_to_git(data.as_slice(), path, index) {
+            Ok(ToGitOutcome::Unchanged(_)) => return data,
+            Ok(ToGitOutcome::Buffer(stored)) => Ok(stored.to_vec()),
+            Ok(ToGitOutcome::Process(mut output)) => {
+                let mut stored = Vec::new();
+                output
+                    .read_to_end(&mut stored)
+                    .map(|_| stored)
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        converted.unwrap_or_else(|error| {
+            tracing::warn!(%error, "a file is compared as it is on disk");
+            data
+        })
     }
 }
 
 /// The largest file that is handed over whole.
 const MAX_WHOLE_BYTES: u64 = 20 * 1024 * 1024;
 
-fn whole(bytes: u64) -> Result<(), GitError> {
-    if bytes > MAX_WHOLE_BYTES {
+fn at_most(most: u64, bytes: u64) -> Result<(), GitError> {
+    if bytes > most {
         return Err(GitError::TooLarge { bytes });
     }
     Ok(())
@@ -1680,7 +1842,10 @@ pub(crate) fn sides(
             };
             (old, staged(path)?)
         }
-        DiffTarget::Unstaged => (staged(from)?, on_disk(repo, path)?),
+        DiffTarget::Unstaged => (
+            staged(from)?,
+            on_disk(repo, path, MAX_WHOLE_BYTES)?.map(OnDisk::into_data),
+        ),
     };
     Ok(Sides { old, new })
 }
@@ -1705,40 +1870,58 @@ fn blob(repo: &gix::Repository, id: gix::ObjectId) -> Result<Option<Vec<u8>>, Gi
     if header.kind() != gix::object::Kind::Blob {
         return Ok(None);
     }
-    whole(header.size())?;
+    at_most(MAX_WHOLE_BYTES, header.size())?;
     let object = repo
         .find_object(id)
         .map_err(|e| GitError::gix("reading a blob", e))?;
     Ok(Some(object.into_blob().data.clone()))
 }
 
-/// What a file in the working directory holds. A link is not followed: it may
+/// What there is at a path in the working directory. A link is not followed: it may
 /// lead out of the repository, and what Git would add is the link itself.
-fn on_disk(repo: &gix::Repository, path: &Path) -> Result<Option<Vec<u8>>, GitError> {
+enum OnDisk {
+    File(Vec<u8>),
+    Link(Vec<u8>),
+}
+
+impl OnDisk {
+    fn into_data(self) -> Vec<u8> {
+        match self {
+            Self::File(data) | Self::Link(data) => data,
+        }
+    }
+}
+
+fn on_disk(repo: &gix::Repository, path: &Path, most: u64) -> Result<Option<OnDisk>, GitError> {
     let absolute = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository(repo.git_dir().to_path_buf()))?
         .join(path);
     let about = match std::fs::symlink_metadata(&absolute) {
         Ok(about) => about,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // The other one is a file where a folder of the path used to be.
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
         Err(e) => return Err(GitError::Io(e)),
     };
     if about.is_symlink() {
         let to = std::fs::read_link(&absolute)?;
-        return Ok(Some(gix::path::into_bstr(to).into_owned().into()));
+        let to = gix::path::into_bstr(to).into_owned();
+        return Ok(Some(OnDisk::Link(to.into())));
     }
     // Neither a folder nor a pipe, which would never finish.
     if !about.is_file() {
         return Ok(None);
     }
-    whole(about.len())?;
-    Ok(Some(std::fs::read(&absolute)?))
+    at_most(most, about.len())?;
+    Ok(Some(OnDisk::File(std::fs::read(&absolute)?)))
 }
 
 pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<FileDiff>, GitError> {
-    let new = match on_disk(repo, path) {
-        Ok(Some(data)) => classify(data),
+    let new = match on_disk(repo, path, MAX_DIFF_BYTES) {
+        Ok(Some(OnDisk::File(data))) => classify(Filters::new(repo).stored(path, data)),
+        Ok(Some(OnDisk::Link(to))) => classify(to),
         Ok(None) => return Ok(None),
         Err(GitError::TooLarge { bytes }) => Side::TooLarge(bytes),
         Err(error) => return Err(error),
@@ -1755,10 +1938,18 @@ enum Side {
     TooLarge(u64),
 }
 
-fn load_side(repo: &gix::Repository, id: Option<gix::ObjectId>) -> Result<Side, GitError> {
-    let Some(id) = id else {
+fn load_side(
+    repo: &gix::Repository,
+    entry: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
+) -> Result<Side, GitError> {
+    let Some((id, mode)) = entry else {
         return Ok(Side::Text(Vec::new()));
     };
+    if mode.is_commit() {
+        // A submodule. Its commit is in a repository of its own, and there is no
+        // text either way.
+        return Ok(Side::Binary);
+    }
 
     let object = repo
         .find_object(id)
@@ -1810,9 +2001,11 @@ impl ConsumeHunk for HunkCollector {
                 // model: a patch built without the `\ No newline at end of
                 // file` marker silently appends one.
                 let no_newline = !raw.ends_with(b"\n");
-                let text = String::from_utf8_lossy(raw)
-                    .trim_end_matches('\n')
-                    .to_owned();
+                let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+                let (text, bytes) = match String::from_utf8_lossy(line) {
+                    Cow::Borrowed(text) => (text.to_owned(), None),
+                    Cow::Owned(shown) => (shown, Some(line.to_vec())),
+                };
                 match kind {
                     DiffLineKind::Context => {
                         let line = DiffLine {
@@ -1820,6 +2013,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: Some(old_lineno),
                             new_lineno: Some(new_lineno),
                             text,
+                            bytes,
                             no_newline,
                         };
                         old_lineno += 1;
@@ -1832,6 +2026,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: Some(old_lineno),
                             new_lineno: None,
                             text,
+                            bytes,
                             no_newline,
                         };
                         old_lineno += 1;
@@ -1843,6 +2038,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: None,
                             new_lineno: Some(new_lineno),
                             text,
+                            bytes,
                             no_newline,
                         };
                         new_lineno += 1;
@@ -1963,6 +2159,11 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
 
     status.staged.sort_by(|a, b| a.path.cmp(&b.path));
     status.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
+    // What a merge left of a file that one side deleted is on disk under a name
+    // that only the conflict knows. It is that conflict, and not a new file.
+    let conflicted = &status.conflicted;
+    let is_new = |path: &PathBuf| !conflicted.iter().any(|conflict| conflict.path == *path);
+    status.untracked.retain(is_new);
     status.untracked.sort();
     status.conflicted.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -2051,11 +2252,11 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
                     status: ChangeStatus::Modified,
                 })
             }
-            // A file staged with `--intent-to-add` has an index entry that
-            // promises content the object database does not have yet. Nothing
-            // has changed relative to that promise, so there is nothing to
-            // report. `NeedsUpdate` is a cache hint, not a change at all.
-            EntryStatus::IntentToAdd | EntryStatus::NeedsUpdate(_) => {}
+            // `git add --intent-to-add` puts the name in the index and nothing of
+            // the content, so this is still a new file that no `git add` has seen.
+            EntryStatus::IntentToAdd => status.untracked.push(path_from(rela_path.as_ref())),
+            // A cache hint, not a change at all.
+            EntryStatus::NeedsUpdate(_) => {}
         },
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {

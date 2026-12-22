@@ -1245,7 +1245,7 @@ fn applying_a_stash_restores_the_change_and_keeps_the_entry() {
     let backend = repo.backend();
 
     backend
-        .stash(&StashOp::Apply(0))
+        .stash(&StashOp::Apply(backend.stashes().unwrap()[0].id))
         .expect("applying the stash");
 
     assert_eq!(
@@ -1268,7 +1268,9 @@ fn popping_a_stash_restores_the_change_and_removes_the_entry() {
         .build();
     let backend = repo.backend();
 
-    backend.stash(&StashOp::Pop(0)).expect("popping the stash");
+    backend
+        .stash(&StashOp::Pop(backend.stashes().unwrap()[0].id))
+        .expect("popping the stash");
 
     assert_eq!(
         std::fs::read_to_string(repo.path().join("tracked.txt")).expect("readable"),
@@ -1287,7 +1289,7 @@ fn dropping_a_stash_removes_it_without_touching_the_working_directory() {
     let backend = repo.backend();
 
     backend
-        .stash(&StashOp::Drop(0))
+        .stash(&StashOp::Drop(backend.stashes().unwrap()[0].id))
         .expect("dropping the stash");
 
     assert!(backend.stashes().expect("readable").is_empty());
@@ -1308,7 +1310,9 @@ fn the_right_entry_is_dropped_when_there_are_several() {
     let backend = repo.backend();
 
     // `stash@{1}` is the older one, which is what index 1 has to mean.
-    backend.stash(&StashOp::Drop(1)).expect("dropping");
+    backend
+        .stash(&StashOp::Drop(backend.stashes().unwrap()[1].id))
+        .expect("dropping");
 
     let left = backend.stashes().expect("readable");
     assert_eq!(left.len(), 1);
@@ -1328,7 +1332,7 @@ fn a_stash_that_conflicts_is_an_outcome_and_not_an_error() {
     let backend = repo.backend();
 
     let outcome = backend
-        .stash(&StashOp::Pop(0))
+        .stash(&StashOp::Pop(backend.stashes().unwrap()[0].id))
         .expect("a conflict is not an error");
 
     match outcome {

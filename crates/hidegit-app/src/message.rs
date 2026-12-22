@@ -520,6 +520,9 @@ pub enum RepoMessage {
     SubjectChanged(String),
     BodyChanged(String),
     AmendToggled(bool),
+    /// The commit that amending would replace, for its message. `None` when there
+    /// is none yet.
+    AmendedRead(Box<Result<Option<CommitDetail>, UiError>>),
     SignOffToggled(bool),
     /// A text field gained or lost focus. Bare-letter shortcuts are suppressed
     /// while it holds it.
@@ -663,7 +666,7 @@ pub enum RepoMessage {
     /// Asks to drop, which confirms rather than acting.
     StashDropRequested(usize),
     /// The confirmation was accepted. Only ever sent by the dialog.
-    StashDropConfirmed(usize),
+    StashDropConfirmed(ObjectId),
 
     /// `Cmd+F`: open the commit search.
     SearchRequested,
