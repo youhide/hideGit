@@ -38,7 +38,7 @@ use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, OpenRepo, Operation, PAGE_SIZE,
     PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
-    Resolver, Screen, Section, Selection,
+    Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
 use crate::{alerts, commands, forge, watcher};
@@ -1125,6 +1125,7 @@ impl Hidegit {
                 ..PrPanel::default()
             },
             resolver: None,
+            parked: Vec::new(),
             plan: None,
             blame: None,
             search: None,
@@ -2770,13 +2771,16 @@ impl Hidegit {
 
             RepoMessage::ConflictFileLoaded(result) => {
                 match *result {
-                    Ok((path, file)) => repo.resolver = Some(Resolver::new(path, file)),
+                    Ok((path, file)) => {
+                        repo.park_resolver();
+                        repo.resolver = Some(repo.unpark_resolver(path, file));
+                    }
                     Err(error) => {
                         // Leaving the file alone is the honest answer: it may
                         // have been hand-edited into a shape Git never writes,
                         // and rewriting it from a half-understood parse would
                         // lose a side.
-                        repo.resolver = None;
+                        repo.park_resolver();
                         self.app.toast(&error);
                     }
                 }
@@ -2833,8 +2837,10 @@ impl Hidegit {
                 if let Some(resolver) = &mut repo.resolver
                     && let Some(editor) = &mut resolver.editor
                 {
+                    let eol = resolver.file.conflicts().nth(resolver.focused);
+                    let eol = eol.map_or("\n", |region| region.eol.as_str());
                     if let Some(slot) = resolver.resolutions.get_mut(resolver.focused) {
-                        *slot = Resolution::Custom(split_kept(&text));
+                        *slot = Resolution::Custom(split_kept(&text, eol));
                     }
                     *editor = text;
                 }
@@ -2867,10 +2873,13 @@ impl Hidegit {
             }
 
             RepoMessage::ConflictSaved(result) => match *result {
-                Ok(_) => {
+                Ok(path) => {
                     // The file is no longer conflicted, so the resolver has
-                    // nothing left to show. The refresh repopulates the list.
-                    repo.resolver = None;
+                    // nothing left to show, unless another file was opened in it
+                    // meanwhile. The refresh repopulates the list.
+                    if repo.resolver.as_ref().is_some_and(|r| r.path == path) {
+                        repo.resolver = None;
+                    }
                     Task::done(Message::Repo(
                         index,
                         RepoMessage::RepositoryChanged(Change::Repository),
@@ -2913,6 +2922,7 @@ impl Hidegit {
 
             RepoMessage::SequenceAbortConfirmed => {
                 repo.resolver = None;
+                repo.parked.clear();
                 let backend = Arc::clone(&repo.backend);
                 blocking(move || backend.control_sequence(SequenceControl::Abort)).map(
                     move |result| {
@@ -2924,6 +2934,8 @@ impl Hidegit {
             RepoMessage::SequenceFinished(result) => {
                 match *result {
                     Ok(outcome) => {
+                        // Whatever stops next conflicts over something else.
+                        repo.parked.clear();
                         // Stopping again is ordinary: a rebase hits conflicts on
                         // one commit after another, and each stop is a new file
                         // to resolve rather than a failure to report.
@@ -3073,7 +3085,7 @@ impl Hidegit {
                         }
                     }
                     _ => {
-                        repo.resolver = None;
+                        repo.park_resolver();
                         Task::none()
                     }
                 }
@@ -4118,9 +4130,12 @@ fn commit_sheet(index: usize, id: ObjectId, text: &Catalogue) -> ActionSheet {
 /// hand-typed resolution goes back through `render` in the same shape every
 /// other side is in. Without it a custom resolution would arrive as one line
 /// containing newlines, and joining it to another side would glue them.
-fn split_kept(text: &str) -> Vec<String> {
+///
+/// Text fields hold `\n` alone, so every line is given the file's own `eol`.
+fn split_kept(text: &str, eol: &str) -> Vec<String> {
+    let text = text.replace("\r\n", "\n").replace('\n', eol);
     let mut lines = Vec::new();
-    let mut rest = text;
+    let mut rest = text.as_str();
     while !rest.is_empty() {
         match rest.find('\n') {
             Some(at) => {
@@ -5143,6 +5158,86 @@ mod tests {
     }
 
     #[test]
+    fn going_to_another_file_and_back_keeps_the_decisions() {
+        let load = |app: &mut Hidegit, path: &str, marked: &str| {
+            let file = hidegit_core::conflict::parse(marked).expect("it parses");
+            let loaded = Ok((PathBuf::from(path), file));
+            let _ = app.update(Message::Repo(
+                0,
+                RepoMessage::ConflictFileLoaded(Box::new(loaded)),
+            ));
+        };
+        let decided = |app: &Hidegit| app.app.repos[0].resolver.as_ref().unwrap().is_resolved();
+        let mut app = app_resolving();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+        ));
+
+        load(&mut app, "other.txt", MARKED);
+        assert!(!decided(&app));
+        load(&mut app, "shared.txt", MARKED);
+        assert!(decided(&app), "the first file's decision came back");
+
+        // The file is not what it was, so neither is what was decided about it.
+        load(&mut app, "other.txt", MARKED);
+        load(&mut app, "shared.txt", &MARKED.replace("theirs", "changed"));
+        assert!(!decided(&app));
+    }
+
+    #[test]
+    fn a_finished_operation_forgets_the_decisions() {
+        let mut app = app_resolving();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+        ));
+        app.app.repos[0].park_resolver();
+        assert_eq!(app.app.repos[0].parked.len(), 1);
+        let _ = app.update(Message::Repo(0, RepoMessage::SequenceAbortConfirmed));
+        assert!(app.app.repos[0].parked.is_empty());
+    }
+
+    #[test]
+    fn a_file_saved_does_not_close_the_one_opened_meanwhile() {
+        let mut app = app_resolving();
+        let saved = |path: &str| {
+            Message::Repo(
+                0,
+                RepoMessage::ConflictSaved(Box::new(Ok(PathBuf::from(path)))),
+            )
+        };
+        let _ = app.update(saved("other.txt"));
+        assert!(app.app.repos[0].resolver.is_some());
+        let _ = app.update(saved("shared.txt"));
+        assert!(app.app.repos[0].resolver.is_none());
+    }
+
+    #[test]
+    fn typed_text_keeps_the_line_endings_of_the_file() {
+        let mut app = app_resolving();
+        let file = hidegit_core::conflict::parse(&MARKED.replace('\n', "\r\n")).unwrap();
+        app.app.repos[0].resolver = Some(crate::state::Resolver::new("shared.txt".into(), file));
+        for message in [
+            RepoMessage::ConflictEditToggled,
+            RepoMessage::ConflictEdited("one\ntwo".to_owned()),
+        ] {
+            let _ = app.update(Message::Repo(0, message));
+        }
+        let rendered = app.app.repos[0].resolver.as_ref().unwrap().rendered();
+        assert_eq!(rendered, "before\r\none\r\ntwo\r\nafter\r\n");
+    }
+
+    #[test]
+    fn a_file_settled_elsewhere_is_not_being_resolved() {
+        let mut app = app_resolving();
+        app.app.repos[0].selection = Some(Selection::WorkingDirectory);
+        assert!(app.app.repos[0].resolving().is_some());
+        app.app.repos[0].status.conflicted.clear();
+        assert!(app.app.repos[0].resolving().is_none());
+    }
+
+    #[test]
     fn aborting_confirms_before_it_throws_anything_away() {
         let mut app = app_resolving();
 
@@ -5169,15 +5264,15 @@ mod tests {
         // other sides, so it has to arrive in the same shape: one entry per
         // line, terminator included.
         assert_eq!(
-            split_kept("one\ntwo\n"),
+            split_kept("one\ntwo\n", "\n"),
             vec!["one\n".to_owned(), "two\n".to_owned()]
         );
         // A last line with no terminator stays that way.
         assert_eq!(
-            split_kept("one\ntwo"),
+            split_kept("one\ntwo", "\n"),
             vec!["one\n".to_owned(), "two".to_owned()]
         );
-        assert!(split_kept("").is_empty());
+        assert!(split_kept("", "\n").is_empty());
     }
 
     fn app_searching() -> Hidegit {

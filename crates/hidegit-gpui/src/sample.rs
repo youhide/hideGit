@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change, commits};
 use hidegit_app::state::{
-    BlameView, DetailPane, GraphView, PrState, Section, Selection, StagingRow,
+    BlameView, DetailPane, GraphView, PrState, Resolver, Section, Selection, StagingRow,
 };
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
-    Branch, ChangeStatus, CommitDetail, Diff, DiffLine, DiffStats, Divergence, FileDiff,
-    FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote, StashEntry, Tag,
-    WorktreeStatus,
+    Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
+    Divergence, FileDiff, FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote,
+    RepoState, StashEntry, Tag, WorktreeStatus,
 };
 use hidegit_core::ops::BlameLine;
 use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
@@ -322,6 +322,62 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
         status,
         content: FileDiffContent::Text { hunks: parsed },
     }
+}
+
+/// A merge stopped by two files, with the first open in the resolver. It has
+/// three conflicts: an ordinary one, one a side deleted, and one with a long
+/// line.
+pub fn conflicted() -> Hidegit {
+    const FILE: &str = "\
+//! Lanes.
+<<<<<<< HEAD
+pub fn lanes(commits: &[Commit]) -> Vec<Lane> {
+    let mut free = Vec::new();
+    for commit in commits {
+        place(commit, &mut free);
+    }
+=======
+pub fn lanes(commits: &[Commit], from: Checkpoint) -> Vec<Lane> {
+    let mut free = from.free;
+    for commit in &commits[from.row..] {
+        place(commit, &mut free);
+    }
+>>>>>>> main
+    free
+}
+<<<<<<< HEAD
+=======
+
+/// The lanes a merge opens.
+fn opened(commit: &Commit) -> usize {
+    commit.parents.len().saturating_sub(1)
+}
+>>>>>>> main
+<<<<<<< HEAD
+const COLORS: usize = 6;
+=======
+const COLORS: usize = 8; // As many as the theme has, so that no two lanes side by side are the same
+>>>>>>> main
+";
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    repo.state = RepoState::Merging;
+    repo.status.state = RepoState::Merging;
+    repo.status.conflicted = ["src/lanes.rs", "Cargo.lock"]
+        .map(|path| Conflict {
+            path: path.into(),
+            kind: ConflictKind::BothModified,
+        })
+        .into();
+    let file = hidegit_core::conflict::parse(FILE).expect("it is well formed");
+    if let DetailPane::WorkingDirectory { selected, .. } = &mut repo.detail {
+        *selected = Some(StagingRow {
+            section: Section::Conflicted,
+            index: 0,
+        });
+    }
+    repo.resolver = Some(Resolver::new("src/lanes.rs".into(), file));
+    app
 }
 
 /// The same repository with `count` commits of history that branches and merges:

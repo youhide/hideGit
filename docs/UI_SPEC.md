@@ -550,6 +550,13 @@ Rules:
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
+  Decisions are kept per file until the operation ends. A file that changed on disk since starts again.
+- Text typed into the result takes the file's own line endings, and never joins the line after it.
+
+In the GPUI window the changes column stays, because it lists the files in conflict. The result is
+always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,
+skipping and continuing are in the banner over the window. When fewer than 840px are left of the
+column, the result goes under the two sides.
 
 ## PR panel
 

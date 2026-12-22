@@ -1,0 +1,545 @@
+//! The conflict resolver: ours, theirs, and the result between them.
+//!
+//! One conflict at a time, because a file with nine of them shown whole looks
+//! like one enormous decision. Aborting and continuing are in the banner above,
+//! which counts the files that are left: they end the operation, not this file.
+
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable as _, FontWeight, IntoElement,
+    ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{OpenRepo, Resolver as Open};
+use hidegit_core::conflict::Resolution;
+use hidegit_core::model::RepoState;
+
+use crate::code::{self, Line};
+use crate::components::{Badge, Button, IconButton, Notice, Tone};
+use crate::icons::{Icon, icon};
+use crate::model::Model;
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+/// Under this, three panes side by side are too narrow to read code in, and the
+/// result goes under the two sides.
+const THREE_ACROSS: f32 = 840.;
+/// As in the diff and the blame.
+const LINE: f32 = 20.;
+const CODE: f32 = 12.;
+
+/// The name the result is known by. Nothing in `update` focuses it.
+const RESULT: &str = "conflict-result";
+
+pub struct Resolver {
+    model: Entity<Model>,
+    result: Entity<TextField>,
+    /// The result as the application last had it, so that the field is only
+    /// touched when it was changed from elsewhere.
+    shown: String,
+    sides: [Side; 2],
+    theme: Theme,
+    /// Which conflict of which file is on screen.
+    at: Option<(std::path::PathBuf, usize)>,
+    _subscriptions: [Subscription; 2],
+}
+
+/// Ours or theirs.
+#[derive(Default)]
+struct Side {
+    lines: Vec<Line>,
+    scroll: UniformListScrollHandle,
+}
+
+impl std::fmt::Debug for Resolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Resolver")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Resolver {
+    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hint = model.read(cx).state().app.text.get("resolver.placeholder");
+        let hint = SharedString::from(hint.to_owned());
+        let result = cx.new(|cx| TextField::new(hint, window, cx).multiline());
+        let subscriptions = [
+            cx.observe(&model, |this, _, cx| this.refresh(cx)),
+            cx.subscribe_in(
+                &result,
+                window,
+                |this, field, event, window, cx| match event {
+                    TextFieldEvent::Edited => {
+                        let written = field.read(cx).text().to_owned();
+                        this.edited(written, window, cx);
+                    }
+                    TextFieldEvent::Cancelled => window.blur(cx),
+                    TextFieldEvent::Confirmed | TextFieldEvent::Blurred => {}
+                },
+            ),
+        ];
+        let mut this = Self {
+            model,
+            result,
+            shown: String::new(),
+            sides: Default::default(),
+            theme: cx.theme(),
+            at: None,
+            _subscriptions: subscriptions,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn open<'a>(&self, cx: &'a App) -> Option<(&'a OpenRepo, &'a Open)> {
+        let repo = self.model.read(cx).state().app.active_repo()?;
+        Some((repo, repo.resolving()?))
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let now = self.open(cx).map(|(_, open)| {
+            let text = open.editor.clone().or_else(|| {
+                let region = open.focused_region()?;
+                let chosen = open.resolutions.get(open.focused)?;
+                Some(region.resolved_lines(chosen).concat())
+            });
+            let at = (open.path.clone(), open.focused);
+            (at, text.unwrap_or_default().replace("\r\n", "\n"))
+        });
+        let (at, text) = now.unzip();
+        let moved = at != self.at;
+        self.at = at;
+        if moved {
+            self.paint(cx);
+            for side in &self.sides {
+                side.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+            }
+        }
+        let text = text.unwrap_or_default();
+        if moved || text != self.shown {
+            self.result
+                .update(cx, |field, cx| field.set_text(&text, cx));
+            self.shown = text;
+        }
+        cx.notify();
+    }
+
+    /// Colours both sides again.
+    fn paint(&mut self, cx: &App) {
+        let lines = self.open(cx).and_then(|(_, open)| {
+            let region = open.focused_region()?;
+            Some([&region.ours, &region.theirs].map(|side| {
+                let lines = side.iter().map(|line| line.trim_end_matches(['\r', '\n']));
+                code::file(&open.path, lines, &self.theme)
+            }))
+        });
+        for (side, lines) in self.sides.iter_mut().zip(lines.unwrap_or_default()) {
+            side.lines = lines;
+        }
+    }
+
+    fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
+        self.model.update(cx, |model, cx| {
+            if let Some(index) = model.state().app.active {
+                model.send(Message::Repo(index, message), window, cx);
+            }
+        });
+    }
+
+    /// Typing is what opens the editor: nobody has to ask for it first.
+    fn edited(&mut self, written: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, open)) = self.open(cx) else {
+            return;
+        };
+        if open.editor.is_none() {
+            self.send(RepoMessage::ConflictEditToggled, window, cx);
+        }
+        self.shown.clone_from(&written);
+        self.send(RepoMessage::ConflictEdited(written), window, cx);
+    }
+
+    /// One side, as it is in its commit.
+    fn side(&self, which: usize, open: &Open, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let Some(region) = open.focused_region() else {
+            return div().into_any_element();
+        };
+        let (key, selector, label) = if which == 0 {
+            ("resolver.ours", "ours", &region.ours_label)
+        } else {
+            ("resolver.theirs", "theirs", &region.theirs_label)
+        };
+        let lines = &self.sides[which].lines;
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text.get(key).to_owned()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted)
+                    .child(label.clone()),
+            );
+        let body = if lines.is_empty() {
+            div()
+                .px_3()
+                .text_color(theme.muted)
+                .child(text.get("resolver.deleted").to_owned())
+                .into_any_element()
+        } else {
+            let longest = (0..lines.len()).max_by_key(|&at| lines[at].text.len());
+            uniform_list(
+                selector,
+                lines.len(),
+                cx.processor(move |this, rows: std::ops::Range<usize>, _, _| {
+                    let lines = &this.sides[which].lines;
+                    rows.filter_map(|at| {
+                        let line = lines.get(at)?.draw();
+                        Some(
+                            div()
+                                .debug_selector(|| format!("{selector}-{at}"))
+                                .h(px(LINE))
+                                .px_3()
+                                .whitespace_nowrap()
+                                .child(line),
+                        )
+                    })
+                    .collect()
+                }),
+            )
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .with_width_from_item(longest)
+            .track_scroll(&self.sides[which].scroll)
+            .size_full()
+            .font_family(MONOSPACE)
+            .text_size(px(CODE))
+            .line_height(px(LINE))
+            .into_any_element()
+        };
+        pane(selector, heading, body)
+    }
+
+    /// What will be written, and where it can be typed.
+    fn result(&self, open: &Open, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let chosen = open.resolutions.get(open.focused);
+        let standing = match chosen {
+            Some(Resolution::Unresolved) | None => Some(("resolver.undecided", Tone::Warning)),
+            Some(Resolution::Custom(lines)) if lines.is_empty() => {
+                Some(("resolver.removed", Tone::Danger))
+            }
+            Some(Resolution::Custom(_)) => Some(("resolver.edited", Tone::Neutral)),
+            // Taking a side that deleted the region removes it.
+            Some(_) if self.shown.is_empty() => Some(("resolver.removed", Tone::Danger)),
+            Some(_) => None,
+        };
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text.get("resolver.result").to_owned()),
+            )
+            .children(standing.map(|(key, tone)| {
+                div()
+                    .debug_selector(move || key.into())
+                    .child(Badge::new(text.get(key).to_owned()).tone(tone))
+            }));
+        let field = div()
+            .debug_selector(|| "text-field-area".into())
+            .size_full()
+            .px_2()
+            .pb_2()
+            .font_family(MONOSPACE)
+            .text_size(px(CODE))
+            .text_color(theme.text)
+            .child(self.result.clone());
+        pane("result", heading, field.into_any_element())
+    }
+
+    /// Where among the conflicts this is, and the answers that need no typing.
+    fn choices(&self, open: &Open, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let (at, count) = (open.focused, open.conflict_count());
+        let chosen = open.resolutions.get(at).cloned().unwrap_or_default();
+        let sends = |message: RepoMessage| {
+            cx.listener(move |this, _, window, cx| this.send(message.clone(), window, cx))
+        };
+        let step = |id, glyph, key, delta, possible: bool| {
+            IconButton::new(id, glyph, text.get(key).to_owned())
+                .disabled(!possible)
+                .on_click(sends(RepoMessage::ConflictStepped(delta)))
+        };
+        let take = |id, key, resolution: Resolution| {
+            let button = Button::new(id, text.get(key).to_owned());
+            let button = if chosen == resolution {
+                button.icon(Icon::Check)
+            } else {
+                button
+            };
+            button.on_click(sends(RepoMessage::ConflictResolved(at, resolution)))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(step(
+                "conflict-previous",
+                Icon::ChevronUp,
+                "resolver.previous",
+                -1,
+                at > 0,
+            ))
+            .child(step(
+                "conflict-next",
+                Icon::ChevronDown,
+                "resolver.next",
+                1,
+                at + 1 < count,
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .mr_2()
+                    .child(text.fill("resolver.at", &[("at", &(at + 1)), ("count", &count)])),
+            )
+            .child(take("take-ours", "resolver.take.ours", Resolution::Ours))
+            .child(take(
+                "take-theirs",
+                "resolver.take.theirs",
+                Resolution::Theirs,
+            ))
+            .child(take("take-both", "resolver.take.both", Resolution::Both))
+            .when(chosen.is_resolved(), |row| {
+                row.child(
+                    Button::new("start-over", text.get("resolver.again").to_owned())
+                        .quiet()
+                        .icon(Icon::Reset)
+                        .on_click(sends(RepoMessage::ConflictResolved(
+                            at,
+                            Resolution::Unresolved,
+                        ))),
+                )
+            })
+    }
+
+    /// What is left after this file, and the button that is done with it.
+    fn footer(&self, repo: &OpenRepo, open: &Open, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let others = repo.status.conflicted.len().saturating_sub(1);
+        let after = if others == 0 {
+            text.get("resolver.last").to_owned()
+        } else {
+            text.plural(others, "resolver.others.one", "resolver.others.other")
+                .replace("{count}", &others.to_string())
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.sidebar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted)
+                    .child(after),
+            )
+            .child(
+                Button::new("mark-resolved", text.get("resolver.mark").to_owned())
+                    .primary()
+                    .disabled(!open.is_resolved())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(RepoMessage::ConflictMarkedResolved, window, cx);
+                    })),
+            )
+    }
+}
+
+fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> AnyElement {
+    div()
+        .id(selector)
+        .debug_selector(move || format!("pane-{selector}"))
+        .role(Role::Group)
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(div().flex_none().px_3().py_2().child(heading))
+        .child(div().flex_1().min_h_0().overflow_hidden().child(body))
+        .into_any_element()
+}
+
+/// Rebase, cherry-pick and revert replay a commit onto something, so Git's
+/// `ours` is what it is replayed onto. Taking ours through a whole rebase drops
+/// every commit it moves, and Git does not warn. The panes are not swapped:
+/// they would disagree with `git status` and with every tutorial.
+fn note(state: RepoState) -> Option<&'static str> {
+    match state {
+        RepoState::Rebasing => Some("resolver.note.rebase"),
+        RepoState::CherryPicking => Some("resolver.note.pick"),
+        RepoState::Reverting => Some("resolver.note.revert"),
+        RepoState::Merging | RepoState::Bisecting | RepoState::Clean => None,
+    }
+}
+
+impl Render for Resolver {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if self.theme != theme {
+            self.theme = theme;
+            self.paint(cx);
+        }
+        let field = self.result.focus_handle(cx);
+        self.model
+            .update(cx, |model, cx| model.field(RESULT, &field, window, cx));
+        let app = &self.model.read(cx).state().app;
+        let Some((repo, open)) = self.open(cx) else {
+            return div();
+        };
+        let text = &app.text;
+        let remaining = open.remaining();
+        let (standing, tone) = if remaining == 0 {
+            (text.get("resolver.decided").to_owned(), theme.success)
+        } else {
+            let left = text.plural(remaining, "resolver.left.one", "resolver.left.other");
+            (
+                left.replace("{count}", &remaining.to_string()),
+                theme.warning,
+            )
+        };
+        let whole = div()
+            .debug_selector(|| "resolver".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_sm();
+
+        let Some(_) = open.focused_region() else {
+            return whole
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .p_6()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(text.get("resolver.none.title").to_owned()),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(420.))
+                                .text_center()
+                                .text_color(theme.muted)
+                                .child(text.get("resolver.none.body").to_owned()),
+                        ),
+                )
+                .child(self.footer(repo, open, cx));
+        };
+
+        let across = f32::from(window.viewport_size().width) - app.layout.sidebar();
+        let rule = |across: bool| {
+            let line = div().flex_none().bg(theme.border);
+            if across {
+                line.w_full().h(px(1.))
+            } else {
+                line.h_full().w(px(1.))
+            }
+        };
+        let ours = self.side(0, open, cx);
+        let theirs = self.side(1, open, cx);
+        let result = self.result(open, cx);
+        let panes = div().flex_1().min_h_0().flex();
+        let panes = if across >= THREE_ACROSS {
+            panes
+                .child(ours)
+                .child(rule(false))
+                .child(result)
+                .child(rule(false))
+                .child(theirs)
+        } else {
+            panes
+                .flex_col()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(ours)
+                        .child(rule(false))
+                        .child(theirs),
+                )
+                .child(rule(true))
+                .child(result)
+        };
+
+        whole
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(icon(Icon::File, px(14.), theme.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(open.path.display().to_string()),
+                    )
+                    .child(div().flex_none().text_color(tone).child(standing)),
+            )
+            .children(note(repo.state).map(|key| {
+                div()
+                    .debug_selector(|| "resolver-note".into())
+                    .flex_none()
+                    .px_3()
+                    .pt_2()
+                    .child(Notice::new(text.get(key).to_owned()).tone(Tone::Warning))
+            }))
+            .child(panes)
+            .child(self.choices(open, cx))
+            .child(self.footer(repo, open, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests;

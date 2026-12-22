@@ -16,6 +16,7 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{
     DetailPane, DiffMode, Operation, Prompt, PromptField, PromptKind, Selection, Toast,
 };
+use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
@@ -50,6 +51,20 @@ fn over(message: Message) -> Hidegit {
             field: SearchField::Summary,
         });
         search.results.hits = hits.collect();
+    }
+    state
+}
+
+/// A rebase with the first conflict decided and the last on screen.
+fn resolved() -> Hidegit {
+    let mut state = sample::conflicted();
+    state.app.repos[0].state = RepoState::Rebasing;
+    for message in [
+        RepoMessage::ConflictResolved(0, Resolution::Theirs),
+        RepoMessage::ConflictStepped(2),
+        RepoMessage::ConflictResolved(2, Resolution::Both),
+    ] {
+        let _ = state.update(Message::Repo(0, message));
     }
     state
 }
@@ -153,6 +168,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("binary", binary, |_, _, _| {}),
         ("picked", picked, |_, _, _| {}),
         ("blame", sample::blamed(), |_, _, _| {}),
+        ("resolving", sample::conflicted(), |_, _, _| {}),
+        ("resolving-decided", resolved(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),
