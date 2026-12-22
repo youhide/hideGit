@@ -996,7 +996,16 @@ pub(crate) fn repo_state(repo: &gix::Repository) -> RepoState {
     use gix::state::InProgress;
 
     match repo.state() {
-        None => RepoState::Clean,
+        // A `git commit` of the one that stopped takes its `HEAD` away, and the
+        // rest are still listed.
+        None => {
+            let todo = std::fs::read_to_string(repo.git_dir().join("sequencer/todo"));
+            match todo.unwrap_or_default().split_whitespace().next() {
+                Some("pick" | "p") => RepoState::CherryPicking,
+                Some("revert") => RepoState::Reverting,
+                _ => RepoState::Clean,
+            }
+        }
         Some(state) => match state {
             InProgress::Merge => RepoState::Merging,
             InProgress::Rebase | InProgress::RebaseInteractive => RepoState::Rebasing,

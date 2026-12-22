@@ -6,9 +6,10 @@ use std::process::Command;
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
-use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
+use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
-    MergeOpts, MergeOutcome, Patch, StartPoint, StashOp, StashOutcome, TagSpec,
+    MergeOpts, MergeOutcome, Patch, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    StashOutcome, TagSpec,
 };
 use hidegit_core::patch::{self, Selection};
 
@@ -484,4 +485,52 @@ fn the_stash_that_is_dropped_is_the_one_that_was_asked_about() {
     assert_eq!(repo.sh("git stash list --format=%s"), "On main: new");
     let gone = backend.stash(&StashOp::Drop(old));
     assert!(matches!(gone, Err(GitError::NoSuchStash)), "{gone:?}");
+}
+
+/// A side branch whose first commit conflicts with `main` over `f`, and has a
+/// message that Git would take for comments.
+fn with_a_message_like_comments() -> Repo {
+    let repo = Repo::holding("echo 0 > f");
+    repo.sh(
+        "git switch -q -c side && echo side > f
+         printf '#42 fix\n\n# Why\nbecause\n' | git commit -qa -F - --cleanup=whitespace --author 'A <a@example.invalid>'
+         echo a > a && git add a && git commit -qm A
+         echo b > b && git add b && git commit -qm B
+         git switch -q main && echo main > f && git commit -qam main",
+    );
+    repo
+}
+
+fn commits(repo: &Repo, revisions: &str) -> Vec<ObjectId> {
+    let ids = repo.sh(&format!("git rev-list --reverse {revisions}"));
+    ids.lines()
+        .map(|id| ObjectId::from_hex(id).unwrap())
+        .collect()
+}
+
+/// `git commit` in a terminal settles the one that stopped, and the rest are
+/// still to come. It read as finished, and they were never picked.
+#[test]
+fn the_rest_of_a_cherry_pick_waits_after_a_commit_in_a_terminal() {
+    for state in [RepoState::CherryPicking, RepoState::Reverting] {
+        let repo = with_a_message_like_comments();
+        let ids = commits(&repo, "main..side");
+        let backend = repo.backend();
+        let stopped = match state {
+            RepoState::Reverting => backend.revert(&ids).unwrap(),
+            _ => backend.cherry_pick(&ids).unwrap(),
+        };
+        assert!(
+            matches!(stopped, SequenceOutcome::Stopped { .. }),
+            "{stopped:?}"
+        );
+        repo.sh("echo settled > f && git add f && git commit -q -m settled");
+        backend.invalidate();
+        assert_eq!(backend.repo_state().unwrap(), state);
+        if state == RepoState::CherryPicking {
+            let done = backend.control_sequence(SequenceControl::Continue);
+            assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+            assert_eq!(repo.sh("git log --format=%s -3"), "B\nA\nsettled");
+        }
+    }
 }
