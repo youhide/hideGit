@@ -235,6 +235,9 @@ impl Default for Theme {
 impl Theme {
     pub const DARK_NAME: &'static str = "hidegit-dark";
     pub const LIGHT_NAME: &'static str = "hidegit-light";
+    /// Not a theme but the choice of having none: dark or light, as the system
+    /// is. What `config.toml` says until somebody chooses.
+    pub const SYSTEM_NAME: &'static str = "system";
 
     /// The two that ship, in the order the settings panel lists them.
     pub fn built_in() -> Vec<Self> {

@@ -11,6 +11,7 @@ use gpui::{
     deferred, div, prelude::*, px,
 };
 
+use crate::components::caption;
 use crate::icons::{Icon, icon};
 use crate::theme::ActiveTheme;
 
@@ -109,6 +110,7 @@ impl MenuItem {
 #[derive(Debug)]
 enum Entry {
     Item(MenuItem),
+    Heading(SharedString),
     Separator,
 }
 
@@ -160,6 +162,13 @@ impl Menu {
     #[must_use]
     pub fn item(mut self, item: MenuItem) -> Self {
         self.entries.push(Entry::Item(item));
+        self
+    }
+
+    /// Names what the entries after it are about.
+    #[must_use]
+    pub fn heading(mut self, label: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Heading(label.into()));
         self
     }
 
@@ -218,6 +227,9 @@ impl Render for Menu {
                         .mx_2()
                         .bg(theme.border)
                         .into_any_element();
+                }
+                Entry::Heading(label) => {
+                    return caption(label.clone(), cx).px_2().py_1().into_any_element();
                 }
                 Entry::Item(item) => item,
             };

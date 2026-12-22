@@ -6,6 +6,7 @@ use gpui::{
 };
 use hidegit_app::{Hidegit, Message, Task};
 
+use crate::model::Keeper;
 use crate::shell::Shell;
 use crate::{Assets, Model, Theme, keys};
 
@@ -23,12 +24,17 @@ pub const TRAFFIC_LIGHT: (f32, f32) = (18., 19.);
 /// Runs hideGit until its window is closed.
 ///
 /// `app` and `task` are what `Hidegit::new` returned; `width` and `height` are in
-/// logical pixels.
-pub fn run(app: Hidegit, task: Task<Message>, (width, height): (f32, f32)) {
+/// logical pixels. `keeper` writes down what should be there next time.
+pub fn run(
+    app: Hidegit,
+    task: Task<Message>,
+    (width, height): (f32, f32),
+    keeper: Box<dyn Keeper>,
+) {
     let application = gpui_platform::application().with_assets(Assets);
     application.run(move |cx: &mut App| {
         crate::init(cx);
-        cx.set_global(Theme::for_appearance(cx.window_appearance()));
+        cx.set_global(Theme::chosen(&app.app, cx.window_appearance()));
         keys::bind(&app.app.keymap, cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([KeyBinding::new(crate::secondary!("q"), Quit, None)]);
@@ -57,22 +63,29 @@ pub fn run(app: Hidegit, task: Task<Message>, (width, height): (f32, f32)) {
             let model = cx.new(|cx| {
                 // Without its threads hideGit cannot open a repository, fetch or
                 // answer a click, so there is nothing to carry on with.
-                Model::new(app, task, window, cx).expect("the system can start a few threads")
+                let model = Model::new(app, task, window, cx);
+                model
+                    .expect("the system can start a few threads")
+                    .kept_by(keeper)
             });
             cx.new(|cx| Shell::new(model, window, cx))
         });
         cx.spawn(async move |cx| {
-            if let Err(error) = opening.await {
-                tracing::error!(%error, "the window could not be opened");
-                cx.update(|cx| cx.quit());
-            }
-        })
-        .detach();
-
-        // There is one window, so closing it is leaving.
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+            match opening.await {
+                // Closing it is leaving, whatever else is open beside it.
+                Ok(main) => cx.update(|cx| {
+                    let main = main.window_id();
+                    cx.on_window_closed(move |cx, closed| {
+                        if closed == main {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                }),
+                Err(error) => {
+                    tracing::error!(%error, "the window could not be opened");
+                    cx.update(|cx| cx.quit());
+                }
             }
         })
         .detach();

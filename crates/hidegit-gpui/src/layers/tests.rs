@@ -1,0 +1,512 @@
+//! The layers, driven by the keyboard and the pointer.
+
+use gpui::{
+    KeyUpEvent, Keystroke, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+    WindowAppearance,
+};
+use hidegit_app::fixtures::commits;
+use hidegit_app::keymap::Keymap;
+use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
+use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
+use hidegit_forge::DeviceCode;
+
+use super::*;
+use crate::shell::Shell;
+use crate::{keys, sample};
+
+struct Bench<'a> {
+    model: Entity<Model>,
+    cx: &'a mut VisualTestContext,
+}
+
+fn bench(cx: &mut TestAppContext, state: Hidegit) -> Bench<'_> {
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (_, cx) = cx.add_window_view({
+        let model = model.clone();
+        |window, cx| Shell::new(model, window, cx)
+    });
+    cx.run_until_parked();
+    Bench { model, cx }
+}
+
+impl Bench<'_> {
+    fn send(&mut self, message: Message) {
+        let model = self.model.clone();
+        self.cx
+            .update(|window, cx| model.update(cx, |model, cx| model.send(message, window, cx)));
+        self.cx.run_until_parked();
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(keys);
+        self.cx.run_until_parked();
+    }
+
+    fn at(&mut self, selector: &'static str) -> Point<Pixels> {
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} was not drawn"))
+            .center()
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let at = self.at(selector);
+        self.cx.simulate_click(at, Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn drawn(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn app<T>(&mut self, read: impl FnOnce(&hidegit_app::state::App) -> T) -> T {
+        self.model
+            .read_with(self.cx, |model, _| read(&model.state().app))
+    }
+
+    /// Everything sent, without what drawing sends by itself.
+    fn sent(&mut self) -> Vec<Message> {
+        let sent = self
+            .model
+            .read_with(self.cx, |model, _| model.sent().to_vec());
+        sent.into_iter()
+            .filter(|message| !matches!(message, Message::Repo(_, RepoMessage::ViewportChanged(_))))
+            .collect()
+    }
+
+    fn last(&mut self) -> Message {
+        self.sent().pop().expect("nothing was sent")
+    }
+}
+
+fn asking() -> Message {
+    Message::PromptRequested(Box::new(Prompt {
+        kind: PromptKind::AddRemote,
+        title: "Add a remote".to_owned(),
+        confirm_label: "Add".to_owned(),
+        fields: vec![
+            PromptField::new("Name", "origin"),
+            PromptField::new("URL", "https://example.invalid/r.git"),
+        ],
+    }))
+}
+
+fn confirming() -> Hidegit {
+    let mut state = sample::changed();
+    state.app.confirming = Some(Confirmation {
+        title: "Discard changes?".to_owned(),
+        body: "Changes to README.md will be lost.".to_owned(),
+        confirm_label: "Discard".to_owned(),
+        action: Box::new(Message::ShortcutsRequested),
+    });
+    state
+}
+
+fn found(count: usize) -> Hidegit {
+    let mut state = sample::history(100);
+    let hits = commits(count).into_iter().map(|commit| SearchHit {
+        commit,
+        field: SearchField::Author,
+    });
+    state.app.repos[0].search = Some(Search {
+        query: "ana".to_owned(),
+        results: SearchResults {
+            hits: hits.collect(),
+            truncated: false,
+        },
+        ..Search::default()
+    });
+    state
+}
+
+#[gpui::test]
+fn a_question_is_answered_by_enter_escape_or_its_buttons(cx: &mut TestAppContext) {
+    let mut accepted = bench(cx, confirming());
+    accepted.keys("enter");
+    assert!(matches!(accepted.last(), Message::ConfirmationAccepted));
+    assert!(!accepted.drawn("layer"));
+
+    let mut dismissed = bench(cx, confirming());
+    dismissed.keys("escape");
+    assert!(matches!(dismissed.last(), Message::ConfirmationDismissed));
+
+    let mut cancelled = bench(cx, confirming());
+    cancelled.click("layer-cancel");
+    assert!(matches!(cancelled.last(), Message::ConfirmationDismissed));
+
+    let mut confirmed = bench(cx, confirming());
+    confirmed.click("layer-confirm");
+    assert!(matches!(confirmed.last(), Message::ConfirmationAccepted));
+}
+
+#[gpui::test]
+fn enter_presses_the_button_that_has_the_keyboard(cx: &mut TestAppContext) {
+    // One tab from the question is Cancel, and Enter there must not discard.
+    let mut bench = bench(cx, confirming());
+    bench.keys("tab enter");
+    // A key presses on the way down and clicks on the way up, like the pointer.
+    bench.cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").expect("a key"),
+    });
+    bench.cx.run_until_parked();
+    let sent = bench.sent();
+    assert!(
+        matches!(sent.as_slice(), [Message::ConfirmationDismissed]),
+        "{sent:?}"
+    );
+}
+
+#[gpui::test]
+fn nothing_behind_a_question_is_reached(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, confirming());
+    // Staging, a hunk, a push and another panel.
+    bench.keys("space j secondary-shift-u secondary-p");
+    // The switch between the column's views, and a press beside the card.
+    let view = bench.at("view-1");
+    bench.cx.simulate_click(view, Modifiers::default());
+    bench.cx.run_until_parked();
+    let sent = bench.sent();
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn the_tab_key_stays_inside_a_layer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.send(asking());
+    // Two fields and Cancel: the button that goes ahead has nothing to add yet.
+    for _ in 0..7 {
+        bench.keys("tab");
+        assert!(bench.in_layer(), "the keyboard left the prompt");
+    }
+    bench.keys("shift-tab");
+    assert!(bench.in_layer());
+}
+
+#[gpui::test]
+fn a_prompt_takes_what_is_typed_and_goes_ahead_when_it_is_complete(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.send(asking());
+    bench.cx.simulate_input("j backup");
+    // Something is missing still, so Enter goes on to it.
+    bench.keys("enter");
+    assert!(bench.app(|app| app.prompt.is_some()));
+    bench.cx.simulate_input("https://example.invalid/b.git");
+    let values = bench.app(|app| {
+        let fields = &app.prompt.as_ref().expect("still up").fields;
+        fields.iter().map(|f| f.value.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(values, ["j backup", "https://example.invalid/b.git"]);
+
+    bench.keys("enter");
+    assert!(matches!(bench.last(), Message::PromptAccepted));
+    assert!(!bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn a_prompt_that_starts_with_an_answer_replaces_it_when_typed_over(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.send(Message::PromptRequested(Box::new(Prompt {
+        kind: PromptKind::RenameBranch {
+            from: "main".to_owned(),
+        },
+        title: "Rename main".to_owned(),
+        confirm_label: "Rename".to_owned(),
+        fields: vec![PromptField::prefilled("Name", "main")],
+    })));
+    bench.cx.simulate_input("trunk");
+    let value = bench.app(|app| app.prompt.as_ref().unwrap().fields[0].value.clone());
+    assert_eq!(value, "trunk");
+}
+
+#[gpui::test]
+fn the_keyboard_goes_back_to_where_it_was(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let composer = bench.cx.debug_bounds("composer").expect("it is drawn");
+    let subject = point(composer.center().x, composer.top() + px(24.));
+    bench.cx.simulate_click(subject, Modifiers::default());
+    bench.cx.simulate_input("half a mess");
+    bench.keys("secondary-/");
+    assert!(bench.drawn("shortcut-list"));
+    bench.keys("escape");
+    bench.cx.simulate_input("age");
+    let subject = bench.app(|app| app.repos[0].draft.subject.clone());
+    assert_eq!(subject, "half a message");
+}
+
+#[gpui::test]
+fn the_palette_filters_moves_and_runs(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.keys("secondary-p");
+    assert!(bench.drawn("command-open"));
+    bench.cx.simulate_input("commit");
+    assert!(!bench.drawn("command-open"));
+    bench.keys("down down up");
+    assert_eq!(bench.app(|app| app.palette.as_ref().unwrap().selected), 1);
+    bench.keys("enter");
+    assert!(matches!(bench.last(), Message::PaletteAccepted));
+    assert!(!bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn a_command_that_is_pressed_runs(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.keys("secondary-p");
+    bench.click("command-fetch");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::FetchRequested)
+    ));
+    assert!(!bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn a_panel_closes_on_a_press_beside_it_and_not_on_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.send(Message::PaletteRequested);
+    let card = bench.cx.debug_bounds("layer-card").unwrap();
+    let none = Modifiers::default();
+    bench
+        .cx
+        .simulate_click(card.origin + point(px(4.), px(4.)), none);
+    assert!(bench.drawn("layer"));
+    bench
+        .cx
+        .simulate_click(card.origin - point(px(20.), px(0.)), none);
+    bench.cx.run_until_parked();
+    assert!(!bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn the_chosen_command_is_kept_in_view(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.palette = Some(CommandPalette::default());
+    let mut bench = bench(cx, state);
+    for _ in 0..20 {
+        bench.keys("down");
+    }
+    let card = bench.cx.debug_bounds("layer-card").unwrap();
+    let last = bench.cx.debug_bounds("command-connect").unwrap();
+    assert!(last.bottom() <= card.bottom(), "{last:?} in {card:?}");
+}
+
+#[gpui::test]
+fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
+    for open in [
+        Message::ShortcutsRequested,
+        Message::PaletteRequested,
+        Message::Repo(0, RepoMessage::SearchRequested),
+    ] {
+        let mut bench = bench(cx, found(30));
+        if !matches!(open, Message::Repo(..)) {
+            bench.send(Message::Repo(0, RepoMessage::SearchDismissed));
+        }
+        bench.cx.simulate_resize(gpui::size(px(900.), px(300.)));
+        bench.send(open);
+        let card = bench.cx.debug_bounds("layer-card").unwrap();
+        assert!(card.bottom() <= px(300.), "{card:?}");
+    }
+}
+
+#[gpui::test]
+fn a_found_commit_is_gone_to_by_keyboard_or_pointer(cx: &mut TestAppContext) {
+    let ids: Vec<_> = commits(30).iter().map(|commit| commit.id).collect();
+    let mut by_key = bench(cx, found(30));
+    by_key.keys("down enter");
+    // With tasks not run, stepping by nothing is what Enter comes to.
+    assert!(matches!(
+        by_key.last(),
+        Message::Repo(0, RepoMessage::SearchStepped(0))
+    ));
+    let selected = by_key.app(|app| app.repos[0].search.as_ref().unwrap().selected);
+    assert_eq!(selected, 1);
+
+    let mut by_pointer = bench(cx, found(30));
+    by_pointer.click("hit-2");
+    assert!(matches!(
+        by_pointer.last(),
+        Message::Repo(0, RepoMessage::SearchAccepted(id)) if id == ids[2]
+    ));
+}
+
+#[gpui::test]
+fn what_is_typed_in_the_search_is_searched(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::history(100));
+    bench.click("history-search");
+    bench.cx.simulate_input("j g");
+    let query = bench.app(|app| app.repos[0].search.as_ref().unwrap().query.clone());
+    assert_eq!(query, "j g");
+    bench.keys("escape");
+    assert!(!bench.drawn("layer"));
+}
+
+#[gpui::test]
+fn the_right_button_opens_what_can_be_done_to_a_commit_there(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::history(100));
+    let commit = bench.at("commit-2");
+    let right = gpui::MouseButton::Right;
+    bench
+        .cx
+        .simulate_mouse_down(commit, right, Modifiers::default());
+    bench
+        .cx
+        .simulate_mouse_up(commit, right, Modifiers::default());
+    bench.cx.run_until_parked();
+    let menu = bench.cx.debug_bounds("menu").expect("it opened");
+    assert_eq!(menu.origin, commit);
+
+    // The heading is the first line, and cannot be chosen.
+    bench.keys("down enter");
+    let id = bench.app(|app| app.repos[0].graph.commits[2].id);
+    let chosen = bench.last();
+    assert!(
+        matches!(&chosen, Message::SheetChosen(message)
+            if matches!(**message, Message::Repo(0, RepoMessage::CherryPickRequested(at)) if at == id)),
+        "{chosen:?}"
+    );
+    assert!(!bench.drawn("menu"));
+}
+
+#[gpui::test]
+fn a_branch_dropped_on_another_opens_a_menu_that_escape_closes(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::history(100));
+    bench.send(Message::Repo(
+        0,
+        RepoMessage::BranchDropped {
+            source: "main".to_owned(),
+            target: "feature/graph".to_owned(),
+        },
+    ));
+    assert!(bench.drawn("menu"));
+    bench.keys("escape");
+    assert!(matches!(bench.last(), Message::SheetDismissed));
+    assert!(!bench.drawn("menu"));
+}
+
+#[gpui::test]
+fn the_device_code_can_be_copied_and_closing_it_cancels_nothing(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.forge.connecting = Some(DeviceCode {
+        user_code: "WDJB-MJHT".to_owned(),
+        verification_uri: "https://example.invalid/device".to_owned(),
+        expires_in: std::time::Duration::from_secs(900),
+    });
+    let mut bench = bench(cx, state);
+    bench.click("device-copy");
+    let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("WDJB-MJHT"));
+    bench.click("device-open");
+    assert!(matches!(bench.last(), Message::OpenUrl(url) if url.ends_with("/device")));
+    bench.keys("escape");
+    assert!(matches!(bench.last(), Message::DeviceCodeDismissed));
+}
+
+#[gpui::test]
+fn settings_open_once_in_a_window_and_leave_this_one_working(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.keys("secondary-,");
+    assert_eq!(bench.cx.windows().len(), 2);
+    assert!(!bench.app(|app| app.settings_open), "that is over with");
+
+    bench.send(Message::SettingsRequested);
+    assert_eq!(bench.cx.windows().len(), 2, "the same one");
+
+    bench.send(Message::PaletteRequested);
+    assert!(bench.drawn("command-open"));
+}
+
+#[gpui::test]
+fn a_theme_applies_as_it_is_chosen(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    for (name, light) in [("hidegit-light", true), ("hidegit-dark", false)] {
+        bench.send(Message::ThemeChosen(name.to_owned()));
+        let theme = bench.cx.update(|_, cx| cx.theme());
+        assert_eq!(theme.is_light, light, "{name}");
+    }
+    bench.send(Message::ThemeChosen("system".to_owned()));
+    let (theme, system) = bench
+        .cx
+        .update(|window, cx| (cx.theme(), window.appearance()));
+    let light = matches!(
+        system,
+        WindowAppearance::Light | WindowAppearance::VibrantLight
+    );
+    assert_eq!(theme.is_light, light);
+}
+
+fn settings(cx: &mut TestAppContext, state: Hidegit, section: usize) -> Bench<'_> {
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
+    let model = cx.new(|cx| Model::fixed(state, cx));
+    let (view, cx) = cx.add_window_view({
+        let model = model.clone();
+        |window, cx| Settings::new(model, window, cx)
+    });
+    view.update(cx, |settings, cx| settings.show(section, cx));
+    cx.run_until_parked();
+    Bench { model, cx }
+}
+
+#[gpui::test]
+fn each_setting_sends_what_changes_it(cx: &mut TestAppContext) {
+    let mut appearance = settings(cx, sample::changed(), 0);
+    appearance.click("theme-hidegit-light");
+    assert!(matches!(appearance.last(), Message::ThemeChosen(name) if name == "hidegit-light"));
+
+    let mut window = settings(cx, sample::changed(), 1);
+    window.click("remember");
+    assert!(matches!(window.last(), Message::RememberGeometryToggled));
+
+    let mut diagnostics = settings(cx, sample::changed(), 3);
+    diagnostics.click("reports");
+    assert!(matches!(diagnostics.last(), Message::PanicReportsToggled));
+    diagnostics.click("updates");
+    assert!(matches!(diagnostics.last(), Message::UpdateCheckToggled));
+}
+
+#[gpui::test]
+fn the_quiet_hours_go_round_the_clock(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.alerts.quiet_hours.enabled = true;
+    state.app.alerts.quiet_hours.from = 23;
+    let mut bench = settings(cx, state, 2);
+    bench.click("quiet-from-more");
+    assert_eq!(bench.app(|app| app.alerts.quiet_hours.from), 0);
+    bench.click("quiet-from-less");
+    assert_eq!(bench.app(|app| app.alerts.quiet_hours.from), 23);
+}
+
+#[gpui::test]
+fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.alerts.enabled = false;
+    let mut bench = settings(cx, state, 2);
+    assert!(bench.drawn("alert-0"));
+    assert!(!bench.drawn("alert-1") && !bench.drawn("quiet") && !bench.drawn("muted-0"));
+    bench.click("alert-0");
+    assert!(bench.drawn("alert-1"));
+}
+
+#[gpui::test]
+fn escape_closes_the_settings(cx: &mut TestAppContext) {
+    let bench = settings(cx, sample::changed(), 0);
+    assert_eq!(bench.cx.windows().len(), 1);
+    bench.cx.simulate_keystrokes("escape");
+    assert_eq!(bench.cx.windows().len(), 0);
+}
+
+impl Bench<'_> {
+    fn in_layer(&mut self) -> bool {
+        self.cx.update(|window, cx| {
+            let context = window.context_stack();
+            let _ = cx;
+            context.iter().any(|context| context.contains(KEY_CONTEXT))
+        })
+    }
+}

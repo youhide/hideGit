@@ -19,13 +19,27 @@ use gpui::{
     WeakFocusHandle, Window,
 };
 use hidegit_app::running::Running;
+use hidegit_app::state::App;
 use hidegit_app::task::{Item, UiRequest};
 use hidegit_app::{Hidegit, Message, RepoMessage, Task, watcher};
 use tokio::task::AbortHandle;
 
+/// Writes down what outlives the session: settings, recent repositories, where
+/// the dividers are.
+///
+/// Told about every message before and after it is acted on. The files are the
+/// binary's, which is why this is asked for and not done here.
+pub trait Keeper {
+    /// `message` is about to be acted on.
+    fn notice(&mut self, message: &Message);
+    /// It was, and `app` is the result.
+    fn keep(&mut self, app: &mut App);
+}
+
 /// The application, and everything it has going on.
 pub struct Model {
     state: Hidegit,
+    keeper: Option<Box<dyn Keeper>>,
     /// Nothing is carried out without it: see [`Model::fixed`].
     live: Option<Live>,
     fields: Fields,
@@ -132,6 +146,7 @@ impl Model {
 
         let mut model = Self {
             state,
+            keeper: None,
             live: Some(Live {
                 runtime: Runtime(Some(runtime)),
                 items,
@@ -147,6 +162,13 @@ impl Model {
         Ok(model)
     }
 
+    /// Has `keeper` write down what should be there next time.
+    #[must_use]
+    pub fn kept_by(mut self, keeper: Box<dyn Keeper>) -> Self {
+        self.keeper = Some(keeper);
+        self
+    }
+
     pub fn state(&self) -> &Hidegit {
         &self.state
     }
@@ -156,7 +178,13 @@ impl Model {
         #[cfg(any(test, feature = "fixtures"))]
         self.sent.push(message.clone());
 
+        if let Some(keeper) = &mut self.keeper {
+            keeper.notice(&message);
+        }
         let task = self.state.update(message);
+        if let Some(keeper) = &mut self.keeper {
+            keeper.keep(&mut self.state.app);
+        }
         self.start(task);
         cx.notify();
     }
@@ -309,6 +337,7 @@ impl Model {
     pub fn fixed(state: Hidegit, _cx: &mut Context<Self>) -> Self {
         Self {
             state,
+            keeper: None,
             live: None,
             fields: Fields::default(),
             sent: Vec::new(),

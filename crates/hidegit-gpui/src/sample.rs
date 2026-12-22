@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
-use hidegit_app::fixtures::{app_with_branches, change};
-use hidegit_app::state::{BlameView, DetailPane, PrState, Section, Selection, StagingRow};
+use hidegit_app::fixtures::{app_with_branches, change, commits};
+use hidegit_app::state::{
+    BlameView, DetailPane, GraphView, PrState, Section, Selection, StagingRow,
+};
+use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
     Branch, ChangeStatus, CommitDetail, Diff, DiffLine, DiffStats, Divergence, FileDiff,
     FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote, StashEntry, Tag,
@@ -319,6 +322,70 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
         status,
         content: FileDiffContent::Text { hunks: parsed },
     }
+}
+
+/// The same repository with `count` commits of history that branches and merges:
+/// one lane that goes on, short branches merged into it, a merge of three, and
+/// branches that stay open long enough to run out of room in the column.
+pub fn history(count: usize) -> Hidegit {
+    const BLOCK: usize = 8;
+    let who = ["Ana Reis", "Bruno Costa", "Chen Wei", "Dara Osei"];
+    let what = [
+        "Merge pull request 88 from feature/graph",
+        "feat(gpui): paint the lanes under the nodes",
+        "refactor(core): a window of rows resumes from a checkpoint",
+        "fix(app): keep the place when a page arrives",
+        "test(core): two branches that merge each other",
+        "docs: what a boundary commit looks like",
+        "wip: a wider history",
+        "chore: update the dependencies",
+    ];
+    let mut commits = commits(count);
+    let ids: Vec<_> = commits.iter().map(|commit| commit.id).collect();
+    let now = OffsetDateTime::now_utc();
+    for (at, commit) in commits.iter_mut().enumerate() {
+        let block = at / BLOCK;
+        let start = block * BLOCK;
+        let next = start + BLOCK;
+        let parents: &[usize] = match at - start {
+            0 if block.is_multiple_of(5) => &[start + 1, start + 3, start + 6],
+            0 => &[start + 1, start + 3],
+            1 => &[start + 2],
+            3 => &[start + 4],
+            4 => &[start + 5],
+            6 => &[start + 7],
+            // Open for longer in some stretches than in others.
+            7 => &[start + BLOCK * (1 + block % 40 / 4)],
+            _ => &[next],
+        };
+        let parents = parents.iter().filter_map(|&parent| ids.get(parent));
+        commit.parents = parents.copied().collect();
+        commit.summary = what[at - start].to_owned();
+        commit.author.name = who[(at * 7 + block) % who.len()].to_owned();
+        commit.time = now - time::Duration::minutes(37 * at as i64);
+    }
+
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let tag = repo.refs.tags[0].name.clone();
+    let branches = repo.refs.locals.iter().chain(&repo.refs.remotes);
+    let mut names = branches.map(|branch| branch.name.clone());
+    for (at, take) in [(0, 1), (3, 1), (6, 3)] {
+        if let Some(commit) = commits.get_mut(at) {
+            commit.refs = names.by_ref().take(take).collect();
+        }
+    }
+    if let Some(commit) = commits.get_mut(8) {
+        commit.refs = vec![tag];
+    }
+    repo.selection = commits.first().map(|commit| Selection::Commit(commit.id));
+    repo.graph = GraphView {
+        total: count,
+        checkpoints: Some(Checkpoints::build(&commits, CHECKPOINT_INTERVAL)),
+        ..GraphView::default()
+    };
+    repo.graph.append(commits);
+    app
 }
 
 /// Sets how far `branch` is from its upstream.

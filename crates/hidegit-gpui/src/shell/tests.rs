@@ -4,7 +4,6 @@ use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
-use hidegit_app::layout::Layout;
 
 use super::*;
 use crate::sample;
@@ -50,6 +49,10 @@ impl Bench<'_> {
     fn sent(&mut self) -> Vec<Message> {
         self.model
             .read_with(self.cx, |model, _| model.sent().to_vec())
+            .into_iter()
+            // Sent by drawing, not by what a test does.
+            .filter(|message| !matches!(message, Message::Repo(_, RepoMessage::ViewportChanged(_))))
+            .collect()
     }
 
     fn last(&mut self) -> Message {
