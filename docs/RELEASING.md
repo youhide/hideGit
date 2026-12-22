@@ -21,7 +21,7 @@ adds the Windows and Linux packages and a `SHA256SUMS.txt` and publishes the dra
 
 ### What the Mac needs
 
-- A **Developer ID Application** certificate in the login keychain, unlocked.
+- A **Developer ID Application** certificate in a keychain that is unlocked.
 - `scripts/release.env`, which Git ignores, naming an App Store Connect API key:
 
 ```sh
@@ -33,9 +33,10 @@ NOTARY_ISSUER=00000000-0000-0000-0000-000000000000
 - `jq` and the `gh` command line, signed in.
 - A network connection, for the Git that travels in the application: `scripts/fetch-git.sh` downloads it
   at a fixed version and checks it against a hash.
-- A terminal of the logged-in user. Over SSH, or from a tool's own background shell, macOS keeps the
-  keychain locked even after it was unlocked elsewhere, and `codesign` fails with
-  `errSecInternalComponent`.
+- A shell in which that keychain is open. macOS opens the login keychain for each session apart, so over SSH, or from a
+  tool's own shell, it is locked and `codesign` fails with `errSecInternalComponent`. Either unlock it in the same
+  terminal, or keep the certificate in a keychain of its own, which holds nothing else, comes first in
+  `security list-keychains` and is opened by the shell's start-up file.
 
 Neither the certificate nor the key is given to GitHub, and that is the reason the macOS build is not
 a job there.

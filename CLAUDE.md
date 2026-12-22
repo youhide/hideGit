@@ -131,9 +131,9 @@ hideGit then behaves exactly as it does on a machine with no keychain: forge fea
 and say so. Leave it unset to test anything touching sign-in.
 
 Releases are cut on a Mac with `scripts/release.sh`, which signs and notarizes
-([RELEASING.md](./docs/RELEASING.md)). It has to run in the owner's Terminal after they unlock the
-login keychain. An assistant's own shell is in another security session, where `codesign` fails with
-`errSecInternalComponent` whatever has been unlocked.
+([RELEASING.md](./docs/RELEASING.md)). On the owner's
+Mac the certificate is in a keychain of its own, which every shell opens, so an assistant's shell can run it too. If
+`codesign` fails with `errSecInternalComponent`, that keychain is locked: say so rather than ask for a password.
 
 Clippy warnings are errors. `cargo bench -p hidegit-core` times the graph layout against a
 100,000-commit repository; the numbers to beat are in
