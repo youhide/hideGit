@@ -6,9 +6,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, MouseButton, Pixels, Point, Render, Role, SharedString, Window, actions, anchored,
-    deferred, div, prelude::*, px,
+    Anchor, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, MouseButton, Pixels, Point, Render, Role, SharedString, Subscription, Window,
+    actions, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::components::caption;
@@ -28,6 +28,10 @@ actions!(
         First,
         /// Highlights the last entry.
         Last,
+        /// Goes into the highlighted menu.
+        Enter,
+        /// Goes back to the menu this one is in.
+        Back,
         /// Does what the highlighted entry says.
         Choose,
         /// Closes the menu.
@@ -42,6 +46,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("down", Next, menu),
         KeyBinding::new("up", Previous, menu),
+        KeyBinding::new("right", Enter, menu),
+        KeyBinding::new("left", Back, menu),
         KeyBinding::new("home", First, menu),
         KeyBinding::new("end", Last, menu),
         KeyBinding::new("enter", Choose, menu),
@@ -54,6 +60,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 type OnChoose = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One line of a [`Menu`] that does something.
+#[derive(Clone)]
 #[must_use]
 pub struct MenuItem {
     label: SharedString,
@@ -110,6 +117,8 @@ impl MenuItem {
 #[derive(Debug)]
 enum Entry {
     Item(MenuItem),
+    /// A menu of its own, with nothing for a rule between two groups.
+    Submenu(SharedString, Rc<[Option<MenuItem>]>),
     Heading(SharedString),
     Separator,
 }
@@ -125,6 +134,14 @@ pub struct Menu {
     /// Where it hangs from: the parent element, or this point in the window.
     position: Option<Point<Pixels>>,
     chosen: bool,
+    /// The menu open beside one of the entries, and which entry that is.
+    child: Option<(usize, Entity<Menu>, Subscription)>,
+    /// Whether it is inside another one.
+    nested: bool,
+    /// Whether the pointer is over it.
+    hovered: bool,
+    /// Whether it closed because of a press outside it.
+    outside: bool,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -144,6 +161,10 @@ impl Menu {
             focus: cx.focus_handle(),
             position: None,
             chosen: false,
+            child: None,
+            nested: false,
+            hovered: false,
+            outside: false,
         }
     }
 
@@ -172,6 +193,15 @@ impl Menu {
         self
     }
 
+    /// Adds a menu that opens beside its name. Nothing among the items is a rule
+    /// between two groups.
+    #[must_use]
+    pub fn submenu(mut self, label: impl Into<SharedString>, items: Vec<Option<MenuItem>>) -> Self {
+        let entry = Entry::Submenu(label.into(), items.into());
+        self.entries.push(entry);
+        self
+    }
+
     #[must_use]
     pub fn separator(mut self) -> Self {
         self.entries.push(Entry::Separator);
@@ -179,7 +209,73 @@ impl Menu {
     }
 
     fn can_choose(&self, index: usize) -> bool {
-        matches!(&self.entries[index], Entry::Item(item) if !item.disabled)
+        match &self.entries[index] {
+            Entry::Item(item) => !item.disabled,
+            Entry::Submenu(..) => true,
+            Entry::Heading(_) | Entry::Separator => false,
+        }
+    }
+
+    /// Opens the menu at `index` beside it, or closes the one that is open.
+    fn beside(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.child.as_ref().is_some_and(|(at, ..)| *at == index) {
+            return;
+        }
+        self.child = None;
+        cx.notify();
+        let Some(Entry::Submenu(_, items)) = self.entries.get(index) else {
+            return;
+        };
+        let items = items.clone();
+        let child = cx.new(|cx| {
+            let mut child = Self::new(cx);
+            child.nested = true;
+            items.iter().fold(child, |child, item| match item {
+                Some(item) => child.item(item.clone()),
+                None => child.separator(),
+            })
+        });
+        let closed = cx.subscribe_in(
+            &child,
+            window,
+            |this, child, _: &DismissEvent, window, cx| {
+                let child = child.read(cx);
+                if child.chosen || (child.outside && !this.hovered) {
+                    this.chosen = child.chosen;
+                    this.outside = child.outside;
+                    cx.emit(DismissEvent);
+                } else if !child.outside {
+                    this.child = None;
+                    // Now, and not once it is seen to be gone: the next key may be
+                    // here before that.
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.child = Some((index, child, closed));
+    }
+
+    /// Takes the keyboard into the menu beside the highlighted entry.
+    fn enter(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.beside(index, window, cx);
+        if let Some((_, child, _)) = &self.child {
+            child.update(cx, |child, cx| {
+                window.focus(&child.focus, cx);
+                child.selected = None;
+                child.step(true, cx);
+            });
+        }
+    }
+
+    fn highlight(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // The arrows go on from where the pointer is.
+        window.focus(&self.focus, cx);
+        if self.selected != Some(index) {
+            self.selected = Some(index);
+            cx.notify();
+        }
+        self.beside(index, window, cx);
     }
 
     /// Moves the highlight to the next entry that can be chosen, wrapping.
@@ -195,11 +291,15 @@ impl Menu {
         }
         if let Some(next) = order.into_iter().find(|index| self.can_choose(*index)) {
             self.selected = Some(next);
+            self.child = None;
             cx.notify();
         }
     }
 
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Entry::Submenu(..)) = self.entries.get(index) {
+            return self.enter(index, window, cx);
+        }
         let Some(Entry::Item(item)) = self.entries.get(index) else {
             return;
         };
@@ -232,7 +332,10 @@ impl Render for Menu {
                     return caption(label.clone(), cx).px_2().py_1().into_any_element();
                 }
                 Entry::Item(item) => item,
+                Entry::Submenu(label, _) => &MenuItem::new(label.clone(), |_, _| {}),
             };
+            let holds = matches!(entry, Entry::Submenu(..));
+            let child = self.child.as_ref().filter(|(at, ..)| *at == i);
             let ink = if item.danger {
                 theme.danger
             } else {
@@ -256,11 +359,8 @@ impl Render for Menu {
                 .when(item.disabled, |row| row.opacity(0.45))
                 .when(!item.disabled, |row| {
                     row.cursor_pointer()
-                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                            if this.selected != Some(i) {
-                                this.selected = Some(i);
-                                cx.notify();
-                            }
+                        .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                            this.highlight(i, window, cx);
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.choose(i, window, cx);
@@ -280,6 +380,15 @@ impl Render for Menu {
                         .clone()
                         .map(|keys| div().pl_4().text_xs().text_color(theme.muted).child(keys)),
                 )
+                .when(holds, |row| {
+                    row.relative()
+                        .child(icon(Icon::ChevronRight, px(12.), theme.muted))
+                        .children(child.map(|(_, child, _)| {
+                            // Its first entry is level with this one.
+                            let beside = div().absolute().top(px(-5.)).left(gpui::relative(1.));
+                            beside.child(child.clone())
+                        }))
+                })
                 .into_any_element()
         });
 
@@ -304,8 +413,27 @@ impl Render for Menu {
                     this.choose(index, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Enter, window, cx| {
+                if let Some(index) = this.selected
+                    && matches!(this.entries[index], Entry::Submenu(..))
+                {
+                    this.enter(index, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Back, _, cx| {
+                if this.nested {
+                    cx.emit(DismissEvent);
+                }
+            }))
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(DismissEvent)))
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .on_hover(cx.listener(|this, over: &bool, _, _| this.hovered = *over))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // The one beside it is asked, and knows whether it was pressed.
+                if this.child.is_none() {
+                    this.outside = true;
+                    cx.emit(DismissEvent);
+                }
+            }))
             // A press on the menu is not a press on what lies under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .occlude()

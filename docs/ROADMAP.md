@@ -395,8 +395,8 @@ Everything between "works" and "someone who does not write Rust can install it".
   application, and no File or Edit at all, so no Copy or Paste in a menu and no way to discover
   `Cmd+O` except by already knowing it. It is built from the command palette's own table, so an
   item's title, action and shortcut cannot disagree with the palette's, and the shortcut it shows is
-  the one the user remapped it to rather than the one it ships with. **Windows and Linux keep no
-  menu bar**: attaching one needs a native window handle iced 0.14 does not expose, and on Linux a
+  the one the user remapped it to rather than the one it ships with. The GPUI window has the same
+  menus in a button on Windows and Linux. **The iced one keeps none there**: attaching one needs a native window handle iced 0.14 does not expose, and on Linux a
   GTK window hideGit does not have. Nothing lives only in the menu, which is what makes its absence
   survivable — see [ADR-0009](./adr/0009-native-menu-bar.md)
 - Settings UI covering everything currently in TOML. **Partly landed**: theme and every alert switch

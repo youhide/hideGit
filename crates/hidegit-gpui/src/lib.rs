@@ -35,6 +35,7 @@ pub mod icons;
 pub mod keys;
 pub mod layers;
 pub mod menu;
+mod menus;
 pub mod model;
 mod outside;
 pub mod picker;

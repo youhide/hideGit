@@ -21,6 +21,7 @@ use hidegit_app::message::{LayoutMessage, RepoMessage};
 use hidegit_app::running::Running;
 use hidegit_app::shortcuts;
 
+use crate::menus;
 use crate::model::Model;
 
 /// The key context every hideGit binding applies in.
@@ -33,23 +34,28 @@ pub struct Press(pub SharedString);
 
 /// Listens for every chord hideGit ships with and every one the user added.
 pub fn bind(keymap: &Keymap, cx: &mut App) {
+    menus::bind_chords(keymap, cx);
     let mut chords: Vec<&str> = shortcuts::built_in_chords();
     chords.extend(keymap.chords());
     chords.sort_unstable();
     chords.dedup();
 
+    for chord in chords {
+        listen(chord, &Press(chord.to_owned().into()), cx);
+    }
+}
+
+/// Binds a chord to an action, in every way a keyboard may report it.
+pub(crate) fn listen(chord: &str, action: &dyn Action, cx: &mut App) {
     let context = gpui::KeyBindingContextPredicate::parse(CONTEXT)
         .map(Rc::new)
         .expect("the context is a plain identifier");
-
     let mut bindings = Vec::new();
-    for chord in chords {
-        for keystroke in keystrokes(chord) {
-            let press = Box::new(Press(chord.to_owned().into()));
-            match KeyBinding::load(&keystroke, press, Some(context.clone()), false, None, cx) {
-                Ok(binding) => bindings.push(binding),
-                Err(error) => tracing::warn!(chord, %error, "this chord cannot be listened for"),
-            }
+    for keystroke in keystrokes(chord) {
+        let (action, context) = (action.boxed_clone(), Some(context.clone()));
+        match KeyBinding::load(&keystroke, action, context, false, None, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => tracing::warn!(chord, %error, "this chord cannot be listened for"),
         }
     }
     cx.bind_keys(bindings);

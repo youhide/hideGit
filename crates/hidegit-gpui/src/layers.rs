@@ -89,6 +89,11 @@ impl Layer {
     }
 }
 
+/// Whether something is up that has to be answered or closed first.
+pub(crate) fn covers(state: &Hidegit) -> bool {
+    Layer::top(state).is_some()
+}
+
 /// A text field of a layer, and what listens to it.
 type Field = (Entity<TextField>, Subscription);
 

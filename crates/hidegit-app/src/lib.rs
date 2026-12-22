@@ -24,6 +24,7 @@ pub mod i18n;
 pub mod keyboard;
 pub mod keymap;
 pub mod layout;
+pub mod menus;
 pub mod message;
 pub mod next;
 pub mod preview;

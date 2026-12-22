@@ -704,17 +704,23 @@ and a new review thread both do notify.
 
 ## Menu bar
 
-**macOS only, and said plainly rather than left to be discovered.** Windows and Linux keep no menu
-bar: attaching one needs a native window handle iced 0.14 does not hand out, and neither platform
-expects an application to own the screen's menu bar the way macOS does. See
+**At the top of the screen on macOS, and in a button at the start of the bar elsewhere.** Both are
+built from `hidegit_app::menus`, which says what is in each menu, what an entry is called, which
+shortcut runs it and whether it is on. What only a Mac has, such as Services and Hide, is left out of
+the button. The iced window has the first and not the second: attaching a menu on Windows or Linux
+needs a native window handle iced 0.14 does not hand out. See
 [ADR-0009](./adr/0009-native-menu-bar.md).
+
+Undo, Cut, Copy, Paste and Select All act on the field that had the keyboard, and are off when none
+did. In the GPUI window, macOS adds its list of open windows only to a menu called "Window", so in
+Portuguese that list is missing.
 
 ```
 hideGit   File   Edit   View   Repository   Pull Requests   Window   Help
 ```
 
 **Every entry is a command id from the same table the command palette reads.** An item's title, the
-message it sends and the shortcut beside it come from `widget::palette::COMMANDS`, so a menu item
+message it sends and the shortcut beside it come from `commands::COMMANDS`, so a menu item
 that disagreed with the palette would have to disagree with itself. Adding a command to that table
 does not add it to a menu — that is a deliberate choice about where it belongs, and a test holds
 that every id a menu names exists.
@@ -726,7 +732,8 @@ it wrongly.
 
 **An entry is greyed out exactly when its command has nothing to do.** Push with no repository open
 is the case that matters, and it is the same rule that decides whether the palette's own entry does
-anything: the item cannot be enabled and inert.
+anything: the item cannot be enabled and inert. In the GPUI window every command is off while a
+question or a panel is up, because nothing runs behind one.
 
 **Cut, Copy, Paste, Undo, Minimise and Quit are the platform's own items**, not hideGit messages
 wearing their names. Editing belongs to the operating system's machinery, and reimplementing it
