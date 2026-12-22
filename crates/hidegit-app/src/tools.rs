@@ -405,12 +405,17 @@ fn failed(why: String) -> Message {
     )))
 }
 
-/// Runs a command that hands over to another program.
-fn run(mut command: Command) -> Result<(), String> {
+/// Leaves out what is about hideGit and not about the program it starts.
+fn detach(command: &mut Command) {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // What an AppImage tells the program in it. Another one that updates itself would
+    // take hideGit's file for its own, and zsh calls every program by `ARGV0`.
+    for name in APPIMAGE {
+        command.env_remove(name);
+    }
     // hideGit may have turned Vulkan off for itself, as `hidegit_ui::drawing` says.
     // That is no choice to make for an editor.
     if std::env::var_os("HIDEGIT_SOFTWARE_DRIVER").is_some_and(|driver| driver == "opengl") {
@@ -422,6 +427,13 @@ fn run(mut command: Command) -> Result<(), String> {
             command.env_remove(name);
         }
     }
+}
+
+const APPIMAGE: [&str; 4] = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+
+/// Runs a command that hands over to another program.
+fn run(mut command: Command) -> Result<(), String> {
+    detach(&mut command);
     let named = command.get_program().to_string_lossy().into_owned();
     let mut child = command.spawn().map_err(|why| format!("{named}: {why}"))?;
     if named == OPEN {
@@ -524,7 +536,43 @@ fn show(folder: &Path, file: Option<&Path>) -> Result<(), String> {
 }
 
 fn open_folder(folder: &Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return with_the_system(folder.as_os_str(), |command| {
+        use std::os::unix::process::CommandExt as _;
+        let mut child = command.process_group(0).spawn()?;
+        std::thread::spawn(move || child.wait());
+        Ok(())
+    });
+    #[cfg(not(target_os = "linux"))]
     ::open::that_detached(folder).map_err(|why| why.to_string())
+}
+
+/// Opens an address in the browser. Blocks until the browser has it.
+pub(crate) fn open_address(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return with_the_system(url.as_ref(), |command| match command.status()? {
+        status if status.success() => Ok(()),
+        status => Err(std::io::Error::other(format!("{command:?}: {status}"))),
+    });
+    #[cfg(not(target_os = "linux"))]
+    ::open::that(url).map_err(|why| why.to_string())
+}
+
+/// Tries what the system may have to open things with, until one of them is there.
+#[cfg(target_os = "linux")]
+fn with_the_system(
+    what: &OsStr,
+    start: impl Fn(&mut Command) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let mut why = String::new();
+    for mut command in ::open::commands(what) {
+        detach(&mut command);
+        match start(&mut command) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => why = error.to_string(),
+            done => return done.map_err(|error| error.to_string()),
+        }
+    }
+    Err(why)
 }
 
 #[cfg(test)]
@@ -545,6 +593,16 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn a_program_is_not_told_that_it_is_the_appimage_hidegit_is() {
+        let mut command = Command::new("editor");
+        detach(&mut command);
+        for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            let mut told = command.get_envs();
+            assert!(told.any(|told| told == (OsStr::new(name), None)), "{name}");
+        }
     }
 
     #[test]
