@@ -25,7 +25,6 @@
 # ---- O painel de configurações --------------------------------------------
 
 "settings.title" = "Configurações"
-"settings.done" = "Concluído"
 
 "settings.saved" = "Salvo no config.toml a cada alteração."
 "settings.not-saved" = "Não salvo — "
@@ -74,11 +73,7 @@
 
 # ---- Telas vazias ----------------------------------------------------------
 
-"empty.nothing-to-commit" = "Nada para commitar — o diretório de trabalho está igual ao último commit."
-"empty.show-last-commit" = "Mostrar o último commit"
-
 "empty.no-file-matches" = "Nenhum arquivo encontrado."
-"empty.clear-filter" = "Limpar o filtro"
 
 # ---- O seletor de pastas do sistema ----
 

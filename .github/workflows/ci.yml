@@ -50,8 +50,6 @@ jobs:
             libfontconfig1-dev \
             libfreetype-dev \
             libvulkan1 \
-            libwayland-dev \
-            libx11-xcb-dev \
             libxcb1-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-dev
@@ -100,8 +98,6 @@ jobs:
             libfontconfig1-dev \
             libfreetype-dev \
             libvulkan1 \
-            libwayland-dev \
-            libx11-xcb-dev \
             libxcb1-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-dev

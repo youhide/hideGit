@@ -12,21 +12,13 @@ authors.workspace = true
 name = "hidegit"
 path = "src/main.rs"
 
-[features]
-# The interface in GPUI, beside the one that ships. With it, `HIDEGIT_UI=gpui`
-# chooses it when hideGit starts.
-gpui = ["dep:hidegit-gpui"]
-
 [dependencies]
+hidegit-app.workspace = true
 hidegit-core.workspace = true
-hidegit-gpui = { workspace = true, optional = true }
-hidegit-ui.workspace = true
+hidegit-forge.workspace = true
+hidegit-gpui.workspace = true
 directories = "6"
-iced.workspace = true
-# Decodes the embedded window icon. iced 0.14 only offers `icon::from_rgba`,
-# and enabling its `image` feature would pull a whole image pipeline into the
-# shipped binary to read one 256px PNG.
-png = "0.18"
+# Says that there is no usable git, before there is a window to say it in.
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 # Panic reports are named by the moment they happened.
@@ -35,7 +27,6 @@ thiserror.workspace = true
 toml = "0.9"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-hidegit-forge.workspace = true
 toml_edit = "0.25.13"
 
 # Embeds the icon and version metadata into the Windows executable. A no-op on
@@ -48,10 +39,3 @@ tempfile = "3"
 
 [lints]
 workspace = true
-
-# The native menu bar. macOS only for now — see ADR-0009. `default-features`
-# off because the defaults are gtk3 and libxdo, which are how muda draws a menu
-# on Linux and are forty packages hideGit would carry in its lockfile for a
-# platform it does not use them on.
-[target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.20", default-features = false }

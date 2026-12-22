@@ -543,3 +543,6 @@ fn submodule(submodule: &Submodule, send: &Send, text: &Catalogue) -> Row {
         None => row,
     }
 }
+
+#[cfg(test)]
+mod tests;

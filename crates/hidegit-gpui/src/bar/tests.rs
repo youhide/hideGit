@@ -3,7 +3,7 @@
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
 use hidegit_app::state::{PrState, PromptKind, Selection};
-use hidegit_core::model::Head;
+use hidegit_core::model::{Head, ObjectId, Submodule, Worktree};
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::{CheckoutTarget, ProgressUpdate};
 
@@ -472,4 +472,97 @@ fn a_remote_is_given_another_url_or_removed_from_the_list_of_remotes(cx: &mut Te
         &bench.sent()[..],
         [Message::Repo(0, RepoMessage::RemoteRemoveRequested(name))] if name == "origin"
     ));
+}
+
+fn worktree(path: &str) -> Worktree {
+    Worktree {
+        path: path.into(),
+        head: None,
+        is_current: false,
+        is_main: false,
+        locked: None,
+        prunable: false,
+    }
+}
+
+#[gpui::test]
+fn a_worktree_offers_what_git_would_do_to_it(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let main = Worktree {
+        is_main: true,
+        ..worktree("/main")
+    };
+    let here = Worktree {
+        is_current: true,
+        ..worktree("/here")
+    };
+    let locked = Worktree {
+        locked: Some(String::new()),
+        ..worktree("/locked")
+    };
+    let gone = Worktree {
+        prunable: true,
+        ..worktree("/gone")
+    };
+    state.app.repos[0].worktrees = vec![main, here, locked, worktree("/other"), gone];
+
+    let mut bench = selector(cx, state, REMOTES + 1);
+    // The main one, the one on screen and a locked one cannot be removed.
+    let offers = [0, 1, 2, 3, 4].map(|row| {
+        let more: &'static str = format!("picker-more-{row}").leak();
+        bench.drawn(more)
+    });
+    assert_eq!(offers, [false, false, false, true, true]);
+
+    bench.press("picker-row-3", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::WorktreeRemoveRequested { path })) if path.ends_with("other")
+    ));
+}
+
+#[gpui::test]
+fn a_registration_whose_folder_is_gone_is_cleared_rather_than_removed(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let gone = Worktree {
+        prunable: true,
+        ..worktree("/gone")
+    };
+    state.app.repos[0].worktrees = vec![worktree("/other"), gone];
+    let mut bench = selector(cx, state, REMOTES + 1);
+    bench.press("picker-row-1", MouseButton::Right);
+    bench.click("menu-item-0");
+    assert!(matches!(
+        bench.sent().last(),
+        Some(Message::Repo(0, RepoMessage::WorktreePruneRequested))
+    ));
+}
+
+#[gpui::test]
+fn a_submodule_offers_the_one_thing_it_needs(cx: &mut TestAppContext) {
+    let id = |byte| ObjectId::from_bytes(&[byte; 20]).expect("twenty bytes");
+    let (one, other) = (id(1), id(2));
+    for (recorded, checked_out, expected) in [
+        (Some(one), Some(one), None),
+        (Some(one), None, Some(true)),
+        (Some(one), Some(other), Some(false)),
+    ] {
+        let mut state = sample::repository();
+        state.app.repos[0].submodules = vec![Submodule {
+            name: "thing".to_owned(),
+            path: "vendor/thing".into(),
+            url: String::new(),
+            branch: None,
+            recorded,
+            checked_out,
+        }];
+        let mut bench = selector(cx, state, REMOTES + 1);
+        bench.click("picker-row-0");
+        let asked = bench.sent().iter().find_map(|message| match message {
+            Message::Repo(0, RepoMessage::SubmoduleUpdateRequested { init, .. }) => Some(*init),
+            _ => None,
+        });
+        assert_eq!(asked, expected);
+    }
 }
