@@ -41,6 +41,10 @@ It does not happen while Git is at work.
 The network half is in `hidegit-forge`, which has the HTTP client. The other half is `hidegit-app::updates`.
 `hidegit-core` knows nothing of it.
 
+An AppImage finds its own file in `APPIMAGE`, which it hands to every program it starts. So the variable counts only
+when hideGit runs from the folder in `APPDIR`, where that same file is mounted: in the terminal of an editor that is
+an AppImage, both are the editor's. For the same reason hideGit does not hand them on.
+
 A copy that is not the user's to replace gets the link it had before. So does the Windows `.zip`: a program that is
 running cannot be replaced there, nor can the folder of a Git that is in use, and the installer already solves it.
 

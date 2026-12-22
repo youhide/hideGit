@@ -11,7 +11,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -45,10 +45,21 @@ pub fn this() -> Option<&'static Installed> {
             return None;
         }
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
-        let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+        let of = |name| std::env::var_os(name).map(PathBuf::from);
+        let image = image(&program, of("APPIMAGE"), of("APPDIR"));
         Installed::at(&program, image.filter(|_| cfg!(target_os = "linux")))
     })
     .as_ref()
+}
+
+/// The AppImage that `program` runs from. `image` and `folder` are what the
+/// environment says of one: the file, and where it is mounted.
+///
+/// An AppImage hands both to all it starts, so in the terminal of another program
+/// they are that program's, and it would be the one replaced.
+fn image(program: &Path, image: Option<PathBuf>, folder: Option<PathBuf>) -> Option<PathBuf> {
+    let folder = folder?.canonicalize().ok()?;
+    image.filter(|_| program.starts_with(folder))
 }
 
 /// Removes what an update left behind: the old hideGit, or a new one that never
@@ -340,8 +351,15 @@ fn exchange(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// Runs a program to its end. What it said is in the answer, or in the error.
+/// Runs a program to its end, for what it answers. What it says beside that is only
+/// in the error: the loader and the start of an AppImage have warnings of their own.
 fn run(command: &mut Command) -> io::Result<String> {
+    let output = finish(command)?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs a program to its end. When it failed, all it said is in the error.
+fn finish(command: &mut Command) -> io::Result<Output> {
     let mut output = command.output();
     // A program that was just written is refused while anything holds it open, such
     // as a process that was being started at that moment.
@@ -355,12 +373,11 @@ fn run(command: &mut Command) -> io::Result<String> {
         }
     }
     let output = output?;
-    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
-    // `codesign` tells what it knows there.
-    said.push_str(&String::from_utf8_lossy(&output.stderr));
     if output.status.success() {
-        return Ok(said);
+        return Ok(output);
     }
+    let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&output.stderr));
     let name = command.get_program().to_string_lossy();
     Err(io::Error::other(format!("{name}: {}", said.trim())))
 }
@@ -375,10 +392,13 @@ struct Signer {
 impl Signer {
     /// `None` for one signed by nobody in particular, as a build of one's own is.
     fn of(app: &Path) -> io::Result<Option<Self>> {
-        let said = run(Command::new("/usr/bin/codesign")
-            .args(["--display", "--verbose=2"])
-            .arg(app))?;
-        Ok(Self::read(&said))
+        let output = finish(
+            Command::new("/usr/bin/codesign")
+                .args(["--display", "--verbose=2"])
+                .arg(app),
+        )?;
+        // It answers there.
+        Ok(Self::read(&String::from_utf8_lossy(&output.stderr)))
     }
 
     fn read(said: &str) -> Option<Self> {
@@ -441,13 +461,33 @@ mod tests {
         assert_eq!(found, Some(Installed::Image(image)));
     }
 
+    #[test]
+    fn an_appimage_is_only_the_one_hidegit_runs_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().canonicalize().unwrap();
+        let (mount, others) = (home.join(".mount_hideGi"), home.join(".mount_Editor"));
+        fs::create_dir(&mount).unwrap();
+        fs::create_dir(&others).unwrap();
+        let file = home.join("some.AppImage");
+        let found = |program: &Path, folder: Option<&Path>| {
+            image(program, Some(file.clone()), folder.map(Path::to_path_buf))
+        };
+
+        let program = mount.join("usr/bin/hidegit");
+        assert_eq!(found(&program, Some(&mount)), Some(file.clone()));
+        assert_eq!(found(&home.join("bin/hidegit"), Some(&others)), None);
+        assert_eq!(found(&home.join("bin/hidegit"), None), None);
+        let gone = home.join(".mount_gone");
+        assert_eq!(found(&home.join("bin/hidegit"), Some(&gone)), None);
+    }
+
     /// A tarball as the release has it, with a program in it that says it is
     /// `version`.
     #[cfg(unix)]
     fn tarball(folder: &Path, version: &str) -> PathBuf {
         let stage = folder.join("hidegit-9.0.0-linux-x86_64");
         fs::create_dir(&stage).unwrap();
-        let program = format!("#!/bin/sh\necho hidegit {version}\n");
+        let program = format!("#!/bin/sh\necho a warning >&2\necho hidegit {version}\n");
         fs::write(stage.join("hidegit"), program).unwrap();
         let file = folder.join("hidegit-9.0.0-linux-x86_64.tar.gz");
         run(Command::new("tar")
