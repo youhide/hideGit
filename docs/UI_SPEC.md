@@ -585,6 +585,12 @@ A sidebar section, alongside branches, tags and stashes. The transport is descri
 - Selecting a PR shows its detail in the detail pane; opening it goes to the browser
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
 
+In the GPUI window this is a list of the branch selector, and the button beside the search opens it
+there. A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign
+in, install, or a new pull request, which is offered once the branch is on the remote and has none
+open. Refresh and signing out are beside it. The description is shown as it was written, Markdown and
+all; the page renders it.
+
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee
 — because listing one you wrote *and* were assigned to under two headings would make the section's
 count disagree with what is under it. Having already reviewed something keeps it under *awaiting

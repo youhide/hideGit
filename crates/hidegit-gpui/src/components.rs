@@ -605,7 +605,7 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn color(self, theme: &Theme) -> Hsla {
+    pub fn color(self, theme: &Theme) -> Hsla {
         match self {
             Self::Neutral => theme.accent,
             Self::Success => theme.success,

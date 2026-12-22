@@ -16,7 +16,10 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::BlameLine;
 use hidegit_core::ops::RebaseAction;
-use hidegit_forge::{CheckState, MergeState, PrRole, PullRequest, RepoRef, ReviewState};
+use hidegit_forge::{
+    CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
+    Review, ReviewState, ReviewVerdict,
+};
 use time::OffsetDateTime;
 
 fn local(name: &str) -> RefName {
@@ -466,6 +469,58 @@ pub fn history(count: usize) -> Hidegit {
         ..GraphView::default()
     };
     repo.graph.append(commits);
+    app
+}
+
+/// Signed in, with one pull request of every kind in the list and the first of
+/// them open.
+pub fn pull_requests() -> Hidegit {
+    let mut app = repository();
+    app.app.forge.identity = Some(Identity {
+        login: "ana-reis".to_owned(),
+        name: None,
+        avatar_url: None,
+    });
+    let repo = &mut app.app.repos[0];
+    let mut draft = pull_request(43, "Try a wider history", PrRole::Author);
+    draft.draft = true;
+    draft.checks = CheckState::Pending;
+    draft.review = ReviewState::NotRequired;
+    let mut assigned = pull_request(29, "Update the dependencies", PrRole::Assignee);
+    assigned.checks = CheckState::None;
+    assigned.review = ReviewState::Approved;
+    assigned.merge = MergeState::Unknown;
+    let items = &mut repo.prs.items;
+    items[0].checks = CheckState::Failing;
+    items[0].review = ReviewState::ChangesRequested;
+    items[0].merge = MergeState::Conflicting;
+    items[0].comments = 4;
+    items[0].updated = OffsetDateTime::now_utc() - time::Duration::hours(3);
+    items.extend([draft, assigned]);
+    let review = |author: &str, verdict, days| Review {
+        author: author.to_owned(),
+        verdict,
+        submitted: OffsetDateTime::now_utc() - time::Duration::days(days),
+    };
+    let detail = PullRequestDetail {
+        pr: items[0].clone(),
+        lifecycle: Lifecycle::Open,
+        body: "A merge used to take the first free lane, which sent its edge across every \
+               branch that was open.\r\n\r\nIt now takes the lane of the parent that ends \
+               there.\r\n\r\n- [x] both themes\r\n- [ ] measured on a Mac"
+            .to_owned(),
+        reviews: vec![
+            review("bruno-costa", ReviewVerdict::ChangesRequested, 1),
+            review("chen-wei", ReviewVerdict::Approved, 2),
+            review("dara-osei", ReviewVerdict::Commented, 5),
+        ],
+        commits: 3,
+        changed_files: 5,
+        additions: 214,
+        deletions: 37,
+    };
+    repo.selection = Some(Selection::PullRequest(41));
+    repo.detail = DetailPane::PullRequest(Box::new(detail));
     app
 }
 

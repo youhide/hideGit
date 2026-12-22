@@ -136,6 +136,7 @@ impl Bar {
                 window,
                 cx,
             )
+            .width(px(440.))
             .action(Action::new(
                 Icon::Plus,
                 text.get("branch.new").to_owned(),
@@ -220,7 +221,7 @@ impl Bar {
     fn branches(&self, cx: &App) -> Vec<List> {
         let state = &self.model.read(cx).state().app;
         active(state).map_or_else(Vec::new, |(index, repo)| {
-            branches::lists(&self.model, index, repo, &state.text)
+            branches::lists(&self.model, index, repo, state)
         })
     }
 

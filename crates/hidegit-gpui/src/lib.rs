@@ -37,6 +37,7 @@ pub mod layers;
 pub mod menu;
 pub mod model;
 pub mod picker;
+pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;

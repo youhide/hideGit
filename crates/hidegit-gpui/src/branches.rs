@@ -5,20 +5,23 @@
 
 use std::fmt::Display;
 
-use gpui::{App, Entity, Window};
+use gpui::{Entity, Window};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
-use hidegit_app::state::{OpenRepo, PrState, Prompt, PromptField, PromptKind, Selection};
+use hidegit_app::state::{App, OpenRepo, Prompt, PromptField, PromptKind, Selection};
 use hidegit_core::model::{
     Branch, Divergence, Head, StashEntry, Submodule, SubmoduleState, Tag, Worktree,
 };
 use hidegit_core::ops::{CheckoutTarget, StartPoint, StashOp};
-use hidegit_forge::PrRole;
 
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::picker::{List, Row};
+
+mod pull_requests;
+
+pub use pull_requests::new_pull_request;
 
 /// Which list is which, for whoever opens the selector on one of them.
 pub const PULL_REQUESTS: usize = 1;
@@ -31,11 +34,11 @@ struct Send {
 }
 
 impl Send {
-    fn to(&self, message: RepoMessage) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+    fn to(&self, message: RepoMessage) -> impl Fn(&mut Window, &mut gpui::App) + 'static + use<> {
         self.app(Message::Repo(self.index, message))
     }
 
-    fn app(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+    fn app(&self, message: Message) -> impl Fn(&mut Window, &mut gpui::App) + 'static + use<> {
         let model = self.model.clone();
         move |window, cx| {
             let message = message.clone();
@@ -43,13 +46,14 @@ impl Send {
         }
     }
 
-    fn prompt(&self, prompt: Prompt) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+    fn prompt(&self, prompt: Prompt) -> impl Fn(&mut Window, &mut gpui::App) + 'static + use<> {
         self.app(Message::PromptRequested(Box::new(prompt)))
     }
 }
 
 /// Every list of the repository at `index`.
-pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalogue) -> Vec<List> {
+pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) -> Vec<List> {
+    let text = &app.text;
     let send = Send {
         model: model.clone(),
         index,
@@ -68,11 +72,7 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
 
     let mut lists = vec![
         list("selector.branches", "selector.branches.empty", branches),
-        List::new(
-            text.get("selector.pull-requests").to_owned(),
-            why_no_pull_requests(&repo.prs.state, repo.prs.repo.is_some(), text),
-            pull_requests(repo, &send, text),
-        ),
+        pull_requests::list(repo, &send, app),
         list(
             "selector.tags",
             "selector.tags.empty",
@@ -331,43 +331,6 @@ fn remote(repo: &OpenRepo, send: &Send, text: &Catalogue) -> Vec<Row> {
         }
     }
     rows
-}
-
-fn pull_requests(repo: &OpenRepo, send: &Send, text: &Catalogue) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for (role, group) in repo.prs.grouped() {
-        let section = text.get(match role {
-            PrRole::Author => "pr.yours",
-            PrRole::Reviewer => "pr.to-review",
-            PrRole::Assignee => "pr.assigned",
-        });
-        for pr in group {
-            rows.push(
-                Row::new(
-                    Icon::PullRequest,
-                    pr.title.clone(),
-                    send.to(RepoMessage::Selected(Selection::PullRequest(pr.number))),
-                )
-                .detail(format!("#{}", pr.number))
-                .section(section.to_owned()),
-            );
-        }
-    }
-    rows
-}
-
-/// An empty list of pull requests has five reasons, and they ask for different
-/// things of whoever is reading.
-fn why_no_pull_requests(state: &PrState, on_a_forge: bool, text: &Catalogue) -> String {
-    let key = match state {
-        _ if !on_a_forge => "pr.none.no-forge",
-        PrState::Idle => "pr.none.signed-out",
-        PrState::Loading => "pr.none.loading",
-        PrState::Loaded => "pr.none",
-        PrState::NotInstalled { .. } => "pr.none.not-installed",
-        PrState::Stale(_) => "pr.none.stale",
-    };
-    text.get(key).to_owned()
 }
 
 fn tag(tag: &Tag, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row {

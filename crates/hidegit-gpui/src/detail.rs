@@ -23,6 +23,7 @@ use crate::components::{Badge, IconButton, Tone, Tooltip};
 use crate::diff::{DiffView, changes, said};
 use crate::icons::Icon;
 use crate::model::Model;
+use crate::pull_request::PullRequestView;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE};
 
@@ -34,6 +35,7 @@ pub struct Detail {
     model: Entity<Model>,
     diff: Entity<DiffView>,
     blame: Entity<Blame>,
+    pull_request: Entity<PullRequestView>,
     filter: Entity<TextField>,
     /// The files the filter leaves, as places in the commit's own list.
     files: Vec<usize>,
@@ -72,6 +74,7 @@ impl Detail {
         let mut this = Self {
             diff: cx.new(|cx| DiffView::new(model.clone(), cx)),
             blame: cx.new(|cx| Blame::new(model.clone(), cx)),
+            pull_request: cx.new(|cx| PullRequestView::new(model.clone(), cx)),
             model,
             filter,
             files: Vec::new(),
@@ -469,7 +472,8 @@ impl Render for Detail {
             DetailPane::WorkingDirectory { .. } => base.child(self.reading(repo)),
             DetailPane::Loading => base.child(said(text.get("detail.loading").to_owned(), theme)),
             DetailPane::Failed(error) => base.child(said(error.summary.clone(), theme)),
-            DetailPane::Empty | DetailPane::PullRequest(_) => base,
+            DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
+            DetailPane::Empty => base,
         }
     }
 }

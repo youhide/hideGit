@@ -3438,6 +3438,13 @@ impl Hidegit {
                         let observed = repo.prs.watcher.observe(&items);
                         repo.prs.items = items;
                         repo.prs.state = PrState::Loaded;
+                        // The one on screen, or it would say that its checks are
+                        // running until it is selected again.
+                        if let DetailPane::PullRequest(open) = &mut repo.detail
+                            && let Some(now) = repo.prs.find(open.pr.number)
+                        {
+                            open.pr = now.clone();
+                        }
 
                         let repository = repo
                             .prs
@@ -3515,9 +3522,18 @@ impl Hidegit {
             }
 
             RepoMessage::PrDetailLoaded(result) => {
+                // Something else may have been selected while GitHub answered.
+                let Some(Selection::PullRequest(wanted)) = repo.selection else {
+                    return Task::none();
+                };
                 match *result {
-                    Ok(detail) => repo.detail = DetailPane::PullRequest(Box::new(detail)),
-                    Err(error) => repo.detail = DetailPane::Failed(error),
+                    Ok(detail) if detail.pr.number == wanted => {
+                        repo.detail = DetailPane::PullRequest(Box::new(detail));
+                    }
+                    Err(error) if matches!(repo.detail, DetailPane::Loading) => {
+                        repo.detail = DetailPane::Failed(error);
+                    }
+                    Ok(_) | Err(_) => {}
                 }
                 Task::none()
             }
@@ -9849,6 +9865,62 @@ mod tests {
             merge: hidegit_forge::MergeState::Mergeable,
             comments: 0,
         }
+    }
+
+    /// GitHub's answer to one pull request being selected.
+    fn answered(number: u64) -> Message {
+        let detail = hidegit_forge::PullRequestDetail {
+            pr: pull_request(number),
+            lifecycle: hidegit_forge::Lifecycle::Open,
+            body: String::new(),
+            reviews: Vec::new(),
+            commits: 1,
+            changed_files: 1,
+            additions: 1,
+            deletions: 0,
+        };
+        Message::Repo(0, RepoMessage::PrDetailLoaded(Box::new(Ok(detail))))
+    }
+
+    #[test]
+    fn a_pull_request_that_arrives_late_does_not_replace_what_was_selected_since() {
+        let mut app = app_with(2);
+        let commit = app.app.repos[0].graph.commits[0].id;
+        app.app.repos[0].selection = Some(Selection::Commit(commit));
+        let _ = app.update(answered(7));
+        assert!(!matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+
+        app.app.repos[0].selection = Some(Selection::PullRequest(8));
+        let _ = app.update(answered(7));
+        assert!(!matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+        let _ = app.update(answered(8));
+        assert!(matches!(
+            app.app.repos[0].detail,
+            DetailPane::PullRequest(_)
+        ));
+    }
+
+    #[test]
+    fn a_poll_brings_the_open_pull_request_up_to_date() {
+        let mut app = app_with(2);
+        app.app.repos[0].selection = Some(Selection::PullRequest(7));
+        let _ = app.update(answered(7));
+        let mut now = pull_request(7);
+        now.checks = hidegit_forge::CheckState::Failing;
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![now])))),
+        ));
+        let DetailPane::PullRequest(open) = &app.app.repos[0].detail else {
+            panic!("it is still open");
+        };
+        assert_eq!(open.pr.checks, hidegit_forge::CheckState::Failing);
     }
 
     /// An open repository whose remotes name a GitHub repository.
