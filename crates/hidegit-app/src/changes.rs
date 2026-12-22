@@ -203,7 +203,7 @@ impl Commit {
                 .replace("{count}", &count.to_string())
         };
         match self {
-            Self::Nothing => text.get("commit").to_owned(),
+            Self::Nothing => text.get("commit.button").to_owned(),
             Self::Staged(files) => counted(files, "commit.staged.one", "commit.staged.other"),
             Self::All(files) => counted(files, "commit.all.one", "commit.all.other"),
             Self::Amend => text.get("commit.amend").to_owned(),

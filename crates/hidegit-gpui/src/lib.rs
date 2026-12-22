@@ -37,7 +37,6 @@ pub mod shell;
 pub mod text_field;
 pub mod theme;
 pub mod window;
-mod words;
 
 pub use icons::{Assets, Icon, icon};
 pub use model::Model;

@@ -404,7 +404,7 @@
 
 # ---- Committing ----------------------------------------------------------
 
-"commit" = "Commit"
+"commit.button" = "Commit"
 "commit.staged.one" = "Commit {count} staged file"
 "commit.staged.other" = "Commit {count} staged files"
 "commit.all.one" = "Commit {count} file"
@@ -457,10 +457,5 @@
 "banner.abort" = "Abort…"
 "toast.copy" = "Copy details"
 "toast.dismiss" = "Dismiss"
-"opening.opening" = "Opening"
-"opening.refs" = "Reading branches and tags"
-"opening.worktree" = "Reading the working directory"
-"opening.counting" = "Counting commits"
-"opening.history" = "Reading history"
 "welcome.tagline" = "Open a repository to start."
 "welcome.open" = "Open a repository…"

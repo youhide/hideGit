@@ -1,19 +1,20 @@
 //! The window: the bar, the left column with its two views, whatever is selected
 //! to the right of it, and what floats over them.
 
+use std::fmt::Display;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
     IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window,
     div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
-use hidegit_app::commands::clone_prompt;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::Split;
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{
-    App as State, OpenPhase, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
+    App as State, OpenRepo, Prompt, PromptField, PromptKind, Selection, Toast,
 };
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::SequenceControl;
@@ -27,7 +28,6 @@ use crate::icons::{Icon, icon};
 use crate::keys;
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
-use crate::words::fill;
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
 /// that covers the window it reports on.
@@ -57,6 +57,7 @@ impl std::fmt::Debug for Shell {
 impl Shell {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut title = model.read(cx).state().title();
+        let mut appearance = window.appearance();
         let subscriptions = [
             cx.observe_in(&model, window, move |this, model, window, cx| {
                 let now = model.read(cx).state().title();
@@ -69,9 +70,14 @@ impl Shell {
             // Something always has to have the keyboard, or no shortcut is heard
             // until the next click: a panel that closes takes its focus along.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                cx.set_global(Theme::for_appearance(window.appearance()));
-                window.refresh();
+            // Said once when the window opens too, with nothing changed.
+            cx.observe_window_appearance(window, move |_, window, cx| {
+                let now = window.appearance();
+                if now != appearance {
+                    appearance = now;
+                    cx.set_global(Theme::for_appearance(now));
+                    window.refresh();
+                }
             }),
         ];
         let focus = cx.focus_handle();
@@ -138,11 +144,7 @@ impl Shell {
         let changes = if changed == 0 {
             text.get("view.changes").to_owned()
         } else {
-            fill(
-                text,
-                "view.changes.count",
-                &[("count", &changed.to_string())],
-            )
+            text.fill("view.changes.count", &[("count", &changed)])
         };
         let this = cx.entity();
         div()
@@ -430,13 +432,13 @@ impl Shell {
                     || opening.path.display().to_string(),
                     |name| name.to_string_lossy().into_owned(),
                 );
-                line(name, text.get(phase(opening.phase)).to_owned()).into_any_element()
+                line(name, text.get(opening.phase.key()).to_owned()).into_any_element()
             })
             .collect();
         if let Some(cloning) = hidegit.cloning() {
             let cancel = self.sends(Message::CloneCancelled);
             lines.push(
-                line(cloning.label.clone(), cloning.detail())
+                line(cloning.label.clone(), cloning.detail(text))
                     .child(
                         Button::new("clone-cancel", text.get("sync.cancel").to_owned())
                             .on_click(move |_, window, cx| cancel(window, cx)),
@@ -545,7 +547,7 @@ impl Shell {
                                     text.get("repositories.clone").to_owned(),
                                 )
                                 .icon(Icon::Remote)
-                                .on_click(press(clone_prompt())),
+                                .on_click(press(Message::ClonePromptRequested)),
                             ),
                     )
                     .when(!recents.is_empty(), |page| {
@@ -673,7 +675,7 @@ impl Card {
         match suggestion {
             Suggestion::Publish => Self {
                 icon: Icon::ArrowUp,
-                title: fill(text, "suggest.publish", &[("branch", &repo.head_label())]),
+                title: text.fill("suggest.publish", &[("branch", &repo.head_label(text))]),
                 why: say("suggest.publish.why"),
                 action: say("sync.publish"),
                 message: syncs(),
@@ -681,8 +683,7 @@ impl Card {
             Suggestion::Pull { .. } => Self {
                 icon: Icon::ArrowDown,
                 title: sync.label(text),
-                why: fill(
-                    text,
+                why: text.fill(
                     "suggest.pull.why",
                     &[("remote", &repo.default_remote().unwrap_or_default())],
                 ),
@@ -697,18 +698,18 @@ impl Card {
                 message: syncs(),
             },
             Suggestion::PullRequest { head, base } => {
-                let names: &[(&str, &str)] = &[("head", head), ("base", base)];
+                let names: &[(&str, &dyn Display)] = &[("head", head), ("base", base)];
                 Self {
                     icon: Icon::PullRequest,
                     title: say("suggest.pr"),
-                    why: fill(text, "suggest.pr.why", names),
+                    why: text.fill("suggest.pr.why", names),
                     action: say("suggest.pr.action"),
                     message: Message::PromptRequested(Box::new(Prompt {
                         kind: PromptKind::NewPullRequest {
                             head: head.clone(),
                             base: base.clone(),
                         },
-                        title: fill(text, "suggest.pr.prompt", names),
+                        title: text.fill("suggest.pr.prompt", names),
                         confirm_label: say("suggest.pr.confirm"),
                         fields: vec![
                             PromptField::new(say("suggest.pr.title"), ""),
@@ -719,7 +720,7 @@ impl Card {
             }
             Suggestion::Review { number, title } => Self {
                 icon: Icon::Person,
-                title: fill(text, "suggest.review", &[("number", &number.to_string())]),
+                title: text.fill("suggest.review", &[("number", &number)]),
                 why: title.clone(),
                 action: say("suggest.review.action"),
                 message: Message::Repo(
@@ -747,16 +748,6 @@ fn strip(selector: &'static str, glyph: Icon, color: gpui::Hsla, theme: Theme) -
         .border_b_1()
         .border_color(theme.border)
         .child(icon(glyph, px(14.), color))
-}
-
-fn phase(phase: OpenPhase) -> &'static str {
-    match phase {
-        OpenPhase::Opening => "opening.opening",
-        OpenPhase::Refs => "opening.refs",
-        OpenPhase::Worktree => "opening.worktree",
-        OpenPhase::Counting => "opening.counting",
-        OpenPhase::History => "opening.history",
-    }
 }
 
 impl Render for Shell {

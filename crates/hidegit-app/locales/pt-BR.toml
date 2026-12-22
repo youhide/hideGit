@@ -375,7 +375,7 @@
 
 # ---- Fazer commit --------------------------------------------------------
 
-"commit" = "Commit"
+"commit.button" = "Commit"
 "commit.staged.one" = "Fazer commit de {count} arquivo em stage"
 "commit.staged.other" = "Fazer commit de {count} arquivos em stage"
 "commit.all.one" = "Fazer commit de {count} arquivo"
@@ -428,10 +428,5 @@
 "banner.abort" = "Abortar…"
 "toast.copy" = "Copiar detalhes"
 "toast.dismiss" = "Dispensar"
-"opening.opening" = "Abrindo"
-"opening.refs" = "Lendo branches e tags"
-"opening.worktree" = "Lendo o diretório de trabalho"
-"opening.counting" = "Contando commits"
-"opening.history" = "Lendo o histórico"
 "welcome.tagline" = "Abra um repositório para começar."
 "welcome.open" = "Abrir um repositório…"

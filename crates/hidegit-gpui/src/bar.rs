@@ -7,7 +7,6 @@ use gpui::{
     IntoElement, MouseButton, Render, Role, SharedString, Stateful, Subscription, Window, anchored,
     deferred, div, point, prelude::*, px,
 };
-use hidegit_app::commands::clone_prompt;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
@@ -24,7 +23,6 @@ use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::picker::{Action, List, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
-use crate::words::fill;
 
 /// How tall the bar is. The window's traffic lights are centred in it.
 pub const HEIGHT: f32 = 52.;
@@ -95,7 +93,7 @@ impl Bar {
         let text = self.model.read(cx).state().app.text.clone();
         let (open, clone) = (
             self.sends(Message::OpenDialogRequested),
-            self.sends(clone_prompt()),
+            self.sends(Message::ClonePromptRequested),
         );
         let picker = cx.new(|cx| {
             Picker::new(
@@ -243,7 +241,7 @@ impl Bar {
                     repo.name(),
                     self.sends(Message::RepositorySelected(index)),
                 )
-                .detail(repo.head_label())
+                .detail(repo.head_label(text))
                 .section(text.get("repositories.section.open").to_owned())
                 .current(state.active == Some(index))
                 .menu(move |menu| {
@@ -483,7 +481,7 @@ impl Bar {
                     "bar-branch",
                     Icon::Branch,
                     text.get(branch_caption(repo.state)).to_owned().into(),
-                    repo.head_label().into(),
+                    repo.head_label(text).into(),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
@@ -541,7 +539,7 @@ impl Bar {
         let above = match sync {
             Sync::NoRemote => text.get("sync.only-here").to_owned(),
             Sync::Pull { ahead, .. } if ahead > 0 => {
-                fill(text, then_push(ahead), &[("count", &ahead.to_string())])
+                text.fill(then_push(ahead), &[("count", &ahead)])
             }
             _ => repo
                 .push_target()
@@ -617,7 +615,7 @@ impl Bar {
                             .truncate()
                             .text_xs()
                             .text_color(theme.muted)
-                            .child(operation.detail()),
+                            .child(operation.detail(text)),
                     )
                     .child(
                         div()

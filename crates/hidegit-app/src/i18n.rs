@@ -371,7 +371,10 @@ mod tests {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut found = std::collections::BTreeSet::new();
         for entry in std::fs::read_dir(crates).expect("readable").flatten() {
-            read(&entry.path().join("src"), &mut found);
+            // It shows nothing, and names Git's own settings: `commit.gpgsign`.
+            if entry.file_name() != "hidegit-core" {
+                read(&entry.path().join("src"), &mut found);
+            }
         }
         found
     }

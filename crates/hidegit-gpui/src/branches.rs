@@ -3,6 +3,8 @@
 //!
 //! An action Git would refuse is absent, or disabled with the reason beside it.
 
+use std::fmt::Display;
+
 use gpui::{App, Entity, Window};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
@@ -17,7 +19,6 @@ use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::picker::{List, Row};
-use crate::words::fill;
 
 /// Which list is which, for whoever opens the selector on one of them.
 pub const PULL_REQUESTS: usize = 1;
@@ -53,12 +54,8 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
         model: model.clone(),
         index,
     };
-    let list = |name: &str, rows| {
-        List::new(
-            text.get(&format!("selector.{name}")).to_owned(),
-            text.get(&format!("selector.{name}.empty")).to_owned(),
-            rows,
-        )
+    let list = |title, empty, rows| {
+        List::new(text.get(title).to_owned(), text.get(empty).to_owned(), rows)
     };
 
     let mut branches: Vec<Row> = repo
@@ -70,14 +67,15 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
     branches.extend(remote(repo, &send, text));
 
     let mut lists = vec![
-        list("branches", branches),
+        list("selector.branches", "selector.branches.empty", branches),
         List::new(
             text.get("selector.pull-requests").to_owned(),
             why_no_pull_requests(&repo.prs.state, repo.prs.repo.is_some(), text),
             pull_requests(repo, &send, text),
         ),
         list(
-            "tags",
+            "selector.tags",
+            "selector.tags.empty",
             repo.refs
                 .tags
                 .iter()
@@ -85,7 +83,8 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
                 .collect(),
         ),
         list(
-            "stashes",
+            "selector.stashes",
+            "selector.stashes.empty",
             repo.stashes
                 .iter()
                 .map(|entry| stash(entry, &send, text))
@@ -96,7 +95,8 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
     // worth a list.
     if repo.worktrees.len() > 1 {
         lists.push(list(
-            "worktrees",
+            "selector.worktrees",
+            "selector.worktrees.empty",
             repo.worktrees
                 .iter()
                 .map(|w| worktree(w, &send, text))
@@ -105,7 +105,8 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, text: &Catalo
     }
     if !repo.submodules.is_empty() {
         lists.push(list(
-            "submodules",
+            "selector.submodules",
+            "selector.submodules.empty",
             repo.submodules
                 .iter()
                 .map(|s| submodule(s, &send, text))
@@ -133,7 +134,7 @@ pub fn new_branch(from: StartPoint, text: &Catalogue) -> Prompt {
         title: text.get("branch.new").to_owned(),
         confirm_label: text.get("branch.new.confirm").to_owned(),
         fields: vec![PromptField::new(
-            fill(text, "branch.new.name", &[("place", &place)]),
+            text.fill("branch.new.name", &[("place", &place)]),
             "feat/something",
         )],
     }
@@ -222,7 +223,7 @@ fn local(branch: &Branch, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row
                     say("branch.rename"),
                     send.prompt(Prompt {
                         kind: PromptKind::RenameBranch { from: name.clone() },
-                        title: fill(&text, "branch.rename.title", &[("branch", &name)]),
+                        title: text.fill("branch.rename.title", &[("branch", &name)]),
                         confirm_label: say("branch.rename.confirm"),
                         fields: vec![PromptField::prefilled(
                             say("branch.rename.name"),
@@ -237,7 +238,7 @@ fn local(branch: &Branch, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row
         // guessed. The three rebases are three entries, because which one runs
         // must not depend on a switch nobody noticed.
         if let Some(head) = &head {
-            let both = [("branch", name.as_str()), ("head", head.as_str())];
+            let both: [(&str, &dyn Display); 2] = [("branch", &name), ("head", &head)];
             let rebase = |autosquash| {
                 send.to(RepoMessage::RebaseRequested {
                     onto: name.clone(),
@@ -248,21 +249,21 @@ fn local(branch: &Branch, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row
                 .separator()
                 .item(
                     MenuItem::new(
-                        fill(&text, "branch.merge", &both),
+                        text.fill("branch.merge", &both),
                         send.to(RepoMessage::MergeRequested(name.clone())),
                     )
                     .icon(Icon::Merge),
                 )
                 .item(MenuItem::new(
-                    fill(&text, "branch.rebase", &both),
+                    text.fill("branch.rebase", &both),
                     rebase(false),
                 ))
                 .item(MenuItem::new(
-                    fill(&text, "branch.rebase.fixups", &both),
+                    text.fill("branch.rebase.fixups", &both),
                     rebase(true),
                 ))
                 .item(MenuItem::new(
-                    fill(&text, "branch.rebase.interactive", &both),
+                    text.fill("branch.rebase.interactive", &both),
                     send.to(RepoMessage::RebasePlanRequested(name.clone())),
                 ));
         }
@@ -402,7 +403,7 @@ fn tag(tag: &Tag, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row {
         if let Some(remote) = &remote {
             menu = menu.item(
                 MenuItem::new(
-                    fill(&text, "tag.push", &[("remote", remote)]),
+                    text.fill("tag.push", &[("remote", remote)]),
                     send.to(RepoMessage::TagPushRequested {
                         remote: remote.clone(),
                         name: name.clone(),
