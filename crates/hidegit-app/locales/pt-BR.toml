@@ -373,7 +373,7 @@
 "repositories.open" = "Abrir…"
 "repositories.clone" = "Clonar…"
 "repositories.close" = "Fechar"
-"selector.search" = "Buscar branch, pull request ou tag"
+"selector.search" = "Buscar pelo nome"
 "selector.no-match" = "Nada encontrado."
 "selector.branches" = "Branches"
 "selector.branches.empty" = "Nenhuma branch ainda: o primeiro commit cria uma."

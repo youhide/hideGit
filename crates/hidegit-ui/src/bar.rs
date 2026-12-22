@@ -330,7 +330,7 @@ impl Bar {
         Some(
             div()
                 .absolute()
-                .top(px(HEIGHT - 4.))
+                .top(px(HEIGHT + 4.))
                 .left_0()
                 .child(deferred(
                     anchored().position(point(px(0.), px(0.))).child(
