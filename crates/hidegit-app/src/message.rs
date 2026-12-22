@@ -279,6 +279,9 @@ pub enum LayoutMessage {
     Released,
     /// A divider was double-clicked: put it back where it shipped.
     Reset(crate::layout::Split),
+    /// Whether the history takes the whole window, or the column beside the
+    /// commit.
+    HistoryWidened(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -458,8 +461,8 @@ pub enum RepoMessage {
     /// top-level message without every view above it changing its type.
     Layout(LayoutMessage),
     Selected(Selection),
-    /// A wheel or trackpad scroll, in pixels. Positive scrolls toward older
-    /// history.
+    /// A wheel or trackpad scroll, in rows. Positive scrolls toward older
+    /// history. Rows, because how tall one is depends on the view.
     GraphScrolled(f32),
     /// The scrollbar was dragged, as a fraction of the way through history.
     ///

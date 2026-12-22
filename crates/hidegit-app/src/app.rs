@@ -37,8 +37,8 @@ use crate::message::{
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, OpenRepo, Operation, PAGE_SIZE,
-    PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, ROW_HEIGHT,
-    RebaseEditor, Resolver, Screen, Section, Selection,
+    PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
+    Resolver, Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
 use crate::{alerts, commands, forge, watcher};
@@ -1318,7 +1318,7 @@ impl Hidegit {
     /// A drag on a pane divider, wherever it was raised from.
     ///
     /// The arithmetic is [`crate::layout::Layout`]'s; what happens here is the
-    /// mapping from four messages onto four of its methods. Nothing is loaded,
+    /// mapping from each message onto one of its methods. Nothing is loaded,
     /// nothing is written, and no graph is drawn again — a divider drag is the cheapest message in the application, and
     /// during a drag it arrives on every frame.
     fn update_layout(&mut self, message: LayoutMessage) -> Task<Message> {
@@ -1327,6 +1327,7 @@ impl Hidegit {
             LayoutMessage::Dragged(x, y) => self.app.layout.drag_to(x, y),
             LayoutMessage::Released => self.app.layout.release(),
             LayoutMessage::Reset(split) => self.app.layout.reset(split),
+            LayoutMessage::HistoryWidened(wide) => self.app.layout.widen_history(wide),
         }
 
         Task::none()
@@ -1413,8 +1414,8 @@ impl Hidegit {
                 }
             }
 
-            RepoMessage::GraphScrolled(pixels) => {
-                repo.graph.scroll += pixels / ROW_HEIGHT;
+            RepoMessage::GraphScrolled(rows) => {
+                repo.graph.scroll += rows;
                 repo.graph.clamp_scroll();
                 repo.graph.touch();
                 Task::none()
@@ -6949,10 +6950,7 @@ mod tests {
     fn a_new_page_of_history_does_not_move_the_users_place() {
         let mut app = app_with(50);
         let _ = app.update(Message::Repo(0, RepoMessage::ViewportChanged(10)));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::GraphScrolled(20.0 * ROW_HEIGHT),
-        ));
+        let _ = app.update(Message::Repo(0, RepoMessage::GraphScrolled(20.0)));
 
         let anchor = app.app.active_repo().unwrap().graph.anchor().unwrap();
 

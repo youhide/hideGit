@@ -10,7 +10,7 @@ use gpui::{
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::layout::Split;
+use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{
@@ -137,6 +137,13 @@ impl Shell {
         });
     }
 
+    /// Whether the history takes the whole window. Only while it is the commit
+    /// that is selected: what is selected to the right of it would be hidden.
+    fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
+        let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
+        self.past && commit && state.layout.wide_history()
+    }
+
     fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let text = &state.text;
@@ -149,14 +156,19 @@ impl Shell {
         let this = cx.entity();
         div()
             .debug_selector(|| "column".into())
-            .flex_none()
+            .map(|column| {
+                if self.wide(state, repo) {
+                    column.flex_1().min_w_0()
+                } else {
+                    column.flex_none().w(px(state.layout.sidebar()))
+                }
+            })
             .h_full()
-            .w(px(state.layout.sidebar()))
             .flex()
             .flex_col()
             .bg(theme.sidebar)
             .child(
-                div().flex_none().p_2().child(
+                div().flex_none().p_2().max_w(px(Layout::SIDEBAR)).child(
                     Segmented::new(
                         "view",
                         [changes, text.get("view.history").to_owned()],
@@ -771,13 +783,14 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(self.column(state, repo, cx))
-                    .child(self.divider(state, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.selected(state, index, repo, cx)),
-                    )
+                    .when(!self.wide(state, repo), |row| {
+                        row.child(self.divider(state, cx)).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.selected(state, index, repo, cx)),
+                        )
+                    })
                     .into_any_element(),
                 None => self.welcome(state, cx).into_any_element(),
             })

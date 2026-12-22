@@ -43,9 +43,21 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
             total: Some(10),
         }),
     });
-    let mut history = sample::repository();
+    let mut history = sample::history(2_000);
     let repo = &mut history.app.repos[0];
-    repo.selection = Some(Selection::Commit(repo.graph.commits[0].id));
+    repo.selection = Some(Selection::Commit(repo.graph.commits[3].id));
+    let mut deep = sample::history(2_000);
+    deep.app.layout.widen_history(true);
+    let graph = &mut deep.app.repos[0].graph;
+    graph.scroll = 280.5;
+    deep.app.repos[0].selection = Some(Selection::Commit(graph.commits[284].id));
+    let mut narrow = sample::history(2_000);
+    let graph = &mut narrow.app.repos[0].graph;
+    graph.scroll = 300.0;
+    narrow.app.repos[0].selection = Some(Selection::Commit(graph.commits[302].id));
+    let mut wide = sample::history(2_000);
+    wide.app.layout.widen_history(true);
+    wide.app.text = Catalogue::for_locale("pt-BR");
     let mut merging = sample::changed();
     merging.app.repos[0].state = RepoState::Rebasing;
     merging.app.toasts = vec![Toast {
@@ -73,6 +85,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
+        ("history-wide", wide, |_, _, _| {}),
+        ("history-deep", deep, |_, _, _| {}),
+        ("history-folded", narrow, |_, _, _| {}),
         ("rebasing", merging, |_, _, _| {}),
         ("welcome", welcome, |_, _, _| {}),
     ]

@@ -215,7 +215,7 @@ mod tests {
         let _ = app.update(Message::SettingsRequested);
         assert_eq!(drawn(&app), first, "a panel over the graph is not a change");
 
-        let scrolled = crate::RepoMessage::GraphScrolled(24.0);
+        let scrolled = crate::RepoMessage::GraphScrolled(1.0);
         let _ = app.update(Message::Repo(0, scrolled));
         let second = drawn(&app);
         assert_ne!(second, first, "scrolling is");

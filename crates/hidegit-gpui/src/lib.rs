@@ -25,6 +25,7 @@ mod bridge_tests;
 pub mod changes;
 pub mod chrome;
 pub mod components;
+pub mod graph;
 pub mod history;
 pub mod icons;
 pub mod keys;
