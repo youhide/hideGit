@@ -30,6 +30,9 @@ ditto target/release/bundle/hideGit.app "$app"
 # The Git that steps in on a Mac that has none, or only an old one.
 scripts/fetch-git.sh macos "$app/Contents/Resources/git"
 plutil -lint "$app/Contents/Info.plist"
+for licence in LICENSES.txt git/licences/git-COPYING.txt; do
+    [[ -s $app/Contents/Resources/$licence ]] || { echo "$licence is not in the application" >&2; exit 1; }
+done
 
 identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
     | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}

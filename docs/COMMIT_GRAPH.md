@@ -197,6 +197,19 @@ with other work on it. In a run a few minutes earlier, with the machine busier, 
 0.2 ms of these except the column with none alike, at 4.57 ms, and the whole window, at 2.06 ms; five
 frames out of 4,800 went over 25 ms, all with none alike, the longest of them 126 ms.
 
+On Linux it meets it **without a graphics card** as well. On four cores of a 2.3 GHz Xeon in a virtual machine, in
+a window of 1400 by 900 on X11, whose display there asks for a frame every 16 ms:
+
+| Form | Summaries | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
+|---|---|---|---|---|
+| Column | eight, repeated | 16.00 ms | 1.52 / 2.51 / 4.37 ms | 0 |
+| Whole window | eight, repeated | 16.00 ms | 2.17 / 2.98 / 4.66 ms | 2 |
+| Column | none alike | 16.00 ms | 1.72 / 2.59 / 5.79 ms | 2 |
+| Whole window | none alike | 16.00 ms | 2.13 / 3.16 / 7.05 ms | 0 |
+
+A frame of the column takes 24 ms of processor there, spread over the four: 20 are Mesa drawing in the place of a
+card, and 4 are hideGit's thread, half of them the work above and half handing it to the driver.
+
 What costs is shaping text: GPUI keeps a string it has shaped while the string is on screen, and in a
 history that scrolls every hash and date is new. The whole-window form paints them out of letters that
 are shaped once, and the author's name out of names that are. Before it did, its work was 10.55 / 15.70 /
@@ -252,8 +265,8 @@ end to end in both forms:
 cargo run --release -p hidegit-ui --features fixtures --example scroll
 ```
 
-*Work* is what describing a frame takes. *Between frames* is what somebody sees, and only means
-something on a machine with a graphics card.
+*Work* is what describing a frame takes. *Between frames* is what somebody sees. The window has to have the focus,
+or GPUI draws at most 30 frames a second. The example says when it had not.
 
 Strategies:
 

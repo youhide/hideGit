@@ -10,7 +10,8 @@
 //! Two are printed. *Work* is what hideGit and GPUI do to describe a frame, and
 //! says how much room is left. *Between frames* is what somebody sees: it cannot
 //! be shorter than the screen's own interval, and one that is much longer is a
-//! frame that was missed.
+//! frame that was missed. The window has to have the focus for that: without it,
+//! GPUI draws no more than 30 frames a second.
 
 use std::time::{Duration, Instant};
 
@@ -68,6 +69,9 @@ impl Run {
             };
             let times = std::mem::take(&mut self.times);
             println!("{form:<7} {what:<15} {}", summary(times));
+            if matches!(measure, Measure::Interval) && !window.is_window_active() {
+                println!("        the window has no focus, and gets half of its frames");
+            }
             self.pass += 1;
             self.frame = 0;
         }

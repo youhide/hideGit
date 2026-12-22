@@ -1038,3 +1038,45 @@ async fn a_server_that_never_answers_is_given_up_on() {
         Err(ForgeError::Network { .. })
     ));
 }
+
+/// A small Linux has none until `ca-certificates` is installed. The variables are the
+/// ones OpenSSL reads, and are set for a process of their own.
+#[test]
+fn without_root_certificates_the_forge_is_out_of_reach_and_nothing_else() {
+    const HERE: &str = "HIDEGIT_TEST_NO_CERTIFICATES";
+    if std::env::var_os(HERE).is_none() {
+        let this =
+            "github::tests::without_root_certificates_the_forge_is_out_of_reach_and_nothing_else";
+        // Neither of the two has a certificate in it.
+        let nothing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", this, "--nocapture"])
+            .env(HERE, "1")
+            .env("SSL_CERT_FILE", nothing.join("Cargo.toml"))
+            .env("SSL_CERT_DIR", nothing.join("src"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert!(
+            ended.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let github = GitHub::public(Arc::new(MemoryStore::default()));
+        assert!(github.resume().await.unwrap().is_none());
+        let answer = github.pull_requests(&repo(), None).await;
+        let Err(ForgeError::Network { source, .. }) = answer else {
+            panic!("{answer:?}");
+        };
+        let mut said = source.to_string();
+        let mut under = source.source();
+        while let Some(error) = under {
+            said += &error.to_string();
+            under = error.source();
+        }
+        assert!(said.contains("certificates"), "{said}");
+    });
+}

@@ -80,6 +80,8 @@
 "picker.open" = "Abrir um repositório"
 "picker.clone" = "Clonar em…"
 "picker.worktree" = "Fazer checkout em…"
+"picker.none.title" = "O seletor de pastas não abriu"
+"picker.none.body" = "Instale o xdg-desktop-portal com um backend para o seu desktop, como o xdg-desktop-portal-gtk. Enquanto isso, dá para abrir um repositório pelo terminal: hidegit /caminho/dele."
 
 # ---- Conexão com o GitHub ----
 
@@ -831,3 +833,16 @@
 "heard.line.removed" = "removida"
 "heard.hunk" = "Hunk {at} de {count}"
 "heard.counts" = "Linhas adicionadas: {added}, removidas: {removed}"
+
+# ---- Por que algo num menu está desligado, ao lado dele ----
+
+"menu.why.conflict" = "em conflito"
+"menu.why.staged" = "já está no stage"
+"menu.why.not-staged" = "não está no stage"
+"menu.why.no-remote" = "sem remoto"
+"menu.why.no-branch" = "fora de uma branch"
+"menu.why.not-published" = "ainda não publicada"
+"menu.why.in-progress" = "há uma operação em andamento"
+"menu.why.deleted" = "excluído"
+"menu.why.new" = "sem versão anterior"
+"selector.busy" = "Conclua ou aborte a operação em andamento para trocar de branch."

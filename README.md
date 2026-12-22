@@ -251,6 +251,7 @@ Licensed under either of [Apache License, Version 2.0](./LICENSE-APACHE) or
 stay under it.
 
 The macOS and Windows packages also carry Git, a separate program under GPL-2.0, with its licence beside it.
+Every package has a `LICENSES.txt` (`copyright` on Linux) with the licences of the libraries hideGit is made with.
 
 The Linux build carries DejaVu Sans and DejaVu Sans Mono, for a machine with no fonts, under
 [their own licence](./assets/fonts/LICENSE-DejaVu.txt).

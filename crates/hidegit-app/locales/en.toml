@@ -99,6 +99,8 @@
 "picker.open" = "Open a repository"
 "picker.clone" = "Clone into…"
 "picker.worktree" = "Check out into…"
+"picker.none.title" = "The folder picker did not open"
+"picker.none.body" = "Install xdg-desktop-portal with a backend for your desktop, such as xdg-desktop-portal-gtk. A repository can be opened from a terminal meanwhile: hidegit /path/to/it."
 
 # ---- Connecting to GitHub ----
 
@@ -850,3 +852,16 @@
 "heard.line.removed" = "removed"
 "heard.hunk" = "Hunk {at} of {count}"
 "heard.counts" = "Lines added: {added}, removed: {removed}"
+
+# ---- Why something in a menu is off, beside it ----
+
+"menu.why.conflict" = "in conflict"
+"menu.why.staged" = "already staged"
+"menu.why.not-staged" = "not staged"
+"menu.why.no-remote" = "no remote"
+"menu.why.no-branch" = "not on a branch"
+"menu.why.not-published" = "not published yet"
+"menu.why.in-progress" = "an operation is in progress"
+"menu.why.deleted" = "deleted"
+"menu.why.new" = "no earlier version"
+"selector.busy" = "Finish or abort what is in progress to check out another branch."

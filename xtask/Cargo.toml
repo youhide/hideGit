@@ -10,13 +10,14 @@ authors.workspace = true
 publish = false
 
 # Build tooling, not shipped, so these live here rather than in the workspace
-# dependency table. All three are pure Rust — the "no C toolchain" promise in
+# dependency table. All of them are pure Rust — the "no C toolchain" promise in
 # the README applies to contributors regenerating icons too.
 [dependencies]
 icns = "0.4"
 ico = "0.5"
 # The icon has no text and no embedded pictures, so neither is compiled.
 resvg = { version = "0.50", default-features = false }
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"

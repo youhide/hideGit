@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Asset, Bounds, Corners, DevicePixels, Image, ImageCacheError, ImageFormat, IntoElement,
-    ObjectFit, RenderImage, RenderOnce, SharedString, Size, SvgRenderer, Window, canvas, div,
+    ObjectFit, RenderImage, RenderOnce, SharedString, Size, SvgRenderer, Task, Window, canvas, div,
     point, prelude::*, size,
 };
 use hidegit_app::contained::contained;
@@ -91,29 +91,54 @@ impl RenderOnce for Fitted {
     }
 }
 
-/// Which frame of an animation is due, and asks to be drawn again for the next.
+/// The frame of an animation on screen, since when, and what waits for the next.
+struct Playing {
+    frame: usize,
+    since: Instant,
+    _next: Option<Task<()>>,
+}
+
+/// Which frame of an animation is due. The view is drawn again when the next one is, and
+/// not at every frame of the screen until then.
 fn frame_now(data: &RenderImage, at: usize, window: &mut Window, cx: &mut App) -> usize {
     let count = data.frame_count();
     if count < 2 {
         return 0;
     }
-    let since = window.use_keyed_state(("picture-frame", at), cx, |_, _| (0, Instant::now()));
-    let (mut frame, mut shown) = *since.read(cx);
-    frame = frame.min(count - 1);
+    let playing = window.use_keyed_state(("picture-frame", at), cx, |_, _| Playing {
+        frame: 0,
+        since: Instant::now(),
+        _next: None,
+    });
+    let (mut frame, mut since) = {
+        let playing = playing.read(cx);
+        (playing.frame.min(count - 1), playing.since)
+    };
     if cx.reduce_motion() || !window.is_window_active() {
         return frame;
     }
     let now = Instant::now();
     let lasts = Duration::from(data.delay(frame));
-    let elapsed = now - shown;
+    let elapsed = now - since;
     if elapsed >= lasts {
         frame = (frame + 1) % count;
         // On time again after a pause, and not once through all that was missed.
         let late = elapsed - lasts;
-        shown = if late < lasts { now - late } else { now };
+        since = if late < lasts { now - late } else { now };
     }
-    since.update(cx, |since, _| *since = (frame, shown));
-    window.request_animation_frame();
+    let left = Duration::from(data.delay(frame)).saturating_sub(now - since);
+    let view = window.current_view();
+    let next = cx.spawn(async move |cx| {
+        cx.background_executor().timer(left).await;
+        cx.update(|cx| cx.notify(view));
+    });
+    playing.update(cx, |playing, _| {
+        *playing = Playing {
+            frame,
+            since,
+            _next: Some(next),
+        };
+    });
     frame
 }
 

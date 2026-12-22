@@ -1045,6 +1045,15 @@ impl Hidegit {
             // A cancelled picker is not an event worth reporting.
             Message::CloneDestinationPicked(_, None) => Task::none(),
 
+            // One that never opened is: the button would seem to do nothing.
+            Message::FolderPickerFailed(why) => {
+                self.app.toast(&UiError {
+                    kind: ErrorKind::NoFolderPicker,
+                    ..UiError::new("the folder picker did not open", why)
+                });
+                Task::none()
+            }
+
             Message::CloneProgress(update) => {
                 if let Some(cloning) = &mut self.cloning {
                     cloning.progress = Some(update);

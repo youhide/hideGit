@@ -61,6 +61,8 @@ pub enum ErrorKind {
     Cancelled { left_a_lock: bool },
     /// This machine has nowhere to keep a token.
     NoKeychain,
+    /// The system has nothing to ask for a folder with.
+    NoFolderPicker,
     /// A file changed on disk since it was read, and was not written over.
     FileChanged,
     /// The forge does not accept the token.
@@ -393,6 +395,8 @@ pub enum Message {
     CloneRequested(String),
     /// The URL and the folder the user picked. `None` means they cancelled.
     CloneDestinationPicked(String, Option<PathBuf>),
+    /// Nobody was asked for a folder, and why.
+    FolderPickerFailed(String),
     /// Progress from the clone in flight.
     CloneProgress(ProgressUpdate),
     /// Git or `ssh` wants to know something of whoever started an operation.

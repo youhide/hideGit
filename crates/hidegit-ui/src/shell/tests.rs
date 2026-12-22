@@ -278,6 +278,28 @@ fn an_open_menu_has_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     );
 }
 
+/// The menus of macOS stay within reach of a panel, and what they open would be over it.
+#[gpui::test]
+fn a_panel_closes_when_something_opens_over_the_window(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    assert!(bench.drawn("picker"));
+    bench
+        .model
+        .clone()
+        .update_in(bench.cx, |model, window, cx| {
+            model.send(Message::PaletteRequested, window, cx);
+        });
+    assert!(!bench.drawn("picker"));
+
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.simulate_keystrokes("j");
+    assert!(
+        matches!(bench.sent().last(), Some(Message::Repo(..))),
+        "the window has the keyboard again"
+    );
+}
+
 /// `s` stages and `j` moves; in a field they are letters, the first one included.
 #[gpui::test]
 fn what_is_typed_in_the_message_is_not_a_shortcut(cx: &mut TestAppContext) {

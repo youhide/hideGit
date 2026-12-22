@@ -383,7 +383,9 @@ fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
         let last = bench.cx.debug_bounds("bar-settings").unwrap();
         let sync = bench.cx.debug_bounds("bar-sync-more").unwrap();
         assert!(last.right() <= px(width), "{width}");
-        assert!(sync.right() <= bench.cx.debug_bounds("bar-search").unwrap().left());
+        // What is between them moves the window.
+        let search = bench.cx.debug_bounds("bar-search").unwrap();
+        assert!(sync.right() + px(GRIP) <= search.left(), "{width}");
     }
 }
 

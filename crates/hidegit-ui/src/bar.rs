@@ -19,6 +19,7 @@ use crate::branches;
 use crate::chrome::{self, TRAFFIC_LIGHTS};
 use crate::components::{Accessible as _, Badge, IconButton};
 use crate::icons::{Icon, icon};
+use crate::layers;
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
@@ -36,6 +37,8 @@ const BRANCH_WIDTH: f32 = 230.;
 const SYNC_WIDTH: f32 = 230.;
 /// What those two give up when the window has the caption buttons as well.
 const LEAST: f32 = 140.;
+/// What of the bar is left empty at the least.
+const GRIP: f32 = 48.;
 
 type Dismiss = Box<dyn Fn(&mut App)>;
 
@@ -75,6 +78,11 @@ impl Bar {
         let Some((open, _)) = &self.open else {
             return;
         };
+        // The menus of macOS reach the search and the like from here too.
+        if layers::covers(self.model.read(cx).state()) {
+            self.open = None;
+            return;
+        }
         let (picker, lists) = match open {
             Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
             Open::Branches(picker) => (picker.clone(), self.branches(cx)),
@@ -172,6 +180,14 @@ impl Bar {
         let tracks = repo.push_target().is_some_and(|to| !to.set_upstream);
         let push = |force| self.sends(Message::Repo(index, RepoMessage::PushRequested { force }));
         let say = |key: &str| text.get(key).to_owned();
+        let without = |is_there: bool, key: &str| {
+            let key = match (has_remote, can_push) {
+                (false, _) => "menu.why.no-remote",
+                (true, false) => "menu.why.no-branch",
+                (true, true) => key,
+            };
+            (!is_there).then(|| say(key))
+        };
 
         let mut items = vec![
             MenuItem::new(
@@ -179,20 +195,20 @@ impl Bar {
                 self.sends(Message::Repo(index, RepoMessage::FetchRequested)),
             )
             .icon(Icon::Refresh)
-            .disabled(!has_remote),
+            .off(without(has_remote, "menu.why.no-remote")),
             MenuItem::new(
                 say("sync.pull"),
                 self.sends(Message::Repo(index, RepoMessage::PullRequested)),
             )
             .icon(Icon::ArrowDown)
-            .disabled(!tracks),
+            .off(without(tracks, "menu.why.not-published")),
             MenuItem::new(say("sync.push"), push(ForceMode::None))
                 .icon(Icon::ArrowUp)
-                .disabled(!can_push),
+                .off(without(can_push, "menu.why.not-published")),
             MenuItem::new(say("sync.push.lease"), push(ForceMode::WithLease))
                 .icon(Icon::Warning)
                 .danger()
-                .disabled(!tracks),
+                .off(without(tracks, "menu.why.not-published")),
         ];
         let add = MenuItem::new(
             say("remote.add"),
@@ -786,7 +802,8 @@ impl Render for Bar {
             .children(
                 repo.map(|(index, repo)| self.sync_cell(index, repo, &state.text, window, cx)),
             )
-            .child(div().flex_1())
+            // However narrow the window is, there is something to move it by.
+            .child(div().flex_1().min_w(px(GRIP)))
             .child(self.right_side(state, cx))
             .children(chrome::captions(window, theme, &state.text))
     }

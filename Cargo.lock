@@ -9532,6 +9532,7 @@ dependencies = [
  "icns",
  "ico",
  "resvg 0.50.0",
+ "serde_json",
  "tempfile",
 ]
 

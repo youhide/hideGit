@@ -69,6 +69,8 @@ jobs:
 
       - run: cargo build --release --locked -p hidegit
 
+      - run: cargo run --locked -p xtask -- licences x86_64-pc-windows-msvc
+
       # The Git that steps in on a machine that has none, or only an old one.
       - name: Git in reserve
         shell: bash
@@ -81,7 +83,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive `
-            -Path target/release/hidegit.exe, target/release/git, LICENSE-MIT, LICENSE-APACHE, README.md `
+            -Path target/release/hidegit.exe, target/release/git, target/release/LICENSES.txt, README.md `
             -DestinationPath "dist/hidegit-$env:VERSION-windows-x86_64.zip"
 
       # Fetched at one version and checked against its hash, because the runner's
@@ -150,6 +152,8 @@ jobs:
 
       - run: cargo build --release --locked -p hidegit
 
+      - run: cargo run --locked -p xtask -- licences x86_64-unknown-linux-gnu
+
       # The `.desktop` entry and the icon set travel with the binary: on
       # Wayland they are what connects the running window to an icon at all.
       # `install.sh` detects this flat layout and installs from it.
@@ -162,7 +166,7 @@ jobs:
           cp packaging/linux/install.sh "$stage/"
           cp packaging/linux/com.youhide.hidegit.desktop "$stage/"
           cp -R assets/generated/hicolor "$stage/"
-          cp LICENSE-MIT LICENSE-APACHE README.md assets/fonts/LICENSE-DejaVu.txt "$stage/"
+          cp target/release/LICENSES.txt README.md "$stage/"
           tar -czf "dist/${stage}.tar.gz" "$stage"
 
       - name: .deb and .rpm
