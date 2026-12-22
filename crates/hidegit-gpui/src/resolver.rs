@@ -5,8 +5,8 @@
 //! which counts the files that are left: they end the operation, not this file.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, FontWeight, IntoElement,
-    ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
+    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
+    ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::i18n::Catalogue;
@@ -19,6 +19,7 @@ use crate::code::{self, Line};
 use crate::components::{Badge, Button, IconButton, Notice, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
@@ -226,7 +227,8 @@ impl Resolver {
             .line_height(px(CODE_LINE))
             .into_any_element()
         };
-        pane(selector, heading, body)
+        let handle = self.sides[which].scroll.0.borrow().base_handle.clone();
+        scroll::reachable(pane(selector, heading, body), handle, theme).into_any_element()
     }
 
     /// What will be written, and where it can be typed.
@@ -264,7 +266,7 @@ impl Resolver {
             .px_2()
             .pb_2()
             .child(self.result.clone());
-        pane("result", heading, field.into_any_element())
+        pane("result", heading, field.into_any_element()).into_any_element()
     }
 
     /// Where among the conflicts this is, and the answers that need no typing.
@@ -392,7 +394,7 @@ fn after(repo: &OpenRepo, text: &Catalogue) -> String {
         .replace("{count}", &others.to_string())
 }
 
-fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> AnyElement {
+fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> Stateful<Div> {
     div()
         .id(selector)
         .debug_selector(move || format!("pane-{selector}"))
@@ -400,11 +402,12 @@ fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> 
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .border_1()
+        .border_color(gpui::transparent_black())
         .flex()
         .flex_col()
         .child(div().flex_none().px_3().py_2().child(heading))
         .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-        .into_any_element()
 }
 
 /// Rebase, cherry-pick and revert replay a commit onto something, so Git's

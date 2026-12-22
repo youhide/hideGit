@@ -24,6 +24,7 @@ use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -482,24 +483,11 @@ impl Layers {
             Named::ArrowDown | Named::ArrowUp | Named::PageDown | Named::PageUp
                 if self.top == Some(Layer::Shortcuts) =>
             {
-                self.scroll_by(key);
+                scroll::by(&self.scroll, key);
                 cx.notify();
             }
             _ => cx.propagate(),
         }
-    }
-
-    fn scroll_by(&self, key: Named) {
-        let page = self.scroll.bounds().size.height * 0.8;
-        let by = match key {
-            Named::ArrowDown => px(-40.),
-            Named::ArrowUp => px(40.),
-            Named::PageDown => -page,
-            _ => page,
-        };
-        let most = self.scroll.max_offset().y;
-        let y = (self.scroll.offset().y + by).clamp(-most, px(0.));
-        self.scroll.set_offset(point(px(0.), y));
     }
 
     /// Moves through the controls of the layer, and never to what is behind it.

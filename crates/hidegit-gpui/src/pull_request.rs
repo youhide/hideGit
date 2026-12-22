@@ -16,6 +16,7 @@ use crate::components::{Badge, Button, Tone, caption};
 use crate::diff::changes;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// An icon, how it is coloured, and the key of what it says. The icons differ
@@ -295,10 +296,14 @@ impl Render for PullRequestView {
             // As it was written. The page renders the Markdown.
             div().child(body.replace("\r\n", "\n"))
         };
-        div()
+        let page = div()
             .id("pull-request")
             .debug_selector(|| "pull-request".into())
             .size_full()
+            .border_1()
+            .border_color(gpui::transparent_black());
+        // Read with the keyboard as well: it is prose, and it can be long.
+        scroll::reachable(page, self.scroll.clone(), theme)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(

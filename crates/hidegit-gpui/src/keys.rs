@@ -105,14 +105,23 @@ fn keystrokes(chord: &str) -> Vec<String> {
     ways
 }
 
+/// Between a list and what is open from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    In,
+    Out,
+}
+
 /// The outermost element of the window: everything else goes inside it.
 ///
 /// `focus` is what has the keyboard when no field does. `step` moves the selection
 /// of the list on screen, and says whether it did: when not, the history moves.
+/// `turn` hears Enter and Escape when they mean nothing to the application.
 pub fn shell(
     model: &Entity<Model>,
     focus: &FocusHandle,
     step: impl Fn(i32, &mut Window, &mut App) -> bool + 'static,
+    turn: impl Fn(Turn, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
     let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
@@ -120,7 +129,7 @@ pub fn shell(
     let pressed = {
         let (model, focus) = (model.clone(), focus.clone());
         move |press: &Press, window: &mut Window, cx: &mut App| {
-            pressed(&model, &focus, &step, &press.0, window, cx);
+            pressed(&model, &focus, &step, &turn, &press.0, window, cx);
         }
     };
     let unbound = {
@@ -144,6 +153,7 @@ fn pressed(
     model: &Entity<Model>,
     focus: &FocusHandle,
     step: &dyn Fn(i32, &mut Window, &mut App) -> bool,
+    turn: &dyn Fn(Turn, &mut Window, &mut App),
     chord: &str,
     window: &mut Window,
     cx: &mut App,
@@ -182,6 +192,13 @@ fn pressed(
         && step(by, window, cx)
     {
         return;
+    }
+    if message.is_nothing() && !modifiers.command() {
+        match key {
+            Key::Named(Named::Enter) => return turn(Turn::In, window, cx),
+            Key::Named(Named::Escape) => return turn(Turn::Out, window, cx),
+            _ => {}
+        }
     }
     if message.is_nothing() {
         // Not hideGit's after all, so whatever has focus may want it.

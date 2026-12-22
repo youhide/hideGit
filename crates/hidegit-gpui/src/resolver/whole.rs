@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Image, IntoElement, Render, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, Image, IntoElement, Render, ScrollHandle,
+    Subscription, Window, div, prelude::*, px,
 };
 use hidegit_app::conflicts::{OnDisk, Version, Whole};
 use hidegit_app::format;
@@ -20,6 +20,7 @@ use crate::components::{Button, Notice, Tone};
 use crate::diff::{framed, image};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::ActiveTheme;
 
 /// Why this is a question, in a sentence.
@@ -41,6 +42,7 @@ pub struct WholeFile {
     /// again for every frame.
     shown: Option<Whole>,
     pictures: [Option<Arc<Image>>; 2],
+    scroll: ScrollHandle,
     _model: Subscription,
 }
 
@@ -59,6 +61,7 @@ impl WholeFile {
             model,
             shown: None,
             pictures: [None, None],
+            scroll: ScrollHandle::new(),
             _model: changed,
         };
         this.refresh(cx);
@@ -209,11 +212,13 @@ impl Render for WholeFile {
                     ),
             )
             .child(
-                div()
-                    .id("whole-body")
+                scroll::reachable(div().id("whole-body"), self.scroll.clone(), theme)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .p_3()
                     .flex()
                     .flex_col()

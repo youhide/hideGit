@@ -797,6 +797,12 @@ they are drawn, and the one with the keyboard has an accent edge. `↑` and `↓
 column shows, the files or the commits. `Space` does nothing on a file in conflict, because staging it
 tells Git it is resolved.
 
+`Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`
+leaves a pull request or a stash for what the column shows. The two sides of a conflict, a whole file
+and a pull request take the keyboard themselves, and the arrows, `PageUp`, `PageDown`, `Home` and `End`
+scroll them. When the control with the keyboard goes away or turns off, `Tab` goes on from the part of
+the window it was in.
+
 In the iced window, `↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
 staging view they move the file row — the row `Space` stages, which before this could only be moved
 with the mouse. With nothing selected the first press enters the list rather than stepping into its

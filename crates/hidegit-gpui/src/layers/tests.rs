@@ -1,9 +1,6 @@
 //! The layers, driven by the keyboard and the pointer.
 
-use gpui::{
-    KeyUpEvent, Keystroke, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
-    WindowAppearance,
-};
+use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, WindowAppearance};
 use hidegit_app::fixtures::commits;
 use hidegit_app::keymap::Keymap;
 use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
@@ -46,8 +43,7 @@ impl Bench<'_> {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
-        self.cx.run_until_parked();
+        crate::press_keys(self.cx, keys);
     }
 
     fn at(&mut self, selector: &'static str) -> Point<Pixels> {
@@ -152,11 +148,6 @@ fn enter_presses_the_button_that_has_the_keyboard(cx: &mut TestAppContext) {
     // One tab from the question is Cancel, and Enter there must not discard.
     let mut bench = bench(cx, confirming());
     bench.keys("tab enter");
-    // A key presses on the way down and clicks on the way up, like the pointer.
-    bench.cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("enter").expect("a key"),
-    });
-    bench.cx.run_until_parked();
     let sent = bench.sent();
     assert!(
         matches!(sent.as_slice(), [Message::ConfirmationDismissed]),

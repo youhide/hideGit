@@ -45,8 +45,7 @@ impl Bench<'_> {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
-        self.cx.run_until_parked();
+        crate::press_keys(self.cx, keys);
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -384,4 +383,81 @@ fn a_long_side_is_only_drawn_where_it_is_seen(cx: &mut TestAppContext) {
     });
     bench.cx.run_until_parked();
     assert!(bench.drawn("ours-0"));
+}
+
+#[gpui::test]
+fn a_file_is_resolved_without_the_pointer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    let has = |bench: &mut Bench<'_>| bench.cx.update(|window, cx| window.focused(cx));
+    let list = has(&mut bench);
+    // Ours, the result, theirs, the next conflict, and what to take.
+    bench.keys("enter tab tab tab tab space");
+    for at in 1..3 {
+        bench.keys("secondary-] space");
+        assert_eq!(bench.chosen(at), Resolution::Ours);
+    }
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+    // Theirs, both, starting over, the whole file, and being done.
+    bench.keys("tab tab tab tab tab enter");
+    assert!(bench.marked());
+    bench.keys("escape");
+    assert!(has(&mut bench) == list, "back in the list");
+}
+
+/// It once left the keyboard at the top of the window.
+#[gpui::test]
+fn a_button_that_goes_away_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.keys("enter tab tab tab tab space");
+    bench.keys("tab tab tab space");
+    assert!(!bench.drawn("start-over"));
+    assert_eq!(bench.chosen(0), Resolution::Unresolved);
+    bench.keys("tab tab");
+    bench.cx.simulate_input("typed");
+    let typed = Resolution::Custom(vec!["typed".to_owned()]);
+    assert_eq!(bench.chosen(0), typed, "the second control is the result");
+    // Out of the field, and on from there.
+    bench.keys("escape tab tab tab tab tab space");
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+}
+
+#[gpui::test]
+fn a_long_side_is_read_with_the_keyboard(cx: &mut TestAppContext) {
+    let many: String = (0..200).map(|at| format!("line {at}\n")).collect();
+    let marked = format!("<<<<<<< HEAD\n{many}=======\nshort\n>>>>>>> main\n");
+    let mut state = sample::conflicted();
+    let file = hidegit_core::conflict::parse(&marked).unwrap();
+    state.app.repos[0].resolver = Some(Open::new("src/lanes.rs".into(), file));
+    let mut bench = bench(cx, state);
+    bench.keys("enter pagedown pagedown");
+    assert!(!bench.drawn("ours-0") && !bench.drawn("ours-199"));
+    bench.keys("end");
+    assert!(bench.drawn("ours-199"));
+    bench.keys("home down down");
+    assert!(!bench.drawn("ours-0") && bench.drawn("ours-4"));
+}
+
+#[gpui::test]
+fn a_whole_file_is_settled_without_the_pointer(cx: &mut TestAppContext) {
+    let sides = [FILE, None];
+    let state = sample::whole(
+        "logo.bin",
+        ConflictKind::DeletedByThem,
+        sides,
+        OnDisk::Ready,
+    );
+    let mut bench = bench(cx, state);
+    let last = |bench: &mut Bench<'_>| {
+        let sent = |model: &Model, _: &App| model.sent().last().cloned();
+        match bench.model.read_with(bench.cx, sent) {
+            Some(Message::Repo(0, message)) => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    bench.keys("enter tab space");
+    let taken = last(&mut bench);
+    assert!(matches!(taken, RepoMessage::ConflictTaken(Take::Ours)));
+    bench.keys("tab tab enter");
+    let taken = last(&mut bench);
+    assert!(matches!(taken, RepoMessage::ConflictTaken(Take::Neither)));
 }
