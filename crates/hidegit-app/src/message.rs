@@ -394,6 +394,8 @@ pub enum Message {
     /// `RepositoryOpened` so that message keeps its shape, and sent after it, so
     /// the banner clears once the repository is actually on screen.
     OpeningFinished(u64),
+    /// It has been on screen for a moment, and hideGit is still there.
+    OpeningProven(u64),
     /// A URL to clone. The destination is asked for next, with the platform's own
     /// picker — pointing at a folder beats typing a path.
     CloneRequested(String),

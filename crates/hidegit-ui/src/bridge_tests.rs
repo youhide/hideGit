@@ -464,6 +464,8 @@ impl Model {
 struct Places(Arc<std::sync::Mutex<Vec<crate::model::Placement>>>);
 
 impl crate::model::Keeper for Places {
+    fn ended(&mut self) {}
+
     fn notice(&mut self, _: &Message) {}
     fn keep(&mut self, _: &mut hidegit_app::state::App) {}
     fn moved(&mut self, to: crate::model::Placement, _: &hidegit_app::state::App) {

@@ -234,6 +234,8 @@
 "toast.detached.body" = "Faça checkout de uma branch primeiro."
 "toast.neither-branch.title" = "A branch atual não é {source} nem {target}, então não há como fazer merge ou rebase"
 "toast.neither-branch.body" = "Faça checkout de {source} ou de {target} primeiro."
+"toast.not-again.title" = "{path} não foi aberto"
+"toast.not-again.body" = "Da última vez, o hideGit terminou enquanto o abria. Para tentar de novo, escolha-o na lista de repositórios."
 "toast.panic.title" = "Algo deu errado na última vez que o hideGit rodou"
 "toast.panic.body" = "Um relatório foi gravado em:\n{path}\n\nEle é local — nada foi enviado para lugar nenhum. Leia antes de anexá-lo a uma issue."
 "toast.update.found.title" = "O hideGit {version} está disponível"

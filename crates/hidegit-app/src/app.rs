@@ -379,6 +379,9 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
     Task::stream(stream).chain(Task::done(Message::OpeningFinished(id)))
 }
 
+/// How long a repository has to be open before hideGit believes that it can be.
+const PROVEN: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl Hidegit {
     pub fn new(
         initial: Vec<PathBuf>,
@@ -698,6 +701,7 @@ impl Hidegit {
                     path: path.clone(),
                     phase: crate::state::OpenPhase::Opening,
                 });
+                self.app.unproven.push((id, path.clone()));
                 opening(id, path)
             }
 
@@ -710,6 +714,14 @@ impl Hidegit {
 
             Message::OpeningFinished(id) => {
                 self.app.opening.retain(|opening| opening.id != id);
+                // Beside what follows, and not before it.
+                Task::perform(async { tokio::time::sleep(PROVEN).await }, move |()| {
+                    Message::OpeningProven(id)
+                })
+            }
+
+            Message::OpeningProven(id) => {
+                self.app.unproven.retain(|(unproven, _)| *unproven != id);
                 Task::none()
             }
 

@@ -183,6 +183,39 @@ fn it_opens_where_it_was_left_unless_it_is_told_where() {
         let paths = app.app.opening.iter().map(|opening| opening.path.clone());
         paths.collect::<Vec<_>>()
     };
-    assert_eq!(opening(Vec::new()), [last]);
+    assert_eq!(opening(Vec::new()), std::slice::from_ref(&last));
     assert_eq!(opening(vec![told.clone()]), [told]);
+
+    // The last start ended in it.
+    let session = Session {
+        crashed_opening: vec![last.clone()],
+        ..session
+    };
+    let (app, _) = application(Vec::new(), None, &Config::default(), &session);
+    assert!(app.app.opening.is_empty());
+    let toast = app.app.toasts.first().expect("it is said");
+    assert!(toast.summary.contains(&last.display().to_string()));
+    let (app, _) = application(vec![last], None, &Config::default(), &session);
+    assert_eq!(app.app.opening.len(), 1, "asked for by name");
+}
+
+#[test]
+fn what_is_opening_is_written_down_until_it_has_been_open_for_a_moment() {
+    let mut bench = bench();
+    let left = |bench: &Bench| {
+        // As the next start sees it, when this one is killed now.
+        std::fs::read_to_string(bench.dir.path().join("being-opened.txt")).unwrap_or_default()
+    };
+    bench.keeper.mark = Some(Mark::in_folder(bench.dir.path()));
+    bench.send(Message::OpenRepository("/slow".into()));
+    assert_eq!(left(&bench), "/slow\n");
+    let id = bench.app.app.opening[0].id;
+    bench.send(Message::OpeningFinished(id));
+    assert_eq!(left(&bench), "/slow\n", "it may still fail to draw");
+    bench.send(Message::OpeningProven(id));
+    assert_eq!(left(&bench), "");
+
+    bench.send(Message::OpenRepository("/another".into()));
+    bench.keeper.ended();
+    assert_eq!(left(&bench), "", "it was asked to end");
 }

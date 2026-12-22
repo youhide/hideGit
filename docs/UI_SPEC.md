@@ -134,7 +134,9 @@ clones another. The right button closes an open one and takes a recent one off t
 an open one.
 
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
-gone. Paths given on the command line open one each instead.
+gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last
+is on screen. When the last run ended while it was opening that repository, or within three seconds of it, hideGit
+opens none and says which.
 
 **The second is the branch**, or the operation that owns it: *Rebasing*, *Merging*. It opens the
 [branch selector](#branch-selector).

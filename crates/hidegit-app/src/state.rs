@@ -1592,6 +1592,9 @@ pub struct App {
     /// A list rather than one, because two paths on the command line are read
     /// at the same time and a single slot would show whichever reported last.
     pub opening: Vec<Opening>,
+    /// Those, and the ones that opened a moment ago. hideGit has not shown yet that it
+    /// survives them.
+    pub unproven: Vec<(u64, PathBuf)>,
     next_opening: u64,
     /// A chord prefix waiting for the key that completes it.
     ///
@@ -1675,6 +1678,7 @@ impl Default for App {
             text: Catalogue::default(),
             follows_system: true,
             opening: Vec::new(),
+            unproven: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
             chord: None,
