@@ -51,7 +51,7 @@ pub struct Placement {
 }
 
 /// How long a window has to stay put before where it is is written down. A drag
-/// reports every frame.
+/// reports every frame. Leaving does not wait.
 const SETTLED: Duration = Duration::from_millis(500);
 
 /// The application, and everything it has going on.
@@ -66,6 +66,8 @@ pub struct Model {
     _activation: Option<Subscription>,
     /// Watches the window move, and waits for it to stop.
     _bounds: Option<Subscription>,
+    /// Where it has got to, until that is written down.
+    moved: Option<Placement>,
     settling: Option<gpui::Task<()>>,
 }
 
@@ -166,12 +168,20 @@ impl Model {
         });
 
         let bounds = cx.observe_window_bounds(window, |model, window, cx| {
-            model.settling = Some(cx.spawn_in(window, async move |model, cx| {
+            model.moved = Some(placement(window, cx));
+            model.settling = Some(cx.spawn(async move |model, cx| {
                 cx.background_executor().timer(SETTLED).await;
                 // The window may have closed meanwhile.
-                let _ = model.update_in(cx, |model, window, cx| model.moved(window, cx));
+                let _ = model.update(cx, |model, _| model.settle());
             }));
         });
+        // The two ways out: the application quits, or its window closes.
+        cx.on_app_quit(|model, _| {
+            model.settle();
+            std::future::ready(())
+        })
+        .detach();
+        cx.on_release(|model, _| model.settle()).detach();
 
         let mut model = Self {
             state,
@@ -187,6 +197,7 @@ impl Model {
             sent: Vec::new(),
             _activation: Some(activation),
             _bounds: Some(bounds),
+            moved: None,
             settling: None,
         };
         model.start(task);
@@ -200,21 +211,11 @@ impl Model {
         self
     }
 
-    /// Has the place of the window written down.
-    fn moved(&mut self, window: &Window, cx: &gpui::App) {
-        let Some(keeper) = &mut self.keeper else {
-            return;
-        };
-        // Of a window that fills the screen, where it goes back to.
-        let bounds = window.window_bounds().get_bounds();
-        let display = window.display(cx).and_then(|display| display.uuid().ok());
-        let to = Placement {
-            width: bounds.size.width.into(),
-            height: bounds.size.height.into(),
-            origin: Some((bounds.origin.x.into(), bounds.origin.y.into())),
-            display: display.map(|uuid| uuid.to_string()),
-        };
-        keeper.moved(to, &self.state.app);
+    /// Has the place of the window written down, if it moved.
+    fn settle(&mut self) {
+        if let (Some(to), Some(keeper)) = (self.moved.take(), &mut self.keeper) {
+            keeper.moved(to, &self.state.app);
+        }
     }
 
     pub fn state(&self) -> &Hidegit {
@@ -342,6 +343,18 @@ impl Model {
     }
 }
 
+fn placement(window: &Window, cx: &gpui::App) -> Placement {
+    // Of a window that fills the screen, where it goes back to.
+    let bounds = window.window_bounds().get_bounds();
+    let display = window.display(cx).and_then(|display| display.uuid().ok());
+    Placement {
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+        origin: Some((bounds.origin.x.into(), bounds.origin.y.into())),
+        display: display.map(|uuid| uuid.to_string()),
+    }
+}
+
 impl Live {
     fn launch(&self, job: &Running) -> Option<AbortHandle> {
         let items = self.items.clone();
@@ -391,6 +404,7 @@ impl Model {
             sent: Vec::new(),
             _activation: None,
             _bounds: None,
+            moved: None,
             settling: None,
         }
     }

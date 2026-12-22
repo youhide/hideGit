@@ -458,3 +458,59 @@ impl Model {
             .collect()
     }
 }
+
+/// Remembers where it was told the window is.
+#[derive(Clone, Default)]
+struct Places(Arc<std::sync::Mutex<Vec<crate::model::Placement>>>);
+
+impl crate::model::Keeper for Places {
+    fn notice(&mut self, _: &Message) {}
+    fn keep(&mut self, _: &mut hidegit_app::state::App) {}
+    fn moved(&mut self, to: crate::model::Placement, _: &hidegit_app::state::App) {
+        self.0.lock().unwrap().push(to);
+    }
+}
+
+fn moved_window(cx: &mut TestAppContext) -> (Opened<'_>, Places) {
+    let places = Places::default();
+    let keeper = Box::new(places.clone());
+    let (view, cx) = window(cx, move |window, cx| {
+        Model::new(Hidegit::default(), Task::none(), window, cx)
+            .expect("tokio starts")
+            .kept_by(keeper)
+    });
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.simulate_resize(gpui::size(px(1100.), px(720.)));
+    ((view, cx), places)
+}
+
+fn widths(places: &Places) -> Vec<f32> {
+    let places = places.0.lock().unwrap();
+    places.iter().map(|place| place.width).collect()
+}
+
+#[gpui::test]
+fn where_the_window_stops_is_written_down_once(cx: &mut TestAppContext) {
+    let ((_, cx), places) = moved_window(cx);
+    assert!(widths(&places).is_empty(), "it is still moving");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(widths(&places), [1100.]);
+}
+
+#[gpui::test]
+fn a_window_closed_while_it_moves_is_written_down_too(cx: &mut TestAppContext) {
+    let ((view, cx), places) = moved_window(cx);
+    drop(view);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(widths(&places), [1100.]);
+}
+
+#[gpui::test]
+fn quitting_while_the_window_moves_writes_it_down(cx: &mut TestAppContext) {
+    let ((_view, cx), places) = moved_window(cx);
+    cx.cx.quit();
+    assert_eq!(widths(&places), [1100.]);
+}

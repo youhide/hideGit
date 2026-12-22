@@ -14,7 +14,9 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
-use crate::components::{Button, Checkbox, Checked};
+use crate::bar::sends;
+use crate::branches;
+use crate::components::{Button, Checkbox, Checked, IconButton};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -237,6 +239,29 @@ impl Changes {
             let menu = outside.into_iter().fold(menu, Menu::item);
             menu.separator().item(discard)
         });
+        self.show_menu(menu, window, cx);
+    }
+
+    /// Opens the ways to stash what is listed, under the button at `at`.
+    fn open_stashes(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.model.read(cx).state().app;
+        let Some(repo) = state.active_repo() else {
+            return;
+        };
+        let items = branches::stashes_to_make(repo)
+            .into_iter()
+            .map(|(all, key)| {
+                let prompt = branches::new_stash(all, &state.text);
+                let asks = Message::PromptRequested(Box::new(prompt));
+                MenuItem::new(state.text.get(key).to_owned(), sends(&self.model, asks))
+                    .icon(Icon::Stash)
+            });
+        let items: Vec<_> = items.collect();
+        let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
+        self.show_menu(menu, window, cx);
+    }
+
+    fn show_menu(&mut self, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
@@ -324,7 +349,19 @@ impl Changes {
 
     fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let text = &self.model.read(cx).state().app.text;
+        let state = &self.model.read(cx).state().app;
+        let text = &state.text;
+        let stashes = state
+            .active_repo()
+            .is_some_and(|repo| !branches::stashes_to_make(repo).is_empty());
+        let stash = stashes.then(|| {
+            let label = text.get("changes.stash").to_owned();
+            IconButton::new("changes-stash", Icon::Stash, label).on_click(cx.listener(
+                |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_stashes(event.position(), window, cx);
+                },
+            ))
+        });
         let count = self.files.len();
         let label = text
             .plural(count, "changes.count.one", "changes.count.other")
@@ -354,7 +391,8 @@ impl Changes {
                             this.toggle_all(stage, window, cx);
                         }),
                     ))
-                    .child(label),
+                    .child(div().flex_1().child(label))
+                    .children(stash),
             )
     }
 

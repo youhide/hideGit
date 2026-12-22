@@ -837,6 +837,24 @@ impl Hidegit {
                 Task::none()
             }
 
+            Message::UpdateChecked(None) => Task::none(),
+            Message::UpdateChecked(Some(update)) => {
+                if self.app.announced_update.as_deref() != Some(update.tag.as_str()) {
+                    let text = &self.app.text;
+                    let current = env!("CARGO_PKG_VERSION");
+                    let said = UiError::new(
+                        text.fill("toast.update.title", &[("version", &update.tag)]),
+                        text.fill(
+                            "toast.update.body",
+                            &[("current", &current), ("url", &update.url)],
+                        ),
+                    );
+                    self.app.toast(&said);
+                    self.app.announced_update = Some(update.tag);
+                }
+                Task::none()
+            }
+
             Message::ConfirmationAccepted => match self.app.confirming.take() {
                 Some(confirmation) => Task::done(*confirmation.action),
                 None => Task::none(),
@@ -4881,6 +4899,27 @@ mod tests {
         let _ = app.update(Message::Repo(0, RepoMessage::CommitActionsRequested(id)));
 
         assert!(app.app.sheet.is_none());
+    }
+
+    #[test]
+    fn a_newer_hidegit_is_announced_once() {
+        let mut app = Hidegit::default();
+        let found = |tag: &str| {
+            Message::UpdateChecked(Some(Box::new(hidegit_forge::update::Update {
+                tag: tag.to_owned(),
+                url: "https://example.invalid/release".to_owned(),
+            })))
+        };
+        let _ = app.update(Message::UpdateChecked(None));
+        assert!(app.app.toasts.is_empty(), "nothing newer is no news");
+
+        let _ = app.update(found("v9.0.0"));
+        let _ = app.update(found("v9.0.0"));
+        assert_eq!(app.app.toasts.len(), 1);
+        assert!(app.app.toasts[0].summary.contains("v9.0.0"));
+
+        let _ = app.update(found("v9.1.0"));
+        assert_eq!(app.app.toasts.len(), 2);
     }
 
     #[test]

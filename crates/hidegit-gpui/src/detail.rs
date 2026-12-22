@@ -13,7 +13,7 @@ use gpui::{
 use hidegit_app::format::timestamp;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::Split;
-use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
+use hidegit_app::message::{LayoutMessage, Message, RepoMessage, UiError};
 use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Selection};
 use hidegit_core::model::{ChangeStatus, CommitDetail};
 
@@ -25,7 +25,7 @@ use crate::icons::Icon;
 use crate::model::Model;
 use crate::pull_request::PullRequestView;
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::theme::{ActiveTheme, MONOSPACE};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const ROW: f32 = 28.;
 /// How much a long message may take before it scrolls.
@@ -471,11 +471,46 @@ impl Render for Detail {
             }
             DetailPane::WorkingDirectory { .. } => base.child(self.reading(repo)),
             DetailPane::Loading => base.child(said(text.get("detail.loading").to_owned(), theme)),
-            DetailPane::Failed(error) => base.child(said(error.summary.clone(), theme)),
+            DetailPane::Failed(error) => base.child(failure(error, theme)),
             DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
             DetailPane::Empty => base,
         }
     }
+}
+
+/// What went wrong, with Git's own words under it at whatever length they are.
+fn failure(error: &UiError, theme: Theme) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(600.))
+                .text_center()
+                .text_color(theme.danger)
+                .child(error.summary.clone()),
+        )
+        .when(!error.details.is_empty(), |pane| {
+            pane.child(
+                div()
+                    .id("failure-details")
+                    .debug_selector(|| "failure-details".into())
+                    .max_w(px(600.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .font_family(MONOSPACE)
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(error.details.clone()),
+            )
+        })
 }
 
 #[cfg(test)]

@@ -4452,6 +4452,7 @@ dependencies = [
  "hidegit-app",
  "hidegit-core",
  "hidegit-forge",
+ "image",
  "time",
  "tokio",
  "tracing",

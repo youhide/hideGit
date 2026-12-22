@@ -20,6 +20,8 @@ gpui_platform.workspace = true
 hidegit-app.workspace = true
 hidegit-core.workspace = true
 hidegit-forge.workspace = true
+# The window's icon, in the type GPUI takes it in.
+image = { version = "0.25", default-features = false, features = ["png"] }
 time = { workspace = true, optional = true }
 # GPUI has an executor of its own. This one runs what `hidegit-app` hands over,
 # because `spawn_blocking`, its timers and the forge client need tokio.

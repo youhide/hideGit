@@ -306,3 +306,15 @@ fn closing_blame_gives_the_diff_back(cx: &mut TestAppContext) {
     bench.click("blame-close");
     assert!(bench.drawn("diff") && !bench.drawn("blame"));
 }
+
+#[gpui::test]
+fn what_git_said_when_it_failed_can_be_read_to_the_end(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    let details = "fatal: it did not work\n".repeat(400);
+    state.app.repos[0].detail = DetailPane::Failed(UiError::new("It did not work", details));
+    let bench = bench(cx, state);
+    bench.cx.run_until_parked();
+    let pane = bench.cx.debug_bounds("detail").expect("drawn");
+    let said = bench.cx.debug_bounds("failure-details").expect("drawn");
+    assert!(said.bottom() <= pane.bottom(), "it scrolls inside the pane");
+}

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::{
     Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
     Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
 };
 
 use crate::components::{Button, IconButton, Segmented, Tone, Tooltip, caption};
@@ -497,7 +497,7 @@ impl Picker {
             )
             .children(row.detail.clone().map(|detail| {
                 div()
-                    .max_w(px(140.))
+                    .max_w(relative(0.55))
                     .truncate()
                     .text_xs()
                     .text_color(theme.muted)

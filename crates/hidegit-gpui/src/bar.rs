@@ -10,7 +10,7 @@ use gpui::{
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
-use hidegit_app::state::{App as State, OpenRepo, Operation, Prompt, PromptField, PromptKind};
+use hidegit_app::state::{App as State, OpenRepo, Operation};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::{ForceMode, StartPoint};
 use hidegit_forge::PrRole;
@@ -129,6 +129,8 @@ impl Bar {
         if lists.is_empty() {
             return;
         }
+        // Worktrees and submodules add their names to the row of lists.
+        let width = if lists.len() > 5 { 620. } else { 440. };
         let text = self.model.read(cx).state().app.text.clone();
         let new = self.sends(Message::PromptRequested(Box::new(branches::new_branch(
             StartPoint::Head,
@@ -142,7 +144,7 @@ impl Bar {
                 window,
                 cx,
             )
-            .width(px(440.))
+            .width(px(width))
             .action(Action::new(
                 Icon::Plus,
                 text.get("branch.new").to_owned(),
@@ -203,7 +205,9 @@ impl Bar {
         ];
         let add = MenuItem::new(
             say("remote.add"),
-            self.sends(Message::PromptRequested(Box::new(add_remote(&text)))),
+            self.sends(Message::PromptRequested(Box::new(branches::add_remote(
+                &text,
+            )))),
         )
         .icon(Icon::Plus);
 
@@ -360,19 +364,6 @@ pub(crate) fn sends(
 fn active(state: &State) -> Option<(usize, &OpenRepo)> {
     let index = state.active?;
     Some((index, state.repos.get(index)?))
-}
-
-fn add_remote(text: &Catalogue) -> Prompt {
-    let say = |key: &str| text.get(key).to_owned();
-    Prompt {
-        kind: PromptKind::AddRemote,
-        title: say("remote.add.title"),
-        confirm_label: say("remote.add.confirm"),
-        fields: vec![
-            PromptField::new(say("remote.name"), "origin"),
-            PromptField::new("URL", "https://example.com/repo.git"),
-        ],
-    }
 }
 
 /// What the branch cell calls itself: Git's own word for an operation that owns
@@ -599,7 +590,9 @@ impl Bar {
         };
         let act = match sync.message() {
             Some(message) => self.sends(Message::Repo(index, message)),
-            None => self.sends(Message::PromptRequested(Box::new(add_remote(text)))),
+            None => self.sends(Message::PromptRequested(Box::new(branches::add_remote(
+                text,
+            )))),
         };
         div()
             .h_full()

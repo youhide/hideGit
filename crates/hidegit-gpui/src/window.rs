@@ -1,5 +1,7 @@
 //! The window, and starting the application in it.
 
+use std::sync::Arc;
+
 use gpui::{
     App, AppContext as _, Bounds, DisplayId, Pixels, TitlebarOptions, WindowBounds,
     WindowDecorations, WindowOptions, point, px, size,
@@ -12,6 +14,26 @@ use crate::{Assets, Model, Theme, keys, menus};
 
 /// Where macOS puts the close button, so that it sits in the middle of the bar.
 pub const TRAFFIC_LIGHT: (f32, f32) = (18., 19.);
+
+/// What Wayland calls `app_id` and X11 `WM_CLASS`.
+///
+/// A desktop finds an application's name and icon by looking for a `.desktop`
+/// file called this, so it has to be the name of the one in `packaging/linux`.
+/// The bundle on macOS and the configuration's directory are called it too.
+pub const APPLICATION_ID: &str = "com.youhide.hidegit";
+
+/// The icon of the window, which `cargo run -p xtask -- icons` draws.
+const ICON: &[u8] = include_bytes!("../../../assets/generated/window-icon-256.png");
+
+fn icon() -> Option<Arc<image::RgbaImage>> {
+    match image::load_from_memory_with_format(ICON, image::ImageFormat::Png) {
+        Ok(icon) => Some(Arc::new(icon.into_rgba8())),
+        Err(error) => {
+            tracing::warn!(%error, "the window has no icon");
+            None
+        }
+    }
+}
 
 /// Where to open the window: where it was, if that display is still there and
 /// the window would be reachable on it, and otherwise in the middle.
@@ -65,7 +87,10 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
             // The bar is the title bar and moves the window itself.
             app_owns_titlebar_drag: true,
             window_decorations: Some(WindowDecorations::Client),
-            app_id: Some("hidegit".into()),
+            app_id: Some(APPLICATION_ID.into()),
+            // X11 is the only one to ask: macOS takes it from the bundle, Windows
+            // from the executable, and Wayland from the `.desktop` file.
+            icon: cfg!(target_os = "linux").then(icon).flatten(),
             ..WindowOptions::default()
         };
 
@@ -107,6 +132,15 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_has_an_icon_and_the_name_of_the_desktop_file() {
+        assert_eq!(icon().expect("it decodes").dimensions(), (256, 256));
+
+        let packaging = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/linux");
+        let entry = std::path::Path::new(packaging).join(format!("{APPLICATION_ID}.desktop"));
+        assert!(entry.is_file(), "{} is not there", entry.display());
+    }
 
     #[test]
     fn a_window_is_reopened_only_where_it_can_be_taken_hold_of() {

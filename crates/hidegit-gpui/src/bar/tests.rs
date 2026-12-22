@@ -386,3 +386,90 @@ fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
         assert!(sync.right() <= bench.cx.debug_bounds("bar-search").unwrap().left());
     }
 }
+
+/// Opens the selector on the list at `at` and returns the bench.
+fn selector(cx: &mut TestAppContext, state: Hidegit, at: usize) -> Bench<'_> {
+    let bench = bench(cx, state);
+    bench.cx.update(|window, cx| {
+        bench
+            .bar
+            .update(cx, |bar, cx| bar.open_branches(at, window, cx));
+    });
+    bench
+}
+
+const TAGS: usize = 2;
+const STASHES: usize = 3;
+const REMOTES: usize = 4;
+
+#[gpui::test]
+fn a_tag_is_made_from_the_list_of_tags(cx: &mut TestAppContext) {
+    for (button, annotated) in [("picker-action-0", false), ("picker-action-1", true)] {
+        let mut bench = selector(cx, sample::repository(), TAGS);
+        bench.click(button);
+        let sent = bench.sent();
+        let [Message::PromptRequested(prompt)] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        let kind = PromptKind::NewTag {
+            at: StartPoint::Head,
+            annotated,
+        };
+        assert_eq!(prompt.kind, kind);
+        assert_eq!(prompt.fields.len(), 1 + usize::from(annotated));
+    }
+}
+
+#[gpui::test]
+fn a_stash_is_offered_for_what_it_would_take(cx: &mut TestAppContext) {
+    let mut bench = selector(cx, sample::repository(), STASHES);
+    assert!(!bench.drawn("picker-action-0"), "nothing has changed");
+
+    // Some tracked and one untracked, then only the untracked one.
+    let mut untracked = sample::changed();
+    untracked.app.repos[0].status.staged.clear();
+    untracked.app.repos[0].status.unstaged.clear();
+    for (state, expected) in [
+        (sample::changed(), &[false, true][..]),
+        (untracked, &[true][..]),
+    ] {
+        let mut bench = selector(cx, state, STASHES);
+        for (at, untracked) in expected.iter().enumerate() {
+            bench.cx.update(|window, cx| {
+                bench
+                    .bar
+                    .update(cx, |bar, cx| bar.open_branches(STASHES, window, cx));
+            });
+            bench.click(["picker-action-0", "picker-action-1"][at]);
+            assert!(matches!(
+                bench.sent().last(),
+                Some(Message::PromptRequested(prompt))
+                    if prompt.kind == PromptKind::StashPush { include_untracked: *untracked }
+            ));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_remote_is_given_another_url_or_removed_from_the_list_of_remotes(cx: &mut TestAppContext) {
+    let mut bench = selector(cx, sample::repository(), REMOTES);
+    bench.click("picker-row-0");
+    let sent = bench.sent();
+    let [Message::PromptRequested(prompt)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let remote = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].remotes[0].clone()
+    });
+    assert_eq!(prompt.kind, PromptKind::EditRemote { name: remote.name });
+    assert_eq!(prompt.fields[0].value, remote.fetch_url);
+
+    let mut bench = selector(cx, sample::repository(), REMOTES);
+    bench.press("picker-row-0", MouseButton::Right);
+    bench.cx.simulate_keystrokes("up enter");
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::RemoteRemoveRequested(name))] if name == "origin"
+    ));
+}

@@ -191,3 +191,29 @@ fn the_last_commit_is_undone_from_the_composer(cx: &mut TestAppContext) {
         [RepoMessage::UndoCommitRequested]
     ));
 }
+
+#[gpui::test]
+fn what_is_listed_can_be_stashed_from_above_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("changes-stash");
+    bench.click("menu-item-1");
+    let prompt = bench.model.read_with(bench.cx, |model, _| {
+        model.sent().iter().find_map(|message| match message {
+            Message::PromptRequested(prompt) => Some(prompt.kind.clone()),
+            _ => None,
+        })
+    });
+    let expected = hidegit_app::state::PromptKind::StashPush {
+        include_untracked: true,
+    };
+    assert_eq!(prompt, Some(expected));
+}
+
+#[gpui::test]
+fn files_in_conflict_cannot_be_stashed(cx: &mut TestAppContext) {
+    let state = sample::conflicted();
+    let bench = bench(cx, state);
+    bench.cx.run_until_parked();
+    assert!(bench.cx.debug_bounds("changes-all").is_some());
+    assert!(bench.cx.debug_bounds("changes-stash").is_none());
+}

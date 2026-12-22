@@ -13,12 +13,12 @@ use gpui::{
 use hidegit_app::Hidegit;
 use hidegit_app::conflicts::{OnDisk, Version};
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::message::{Message, RepoMessage, UiError};
 use hidegit_app::state::{
     DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
 };
 use hidegit_core::conflict::Resolution;
-use hidegit_core::model::{ConflictKind, RepoState};
+use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
 use hidegit_core::ops::RebaseAction;
@@ -54,6 +54,44 @@ fn over(message: Message) -> Hidegit {
         });
         search.results.hits = hits.collect();
     }
+    state
+}
+
+fn in_portuguese(mut state: Hidegit) -> Hidegit {
+    state.app.text = Catalogue::for_locale("pt-BR");
+    state
+}
+
+/// With every list the branch selector can have.
+fn with_everything() -> Hidegit {
+    let mut state = in_portuguese(sample::repository());
+    let repo = &mut state.app.repos[0];
+    let here = Worktree {
+        path: "/home/someone/hideGit".into(),
+        head: Some(repo.head.clone()),
+        is_current: true,
+        is_main: true,
+        locked: None,
+        prunable: false,
+    };
+    repo.worktrees = vec![here.clone(), here];
+    repo.submodules = vec![Submodule {
+        name: "thing".to_owned(),
+        path: "vendor/thing".into(),
+        url: String::new(),
+        branch: None,
+        recorded: None,
+        checked_out: None,
+    }];
+    repo.remotes[0].fetch_url = "https://github.com/youhide/hideGit".to_owned();
+    state
+}
+
+fn failed() -> Hidegit {
+    let mut state = sample::commit();
+    let details = "fatal: bad object 41c2f0a\nerror: the pack is cut short\n".repeat(30);
+    let error = UiError::new("The commit could not be read", details);
+    state.app.repos[0].detail = DetailPane::Failed(error);
     state
 }
 
@@ -272,6 +310,24 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
         }),
+        (
+            "tags",
+            in_portuguese(sample::repository()),
+            |bar, window, cx| {
+                bar.open_branches(2, window, cx);
+            },
+        ),
+        (
+            "stashes",
+            in_portuguese(sample::changed()),
+            |bar, window, cx| {
+                bar.open_branches(3, window, cx);
+            },
+        ),
+        ("remotes", with_everything(), |bar, window, cx| {
+            bar.open_branches(4, window, cx);
+        }),
+        ("failed", failed(), |_, _, _| {}),
         ("repositories", sample::repository(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),

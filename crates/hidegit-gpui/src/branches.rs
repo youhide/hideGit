@@ -1,5 +1,5 @@
-//! What the branch selector holds: branches, pull requests, tags, stashes, and
-//! the worktrees and submodules of a repository that has any.
+//! What the branch selector holds: branches, pull requests, tags, stashes,
+//! remotes, and the worktrees and submodules of a repository that has any.
 //!
 //! An action Git would refuse is absent, or disabled with the reason beside it.
 
@@ -10,17 +10,19 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{App, OpenRepo, Prompt, PromptField, PromptKind, Selection};
 use hidegit_core::model::{
-    Branch, Divergence, Head, StashEntry, Submodule, SubmoduleState, Tag, Worktree,
+    Branch, Divergence, Head, Remote, StashEntry, Submodule, SubmoduleState, Tag, Worktree,
 };
 use hidegit_core::ops::{CheckoutTarget, StartPoint, StashOp};
 
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
-use crate::picker::{List, Row};
+use crate::picker::{Action, List, Row};
 
+mod prompts;
 mod pull_requests;
 
+pub use prompts::{add_remote, new_branch, stash as new_stash};
 pub use pull_requests::new_pull_request;
 
 /// Which list is which, for whoever opens the selector on one of them.
@@ -81,7 +83,8 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
                 .iter()
                 .map(|t| tag(t, repo, &send, text))
                 .collect(),
-        ),
+        )
+        .actions(new_tags(repo, &send, text)),
         list(
             "selector.stashes",
             "selector.stashes.empty",
@@ -89,7 +92,21 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
                 .iter()
                 .map(|entry| stash(entry, &send, text))
                 .collect(),
-        ),
+        )
+        .actions(new_stashes(repo, &send, text)),
+        list(
+            "selector.remotes",
+            "selector.remotes.empty",
+            repo.remotes_with_branches()
+                .into_iter()
+                .map(|(remote, branches)| a_remote(remote, branches.is_empty(), &send, text))
+                .collect(),
+        )
+        .actions(vec![Action::new(
+            Icon::Plus,
+            text.get("remote.add").to_owned(),
+            send.prompt(add_remote(text)),
+        )]),
     ];
     // Every repository has one worktree, the one on screen. A second is the fact
     // worth a list.
@@ -114,30 +131,6 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
         ));
     }
     lists
-}
-
-/// The prompt for a new branch, checked out once it is made.
-pub fn new_branch(from: StartPoint, text: &Catalogue) -> Prompt {
-    let place = match &from {
-        StartPoint::Head => text.get("branch.new.current-commit").to_owned(),
-        StartPoint::Commit(id) => id.short(7),
-        StartPoint::Ref(name) => name
-            .trim_start_matches("refs/heads/")
-            .trim_start_matches("refs/tags/")
-            .to_owned(),
-    };
-    Prompt {
-        kind: PromptKind::NewBranch {
-            from,
-            checkout: true,
-        },
-        title: text.get("branch.new").to_owned(),
-        confirm_label: text.get("branch.new.confirm").to_owned(),
-        fields: vec![PromptField::new(
-            text.fill("branch.new.name", &[("place", &place)]),
-            "feat/something",
-        )],
-    }
 }
 
 /// How far a branch is from its upstream, or nothing when it is level or tracks
@@ -379,6 +372,79 @@ fn tag(tag: &Tag, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row {
             MenuItem::new(
                 say("tag.delete"),
                 send.to(RepoMessage::TagDeleteRequested(name.clone())),
+            )
+            .icon(Icon::Trash)
+            .danger(),
+        )
+    })
+}
+
+/// A tag is made at a commit, so there is none to make before the first one.
+fn new_tags(repo: &OpenRepo, send: &Send, text: &Catalogue) -> Vec<Action> {
+    if matches!(repo.head, Head::Unborn { .. }) {
+        return Vec::new();
+    }
+    [(false, "tag.new"), (true, "tag.new.annotated")]
+        .map(|(annotated, key)| {
+            let prompt = prompts::new_tag(StartPoint::Head, annotated, text);
+            Action::new(Icon::Tag, text.get(key).to_owned(), send.prompt(prompt))
+        })
+        .into()
+}
+
+/// The ways to stash that would take something, for the state the files are in.
+///
+/// Nothing with no commit to make a stash on, and nothing while files are in
+/// conflict: Git refuses both.
+pub fn stashes_to_make(repo: &OpenRepo) -> Vec<(bool, &'static str)> {
+    let status = &repo.status;
+    if matches!(repo.head, Head::Unborn { .. }) || !status.conflicted.is_empty() {
+        return Vec::new();
+    }
+    let mut ways = Vec::new();
+    if !status.staged.is_empty() || !status.unstaged.is_empty() {
+        ways.push((false, "stash.new"));
+    }
+    if !status.untracked.is_empty() {
+        ways.push((true, "stash.new.untracked"));
+    }
+    ways
+}
+
+fn new_stashes(repo: &OpenRepo, send: &Send, text: &Catalogue) -> Vec<Action> {
+    let action = |(untracked, key): (bool, &str)| {
+        let prompt = new_stash(untracked, text);
+        Action::new(Icon::Stash, text.get(key).to_owned(), send.prompt(prompt))
+    };
+    stashes_to_make(repo).into_iter().map(action).collect()
+}
+
+/// Choosing a remote changes its URL, which is what it is made of. `unseen` is
+/// one that no branch has come from.
+fn a_remote(remote: &Remote, unseen: bool, send: &Send, text: &Catalogue) -> Row {
+    let edit = prompts::edit_remote(remote, text);
+    let mut detail = remote.fetch_url.clone();
+    // A push that goes somewhere else is what has to be found here.
+    if let Some(push) = &remote.push_url {
+        detail = format!("push: {push} · {detail}");
+    }
+    if unseen {
+        detail = format!("{} · {detail}", text.get("remote.not-fetched"));
+    }
+    let row = Row::new(Icon::Remote, remote.name.clone(), send.prompt(edit.clone())).detail(detail);
+    let (send, text, name) = (send.clone(), text.clone(), remote.name.clone());
+    row.menu(move |menu| {
+        let say = |key: &str| text.get(key).to_owned();
+        menu.item(
+            MenuItem::new(say("remote.fetch"), send.to(RepoMessage::FetchRequested))
+                .icon(Icon::Refresh),
+        )
+        .item(MenuItem::new(say("remote.edit"), send.prompt(edit.clone())).icon(Icon::Editor))
+        .separator()
+        .item(
+            MenuItem::new(
+                say("remote.remove"),
+                send.to(RepoMessage::RemoteRemoveRequested(name.clone())),
             )
             .icon(Icon::Trash)
             .danger(),
