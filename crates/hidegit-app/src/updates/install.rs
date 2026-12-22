@@ -97,6 +97,13 @@ impl Installed {
             if managed.iter().any(|folder| program.starts_with(folder)) {
                 return None;
             }
+            // Cargo marks the folder it builds in, and lists what it installs.
+            let is_built = |folder: &Path| {
+                folder.join("CACHEDIR.TAG").is_file() || folder.join(".crates.toml").is_file()
+            };
+            if program.ancestors().skip(1).any(is_built) {
+                return None;
+            }
             Self::Program(program.to_path_buf())
         };
         is_writable(found.path().parent()?).then_some(found)
@@ -461,6 +468,10 @@ mod tests {
         assert_eq!(own, Some(Installed::Program(program)));
         assert_eq!(Installed::at(Path::new("/usr/bin/hidegit"), None), None);
         let image = folder.path().join("hideGit.AppImage");
+        let target = folder.path().join("target");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("CACHEDIR.TAG"), "").unwrap();
+        assert_eq!(Installed::at(&target.join("release/hidegit"), None), None);
         let mounted = Path::new("/tmp/.mount_hideGi/usr/bin/hidegit");
         let found = Installed::at(mounted, Some(image.clone()));
         assert_eq!(found, Some(Installed::Image(image)));
