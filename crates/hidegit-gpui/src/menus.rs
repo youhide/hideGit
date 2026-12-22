@@ -56,7 +56,7 @@ pub struct Choose(pub SharedString);
 pub(crate) fn bind_chords(keymap: &Keymap, cx: &mut App) {
     for command in COMMANDS {
         if let Some(chord) = keymap.chord_for(command) {
-            keys::listen_in_menu(chord, &Choose(command.id.into()), cx);
+            keys::listen(chord, &Choose(command.id.into()), cx);
         }
     }
 }
@@ -78,15 +78,44 @@ pub(crate) fn install(model: &Entity<Model>, window: &Window, cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
     ]);
     let mut shown = now(model, true, cx);
-    cx.set_menus(native(&shown));
+    show(&shown, cx);
     cx.observe(model, move |model, cx| {
         let menus = now(&model, true, cx);
         if menus != shown {
-            cx.set_menus(native(&menus));
+            show(&menus, cx);
             shown = menus;
         }
     })
     .detach();
+}
+
+fn show(menus: &[menus::Menu], cx: &mut App) {
+    cx.set_menus(native(menus));
+    #[cfg(target_os = "macos")]
+    name_return();
+}
+
+/// GPUI gives macOS the name of a key it has no character for, and the menu
+/// would say ENTER where others show ↩. A binding cannot hold the character
+/// itself: GPUI splits what it is given at white space, and Return is some.
+#[cfg(target_os = "macos")]
+fn name_return() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    let Some(bar) =
+        MainThreadMarker::new().and_then(|on| NSApplication::sharedApplication(on).mainMenu())
+    else {
+        return;
+    };
+    for menu in bar.itemArray().iter().filter_map(|top| top.submenu()) {
+        for entry in menu.itemArray() {
+            if entry.keyEquivalent().to_string() == "enter" {
+                entry.setKeyEquivalent(&NSString::from_str("\r"));
+            }
+        }
+    }
 }
 
 /// The menus as the application stands.

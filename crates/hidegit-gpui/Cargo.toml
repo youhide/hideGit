@@ -27,6 +27,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 tracing.workspace = true
 unicode-segmentation.workspace = true
 
+# The one thing GPUI does not say about a menu: see `menus::name_return`.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 # `test-support` is what draws a window into a picture; see the gallery.
