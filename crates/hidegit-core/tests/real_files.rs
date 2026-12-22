@@ -192,6 +192,10 @@ fn a_file_of_any_name_is_staged_whole_and_in_part() {
     let repo = Repo::holding("echo x > other");
     let backend = repo.backend();
     for name in names {
+        // macOS takes no name for a file that is not UTF-8.
+        if cfg!(target_os = "macos") && str::from_utf8(name).is_err() {
+            continue;
+        }
         let name = Path::new(OsStr::from_bytes(name));
         let full = repo.path().join(name);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -220,6 +224,30 @@ fn a_file_of_any_name_is_staged_whole_and_in_part() {
         assert_eq!(repo.sh("git status --porcelain"), "", "{name:?}");
         assert_eq!(std::fs::read(&full).unwrap(), b"one\n");
     }
+}
+
+/// macOS finds a file by its name with the accents apart from their letters or
+/// joined to them, and Git keeps them joined. Both have to be the one file.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_accent_apart_from_its_letter_is_the_same_name() {
+    let (apart, joined) = ("ac\u{327}a\u{303}o", "a\u{e7}\u{e3}o");
+    let repo = Repo::holding("echo x > other");
+    let full = repo.path().join(apart);
+    let name = Path::new(joined);
+    let backend = repo.backend();
+
+    std::fs::write(&full, "one\n").unwrap();
+    assert_eq!(backend.status().unwrap().untracked, [name]);
+    backend.stage(&[name]).unwrap();
+    backend.create_commit("add", Default::default()).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "");
+
+    std::fs::write(&full, "two\n").unwrap();
+    assert_eq!(backend.status().unwrap().unstaged[0].path, name);
+    backend.discard(&[name]).unwrap();
+    assert_eq!(std::fs::read(&full).unwrap(), b"one\n");
+    assert_eq!(repo.sh("git status --porcelain"), "");
 }
 
 /// Git for Windows turns this on. Every line of the file read as changed, and
