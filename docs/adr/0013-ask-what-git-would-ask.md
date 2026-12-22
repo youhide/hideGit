@@ -56,7 +56,9 @@ control characters and with those that change the direction of text written out.
 that the person started.
 
 **Only for what somebody started.** An operation gets a conversation from the window that shows it. Without
-one there is no askpass, and it fails as before.
+one there is no askpass, and it fails as before. What makes commits and tags has one too, for a locked key that
+signs them. There Cancel does not stop `git`: without its answer it ends by itself, and in the middle of a write
+that is the better end.
 
 **Somebody else's askpass stays.** With `SSH_ASKPASS` set, hideGit's is not. `GIT_ASKPASS` and `core.askPass`
 come before it in Git's own order, and credential helpers before all of them.

@@ -859,6 +859,13 @@ below it, monospaced and in a box, because part of that can come from the server
 - Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
   See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
 
+**What Git is set up to sign is signed, whoever makes it**: a commit, an amend, a merge, a rebase, a cherry-pick,
+a revert, a tag with a message. A locked SSH key asks for its passphrase in the same dialog, and GnuPG in a window
+of its own. When it cannot be signed, hideGit says whether the key is locked, is not there, or its program is not,
+and nothing is lost: the message stays in its box and the index as it was, there is no tag without its signature,
+and a merge or a rebase that has stopped goes on with Continue. A tag without a message is only a name for a
+commit, and has nothing to sign.
+
 **A refusal is surfaced, never worked around.** Deleting an unmerged branch is refused by Git and the
 refusal is shown; hideGit does not retry with `--force` behind the user's back. A checkout blocked by
 local changes fails with Git's own message naming the files; hideGit does not stash on the user's

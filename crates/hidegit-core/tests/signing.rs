@@ -16,6 +16,7 @@ use hidegit_core::ops::{
     CommitOpts, MergeOpts, MergeOutcome, RebaseAction, RebasePlan, RebaseStep, SequenceControl,
     SequenceOutcome, StartPoint, TagSpec,
 };
+use hidegit_core::reword::{self, Messages};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -361,4 +362,30 @@ fn gpg_that_cannot_ask_fails_soon() {
         other => panic!("{other:?}"),
     }
     assert!(since.elapsed() < Duration::from_secs(20));
+}
+
+/// Rewording takes a commit more: Git's, and then the one with the new message.
+#[test]
+fn a_new_message_is_not_lost_with_the_signature() {
+    for time in 1..=3 {
+        let Some(repo) = Repo::signing() else { return };
+        repo.sh("git switch -q side");
+        let (first, second) = (repo.id("side~1"), repo.id("side"));
+        let step = |action, commit| RebaseStep { action, commit };
+        let plan = RebasePlan::Steps(vec![
+            step(RebaseAction::Reword, first),
+            step(RebaseAction::Pick, second),
+        ]);
+        let messages = Messages::from([(first, "#1 renamed".to_owned())]);
+        repo.fails_at(time);
+        unsigned(reword::rebase(&repo.backend(), "main", &plan, &messages));
+        repo.fails_at(1_000);
+        let went = reword::control(&repo.backend(), SequenceControl::Continue, &messages);
+        assert_eq!(went.unwrap(), SequenceOutcome::DONE, "{time}");
+        assert_eq!(
+            repo.signed(2),
+            ["side2", "#1 renamed", "main2", "one"],
+            "{time}"
+        );
+    }
 }

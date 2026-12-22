@@ -167,6 +167,13 @@
 "operation.pull" = "Fazendo pull"
 "operation.fetch-from" = "Fetch de {remote}"
 "operation.pull-from" = "Pull de {remote}"
+"operation.commit" = "Fazendo o commit"
+"operation.tag" = "Criando a tag {name}"
+"operation.merge" = "Merge de {branch}"
+"operation.rebase" = "Rebase sobre {onto}"
+"operation.cherry-pick" = "Cherry-pick de {commit}"
+"operation.revert" = "Revert de {commit}"
+"operation.continue" = "Continuando o {operation}"
 "operation.push" = "Fazendo push de {name} para {remote}"
 
 # ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
@@ -783,3 +790,12 @@
 "ask.continue" = "Continuar"
 "ask.trust-it" = "Confiar neste servidor"
 "ask.cancel" = "Cancelar a operação"
+
+# ---- Um commit ou uma tag que não pôde ser assinado ----------------------
+
+"sign.title" = "Não deu para assinar"
+"sign.locked" = "A chave tem uma senha, e nada aqui consegue pedi-la. Para uma chave SSH, carregue-a com `ssh-add`. Para o GnuPG, configure um programa pinentry que abra uma janela. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
+"sign.wrong-passphrase" = "Essa não era a senha da chave. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
+"sign.no-key" = "O Git está configurado para assinar, e a chave não está lá. Veja qual é com `git config user.signingKey`. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
+"sign.no-program" = "O Git está configurado para assinar, e não foi possível iniciar o programa para isso. Instale-o, ou diga onde ele está com `git config --global gpg.program`, ou `gpg.ssh.program` para chaves SSH. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
+"sign.other" = "O Git está configurado para assinar, e isso falhou. O que ele diz está abaixo. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."

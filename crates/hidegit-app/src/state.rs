@@ -23,7 +23,7 @@ use hidegit_core::ops::{
     SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{AuthProblem, GitBackend, LogPage};
+use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
     PullRequestDetail, RepoRef, Schedule, Watcher,
@@ -1693,10 +1693,25 @@ impl App {
 
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
+        // It is what was asked for.
+        if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
+            return;
+        }
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         let (summary, details) = match error.kind {
             ErrorKind::Auth(problem) => self.what_to_do(problem, error),
+            ErrorKind::Signing(problem) => {
+                let body = self.text.get(match problem {
+                    SigningProblem::Locked => "sign.locked",
+                    SigningProblem::WrongPassphrase => "sign.wrong-passphrase",
+                    SigningProblem::NoKey => "sign.no-key",
+                    SigningProblem::NoProgram => "sign.no-program",
+                    SigningProblem::Other => "sign.other",
+                });
+                let title = self.text.get("sign.title").to_owned();
+                (title, format!("{body}\n\n{}", error.details))
+            }
             ErrorKind::LeaseRefused => {
                 let body = self.text.get("toast.lease.body");
                 let title = self.text.get("toast.lease.title").to_owned();

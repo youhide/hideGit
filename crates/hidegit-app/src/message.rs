@@ -23,7 +23,7 @@ use hidegit_core::ops::{
     SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
-use hidegit_core::{AuthProblem, GitBackend, GitError};
+use hidegit_core::{AuthProblem, GitBackend, GitError, SigningProblem};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
 };
@@ -65,6 +65,8 @@ pub enum ErrorKind {
     FileChanged,
     /// The forge does not accept the token.
     SignedOut,
+    /// A commit or a tag had to be signed, and could not be.
+    Signing(SigningProblem),
     /// A forced push would have thrown away commits of somebody else.
     LeaseRefused,
     /// A remote did not let anybody in. What to do about it is said in the language
@@ -93,6 +95,7 @@ impl From<GitError> for UiError {
             GitError::FileChanged(_) => ErrorKind::FileChanged,
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
+            GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -107,6 +110,7 @@ impl From<GitError> for UiError {
             ),
             GitError::Auth(auth) => auth.said.clone(),
             GitError::LeaseRefused { said } => said.clone(),
+            GitError::Signing(signing) => signing.said.trim().to_owned(),
             other => format!("{other:?}"),
         };
         let remote = match &error {

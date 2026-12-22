@@ -221,15 +221,15 @@ fn a_write_that_fails_half_way_shows_where_it_got_to() {
     });
     assert_eq!(app.app.app.toasts.len(), 1);
 
-    // The files are staged first, and stay so when the commit is refused.
-    repo.sh("git merge --abort && echo 2 > f");
+    // Nothing was staged before, and a commit that is refused does not change that.
+    repo.sh("git merge --abort && echo 2 > f && echo new > new");
     repo.sh("mv .git/hooks/pre-merge-commit .git/hooks/pre-commit");
+    let before = repo.sh("git status --porcelain");
     let mut app = repo.opened();
     app.write("all of it");
     app.send(RepoMessage::CommitAllRequested);
-    app.until("it is staged on screen", |app| {
-        !app.app.repos[0].status.staged.is_empty()
-    });
+    app.until("it is refused", |app| !app.app.toasts.is_empty());
+    assert_eq!(repo.sh("git status --porcelain"), before);
     assert_eq!(app.repo().draft.subject, "all of it");
 }
 
@@ -525,4 +525,24 @@ fn a_remote_with_a_slash_in_its_name_is_pushed_to() {
         repo.sh("git -C .git/fork rev-parse main"),
         repo.sh("git rev-parse HEAD")
     );
+}
+
+#[test]
+fn a_commit_that_cannot_be_signed_keeps_its_message_and_says_what_is_wrong() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh(
+        "git config gpg.format ssh && git config gpg.ssh.program ssh-keygen
+             git config user.signingKey /nowhere/key && git config commit.gpgSign true
+             echo 2 > f && git add f",
+    );
+    let before = repo.sh("git status --porcelain");
+    let mut app = repo.opened();
+    app.write("mine");
+    app.send(RepoMessage::CommitRequested);
+    app.until("it is said", |app| !app.app.toasts.is_empty());
+    let toast = &app.app.app.toasts[0];
+    assert_eq!(toast.summary, "It could not be signed");
+    assert!(toast.details.contains("/nowhere/key"), "{}", toast.details);
+    assert_eq!(app.repo().draft.subject, "mine");
+    assert_eq!(repo.sh("git status --porcelain"), before);
 }

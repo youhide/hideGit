@@ -843,6 +843,8 @@ Stated plainly, because a reader should meet these here rather than discover the
    What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. On Windows
    hideGit asks nothing ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)), and OpenSSH before 8.4 still asks
    in the terminal that hideGit was started from. A security key that waits to be touched does not say so.
+   Signing is in `crates/hidegit-core/tests/signing.rs`, with a program that fails at a chosen signature.
+   GnuPG is only tested without anything that could ask: its window is its own.
 5. **GitHub is the only forge, and will be until 1.0.** That is
    [ADR-0003](./adr/0003-forge-github-first.md)'s decision — GitHub only *before* 1.0, behind a
    `Forge` trait from the start — not the end of the subject. A second provider is expected after

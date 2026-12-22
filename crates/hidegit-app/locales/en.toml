@@ -186,6 +186,13 @@
 "operation.pull" = "Pulling"
 "operation.fetch-from" = "Fetching from {remote}"
 "operation.pull-from" = "Pulling from {remote}"
+"operation.commit" = "Committing"
+"operation.tag" = "Creating the tag {name}"
+"operation.merge" = "Merging {branch}"
+"operation.rebase" = "Rebasing onto {onto}"
+"operation.cherry-pick" = "Cherry-picking {commit}"
+"operation.revert" = "Reverting {commit}"
+"operation.continue" = "Going on with the {operation}"
 "operation.push" = "Pushing {name} to {remote}"
 
 # ---- What can be done with a commit, or with a branch dropped on another ----
@@ -802,3 +809,12 @@
 "ask.continue" = "Continue"
 "ask.trust-it" = "Trust this server"
 "ask.cancel" = "Cancel the operation"
+
+# ---- A commit or a tag that could not be signed --------------------------
+
+"sign.title" = "It could not be signed"
+"sign.locked" = "The key has a passphrase, and nothing here can ask for it. For an SSH key, load it with `ssh-add`. For GnuPG, set up a pinentry program that opens a window. Nothing is lost: what you wrote and staged is still there, and what has stopped can go on."
+"sign.wrong-passphrase" = "That was not the passphrase of the key. Nothing is lost: what you wrote and staged is still there, and what has stopped can go on."
+"sign.no-key" = "Git is set up to sign, and the key is not there. See which one it is with `git config user.signingKey`. Nothing is lost: what you wrote and staged is still there, and what has stopped can go on."
+"sign.no-program" = "Git is set up to sign, and the program for that could not be started. Install it, or say where it is with `git config --global gpg.program`, or `gpg.ssh.program` for SSH keys. Nothing is lost: what you wrote and staged is still there, and what has stopped can go on."
+"sign.other" = "Git is set up to sign, and that failed. What it says is below. Nothing is lost: what you wrote and staged is still there, and what has stopped can go on."

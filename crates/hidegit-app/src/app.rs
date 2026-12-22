@@ -10,7 +10,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hidegit_core::ask::{Answer, Conversation};
+use hidegit_core::ask::{self, Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
@@ -100,6 +100,41 @@ where
         },
         |result| result,
     )
+}
+
+/// The same for something that somebody has just started and that makes commits or a
+/// tag. The key that signs them can be locked, and then whoever is there is asked, for
+/// the `operation` that this is.
+fn signing<T, F>(
+    operation: String,
+    f: F,
+    done: fn(usize, Result<T, UiError>) -> Message,
+    index: usize,
+) -> Task<Message>
+where
+    F: FnOnce() -> Result<T, GitError> + Send + 'static,
+    T: Send + 'static,
+{
+    // Spawned on the stream's first poll, for the reason `streaming` gives.
+    let start = async move {
+        let (window, questions) = mpsc::unbounded();
+        let worker = tokio::task::spawn_blocking(move || {
+            let person = AtTheWindow { window, operation };
+            ask::during(Conversation::with(person), f)
+        });
+        let finish = async move {
+            let result = match worker.await {
+                Ok(result) => result.map_err(UiError::from),
+                Err(join) => Err(UiError::new(
+                    "a background Git operation panicked",
+                    join.to_string(),
+                )),
+            };
+            done(index, result)
+        };
+        questions.chain(stream::once(finish))
+    };
+    Task::stream(stream::once(start).flatten())
 }
 
 /// Feeds a [`ProgressSink`] into a channel the UI can await.
@@ -2743,8 +2778,15 @@ impl Hidegit {
 
             RepoMessage::MergeRequested(from) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.merge(&from, &MergeOpts::default()))
-                    .map(move |r| Message::Repo(index, RepoMessage::MergeFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.merge", &[("branch", &from)]);
+                signing(
+                    operation,
+                    move || backend.merge(&from, &MergeOpts::default()),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::MergeFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::MergeFinished(result) => match *result {
@@ -2853,8 +2895,15 @@ impl Hidegit {
                 } else {
                     RebasePlan::Ordinary
                 };
-                blocking(move || backend.rebase(&onto, &plan))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
+                signing(
+                    operation,
+                    move || backend.rebase(&onto, &plan),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::RebasePlanRequested(onto) => {
@@ -2963,8 +3012,15 @@ impl Hidegit {
                 // Kept for when it is continued after a conflict.
                 repo.rewords.clone_from(&messages);
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || reword::rebase(&*backend, &onto, &plan, &messages))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self.app.text.fill("operation.rebase", &[("onto", &onto)]);
+                signing(
+                    operation,
+                    move || reword::rebase(&*backend, &onto, &plan, &messages),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::CherryPickRequested(id) if repo.graph.is_merge(id) => {
@@ -2983,14 +3039,34 @@ impl Hidegit {
 
             RepoMessage::CherryPickRequested(id) | RepoMessage::MergePickConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.cherry_pick(&[id]))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self
+                    .app
+                    .text
+                    .fill("operation.cherry-pick", &[("commit", &id.short(7))]);
+                signing(
+                    operation,
+                    move || backend.cherry_pick(&[id]),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::RevertRequested(id) | RepoMessage::MergeRevertConfirmed(id) => {
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || backend.revert(&[id]))
-                    .map(move |r| Message::Repo(index, RepoMessage::SequenceFinished(Box::new(r))))
+                let operation = self
+                    .app
+                    .text
+                    .fill("operation.revert", &[("commit", &id.short(7))]);
+                signing(
+                    operation,
+                    move || backend.revert(&[id]),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::ResetRequested { to, mode } => {
@@ -3256,10 +3332,17 @@ impl Hidegit {
 
                 let backend = Arc::clone(&repo.backend);
                 let messages = repo.rewords.clone();
-                blocking(move || reword::control(&*backend, control, &messages)).map(
-                    move |result| {
+                let operation = self.app.text.fill(
+                    "operation.continue",
+                    &[("operation", &operation_verb(repo.state))],
+                );
+                signing(
+                    operation,
+                    move || reword::control(&*backend, control, &messages),
+                    |index, result| {
                         Message::Repo(index, RepoMessage::SequenceFinished(Box::new(result)))
                     },
+                    index,
                 )
             }
 
@@ -3363,7 +3446,15 @@ impl Hidegit {
             RepoMessage::TagCreateRequested { name, at, message } => {
                 let backend = Arc::clone(&repo.backend);
                 let spec = TagSpec { name, at, message };
-                write_task(index, move || backend.create_tag(&spec))
+                let operation = self.app.text.fill("operation.tag", &[("name", &spec.name)]);
+                signing(
+                    operation,
+                    move || backend.create_tag(&spec),
+                    |index, result| {
+                        Message::Repo(index, RepoMessage::WriteFinished(Box::new(result)))
+                    },
+                    index,
+                )
             }
 
             RepoMessage::TagDeleteRequested(name) => {
@@ -3549,9 +3640,13 @@ impl Hidegit {
                 };
                 let backend = Arc::clone(&repo.backend);
 
-                blocking(move || backend.create_commit(&message, opts)).map(move |result| {
-                    Message::Repo(index, RepoMessage::Committed(Box::new(result)))
-                })
+                let operation = self.app.text.get("operation.commit").to_owned();
+                signing(
+                    operation,
+                    move || backend.create_commit(&message, opts),
+                    |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
+                    index,
+                )
             }
 
             commit_all @ (RepoMessage::CommitAllRequested | RepoMessage::CommitAllConfirmed) => {
@@ -3586,12 +3681,27 @@ impl Hidegit {
                 };
                 let backend = Arc::clone(&repo.backend);
 
-                // One task, so nothing is committed when staging fails.
-                blocking(move || {
-                    backend.stage(&borrowed(&paths))?;
-                    backend.create_commit(&message, opts)
-                })
-                .map(move |result| Message::Repo(index, RepoMessage::Committed(Box::new(result))))
+                // One task, so nothing is committed when staging fails. And nothing
+                // was staged before, so nothing is after a commit that was refused.
+                let work = move || {
+                    let paths = borrowed(&paths);
+                    let made = backend
+                        .stage(&paths)
+                        .and_then(|()| backend.create_commit(&message, opts));
+                    if made.is_err()
+                        && let Err(error) = backend.unstage(&paths)
+                    {
+                        tracing::warn!(%error, "what was staged for the commit stays so");
+                    }
+                    made
+                };
+                let operation = self.app.text.get("operation.commit").to_owned();
+                signing(
+                    operation,
+                    work,
+                    |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
+                    index,
+                )
             }
 
             RepoMessage::CommitAndPushRequested => {
