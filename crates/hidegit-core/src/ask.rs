@@ -5,7 +5,9 @@
 //! [`Conversation`] puts it to the person. Why it is built like this, and what was
 //! rejected, is in `docs/adr/0013-ask-what-git-would-ask.md`.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use zeroize::Zeroizing;
@@ -93,10 +95,40 @@ struct Memory {
     /// How often the command has run, and whether it asked anything this time.
     runs: u32,
     asked: bool,
+    /// Whether the person wants no more of it.
+    refused: bool,
 }
 
 /// As often as `ssh` asks.
 const MOST_RUNS: u32 = 3;
+
+thread_local! {
+    static PRESENT: RefCell<Option<Rc<Conversation>>> = const { RefCell::new(None) };
+}
+
+/// Does `work` with somebody there to be asked, on this thread and only until it is
+/// done.
+///
+/// For what makes a commit or a tag, whose key can be locked. That can be any command
+/// of a rebase, so it is not handed through every one of them the way that an
+/// operation on a remote hands its [`crate::ops::ProgressSink`] through.
+pub fn during<T>(conversation: Conversation, work: impl FnOnce() -> T) -> T {
+    /// Also when the work panics, or the next on this thread would ask too.
+    struct Leaving(Option<Rc<Conversation>>);
+    impl Drop for Leaving {
+        fn drop(&mut self) {
+            PRESENT.set(self.0.take());
+        }
+    }
+
+    let _leaving = Leaving(PRESENT.replace(Some(Rc::new(conversation))));
+    work()
+}
+
+/// Whoever is there now.
+pub(crate) fn present() -> Option<Rc<Conversation>> {
+    PRESENT.with_borrow(Clone::clone)
+}
 
 impl std::fmt::Debug for Conversation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -132,6 +164,17 @@ impl Conversation {
         again
     }
 
+    /// The same for a signature whose passphrase was wrong. Of what was typed only that
+    /// can have been it.
+    pub(crate) fn may_sign_again(&self) -> bool {
+        self.memory().asked && self.may_run_again()
+    }
+
+    /// Whether the last question was answered with an end to all of it.
+    pub(crate) fn was_refused(&self) -> bool {
+        self.memory().refused
+    }
+
     /// The answer to what `process` asks.
     #[cfg_attr(not(unix), allow(dead_code, reason = "nothing listens there"))]
     fn answer(&self, prompt: &str, process: u32, waited_for: &dyn Fn() -> bool) -> Answer {
@@ -155,6 +198,7 @@ impl Conversation {
             memory.asked = true;
         }
         let answer = self.person.ask(&question, waited_for);
+        self.memory().refused = answer == Answer::Cancelled;
         if let Answer::Given(given) = &answer {
             let mut memory = self.memory();
             memory.answers.retain(|(said, _)| *said != key);
@@ -182,7 +226,7 @@ fn read(prompt: &str) -> Option<Question> {
         Wanted::Trust { fingerprint }
     } else if starts("Username for ") {
         Wanted::UserName
-    } else if starts("Enter passphrase for ") {
+    } else if starts("Enter passphrase") {
         Wanted::Passphrase
     } else if starts("Password for ") || said.trim_end().ends_with("'s password:") {
         Wanted::Password
@@ -450,6 +494,8 @@ mod tests {
             ("Password for 'https://ana@h': ", Wanted::Password),
             ("ana@h's password: ", Wanted::Password),
             ("Enter passphrase for key '/k': ", Wanted::Passphrase),
+            // To sign with, and it does not say which key.
+            ("Enter passphrase: ", Wanted::Passphrase),
             ("(ana@h) Verification code: ", Wanted::Other),
         ] {
             assert_eq!(wanted(prompt), Some(expected), "{prompt}");

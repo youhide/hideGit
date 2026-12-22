@@ -108,6 +108,10 @@ pub enum GitError {
     #[error("the remote has commits that this push would throw away")]
     LeaseRefused { said: String },
 
+    /// A commit or a tag has to be signed, and was not. There is none then.
+    #[error(transparent)]
+    Signing(#[from] SigningError),
+
     /// A `git` invocation exited non-zero. Carries the argument vector and
     /// Git's own stderr, so a bug report contains what is needed to reproduce
     /// it and the UI can show Git's message verbatim instead of paraphrasing.
@@ -195,6 +199,82 @@ pub(crate) fn classify_remote_failure(remote: &str, error: GitError) -> GitError
     AuthError {
         problem,
         remote: remote.to_owned(),
+        said: stderr.clone(),
+    }
+    .into()
+}
+
+/// Why something could not be signed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{problem}")]
+pub struct SigningError {
+    pub problem: SigningProblem,
+    /// Everything Git and the program that signs said.
+    pub said: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum SigningProblem {
+    /// The key has a passphrase, and nobody could be asked for it.
+    #[error("the signing key needs its passphrase, and nothing could ask for it")]
+    Locked,
+    #[error("that is not the passphrase of the signing key")]
+    WrongPassphrase,
+    /// None is set, or the one that is set is not there or not in the agent.
+    #[error("there is no key to sign with")]
+    NoKey,
+    /// `gpg`, or whatever is set in its place.
+    #[error("the program that signs could not be started")]
+    NoProgram,
+    #[error("it could not be signed")]
+    Other,
+}
+
+/// Recognises that something was not signed. `signs` says whether it had to be: Git's
+/// own words for that are also those for a full disk.
+///
+/// Like [`classify_remote_failure`] this goes by words, and what it does not know stays
+/// as it is.
+pub(crate) fn classify_signing_failure(signs: bool, error: GitError) -> GitError {
+    use SigningProblem as P;
+
+    let GitError::Command { stderr, .. } = &error else {
+        return error;
+    };
+    let says = |words: &str| stderr.contains(words);
+    let by_gpg = says("gpg failed to sign the data");
+    let is_disk = says("unable to write") || says("No space left") || says("unable to create");
+    let not_written = says("failed to write commit object") || says("unable to sign the tag");
+    if !by_gpg && !(signs && not_written && !is_disk) && !says("defaultKeyCommand needs to be") {
+        return error;
+    }
+    // In the window of `gpg`, which is as good as in one of hideGit's.
+    if says("Operation cancelled") {
+        return GitError::Cancelled { stale_lock: None };
+    }
+    let problem = if says("cannot exec ") || says("cannot run ") {
+        P::NoProgram
+    } else if says("ssh_askpass: exec")
+        || says("No pinentry")
+        || says("Inappropriate ioctl for device")
+    {
+        P::Locked
+    } else if says("incorrect passphrase supplied") || says("Bad passphrase") {
+        P::WrongPassphrase
+    } else if says("No secret key")
+        || says("Couldn't load public key")
+        || says("No private key found")
+        || says("Couldn't get agent socket")
+        || says("Couldn't find key in agent")
+        || says("defaultKeyCommand needs to be")
+        || says("signingKey needs to be set")
+    {
+        P::NoKey
+    } else {
+        P::Other
+    };
+    SigningError {
+        problem,
         said: stderr.clone(),
     }
     .into()
