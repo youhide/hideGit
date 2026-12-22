@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Role, SharedString, Subscription,
+    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
@@ -167,6 +167,33 @@ impl Changes {
         self.send(message, window, cx);
     }
 
+    /// Opens the file `by` rows from the one that is open, or the first one.
+    pub fn step(&self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.files.len().checked_sub(1) else {
+            return;
+        };
+        let open = self.files.iter().position(|file| self.is_open(file, cx));
+        let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
+        if open != Some(to) {
+            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+            self.send(
+                RepoMessage::StagingRowSelected(self.files[to].row),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn is_open(&self, file: &ChangedFile, cx: &App) -> bool {
+        self.repo(cx).is_some_and(|repo| match &repo.detail {
+            DetailPane::WorkingDirectory {
+                selected: Some(row),
+                ..
+            } => file.holds(*row, &repo.status),
+            _ => false,
+        })
+    }
+
     fn open_menu(
         &mut self,
         file: &ChangedFile,
@@ -222,13 +249,7 @@ impl Changes {
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let file = &self.files[at];
-        let open = self.repo(cx).is_some_and(|repo| match &repo.detail {
-            DetailPane::WorkingDirectory {
-                selected: Some(row),
-                ..
-            } => file.holds(*row, &repo.status),
-            _ => false,
-        });
+        let open = self.is_open(file, cx);
         let (letter, color) = mark(&file.what, theme);
         let (folder, name) = split(&file.path);
         let shown = file.path.display().to_string();

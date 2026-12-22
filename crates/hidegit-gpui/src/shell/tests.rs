@@ -4,6 +4,7 @@ use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
+use hidegit_app::state::{Section, StagingRow};
 
 use hidegit_app::tools::Kind;
 
@@ -277,4 +278,66 @@ fn what_is_typed_in_the_message_is_not_a_shortcut(cx: &mut TestAppContext) {
         model.state().app.repos[0].draft.subject.clone()
     });
     assert_eq!(subject, "js j");
+}
+
+fn opened(message: &Message) -> Option<StagingRow> {
+    match message {
+        Message::Repo(0, RepoMessage::StagingRowSelected(row)) => Some(*row),
+        _ => None,
+    }
+}
+
+/// They once moved the history behind it, and brought that up instead.
+#[gpui::test]
+fn the_arrows_move_the_list_on_screen(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("change-0");
+    let rows = |bench: &mut Bench<'_>| -> Vec<_> {
+        let sent = bench.sent();
+        sent.iter()
+            .filter_map(opened)
+            .map(|row| row.section)
+            .collect()
+    };
+    // In the order drawn: README.md, notes.txt, src/graph.rs.
+    bench.cx.simulate_keystrokes("down");
+    bench.cx.run_until_parked();
+    bench.cx.simulate_keystrokes("down");
+    bench.cx.run_until_parked();
+    let seen = [Section::Staged, Section::Untracked, Section::Unstaged];
+    assert_eq!(rows(&mut bench), seen);
+    // It stops at the end, rather than going round or somewhere else.
+    bench.cx.simulate_keystrokes("down");
+    assert_eq!(rows(&mut bench), seen);
+
+    bench.click("view-1");
+    bench.cx.simulate_keystrokes("down");
+    assert_eq!(rows(&mut bench), seen, "the history moves now");
+}
+
+#[gpui::test]
+fn space_stages_the_file_the_arrows_opened(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("change-0");
+    bench.cx.simulate_keystrokes("down");
+    bench.cx.run_until_parked();
+    bench.cx.simulate_keystrokes("space");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::StageToggleRequested)
+    ));
+}
+
+#[gpui::test]
+fn tab_reaches_the_controls_and_shift_goes_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let has = |bench: &mut Bench<'_>| bench.cx.update(|window, cx| window.focused(cx));
+    let start = has(&mut bench);
+    bench.cx.simulate_keystrokes("tab");
+    let first = has(&mut bench);
+    bench.cx.simulate_keystrokes("tab");
+    let second = has(&mut bench);
+    assert!(start != first && first != second);
+    bench.cx.simulate_keystrokes("shift-tab");
+    assert!(has(&mut bench) == first);
 }

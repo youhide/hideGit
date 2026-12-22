@@ -167,7 +167,7 @@ draws the screen it belongs to.
 | Suggestions when there is nothing to commit | As described under [The window](#the-window) | 4 |
 | Open in the editor, the terminal or the file manager | From a file, a commit's file or the repository. The editor and the terminal are settings, with hideTerm offered when it is installed. Arguments go in a vector, never through a shell | 6 |
 | Pictures in diffs | Before and after, side by side, for the formats GPUI can draw | 6 |
-| Undo the last commit | `git reset --soft HEAD~1`, offered right after committing and only while the commit has not been pushed. The message goes back into the composer | 6 |
+| Undo the last commit | A soft reset to the commit's parent, offered right after committing and only while the commit has not been pushed. The message goes back into the composer | 6 |
 | Installers | A signed `.dmg`, an Inno Setup installer, `.deb`, `.rpm` and AppImage, and a Homebrew cask after publishing | 9 |
 
 ## Steps
@@ -240,6 +240,7 @@ paths and quads. Scrollbar, hit testing, badge dragging and the overflow indicat
 now.
 
 **Done when** scrolling a 100,000-commit repository stays at 60fps, measured on a Mac.
+It does: the figures are in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md#performance).
 
 ### 6. Detail, diff, staging, blame
 

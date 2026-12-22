@@ -681,6 +681,28 @@ mod settings_tests {
     }
 
     #[test]
+    fn the_programs_to_open_with_are_written_once_there_is_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("[tools]"), "{after}");
+
+        let mut chosen = settings("system");
+        chosen.editor = "zed".to_owned();
+        save_settings(&path, &chosen).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "zed");
+        assert_eq!(config.tools.terminal, "");
+
+        // Back to the first one found, which has to replace what is there.
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "");
+    }
+
+    #[test]
     fn saving_keeps_the_comments_and_keys_the_user_wrote() {
         // The whole reason this does not round-trip through serde. A settings
         // file is hand-edited and often lives in a dotfiles repository; losing
