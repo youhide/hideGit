@@ -29,11 +29,46 @@ enum Trust {
 }
 
 /// How many levels of folders are looked at.
-const DEPTH: usize = 2;
+pub(crate) const DEPTH: usize = 2;
 
 /// Folders that are looked into by nobody: they are large, and what is in them was
 /// put there by a tool.
 const SKIPPED: [&str; 3] = [".git", "node_modules", "target"];
+
+/// Whether nobody looks into folders of this name.
+pub(crate) fn is_skipped(name: &str) -> bool {
+    SKIPPED
+        .iter()
+        .any(|skipped| name.eq_ignore_ascii_case(skipped))
+}
+
+/// Whether the repository at `root` ignores the folder at `path` in it.
+pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
+    let repo = open(root, Trust::Settings)?;
+    let index = gix_read::index_of(&repo)?;
+    let mut ignored = repo
+        .excludes(&index, None, Default::default())
+        .map_err(|e| GitError::gix("reading what is ignored", e))?;
+    let folder = Some(gix::index::entry::Mode::DIR);
+    Ok(ignored.at_path(path, folder)?.is_excluded())
+}
+
+/// Where the repository at `path` is cloned from: its `origin`, or its only remote.
+pub(crate) fn origin(path: &Path) -> Result<Option<String>, GitError> {
+    let repo = open(path, Trust::Settings)?;
+    let names = repo.remote_names();
+    let named = names.iter().find(|name| **name == "origin");
+    let only = names.iter().next().filter(|_| names.len() == 1);
+    let Some(name) = named.or(only) else {
+        return Ok(None);
+    };
+    // As it is written, and not as `url.<base>.insteadOf` has it: that is a setting of
+    // this machine, and can have a token in it.
+    let url = repo.config_snapshot().string(&format!("remote.{name}.url"));
+    let url = url.map(|url| url.to_string());
+    // A path from there leads elsewhere from here.
+    Ok(url.filter(|url| url.contains(':') || Path::new(url).is_absolute()))
+}
 
 /// The workspace that `path` is in, whether it is the repository around the others or
 /// one of them.

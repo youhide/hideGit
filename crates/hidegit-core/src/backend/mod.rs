@@ -27,6 +27,7 @@ mod fake;
 
 pub use gix_read::is_repository;
 pub use hybrid::HybridBackend;
+pub(crate) use members::{DEPTH, is_ignored, is_skipped, origin};
 pub use members::{fetch_one, members, pull_one, summary, workspace_of};
 
 #[cfg(any(test, feature = "fake"))]

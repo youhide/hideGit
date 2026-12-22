@@ -86,6 +86,14 @@ pub enum GitError {
     #[error("{} is in the way, and would be deleted; nothing was changed", .0.display())]
     InTheWay(PathBuf),
 
+    /// Not a folder inside a workspace, or one that nobody would look into.
+    #[error("{0} is not a place for a repository of a workspace")]
+    BadPlace(String),
+
+    /// A repository that cannot be moved into a workspace.
+    #[error("{} cannot be moved; nothing was changed", .0.display())]
+    Unmovable(PathBuf, crate::gather::Unmovable),
+
     /// Several commits to pick or revert, and one is a merge. Which side of it is
     /// meant is a question for that one alone.
     #[error("{} is a merge, and has to be picked or reverted on its own; nothing was changed", .0.short(7))]

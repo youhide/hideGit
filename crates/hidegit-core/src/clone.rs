@@ -26,6 +26,17 @@ pub fn clone_repository(
     progress: &dyn ProgressSink,
     cancel: &CancelToken,
 ) -> Result<PathBuf, GitError> {
+    clone_into(url, into, None, progress, cancel)
+}
+
+/// The same, with another branch checked out than the one that the remote names.
+pub(crate) fn clone_into(
+    url: &str,
+    into: &Path,
+    branch: Option<&str>,
+    progress: &dyn ProgressSink,
+    cancel: &CancelToken,
+) -> Result<PathBuf, GitError> {
     if into.exists() {
         return Err(GitError::Io(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
@@ -45,9 +56,11 @@ pub fn clone_repository(
     // exactly the kind of thing `--` exists to stop being read as a flag. No
     // `cwd` is set: both paths are absolute and the process should not inherit a
     // working directory that happens to be inside another repository.
-    let command = GitCommand::new("clone")
-        .arg("--progress")
-        .operands([OsStr::new(url), into.as_os_str()]);
+    let mut command = GitCommand::new("clone").arg("--progress");
+    if let Some(branch) = branch {
+        command = command.arg(format!("--branch={branch}"));
+    }
+    let command = command.operands([OsStr::new(url), into.as_os_str()]);
 
     command.run_streaming(progress, cancel).map_err(|error| {
         // Git takes this away itself when it is asked to stop, but not when it had

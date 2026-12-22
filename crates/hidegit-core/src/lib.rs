@@ -14,6 +14,7 @@ pub mod backend;
 pub mod clone;
 pub mod conflict;
 pub mod error;
+pub mod gather;
 pub mod graph;
 pub mod model;
 pub mod ops;
