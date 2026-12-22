@@ -12,18 +12,21 @@ use gpui::{
     WindowOptions, point, prelude::*, px, size,
 };
 use hidegit_app::Hidegit;
+use hidegit_app::asking::Asking;
 use hidegit_app::conflicts::{OnDisk, Version};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage, UiError};
 use hidegit_app::state::{
     DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
 };
+use hidegit_core::ask::{Question, Wanted};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
 use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
+use hidegit_core::{AuthError, AuthProblem, GitError};
 use hidegit_forge::DeviceCode;
 use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
@@ -223,6 +226,42 @@ fn noting() -> Hidegit {
     state
 }
 
+/// What Git or `ssh` wants to know. Nobody waits for the answer.
+fn wants_to_know(wanted: Wanted, said: &str, again: bool) -> Message {
+    let question = Question {
+        wanted,
+        said: said.to_owned(),
+        again,
+    };
+    let operation = "Pushing feature/graph to origin".to_owned();
+    Message::Asked(Box::new(Asking::new(1, operation, question).0))
+}
+
+fn new_server() -> Message {
+    let fingerprint = "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM".to_owned();
+    let said = "The authenticity of host 'git.example.org (203.0.113.7)' can't be established.\n\
+                ED25519 key fingerprint is SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM.\n\
+                This key is not known by any other names.\n\
+                Are you sure you want to continue connecting (yes/no/[fingerprint])?";
+    wants_to_know(Wanted::Trust { fingerprint }, said, false)
+}
+
+/// Remotes that let nobody in, and a push that was refused.
+fn not_let_in() -> Hidegit {
+    let mut state = sample::history(2_000);
+    state.app.toast(&UiError::from(GitError::Auth(AuthError {
+        problem: AuthProblem::KeyRefused,
+        remote: "origin".to_owned(),
+        said: "git@example.org: Permission denied (publickey).\n\
+               fatal: Could not read from remote repository."
+            .to_owned(),
+    })));
+    state.app.toast(&UiError::from(GitError::LeaseRefused {
+        said: "! [rejected] main -> main (stale info)\nerror: failed to push some refs".to_owned(),
+    }));
+    state
+}
+
 fn signing_in() -> Message {
     Message::DeviceCodeIssued(Box::new(DeviceCode {
         user_code: "WDJB-MJHT".to_owned(),
@@ -280,6 +319,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     merging.app.toasts = vec![Toast {
         id: 1,
         summary: "Push was refused by origin".to_owned(),
+        advice: String::new(),
         details: "! [rejected] main -> main (fetch first)\nerror: failed to push some refs"
             .to_owned(),
         is_note: false,
@@ -296,6 +336,8 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     }
     let mut beside = sample::commit();
     beside.app.repos[0].diff_mode = DiffMode::SideBySide;
+    let said = "Password for 'https://git.example.org':";
+    let password = wants_to_know(Wanted::Password, said, true);
     let mut binary = sample::commit();
     if let DetailPane::Commit { file, .. } = &mut binary.app.repos[0].detail {
         *file = 3;
@@ -335,6 +377,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
+        ("password", over(password), |_, _, _| {}),
+        ("new-server", over(new_server()), |_, _, _| {}),
+        ("not-let-in", not_let_in(), |_, _, _| {}),
         ("signing-in", over(signing_in()), |_, _, _| {}),
         ("palette", over(palette()), |_, _, _| {}),
         ("searching", over(searching()), |_, _, _| {}),

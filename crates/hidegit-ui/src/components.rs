@@ -9,15 +9,16 @@
 // outlives the frame it is drawn in.
 #![allow(missing_debug_implementations)]
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Role,
-    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    SharedString, Stateful, StyledText, Toggled, Window, div, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
-use crate::theme::{ActiveTheme, Theme};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -719,6 +720,52 @@ pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted)
         .child(text.into())
+}
+
+/// A sentence of the catalogue, with what it has between backticks drawn as code.
+///
+/// Not for one that lists files: a backtick can be part of a name.
+pub fn prose(text: &str, cx: &App) -> StyledText {
+    let (plain, code) = commands(text);
+    let color = cx.theme().text;
+    let ranges = code.iter().cloned();
+    let fonts: Vec<_> = ranges.map(|range| (range, MONOSPACE.into())).collect();
+    StyledText::new(plain)
+        .with_highlights(code.into_iter().map(|range| (range, color.into())))
+        .with_font_family_overrides(fonts)
+}
+
+/// `text` without its pairs of backticks, and where what was between them is.
+fn commands(text: &str) -> (String, Vec<Range<usize>>) {
+    let (mut plain, mut code) = (String::new(), Vec::new());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('`')
+        && let Some((command, end)) = after.split_once('`')
+    {
+        plain.push_str(before);
+        let start = plain.len();
+        plain.push_str(command);
+        if !command.is_empty() {
+            code.push(start..plain.len());
+        }
+        rest = end;
+    }
+    plain.push_str(rest);
+    (plain, code)
+}
+
+#[cfg(test)]
+mod prose_tests {
+    use super::commands;
+
+    #[test]
+    fn a_command_loses_its_backticks_and_nothing_else_does() {
+        let (plain, code) = commands("Execução: `git fetch` or `ssh-add`.");
+        assert_eq!(plain, "Execução: git fetch or ssh-add.");
+        let found: Vec<_> = code.into_iter().map(|range| &plain[range]).collect();
+        assert_eq!(found, ["git fetch", "ssh-add"]);
+        assert_eq!(commands("one ` only"), ("one ` only".to_owned(), vec![]));
+    }
 }
 
 /// What appears when the pointer rests on something.

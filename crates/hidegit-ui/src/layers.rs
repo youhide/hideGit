@@ -340,7 +340,7 @@ impl Layers {
             return true;
         }
         let field = cx.new(|cx| {
-            let field = TextField::new(label, window, cx);
+            let field = TextField::new(label, window, cx).labelled();
             // Also for what hideGit does not know: better hidden than on show.
             if wanted == Wanted::UserName {
                 field
@@ -688,7 +688,9 @@ impl Layers {
                     .gap_1()
                     .child(small(asking.label(&app.text).to_owned()))
                     .child(
+                        // Small enough for all of it on one line, to be compared.
                         boxed()
+                            .text_xs()
                             .debug_selector(|| "question-fingerprint".into())
                             .child(fingerprint.clone()),
                     ),

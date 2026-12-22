@@ -221,6 +221,8 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     multiline: bool,
     secret: bool,
+    /// Whether what it is for is written above it.
+    labelled: bool,
     code: bool,
     disabled: bool,
     undo: Vec<Snapshot>,
@@ -285,6 +287,7 @@ impl TextField {
             marked: None,
             multiline: false,
             secret: false,
+            labelled: false,
             code: false,
             disabled: false,
             undo: Vec::new(),
@@ -312,6 +315,14 @@ impl TextField {
     #[must_use]
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// Leaves out what is drawn while it is empty, because that is above the field.
+    /// A screen reader still has it from here.
+    #[must_use]
+    pub fn labelled(mut self) -> Self {
+        self.labelled = true;
         self
     }
 
@@ -812,7 +823,9 @@ impl Element for TextElement {
         let field = self.0.read(cx);
         let style = window.text_style();
         let empty = field.text.is_empty();
-        let text: SharedString = if empty {
+        let text: SharedString = if empty && field.labelled {
+            SharedString::default()
+        } else if empty {
             field.placeholder.clone()
         } else {
             field.shown()

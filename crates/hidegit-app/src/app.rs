@@ -339,26 +339,21 @@ impl Hidegit {
 
         // Said the same way a theme file that would not load is: once, on
         // screen, and then the interface carries on in English.
-        for problem in &text.problems {
-            this.app.toast(&UiError::new(
-                text.fill("toast.translation.title", &[("language", &problem.locale)]),
-                text.fill("toast.translation.body", &[("reason", &problem.reason)]),
-            ));
-        }
+        let problems = text.problems.clone();
         this.app.text = text;
+        for problem in &problems {
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("language", &problem.locale), ("reason", &problem.reason)];
+            (this.app).complain("toast.translation.title", "toast.translation.body", &what);
+        }
 
         // Same treatment as a theme file that would not load: said on screen,
         // once, and then ignored. A shortcut line with a typo in it is worth
         // saying out loud and not worth a window that does not open.
         for problem in &keymap.problems {
-            this.app.toast(&UiError::new(
-                this.app
-                    .text
-                    .fill("toast.shortcut.title", &[("command", &problem.action)]),
-                this.app
-                    .text
-                    .fill("toast.shortcut.body", &[("reason", &problem.reason)]),
-            ));
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("command", &problem.action), ("reason", &problem.reason)];
+            (this.app).complain("toast.shortcut.title", "toast.shortcut.body", &what);
         }
         this.app.keymap = keymap.shared();
 
@@ -366,14 +361,9 @@ impl Hidegit {
         // reported as the parse error it is rather than only as the "no theme
         // called that" that follows from it.
         for problem in &custom.problems {
-            this.app.toast(&UiError::new(
-                this.app
-                    .text
-                    .fill("toast.theme.title", &[("file", &problem.file)]),
-                this.app
-                    .text
-                    .fill("toast.theme.body", &[("reason", &problem.reason)]),
-            ));
+            let what: [(&str, &dyn std::fmt::Display); 2] =
+                [("file", &problem.file), ("reason", &problem.reason)];
+            (this.app).complain("toast.theme.title", "toast.theme.body", &what);
         }
 
         // An unknown name falls back rather than refusing to start: a typo in a
@@ -396,19 +386,14 @@ impl Hidegit {
                     "unknown theme name"
                 );
                 let known: Vec<&str> = this.app.themes.iter().map(|t| t.name.as_str()).collect();
-                this.app.toast(&UiError::new(
-                    this.app
-                        .text
-                        .fill("toast.theme-unknown.title", &[("theme", &theme)]),
-                    this.app.text.fill(
-                        "toast.theme-unknown.body",
-                        &[
-                            ("theme", &theme),
-                            ("used", &crate::theme::Theme::DARK_NAME),
-                            ("known", &known.join(", ")),
-                        ],
-                    ),
-                ));
+                let known = known.join(", ");
+                let what: [(&str, &dyn std::fmt::Display); 3] = [
+                    ("theme", &theme),
+                    ("used", &crate::theme::Theme::DARK_NAME),
+                    ("known", &known),
+                ];
+                let (title, body) = ("toast.theme-unknown.title", "toast.theme-unknown.body");
+                this.app.complain(title, body, &what);
             }
         }
 
@@ -705,13 +690,11 @@ impl Hidegit {
                 let Some(toast) = self.app.toasts.iter().find(|t| t.id == id) else {
                     return Task::none();
                 };
-                // Summary and details together: the details alone are often a
-                // wall of stderr with no statement of what was being attempted.
-                let text = if toast.details.is_empty() {
-                    toast.summary.clone()
-                } else {
-                    format!("{}\n\n{}", toast.summary, toast.details)
-                };
+                // All of it: the details alone are often a wall of stderr with no
+                // statement of what was being attempted.
+                let parts = [&toast.summary, &toast.advice, &toast.details];
+                let parts = parts.into_iter().filter(|part| !part.is_empty());
+                let text = parts.cloned().collect::<Vec<_>>().join("\n\n");
                 Task::request(UiRequest::Copy(text))
             }
 
@@ -2326,18 +2309,13 @@ impl Hidegit {
                             && !push.rejected.is_empty()
                         {
                             let rejected = push.rejected.join(", ");
-                            self.app.toast(&UiError::new(
-                                self.app
-                                    .text
-                                    .fill("toast.push-refused.title", &[("refused", &rejected)]),
-                                self.app.text.fill(
-                                    "toast.push-refused.body",
-                                    &[
-                                        ("updated", &push.updated.join(", ")),
-                                        ("refused", &rejected),
-                                    ],
-                                ),
-                            ));
+                            let what: [(&str, &dyn std::fmt::Display); 2] = [
+                                ("updated", &push.updated.join(", ")),
+                                ("refused", &rejected),
+                            ];
+                            let (title, body) =
+                                ("toast.push-refused.title", "toast.push-refused.body");
+                            self.app.complain(title, body, &what);
                         }
                         // The same principle as a partly refused push: an
                         // operation that reported success and changed nothing
@@ -2347,16 +2325,9 @@ impl Hidegit {
                             settled: false,
                         } = &outcome
                         {
-                            self.app.toast(&UiError::new(
-                                self.app.text.fill(
-                                    "toast.submodule-stuck.title",
-                                    &[("path", &path.display())],
-                                ),
-                                self.app.text.fill(
-                                    "toast.submodule-stuck.body",
-                                    &[("path", &path.display())],
-                                ),
-                            ));
+                            let (title, body) =
+                                ("toast.submodule-stuck.title", "toast.submodule-stuck.body");
+                            (self.app).complain(title, body, &[("path", &path.display())]);
                         }
                         if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
                             self.app
@@ -3926,12 +3897,8 @@ impl Hidegit {
                         if error.kind == ErrorKind::SignedOut
                             && self.app.forge.identity.take().is_some()
                         {
-                            let text = &self.app.text;
-                            let over = UiError::new(
-                                text.get("toast.signed-out.title"),
-                                text.get("toast.signed-out.body"),
-                            );
-                            self.app.toast(&over);
+                            let (title, body) = ("toast.signed-out.title", "toast.signed-out.body");
+                            self.app.note(title, body, &[]);
                         }
                     }
                 }
@@ -6478,9 +6445,9 @@ mod tests {
             toast.summary
         );
         assert!(
-            toast.details.contains(crate::theme::Theme::LIGHT_NAME),
+            toast.advice.contains(crate::theme::Theme::LIGHT_NAME),
             "and says what the real options are: {:?}",
-            toast.details
+            toast.advice
         );
     }
 
@@ -6573,9 +6540,9 @@ mod tests {
             .find(|toast| toast.summary.contains("zinc.toml"))
             .expect("the file that failed is named");
         assert!(
-            reported.details.contains("`accent` is not a colour"),
+            reported.advice.contains("`accent` is not a colour"),
             "and says why: {:?}",
-            reported.details
+            reported.advice
         );
     }
 
@@ -9438,27 +9405,23 @@ mod tests {
         let toast = refused("work");
         assert_eq!(toast.summary, "O ssh ainda não conhece o servidor de work");
         assert!(
-            toast.details.contains("`git fetch work`"),
+            toast.advice.contains("`git fetch work`"),
             "{}",
-            toast.details
+            toast.advice
         );
         assert!(toast.details.ends_with("Host key verification failed."));
         // There is no remote yet while it is cloned.
         let toast = refused("git@h.example:a/b.git");
         assert!(
             toast
-                .details
+                .advice
                 .contains("`git ls-remote git@h.example:a/b.git`")
         );
         // As Git LFS 3.8 says it, whose server a fetch does not ask.
         let no = "batch response: Git credentials for https://h.example not found.";
         let toast = said_by("work", &format!("Error downloading object: a.bin: {no}"));
-        assert!(
-            toast.details.contains("`git lfs fetch`"),
-            "{}",
-            toast.details
-        );
-        assert!(said_by("work", no).details.contains("`git push work`"));
+        assert!(toast.advice.contains("`git lfs fetch`"), "{}", toast.advice);
+        assert!(said_by("work", no).advice.contains("`git push work`"));
     }
 
     #[test]
@@ -10025,9 +9988,9 @@ mod tests {
             toast.summary
         );
         assert!(
-            toast.details.contains("git lfs pull"),
+            toast.advice.contains("git lfs pull"),
             "and says what to run once it is installed: {}",
-            toast.details
+            toast.advice
         );
     }
 
