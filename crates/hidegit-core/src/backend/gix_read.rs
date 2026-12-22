@@ -2231,6 +2231,14 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         }
     }
 
+    for path in moved_repositories(repo)? {
+        status.nested.push(path.clone());
+        status.unstaged.push(FileChange {
+            path,
+            status: ChangeStatus::Modified,
+        });
+    }
+
     status.staged.sort_by(|a, b| a.path.cmp(&b.path));
     status.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
     // What a merge left of a file that one side deleted is on disk under a name
@@ -2242,6 +2250,41 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
     status.conflicted.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(status)
+}
+
+/// Repositories that are in the index without being in `.gitmodules`, as
+/// `git add` leaves them, and are at another commit now. gitoxide only looks at
+/// those that are declared.
+fn moved_repositories(repo: &gix::Repository) -> Result<Vec<PathBuf>, GitError> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(Vec::new());
+    };
+    let index = index_of(repo)?;
+    let mut entries = (index.entries().iter())
+        .filter(|entry| entry.mode.is_submodule() && entry.stage_raw() == 0)
+        .peekable();
+    if entries.peek().is_none() {
+        return Ok(Vec::new());
+    }
+    let declared: Vec<PathBuf> = match repo.submodules() {
+        Ok(Some(all)) => all
+            .filter_map(|one| Some(path_from(one.path().ok()?.as_ref())))
+            .collect(),
+        // Not readable is said where the submodules are listed.
+        _ => Vec::new(),
+    };
+    let moved = entries.filter_map(|entry| {
+        let path = path_from(entry.path(&index));
+        if declared.contains(&path) {
+            return None;
+        }
+        // Without one of its own there, this would find the repository around it.
+        let inside = workdir.join(&path);
+        inside.join(".git").exists().then_some(())?;
+        let at = gix::open(inside).ok()?.head_id().ok()?.detach();
+        (at != entry.id).then_some(path)
+    });
+    Ok(moved.collect())
 }
 
 /// A difference between `HEAD` and the index — what a commit would record.
@@ -2304,6 +2347,7 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
     match item {
         I::Modification {
             rela_path,
+            entry,
             status: entry_status,
             ..
         } => match entry_status {
@@ -2321,6 +2365,9 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
             }),
             EntryStatus::Change(Change::Modification { .. })
             | EntryStatus::Change(Change::SubmoduleModification(_)) => {
+                if entry.mode.is_submodule() {
+                    status.nested.push(path_from(rela_path.as_ref()));
+                }
                 status.unstaged.push(FileChange {
                     path: path_from(rela_path.as_ref()),
                     status: ChangeStatus::Modified,
@@ -2334,7 +2381,11 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
         },
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {
-                status.untracked.push(path_from(entry.rela_path.as_ref()));
+                let path = path_from(entry.rela_path.as_ref());
+                if entry.disk_kind == Some(gix::dir::entry::Kind::Repository) {
+                    status.nested.push(path.clone());
+                }
+                status.untracked.push(path);
             }
         }
         I::Rewrite {

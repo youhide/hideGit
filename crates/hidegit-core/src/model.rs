@@ -6,7 +6,7 @@
 //! noticing. See `docs/ARCHITECTURE.md#domain-model`.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use time::OffsetDateTime;
 
@@ -554,6 +554,10 @@ pub struct WorktreeStatus {
     pub unstaged: Vec<FileChange>,
     pub untracked: Vec<PathBuf>,
     pub conflicted: Vec<Conflict>,
+    /// Which of the unstaged and untracked entries are repositories of their own: a
+    /// submodule that moved, or one that nobody told Git about. Git records the
+    /// commit that is checked out in it, and does not touch what is inside.
+    pub nested: Vec<PathBuf>,
     pub state: RepoState,
 }
 
@@ -565,6 +569,17 @@ impl WorktreeStatus {
 
     pub fn is_clean(&self) -> bool {
         self.change_count() == 0
+    }
+
+    pub fn is_nested(&self, path: &Path) -> bool {
+        self.nested.iter().any(|nested| nested == path)
+    }
+
+    /// The new repositories among `paths`. Staging one records a commit of it, and
+    /// none of its files.
+    pub fn new_repositories(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let new = self.untracked.iter().filter(|path| self.is_nested(path));
+        new.filter(|new| paths.contains(new)).cloned().collect()
     }
 }
 

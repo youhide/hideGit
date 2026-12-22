@@ -257,6 +257,7 @@ mod tests {
 
     fn status() -> WorktreeStatus {
         WorktreeStatus {
+            nested: Vec::new(),
             staged: vec![
                 change("src/new.rs", ChangeStatus::Added),
                 change("src/whole.rs", ChangeStatus::Modified),

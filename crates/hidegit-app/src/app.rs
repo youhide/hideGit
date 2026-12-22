@@ -8399,6 +8399,7 @@ mod tests {
         };
         let load = StatusLoad {
             status: WorktreeStatus {
+                nested: Vec::new(),
                 staged: changes(&staged),
                 unstaged: changes(&unstaged),
                 ..WorktreeStatus::default()

@@ -867,3 +867,24 @@ fn a_rebase_says_when_putting_the_changes_back_left_conflicts() {
         );
     }
 }
+
+/// One that is in the index and not in `.gitmodules`, which `git add` of a folder
+/// leaves behind.
+#[test]
+fn a_repository_nobody_declared_is_listed_when_it_moves() {
+    let repo = Repo::holding("echo 1 > f");
+    let commit = "git -c user.name=T -c user.email=t@example.invalid commit -q --allow-empty -m x";
+    repo.sh(&format!("mkdir in && cd in && git init -q . && {commit}"));
+    repo.sh("git add in 2> /dev/null && git commit -qm in");
+    let backend = repo.backend();
+    assert!(backend.status().unwrap().is_clean());
+    repo.sh(&format!("cd in && {commit}"));
+    let status = backend.status().unwrap();
+    assert_eq!(status.unstaged.len(), 1, "{status:?}");
+    assert_eq!(status.unstaged[0].path, Path::new("in"));
+    assert!(status.is_nested(Path::new("in")));
+    backend.diff(&DiffTarget::Unstaged).unwrap();
+    backend.stage(&[Path::new("in")]).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "M  in");
+    assert!(backend.status().unwrap().unstaged.is_empty());
+}

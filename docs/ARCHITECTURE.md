@@ -454,6 +454,7 @@ pub struct WorktreeStatus {
     pub unstaged: Vec<FileChange>,
     pub untracked: Vec<PathBuf>,
     pub conflicted: Vec<Conflict>,
+    pub nested: Vec<PathBuf>, // those that are repositories of their own
     pub state: RepoState,  // Clean | Merging | Rebasing | CherryPicking | Reverting | Bisecting
 }
 
