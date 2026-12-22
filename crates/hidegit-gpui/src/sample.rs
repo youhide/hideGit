@@ -11,7 +11,6 @@ use hidegit_app::state::{
     BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Resolver, Section, Selection,
     StagingRow,
 };
-use hidegit_core::error::Version;
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
     Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
@@ -45,7 +44,7 @@ pub fn repository() -> Hidegit {
         reserve: Some("/Applications/hideGit.app/Contents/Resources/git/aarch64".into()),
         used: Some(Git {
             origin: Origin::Installed,
-            version: Version::new(2, 50, 1),
+            version: hidegit_core::Version::new(2, 50, 1),
         }),
         ..Default::default()
     };

@@ -57,8 +57,8 @@ Git security fix.
 
 ## Consequences
 
-- **A bigger download.** The two macOS builds of it add about 100 MB to the `.dmg` and 270 MB to the
-  installed application, which has to serve both kinds of Mac. The Windows installer grows by about
+- **A bigger download.** The two macOS builds of it add about 90 MB to the `.dmg`, which was 25 MB,
+  and 270 MB to the installed application, which has to serve both kinds of Mac. The Windows installer grows by about
   45 MB.
 - **Git's security fixes are ours to ship** to whoever runs the one in reserve. A Git, Git LFS or
   credential manager advisory means a hideGit release.
