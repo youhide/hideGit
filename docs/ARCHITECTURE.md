@@ -299,9 +299,14 @@ without colours, and a picture as one that cannot be shown. A picture of more th
 frames together, is refused before it is decoded, because a file of a few bytes can ask for any size.
 
 Catching does nothing against a parser that never returns, and the highlighter cannot be interrupted within a
-line. With `two-face` 0.4, `a = b /* c */` in a JavaScript file was enough: some grammars go round for ever in
-the regex engine used here. 0.5.3 has none of those but `Command Help`, which `highlight.rs` refuses by name.
-A new version of `two-face`, `syntect` or `fancy-regex` needs every grammar tried again.
+line. syntect 5.3.0 goes round for ever where a grammar replaces one context with another and back without
+reading a character. With the grammars of `two-face` 0.4, `a = b /* c */` in a JavaScript file was enough.
+0.5.3 is known to have two left, `Scala` and `Command Help`, which `highlight.rs` refuses by name, so their
+files have no colours. A new version of `two-face`, `syntect` or `fancy-regex` needs every grammar tried again:
+
+```sh
+cargo test --release -p hidegit-app every_grammar_finishes -- --ignored --nocapture
+```
 
 **Topological order is computed by hideGit, not by gitoxide.** `gix` offers breadth-first and
 date-ordered traversal but not `--topo-order`, so the date-ordered walk is corrected afterwards by

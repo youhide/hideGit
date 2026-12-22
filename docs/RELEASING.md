@@ -78,17 +78,21 @@ Some decisions in there are not obvious:
 - **Linux builds on `ubuntu-22.04`, not `ubuntu-latest`.** A binary linked against a newer glibc will
   not start on an older distribution; the reverse is fine. The runner picks the floor, for the
   AppImage as much as for the tarball.
-- **The AppImage bundles nothing, and that is not an oversight.** `linuxdeploy` copies what `ldd`
-  reports, and `ldd` on hideGit reports only glibc — every windowing and graphics library it uses is
-  reached through `dlopen` at runtime. Forcing them in would be worse than leaving them out:
-  libwayland, libGL and libvulkan have to match the host, and bundling them is the classic way to
-  produce an AppImage that starts on the machine that built it and nowhere else. What the format buys
-  here is one file with the desktop entry and icons inside it, not freedom from a distribution's
-  packages.
+- **The AppImage carries the keyboard libraries and nothing that draws.** `linuxdeploy` copies what
+  `ldd` reports, less a list of what has to be the host's: that leaves libxkbcommon, its X11 half and
+  what they need. libwayland, libEGL and libvulkan are opened at run time and come from the
+  distribution, because they have to match its drivers. Forcing them in is the classic way to produce
+  an AppImage that starts on the machine that built it and nowhere else. Both of the tools that build
+  it are pinned: `linuxdeploy`, and the runtime the file starts with.
 - **The `.deb` and the `.rpm` name the windowing libraries by hand**
   ([`packages.sh`](../packaging/linux/packages.sh)). They are opened at run time, so the tools that
   read a binary's dependencies do not see them. The release job installs the `.deb` on Ubuntu before
-  publishing, which is what catches a package name that does not exist.
+  publishing, which is what catches a package name that does not exist. They require a font too:
+  with none of the families GPUI looks for, hideGit stops as its window opens. The tarball and the
+  AppImage cannot ask for one.
+- **A machine with no GPU and an old Mesa shows a black window.** Seen with Mesa's software Vulkan
+  driver on Ubuntu 22.04 and Debian 12, and not with OpenGL there nor with the Mesa of Ubuntu 24.04
+  or Fedora 45. `VK_ICD_FILENAMES=/dev/null hidegit` makes it use OpenGL.
 - **The Windows installer keeps one `AppId` for ever.** It is how a new version finds the installed
   one and upgrades it instead of sitting beside it.
 - **No certificate is involved.** An AppImage is unsigned, exactly like the tarball beside it.

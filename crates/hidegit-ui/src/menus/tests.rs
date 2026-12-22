@@ -193,7 +193,7 @@ fn macos_is_given_shortcuts_and_what_is_off(cx: &mut TestAppContext) {
         assert!(!window.is_action_available(of("Copy").as_ref(), cx));
         let keys = |wanted: &str| keys_of(of(wanted).as_ref(), cx);
         assert_eq!(keys("Push").as_deref(), Some(&*chord_label("Cmd+Shift+U")));
-        assert_eq!(keys("Settings").as_deref(), Some(&*chord_label("Cmd+,")));
+        assert_eq!(keys("Settings…").as_deref(), Some(&*chord_label("Cmd+,")));
         assert_eq!(keys("Undo the last commit"), None);
     });
 

@@ -48,6 +48,20 @@ if [ ! -x "$tool" ]; then
 	chmod +x "$tool"
 fi
 
+# What an AppImage starts with. Left alone, the tool fetches whatever is latest on
+# the day, and the same tag stops producing the same package.
+runtime_version="${RUNTIME_VERSION:-20251108}"
+runtime="$root/target/appimage/runtime-$runtime_version-x86_64"
+
+if [ ! -f "$runtime" ]; then
+	mkdir -p "$(dirname -- "$runtime")"
+	echo "fetching the AppImage runtime $runtime_version"
+	curl --fail --location --silent --show-error \
+		--output "$runtime" \
+		"https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-x86_64"
+fi
+export LDAI_RUNTIME_FILE="$runtime"
+
 # A container without FUSE cannot mount an AppImage, and CI runners are such a
 # container. This makes the tool unpack itself instead of mounting, which is
 # slower and always works.
