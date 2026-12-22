@@ -408,7 +408,7 @@ buttons, and goes through these:
 | Found, and this copy is a package manager's | That it is updated the way it was installed | **What is new** |
 | Downloading | How much of how much | **Cancel** |
 | Ready | That it takes the place of this one on a restart or on quitting | **Restart** |
-| Failed | What the system or the network said, and that nothing changed | **What is new**, **Copy details** |
+| Failed | What the system or the network said, and that nothing changed | **What is new**, **Try again**, **Copy details** |
 
 **Restart** opens the repositories that were open, and waits for Git to finish first. Closing the first one means
 no more of that version until a newer one is out. **Check for updates…**, in the application's menu and in the

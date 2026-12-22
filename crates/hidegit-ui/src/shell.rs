@@ -620,7 +620,7 @@ impl Shell {
                 buttons.push(match offer {
                     Offer::Page(_) => button.icon(Icon::External).quiet(),
                     Offer::Cancel => button.quiet(),
-                    Offer::Install | Offer::Restart => button.primary(),
+                    Offer::Install | Offer::Retry | Offer::Restart => button.primary(),
                 });
             }
             if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {

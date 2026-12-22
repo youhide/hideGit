@@ -599,6 +599,8 @@ pub enum Offer {
     /// Its page, by its address.
     Page(String),
     Install,
+    /// The same, after it failed.
+    Retry,
     Cancel,
     Restart,
 }
@@ -609,6 +611,7 @@ impl Offer {
         match self {
             Self::Page(_) => "toast.update.open",
             Self::Install => "toast.update.install",
+            Self::Retry => "toast.update.retry",
             Self::Cancel => "toast.update.cancel",
             Self::Restart => "toast.update.restart",
         }
@@ -617,7 +620,7 @@ impl Offer {
     pub fn message(&self) -> Message {
         match self {
             Self::Page(url) => Message::OpenUrl(url.clone()),
-            Self::Install => UpdateMessage::InstallRequested.into(),
+            Self::Install | Self::Retry => UpdateMessage::InstallRequested.into(),
             Self::Cancel => UpdateMessage::CancelRequested.into(),
             Self::Restart => UpdateMessage::RestartRequested.into(),
         }
@@ -1804,6 +1807,11 @@ impl App {
                     false => String::new(),
                 };
                 (say("picker.none.title"), what)
+            }
+            ErrorKind::NotARepository => {
+                let what = [("path", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.not-a-repository.title", &what);
+                (title, String::new())
             }
             ErrorKind::Command => {
                 let what = [("command", &error.about as &dyn Display)];
