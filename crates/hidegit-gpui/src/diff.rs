@@ -1,0 +1,858 @@
+//! The diff of one file: in one column or in two, with lines, hunks or the whole
+//! file to stage, unstage or discard when it belongs to the working directory.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, Focusable as _, Hsla,
+    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Render, Role, Stateful, Subscription, Task, Window, div, list, prelude::*, px,
+};
+use hidegit_app::changes::halves;
+use hidegit_app::diff::{self, Place, Row};
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::state::{DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow};
+use hidegit_core::model::{
+    ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
+};
+
+use crate::code::{self, Line};
+use crate::components::{Button, IconButton, Segmented};
+use crate::icons::{Icon, icon};
+use crate::menu::{Menu, MenuItem};
+use crate::model::Model;
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+/// The height of a line that fits on one row.
+const LINE: f32 = 20.;
+/// A diff with more lines than this is drawn plain first, and coloured when
+/// another thread is done with it.
+const COLOURED_AT_ONCE: usize = 300;
+
+/// The line numbers and the text of one side of a side-by-side diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Old,
+    New,
+}
+
+/// Lines being picked by dragging over them.
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    row: usize,
+    side: Option<Side>,
+    /// Whether the lines passed over are picked or let go, which the first one
+    /// decides.
+    picks: bool,
+}
+
+pub struct DiffView {
+    model: Entity<Model>,
+    list: ListState,
+    file: Option<FileDiff>,
+    section: Option<Section>,
+    mode: DiffMode,
+    rows: Vec<Row>,
+    lines: Vec<Vec<Line>>,
+    /// The widest line number, in digits.
+    digits: usize,
+    /// The hunk J and K last went to.
+    hunk: usize,
+    theme: Theme,
+    drag: Option<Drag>,
+    menu: Option<(Entity<Menu>, Subscription)>,
+    colouring: Option<Task<()>>,
+    _subscription: Subscription,
+}
+
+impl std::fmt::Debug for DiffView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiffView")
+            .field("rows", &self.rows.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl DiffView {
+    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        cx.background_spawn(async { hidegit_app::highlight::warm_up() })
+            .detach();
+        let subscription = cx.observe(&model, |this, _, cx| this.refresh(cx));
+        let mut this = Self {
+            model,
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            file: None,
+            section: None,
+            mode: DiffMode::Unified,
+            rows: Vec::new(),
+            lines: Vec::new(),
+            digits: 1,
+            hunk: 0,
+            theme: cx.theme(),
+            drag: None,
+            menu: None,
+            colouring: None,
+            _subscription: subscription,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    fn repo<'a>(&self, cx: &'a App) -> Option<&'a OpenRepo> {
+        self.model.read(cx).state().app.active_repo()
+    }
+
+    fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
+        send(&self.model, message, window, cx);
+    }
+
+    fn hunks(&self) -> &[Hunk] {
+        match self.file.as_ref().map(|file| &file.content) {
+            Some(FileDiffContent::Text { hunks }) => hunks,
+            _ => &[],
+        }
+    }
+
+    fn line(&self, (hunk, line): Place) -> Option<&DiffLine> {
+        self.hunks().get(hunk)?.lines.get(line)
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(repo) = self.repo(cx) else {
+            self.file = None;
+            self.rebuild(cx);
+            return;
+        };
+        let (mode, hunk, section) = (repo.diff_mode, repo.hunk, section(&repo.detail));
+        let now = diff::open(&repo.detail);
+        if now == self.file.as_ref() && mode == self.mode && section == self.section {
+            if hunk != self.hunk {
+                self.hunk = hunk;
+                self.reveal_hunk();
+            }
+            return;
+        }
+
+        // The same file read again keeps its place. Staging a hunk must not
+        // send the reader back to the top.
+        let path = |file: Option<&FileDiff>| file.map(|file| file.path.clone());
+        let same = path(now) == path(self.file.as_ref()) && mode == self.mode;
+        let top = same.then(|| self.list.logical_scroll_top());
+        self.file = now.cloned();
+        self.section = section;
+        self.mode = mode;
+        self.hunk = hunk;
+        self.drag = None;
+        self.rebuild(cx);
+        if let Some(top) = top {
+            self.list.scroll_to(top);
+        }
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.rows = diff::rows(self.hunks(), self.mode);
+        self.list.reset(self.rows.len());
+        let last = self
+            .hunks()
+            .iter()
+            .map(|hunk| (hunk.old_start + hunk.old_lines).max(hunk.new_start + hunk.new_lines))
+            .max();
+        self.digits = last.unwrap_or(1).to_string().len();
+        self.colour(cx);
+    }
+
+    fn colour(&mut self, cx: &mut Context<Self>) {
+        self.theme = cx.theme();
+        self.colouring = None;
+        let theme = self.theme;
+        let Some(file) = &self.file else {
+            self.lines.clear();
+            return;
+        };
+        let count: usize = self.hunks().iter().map(|hunk| hunk.lines.len()).sum();
+        if count <= COLOURED_AT_ONCE {
+            self.lines = code::hunks(&file.path, self.hunks(), &theme);
+            return;
+        }
+
+        self.lines = code::hunks(Path::new(""), self.hunks(), &theme);
+        let file = file.clone();
+        let coloured = cx.background_spawn(async move {
+            match &file.content {
+                FileDiffContent::Text { hunks } => code::hunks(&file.path, hunks, &theme),
+                _ => Vec::new(),
+            }
+        });
+        self.colouring = Some(cx.spawn(async move |this, cx| {
+            let lines = coloured.await;
+            // Nothing to do when the view has gone.
+            let _ = this.update(cx, |this, cx| {
+                this.lines = lines;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn reveal_hunk(&self) {
+        let row = self
+            .rows
+            .iter()
+            .position(|row| *row == Row::Hunk(self.hunk));
+        if let Some(item_ix) = row {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    // ---- picking lines ----
+
+    fn can_pick(&self) -> bool {
+        matches!(self.section, Some(Section::Staged | Section::Unstaged))
+    }
+
+    /// The changed lines of a row, on the side the pointer is on.
+    fn places(&self, row: usize, side: Option<Side>) -> Option<Place> {
+        let place = match (*self.rows.get(row)?, side) {
+            (Row::Line(place), _) => place,
+            (Row::Pair(old, _), Some(Side::Old)) => old?,
+            (Row::Pair(_, new), _) => new?,
+            (Row::Hunk(_), _) => return None,
+        };
+        (self.line(place)?.kind != LineKind::Context).then_some(place)
+    }
+
+    fn start_picking(
+        &mut self,
+        row: usize,
+        side: Option<Side>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(place) = self.places(row, side) else {
+            return;
+        };
+        let picks = !self.repo(cx).is_some_and(|repo| picked(repo, place));
+        self.drag = Some(Drag { row, side, picks });
+        self.send(RepoMessage::LinesPicked(vec![place], picks), window, cx);
+    }
+
+    fn keep_picking(
+        &mut self,
+        row: usize,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        if row == drag.row {
+            return;
+        }
+        self.drag = Some(Drag { row, ..drag });
+        // A fast pointer skips rows.
+        let places: Vec<_> = (row.min(drag.row)..=row.max(drag.row))
+            .filter_map(|row| self.places(row, drag.side))
+            .collect();
+        if !places.is_empty() {
+            self.send(RepoMessage::LinesPicked(places, drag.picks), window, cx);
+        }
+    }
+
+    // ---- menus ----
+
+    fn open_menu(&mut self, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.menu = None;
+            cx.notify();
+        });
+        self.menu = Some((menu, closed));
+        cx.notify();
+    }
+
+    fn open_line_menu(
+        &mut self,
+        place: Place,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(line), Some(repo)) = (self.line(place), self.repo(cx)) else {
+            return;
+        };
+        let text = &self.model.read(cx).state().app.text;
+        let mut items = vec![copies(text.get("diff.copy-line"), line.text.clone())];
+        if let DetailPane::WorkingDirectory { lines, .. } = &repo.detail
+            && lines.len() > 1
+        {
+            let picked: Vec<_> = lines
+                .iter()
+                .filter_map(|place| Some(self.line(*place)?.text.as_str()))
+                .collect();
+            items.push(copies(text.get("diff.copy-lines"), picked.join("\n")));
+        }
+        let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
+        self.open_menu(menu, window, cx);
+    }
+
+    fn open_file_menu(
+        &mut self,
+        path: PathBuf,
+        blamed_at: Option<ObjectId>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = &self.model.read(cx).state().app.text;
+        let model = self.model.clone();
+        let blamed = path.clone();
+        let blame = MenuItem::new(text.get("diff.blame").to_owned(), move |window, cx| {
+            if let Some(at) = blamed_at {
+                let path = blamed.clone();
+                send(&model, RepoMessage::BlameRequested { path, at }, window, cx);
+            }
+        })
+        .icon(Icon::Person)
+        .disabled(blamed_at.is_none());
+        let copy = copies(text.get("diff.copy-path"), path.display().to_string());
+        let menu = cx.new(|cx| Menu::new(cx).at(at).item(blame).item(copy));
+        self.open_menu(menu, window, cx);
+    }
+
+    // ---- drawing ----
+
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(at) else {
+            return div().into_any_element();
+        };
+        match *row {
+            Row::Hunk(hunk) => self.heading(hunk, cx).into_any_element(),
+            Row::Line(place) => self
+                .whole(at, cx)
+                .child(self.side(at, Some(place), None, cx))
+                .into_any_element(),
+            Row::Pair(old, new) => self
+                .whole(at, cx)
+                .child(self.side(at, old, Some(Side::Old), cx))
+                .child(div().flex_none().w(px(1.)).bg(cx.theme().border))
+                .child(self.side(at, new, Some(Side::New), cx))
+                .into_any_element(),
+        }
+    }
+
+    fn whole(&self, at: usize, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("diff-row", at))
+            .debug_selector(|| format!("diff-row-{at}"))
+            .w_full()
+            .flex()
+            .on_mouse_move(cx.listener(move |this, event, window, cx| {
+                this.keep_picking(at, event, window, cx);
+            }))
+    }
+
+    /// One line with its numbers: all of the row, or half of it.
+    fn side(
+        &self,
+        at: usize,
+        place: Option<Place>,
+        side: Option<Side>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let half = div().flex_1().min_w_0().min_h(px(LINE)).flex();
+        let line = place.and_then(|place| Some((place, self.line(place)?)));
+        let Some((place, line)) = line else {
+            return half.bg(theme.sidebar).into_any_element();
+        };
+
+        let (sign, ink, back) = match line.kind {
+            LineKind::Added => ("+", theme.success, Some(theme.added)),
+            LineKind::Removed => ("−", theme.danger, Some(theme.removed)),
+            LineKind::Context => (" ", theme.muted, None),
+        };
+        let changed = line.kind != LineKind::Context;
+        let picked = changed && self.repo(cx).is_some_and(|repo| picked(repo, place));
+        let width = px(self.digits as f32 * 7.3 + 10.);
+        let number = |number: Option<u32>| {
+            div()
+                .flex_none()
+                .w(width)
+                .pr_1p5()
+                .text_right()
+                .children(number.map(|number| number.to_string()))
+        };
+        let numbers = match side {
+            None => vec![number(line.old_lineno), number(line.new_lineno)],
+            Some(Side::Old) => vec![number(line.old_lineno)],
+            Some(Side::New) => vec![number(line.new_lineno)],
+        };
+        let name = match side {
+            Some(Side::Old) => "diff-gutter-old",
+            _ => "diff-gutter",
+        };
+        let gutter = div()
+            .id((name, at))
+            .debug_selector(|| format!("{name}-{at}"))
+            .flex()
+            .flex_none()
+            .text_color(if picked { theme.text } else { theme.muted })
+            .when(self.can_pick(), |gutter| {
+                gutter.child(
+                    div()
+                        .flex_none()
+                        .w(px(24.))
+                        .h(px(LINE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(changed, |cell| cell.child(tick(picked, theme))),
+                )
+            })
+            .children(numbers)
+            .when(self.can_pick() && changed, |gutter| {
+                let pick = self.model.read(cx).state().app.text.get("diff.pick-line");
+                gutter
+                    .cursor_pointer()
+                    .role(Role::CheckBox)
+                    .aria_label(format!("{pick}: {}", line.text))
+                    .aria_toggled(if picked {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.start_picking(at, side, window, cx);
+                        }),
+                    )
+            });
+
+        let code = self.lines.get(place.0).and_then(|lines| lines.get(place.1));
+        let ending = line.no_newline.then(|| {
+            let text = &self.model.read(cx).state().app.text;
+            div()
+                .text_color(theme.muted)
+                .italic()
+                .child(text.get("diff.no-newline").to_owned())
+        });
+        half.when_some(back, |half, back| half.bg(back))
+            .child(gutter)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(18.))
+                    .text_center()
+                    .text_color(ink)
+                    .child(sign),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_3()
+                    .children(code.map(Line::draw))
+                    .children(ending),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_line_menu(place, event.position, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn heading(&self, at: usize, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let Some(hunk) = self.hunks().get(at) else {
+            return div().into_any_element();
+        };
+        let here = at == self.hunk && self.hunks().len() > 1;
+        // With lines of it picked, "stage this hunk" is ambiguous.
+        let partly = self.repo(cx).is_some_and(|repo| match &repo.detail {
+            DetailPane::WorkingDirectory { lines, .. } => lines.iter().any(|(h, _)| *h == at),
+            _ => false,
+        });
+        let button = |name: &'static str, key: &str, message: RepoMessage| {
+            let model = self.model.clone();
+            Button::new((name, at), text.get(key).to_owned())
+                .compact()
+                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx))
+        };
+        let stage = RepoMessage::HunkStageRequested(at);
+        let discard = RepoMessage::HunkDiscardRequested(at);
+        let actions = match self.section {
+            _ if partly => vec![],
+            Some(Section::Unstaged) => vec![
+                button("discard-hunk", "diff.discard-hunk", discard).quiet(),
+                button("stage-hunk", "diff.stage-hunk", stage),
+            ],
+            Some(Section::Staged) => vec![button("stage-hunk", "diff.unstage-hunk", stage)],
+            _ => vec![],
+        };
+
+        div()
+            .debug_selector(|| format!("hunk-{at}"))
+            .relative()
+            .w_full()
+            .h(px(32.))
+            .pl_3()
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .bg(theme.card)
+            .border_y_1()
+            .border_color(theme.border)
+            .when(here, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(px(2.))
+                        .bg(theme.accent),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted)
+                    .child(hunk.header.trim_end().to_owned()),
+            )
+            .children(actions)
+            .into_any_element()
+    }
+
+    /// The file's name, how much of it changed, and what can be done with it.
+    fn header(
+        &self,
+        path: &Path,
+        status: Option<&ChangeStatus>,
+        repo: &OpenRepo,
+        text: &Catalogue,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (added, removed) = self.file.as_ref().map(diff::counts).unwrap_or_default();
+        let from = match status {
+            Some(ChangeStatus::Renamed { from } | ChangeStatus::Copied { from }) => {
+                Some(format!("{} → ", from.display()))
+            }
+            _ => None,
+        };
+        let shown = path.display().to_string();
+        let (folder, name) = match shown.rfind(['/', '\\']) {
+            Some(at) => (shown[..=at].to_owned(), shown[at + 1..].to_owned()),
+            None => (String::new(), shown.clone()),
+        };
+
+        let halves = match repo.selection {
+            Some(Selection::WorkingDirectory) => halves(path, &repo.status),
+            _ => None,
+        };
+        let switch = halves.map(|(unstaged, staged)| {
+            let model = self.model.clone();
+            Segmented::new(
+                "half",
+                [text.get("diff.unstaged"), text.get("diff.staged")].map(str::to_owned),
+                usize::from(self.section == Some(Section::Staged)),
+                move |half, window, cx| {
+                    let row = if half == 0 { unstaged } else { staged };
+                    send(&model, RepoMessage::StagingRowSelected(row), window, cx);
+                },
+            )
+        });
+
+        let side_by_side = self.mode == DiffMode::SideBySide;
+        let (glyph, key) = if side_by_side {
+            (Icon::Rows, "diff.unified")
+        } else {
+            (Icon::Columns, "diff.side-by-side")
+        };
+        let model = self.model.clone();
+        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
+            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        // A file that is new here has no history to blame.
+        let blamed_at = match (&repo.detail, status) {
+            (_, Some(ChangeStatus::Added | ChangeStatus::Deleted) | None) => None,
+            (DetailPane::Commit { detail, .. }, _) => Some(detail.commit.id),
+            (_, Some(ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. })) => None,
+            _ => repo.head.target(),
+        };
+        let this = cx.entity();
+        let whole = path.to_path_buf();
+        let more = IconButton::new("diff-more", Icon::More, text.get("diff.more").to_owned())
+            .on_click(move |event, window, cx| {
+                let at = event.position();
+                this.update(cx, |this, cx| {
+                    this.open_file_menu(whole.clone(), blamed_at, at, window, cx);
+                });
+            });
+
+        div()
+            .debug_selector(|| "diff-header".into())
+            .flex_none()
+            .min_h(px(44.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted)
+                                    .children(from)
+                                    .child(folder),
+                            )
+                            .child(div().flex_none().max_w_full().truncate().child(name)),
+                    )
+                    .when(added + removed > 0, |line| {
+                        line.child(changes(added, removed, theme))
+                    }),
+            )
+            .children(switch)
+            .children(self.file_actions(path, repo, text))
+            .when(!self.rows.is_empty(), |header| header.child(mode))
+            .child(more)
+    }
+
+    /// Stage, unstage and discard, for the lines picked or else for the file.
+    fn file_actions(&self, path: &Path, repo: &OpenRepo, text: &Catalogue) -> Vec<Button> {
+        let DetailPane::WorkingDirectory {
+            lines,
+            selected: Some(row),
+            ..
+        } = &repo.detail
+        else {
+            return Vec::new();
+        };
+        let button = |id: &'static str, label: String, message: RepoMessage| {
+            let model = self.model.clone();
+            Button::new(id, label)
+                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx))
+        };
+        let count = lines.len();
+        let counted = |one, other| {
+            let key = if count == 1 { one } else { other };
+            text.fill(key, &[("count", &count)])
+        };
+        let picked = RepoMessage::SelectedLinesStageRequested;
+        let paths = vec![path.to_path_buf()];
+        match (row.section, count) {
+            (Section::Conflicted, _) => vec![],
+            (Section::Staged, 0) => vec![button(
+                "stage-file",
+                text.get("diff.unstage-file").to_owned(),
+                RepoMessage::UnstageRequested(paths),
+            )],
+            (_, 0) => vec![button(
+                "stage-file",
+                text.get("diff.stage-file").to_owned(),
+                RepoMessage::StageRequested(paths),
+            )],
+            (Section::Staged, _) => vec![button(
+                "stage-lines",
+                counted("diff.unstage-lines.one", "diff.unstage-lines.other"),
+                picked,
+            )],
+            _ => vec![
+                button(
+                    "discard-lines",
+                    counted("diff.discard-lines.one", "diff.discard-lines.other"),
+                    RepoMessage::SelectedLinesDiscardRequested,
+                )
+                .quiet(),
+                button(
+                    "stage-lines",
+                    counted("diff.stage-lines.one", "diff.stage-lines.other"),
+                    picked,
+                ),
+            ],
+        }
+    }
+}
+
+impl Render for DiffView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if theme != self.theme {
+            self.colour(cx);
+        }
+        let app = &self.model.read(cx).state().app;
+        let text = &app.text;
+        let base = div()
+            .debug_selector(|| "diff".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.window)
+            .text_sm()
+            .text_color(theme.text);
+        let Some(repo) = app.active_repo() else {
+            return base;
+        };
+
+        // What the file is called, and what to say when it has no diff.
+        let (path, status, instead) = match (&self.file, open_row(&repo.detail)) {
+            (Some(file), _) => (
+                file.path.clone(),
+                Some(&file.status),
+                diff::instead(file, text),
+            ),
+            (None, Some(row)) => match row.section {
+                Section::Untracked => match repo.status.untracked.get(row.index) {
+                    Some(path) => (
+                        path.clone(),
+                        None,
+                        Some(text.get("diff.untracked").to_owned()),
+                    ),
+                    None => return base,
+                },
+                Section::Conflicted => match repo.status.conflicted.get(row.index) {
+                    Some(conflict) => (
+                        conflict.path.clone(),
+                        None,
+                        Some(text.get("diff.conflict").to_owned()),
+                    ),
+                    None => return base,
+                },
+                Section::Staged | Section::Unstaged => return base,
+            },
+            (None, None) => return base.child(said(text.get("diff.none").to_owned(), theme)),
+        };
+
+        let header = self
+            .header(&path, status, repo, text, cx)
+            .into_any_element();
+        base.child(header)
+            .child(match instead {
+                Some(instead) => said(instead, theme).into_any_element(),
+                None => div()
+                    .flex_1()
+                    .min_h_0()
+                    .font_family(MONOSPACE)
+                    .text_size(px(12.))
+                    .line_height(px(LINE))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.drag = None),
+                    )
+                    .child(
+                        list(
+                            self.list.clone(),
+                            cx.processor(|this, at, _, cx| this.row(at, cx)),
+                        )
+                        .size_full(),
+                    )
+                    .into_any_element(),
+            })
+            .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
+    }
+}
+
+/// `+12 −3`.
+pub fn changes(added: usize, removed: usize, theme: Theme) -> impl IntoElement {
+    div()
+        .flex_none()
+        .flex()
+        .gap_1p5()
+        .text_xs()
+        .child(div().text_color(theme.success).child(format!("+{added}")))
+        .child(div().text_color(theme.danger).child(format!("−{removed}")))
+}
+
+/// One sentence in the middle of an otherwise empty pane.
+pub fn said(what: String, theme: Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .text_center()
+        .text_color(theme.muted)
+        .child(div().max_w(px(420.)).child(what))
+}
+
+fn tick(picked: bool, theme: Theme) -> impl IntoElement {
+    let edge: Hsla = if picked { theme.accent } else { theme.muted };
+    div()
+        .size(px(13.))
+        .rounded_sm()
+        .border_1()
+        .border_color(edge)
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(picked, |tick| {
+            tick.bg(theme.accent)
+                .child(icon(Icon::Check, px(9.), theme.on_accent))
+        })
+}
+
+fn copies(label: &str, what: String) -> MenuItem {
+    MenuItem::new(label.to_owned(), move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(what.clone()));
+    })
+    .icon(Icon::Copy)
+}
+
+fn send(model: &Entity<Model>, message: RepoMessage, window: &mut Window, cx: &mut App) {
+    model.update(cx, |model, cx| {
+        if let Some(index) = model.state().app.active {
+            model.send(Message::Repo(index, message), window, cx);
+        }
+    });
+}
+
+fn open_row(detail: &DetailPane) -> Option<StagingRow> {
+    match detail {
+        DetailPane::WorkingDirectory { selected, .. } => *selected,
+        _ => None,
+    }
+}
+
+fn section(detail: &DetailPane) -> Option<Section> {
+    open_row(detail).map(|row| row.section)
+}
+
+fn picked(repo: &OpenRepo, place: Place) -> bool {
+    match &repo.detail {
+        DetailPane::WorkingDirectory { lines, .. } => lines.contains(&place),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

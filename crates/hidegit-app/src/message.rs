@@ -16,9 +16,9 @@ use hidegit_core::model::{
     Submodule, Worktree, WorktreeStatus,
 };
 use hidegit_core::ops::{
-    BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, ProgressUpdate, PullOutcome,
-    PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl, SequenceOutcome,
-    StartPoint, StashOp,
+    BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
+    PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
+    SequenceOutcome, StartPoint, StashOp,
 };
 use hidegit_core::{GitBackend, GitError};
 use hidegit_forge::{
@@ -500,12 +500,22 @@ pub enum RepoMessage {
     /// A click on a changed line in the staging view's diff, by hunk and line
     /// index. Toggles whether it is part of the next patch.
     LineToggled(usize, usize),
+    /// Lines the pointer was dragged over, all picked or all let go.
+    LinesPicked(Vec<(usize, usize)>, bool),
     /// `[Stage hunk]`, by hunk index.
     HunkStageRequested(usize),
     /// `[Stage file]` — every hunk, the same code path with everything picked.
     FileStageRequested,
     /// Acts on exactly the lines picked out so far.
     SelectedLinesStageRequested,
+    /// Asks to throw one hunk away. Like every discard, it raises a
+    /// confirmation.
+    HunkDiscardRequested(usize),
+    /// Asks to throw away exactly the lines picked out so far.
+    SelectedLinesDiscardRequested,
+    /// The confirmation was accepted. It carries the patch it described, so that
+    /// a refresh in between cannot change what is thrown away.
+    PatchDiscardConfirmed(Box<Patch>),
     // ---- the commit composer ----
     SubjectChanged(String),
     BodyChanged(String),

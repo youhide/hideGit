@@ -11,7 +11,7 @@ use gpui::{
 };
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
 use hidegit_app::message::{Message, RepoMessage};
-use hidegit_app::state::{COMPOSER_FIELD_IDS, DetailPane, FILE_FILTER_ID, OpenRepo};
+use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
 use crate::components::{Button, Checkbox, Checked};
@@ -433,7 +433,7 @@ fn checked(staged: Staged) -> Checked {
 
 /// Git's own letter for what happened to a file, and its colour. The letter says
 /// it without the colour.
-fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
+pub(crate) fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
     match what {
         What::Conflicted => ("!".into(), theme.danger),
         What::Untracked => ("?".into(), theme.success),
@@ -451,7 +451,7 @@ fn mark(what: &What, theme: Theme) -> (SharedString, Hsla) {
 }
 
 /// A path as its folder, with the slash, and its name.
-fn split(path: &Path) -> (Option<String>, String) {
+pub(crate) fn split(path: &Path) -> (Option<String>, String) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -466,7 +466,7 @@ fn split(path: &Path) -> (Option<String>, String) {
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for (name, field) in [
-            (FILE_FILTER_ID, &self.filter),
+            (CHANGES_FILTER_ID, &self.filter),
             (COMPOSER_FIELD_IDS[0], &self.subject),
             (COMPOSER_FIELD_IDS[1], &self.body),
         ] {
