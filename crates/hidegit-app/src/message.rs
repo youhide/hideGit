@@ -16,12 +16,12 @@ use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
     Submodule, Worktree, WorktreeStatus,
 };
-use hidegit_core::ops::Take;
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
     PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
     SequenceOutcome, StartPoint, StashOp,
 };
+use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{GitBackend, GitError};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
@@ -746,7 +746,7 @@ pub enum RepoMessage {
     PlanRowDropped,
     RebasePlanRequested(String),
     /// The commits the rebase would replay, oldest first.
-    RebasePlanLoaded(Box<Result<(String, Vec<Commit>), UiError>>),
+    RebasePlanLoaded(Box<Result<(String, RebasePreview), UiError>>),
     /// A row in the plan was picked.
     PlanRowSelected(usize),
     /// What to do with one commit, by row.

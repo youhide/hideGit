@@ -174,6 +174,10 @@ impl Layers {
         } else {
             text.fill("plan.some", &[("kept", &kept), ("count", &count)])
         };
+        let merges = (plan.merges > 0).then(|| {
+            text.plural(plan.merges, "plan.merges.one", "plan.merges.other")
+                .replace("{count}", &plan.merges.to_string())
+        });
         let blocked = plan.blocked().map(|key| text.get(key).to_owned());
 
         let list = uniform_list(
@@ -247,7 +251,13 @@ impl Layers {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(heading(&text.fill("plan.title", &[("onto", &plan.onto)])))
-                    .child(div().text_color(theme.muted).child(standing)),
+                    .child(div().text_color(theme.muted).child(standing))
+                    .children(merges.map(|merges| {
+                        div()
+                            .debug_selector(|| "plan-merges".to_owned())
+                            .text_color(theme.muted)
+                            .child(merges)
+                    })),
             )
             .child(div().flex_1().min_h_0().px_2().child(list))
             .children(self.chosen(plan, cx))

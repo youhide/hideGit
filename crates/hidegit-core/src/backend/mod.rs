@@ -39,8 +39,9 @@ use crate::model::{
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
     MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome, PushSpec, RebasePaused,
-    RebasePlan, ResetMode, SearchQuery, SearchResults, SequenceControl, SequenceOutcome,
-    StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    RebasePlan, RebasePreview, ResetMode, SearchQuery, SearchResults, SequenceControl,
+    SequenceOutcome, StartPoint, StashOp, StashOutcome, SubmoduleUpdate, TagSpec, Take,
+    WorktreeSpec,
 };
 
 /// Everything hideGit can ask of a repository.
@@ -334,7 +335,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Oldest first because that is the order `git rebase --interactive` writes
     /// its todo list in, and the plan editor is that list. Showing them
     /// newest-first like the graph would invert every reorder the user made.
-    fn rebase_preview(&self, onto: &str) -> Result<Vec<Commit>, GitError>;
+    ///
+    /// Merges are counted and not listed: Git leaves them out of its own list, and
+    /// refuses a `pick` of one after it has begun.
+    fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError>;
 
     /// Applies each of `ids` on top of the current branch, in the order given.
     fn cherry_pick(&self, ids: &[ObjectId]) -> Result<SequenceOutcome, GitError>;

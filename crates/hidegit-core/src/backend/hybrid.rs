@@ -21,9 +21,9 @@ use crate::model::{
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
     ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
-    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebaseStep, ResetMode, SearchQuery,
-    SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
-    SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
+    PushSpec, RebaseAction, RebasePaused, RebasePlan, RebasePreview, RebaseStep, ResetMode,
+    SearchQuery, SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    StashOutcome, SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 use crate::process::GitCommand;
 
@@ -1115,7 +1115,7 @@ impl GitBackend for HybridBackend {
         gix_read::search(&self.repo(), query)
     }
 
-    fn rebase_preview(&self, onto: &str) -> Result<Vec<Commit>, GitError> {
+    fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {
         gix_read::rebase_preview(&self.repo(), onto)
     }
 

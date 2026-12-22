@@ -652,6 +652,8 @@
 "plan.all.one" = "{count} commit, do mais antigo para o mais novo. Nada muda até você começar."
 "plan.all.other" = "{count} commits, do mais antigo para o mais novo. Nada muda até você começar."
 "plan.some" = "{kept} de {count} commits ficam, do mais antigo para o mais novo. Nada muda até você começar."
+"plan.merges.one" = "{count} merge fica de fora: o rebase refaz o que ele trouxe, e não o merge."
+"plan.merges.other" = "{count} merges ficam de fora: o rebase refaz o que eles trouxeram, e não os merges."
 "plan.pick" = "Mantém o commit como está."
 "plan.reword" = "Mantém as alterações e dá ao commit esta mensagem:"
 "plan.edit" = "Para depois do commit, para você alterá-lo."
