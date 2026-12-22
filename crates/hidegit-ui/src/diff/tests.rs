@@ -138,3 +138,23 @@ fn a_picture_is_drawn_and_goes_when_another_file_opens(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("pictures").is_none());
     assert!(cx.debug_bounds("hunk-0").is_some());
 }
+
+#[gpui::test]
+fn a_diff_no_grammar_survives_is_shown_plain_however_long_it_is(cx: &mut TestAppContext) {
+    use hidegit_app::contained::TRIPWIRE;
+
+    for count in [2, COLOURED_AT_ONCE + 1] {
+        let ordinary = " let a = 1;\n".repeat(count);
+        let hunks = format!("@@ -1,{0} +1,{0} @@\n{ordinary} {TRIPWIRE}\n", count + 1);
+        let file = sample::diff_of("src/graph.rs", ChangeStatus::Modified, &hunks);
+        cx.update(crate::init);
+        let model = cx.new(|cx| Model::fixed(with(file), cx));
+        let view = cx.new(|cx| DiffView::new(model, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.lines[0].len(), count + 1);
+            let plain = code::hunks(Path::new(""), view.hunks(), &view.theme);
+            assert_eq!(view.lines, plain, "{count} lines");
+        });
+    }
+}

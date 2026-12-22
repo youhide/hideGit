@@ -48,6 +48,11 @@ use crate::theme::Palette;
 /// and TypeScript among them, which syntect alone does not know.
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
 
+/// Grammars that never finish some lines: the parser goes round without moving on,
+/// and takes memory each time. Nothing can stop it in the middle of a line, so
+/// their files are drawn plain. An empty first line is enough for this one.
+const ENDLESS: [&str; 1] = ["Command Help"];
+
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 /// The themes `two-face` adds. Dracula is one, so code is coloured by the same
@@ -105,6 +110,7 @@ impl Side {
     fn new(token: &str, theme: SyntaxTheme) -> Self {
         let syntax = SYNTAXES
             .find_syntax_by_token(token)
+            .filter(|syntax| !ENDLESS.contains(&syntax.name.as_str()))
             .unwrap_or_else(|| SYNTAXES.find_syntax_plain_text());
 
         Self {
@@ -119,6 +125,9 @@ impl Side {
     /// A line the grammar chokes on comes back in one piece rather than as an
     /// error: there is nothing to be done about it, and the text is unharmed.
     fn read(&mut self, line: &str) -> Vec<(Range<usize>, StyleModifier)> {
+        #[cfg(any(test, feature = "fixtures"))]
+        assert!(!line.contains(crate::contained::TRIPWIRE), "on purpose");
+
         let changes = self.parser.parse_line(line, &SYNTAXES).unwrap_or_default();
 
         // syntect says where the scope changes, so each change closes the
@@ -307,6 +316,28 @@ mod tests {
 
         assert!(spans.len() > 1, "the line was not highlighted at all");
         assert_eq!(text_of(&spans), RUST, "and every byte survived");
+    }
+
+    /// Each of these kept an earlier set of grammars, or keeps the one that is
+    /// refused, going round until the memory was gone. A regression does not fail
+    /// here: it never ends.
+    #[test]
+    fn ordinary_lines_that_once_never_ended_do() {
+        for (name, source) in [
+            ("a.js", "a = b /* c */"),
+            ("a.js", "return a /* b\n c */"),
+            ("a.html", "<script>\na = 1 /* b */\n</script>"),
+            ("a.vue", "<script>\na = 1 /* b */\n</script>"),
+            ("a.php", "<script>\na = 1 /* b */\n</script>"),
+            ("a.help", "\nUsage: a"),
+            ("a.command help", "\n"),
+        ] {
+            let mut painter = painter(name);
+            for line in source.lines() {
+                let pieces = painter.line(LineKind::Added, line, Rgb::WHITE);
+                assert_eq!(text_of(&pieces), line, "{name}");
+            }
+        }
     }
 
     #[test]

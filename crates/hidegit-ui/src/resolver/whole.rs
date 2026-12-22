@@ -17,9 +17,9 @@ use hidegit_core::ops::Take;
 
 use super::{after, note};
 use crate::components::{Button, Notice, Tone};
-use crate::diff::{framed, image};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::pictures::{framed, image};
 use crate::scroll;
 use crate::theme::ActiveTheme;
 

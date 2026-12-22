@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, Focusable as _, Hsla,
-    Image, ImageFormat, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render, Role, Stateful, Subscription,
-    Task, Window, div, img, list, prelude::*, px,
+    Image, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task, Window, div, list,
+    prelude::*, px,
 };
 use hidegit_app::changes::halves;
 use hidegit_app::diff::{self, Place, Row};
@@ -27,6 +27,7 @@ use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::outside;
+use crate::pictures::{framed, image};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
 /// A diff with more lines than this is drawn plain first, and coloured when
@@ -817,52 +818,6 @@ fn pictures(repo: &OpenRepo) -> Option<[Option<Arc<Image>>; 2]> {
     let ready = |bytes: &Option<Arc<Vec<u8>>>| image(&preview.of.path, bytes.as_ref()?);
     let both = [ready(old), ready(new)];
     both.iter().any(Option::is_some).then_some(both)
-}
-
-/// The content of a file as a picture, if its name says that it is one.
-pub fn image(path: &Path, bytes: &[u8]) -> Option<Arc<Image>> {
-    let ending = path.extension()?.to_str()?.to_lowercase();
-    let format = match ending.as_str() {
-        "png" => ImageFormat::Png,
-        "jpg" | "jpeg" => ImageFormat::Jpeg,
-        "gif" => ImageFormat::Gif,
-        "webp" => ImageFormat::Webp,
-        "bmp" => ImageFormat::Bmp,
-        "ico" => ImageFormat::Ico,
-        "tif" | "tiff" => ImageFormat::Tiff,
-        _ => return None,
-    };
-    (!bytes.is_empty()).then(|| Arc::new(Image::from_bytes(format, bytes.to_vec())))
-}
-
-/// A picture fitted to the room there is. It has a border, because a picture may
-/// end in the colour of the window.
-pub fn framed(picture: Arc<Image>, at: usize, text: &Catalogue, theme: Theme) -> impl IntoElement {
-    let broken = text.get("diff.picture.broken").to_owned();
-    div()
-        .flex_1()
-        .min_h_0()
-        .p_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.card)
-        .child(
-            img(picture)
-                .id(("picture", at))
-                .max_w_full()
-                .max_h_full()
-                .object_fit(ObjectFit::ScaleDown)
-                .with_fallback(move || {
-                    div()
-                        .text_color(theme.muted)
-                        .child(broken.clone())
-                        .into_any_element()
-                }),
-        )
 }
 
 /// The versions of a picture beside each other, each fitted to its half. One that

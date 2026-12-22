@@ -7,6 +7,7 @@ use gpui::{
     FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString, StyledText, combine_highlights,
 };
 use hidegit_app::colour::Rgb;
+use hidegit_app::contained::contained;
 use hidegit_app::highlight::Painter;
 use hidegit_core::model::{Hunk, LineKind};
 
@@ -30,6 +31,16 @@ impl Line {
 
 /// Every line of a diff, by hunk.
 pub fn hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
+    coloured(path, |path| paint_hunks(path, hunks, theme))
+}
+
+/// Colours by what `path` is called, or not at all when that panics: a grammar
+/// meets text here that nobody tried it on.
+fn coloured<T>(path: &Path, paint: impl Fn(&Path) -> T) -> T {
+    contained("the syntax highlighter", || paint(path)).unwrap_or_else(|| paint(Path::new("")))
+}
+
+fn paint_hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
     let count = hunks.iter().map(|hunk| hunk.lines.len()).sum();
     let palette = theme.code();
     let mut painter = Painter::new(path, count, &palette);
@@ -71,6 +82,14 @@ pub fn hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
 
 /// Every line of a file, as it is.
 pub fn file<'a>(
+    path: &Path,
+    lines: impl ExactSizeIterator<Item = &'a str> + Clone,
+    theme: &Theme,
+) -> Vec<Line> {
+    coloured(path, |path| paint_file(path, lines.clone(), theme))
+}
+
+fn paint_file<'a>(
     path: &Path,
     lines: impl ExactSizeIterator<Item = &'a str>,
     theme: &Theme,
@@ -172,6 +191,7 @@ fn expand(source: &str, returns: bool) -> (String, impl Fn(usize) -> usize + use
 mod tests {
     use super::*;
     use crate::theme::{Palette, colour};
+    use hidegit_app::contained::TRIPWIRE;
     use hidegit_core::model::DiffLine;
 
     fn hunk(lines: &[(LineKind, &str)]) -> Hunk {
@@ -222,6 +242,24 @@ mod tests {
                 ("2".into(), "4".into())
             );
         }
+    }
+
+    #[test]
+    fn a_highlighter_that_panics_costs_the_colours_and_nothing_else() {
+        let trip = format!("let b = \"{TRIPWIRE}\";");
+        let lines = painted(
+            "a.rs",
+            &[(LineKind::Added, "let a = 1;"), (LineKind::Added, &trip)],
+        );
+        let plain = |lines: &[Line]| lines.iter().all(|line| line.styles.is_empty());
+        assert!(plain(&lines), "the lines before it are plain too");
+        assert_eq!(lines[1].text, trip);
+
+        let theme = Theme::new(&Palette::DRACULA);
+        let text = format!("let a = 1;\n{trip}");
+        let whole: Vec<_> = text.lines().collect();
+        let lines = file(Path::new("a.rs"), whole.iter().copied(), &theme);
+        assert!(plain(&lines) && lines.len() == 2);
     }
 
     #[test]

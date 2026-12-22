@@ -71,8 +71,9 @@ pub fn report(message: &str, location: Option<&str>, backtrace: &str) -> String 
         "hideGit {version} panicked.\n\
          \n\
          This file is local. Nothing was sent anywhere, and nothing will be.\n\
-         A panic in Git or network work leaves the window open. One in the window\n\
-         itself closes it. Either way, the next start says that this file is here.\n\
+         A panic in Git or network work, in colouring a file or in reading a picture\n\
+         leaves the window open. One in the window itself closes it. Either way,\n\
+         the next start says that this file is here.\n\
          \n\
          Nothing here names a repository, a branch or a remote. The message below\n\
          is whatever the code that panicked wrote, so read it before attaching\n\
