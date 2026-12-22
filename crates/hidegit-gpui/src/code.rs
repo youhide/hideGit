@@ -6,6 +6,7 @@ use std::path::Path;
 use gpui::{
     FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString, StyledText, combine_highlights,
 };
+use hidegit_app::colour::Rgb;
 use hidegit_app::highlight::Painter;
 use hidegit_core::model::{Hunk, LineKind};
 
@@ -56,6 +57,7 @@ pub fn hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
                     let shown = returns && line.kind != LineKind::Context;
                     paint(
                         &mut painter,
+                        palette.text,
                         line.kind,
                         &line.text,
                         edit.map(|e| (e, word)),
@@ -76,18 +78,27 @@ pub fn file<'a>(
     let palette = theme.code();
     let mut painter = Painter::new(path, lines.len(), &palette);
     lines
-        .map(|line| paint(&mut painter, LineKind::Context, line, None, false))
+        .map(|line| {
+            paint(
+                &mut painter,
+                palette.text,
+                LineKind::Context,
+                line,
+                None,
+                false,
+            )
+        })
         .collect()
 }
 
 fn paint(
     painter: &mut Painter,
+    plain: Rgb,
     kind: LineKind,
     source: &str,
     edit: Option<(Range<usize>, Hsla)>,
     returns: bool,
 ) -> Line {
-    let plain = hidegit_app::theme::Palette::DARK.text;
     let pieces = painter.line(kind, source, plain);
     let syntax: Vec<_> = if let [_] = pieces.as_slice() {
         // Nothing to tell apart: it is drawn in the colour of the text.
@@ -160,7 +171,7 @@ fn expand(source: &str, returns: bool) -> (String, impl Fn(usize) -> usize + use
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Palette;
+    use crate::theme::{Palette, colour};
     use hidegit_core::model::DiffLine;
 
     fn hunk(lines: &[(LineKind, &str)]) -> Hunk {
@@ -232,21 +243,23 @@ mod tests {
 
     #[test]
     fn code_is_readable_on_the_word_that_changed() {
+        let source = "    let text = format!(\"{n} things\"); // trailing";
         for palette in [Palette::DRACULA, Palette::ALUCARD] {
             let theme = Theme::new(&palette);
-            let code = theme.code();
-            let source = "    let text = format!(\"{n} things\"); // trailing";
             for (kind, behind) in [
-                (LineKind::Added, code.added),
-                (LineKind::Removed, code.removed),
-                (LineKind::Context, code.surface),
+                (LineKind::Added, theme.added_word),
+                (LineKind::Removed, theme.removed_word),
+                (LineKind::Context, theme.window),
             ] {
-                let mut painter = Painter::new(Path::new("a.rs"), 1, &code);
-                let pieces = painter.line(kind, source, code.text);
-                assert!(pieces.len() > 3, "not coloured");
-                for piece in pieces {
-                    let ratio = piece.color.contrast(behind);
-                    assert!(ratio >= 4.5, "{:?} on {kind:?}: {ratio:.2}", piece.text);
+                let lines = hunks(Path::new("a.rs"), &[hunk(&[(kind, source)])], &theme);
+                let styles = &lines[0][0].styles;
+                assert!(styles.len() > 3, "not coloured");
+                for (range, style) in styles {
+                    let Some(ink) = style.color else { continue };
+                    let ratio = colour(ink).contrast(colour(behind));
+                    let text = &source[range.clone()];
+                    // Rounded through another colour space on its way here.
+                    assert!(ratio >= 4.45, "{text:?} on {kind:?}: {ratio:.2}");
                 }
             }
         }

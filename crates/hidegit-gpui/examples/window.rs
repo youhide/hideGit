@@ -12,7 +12,7 @@ use gpui::{
 };
 use hidegit_app::Hidegit;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::state::{Operation, Selection, Toast};
+use hidegit_app::state::{DetailPane, DiffMode, Operation, Selection, Toast};
 use hidegit_core::model::RepoState;
 use hidegit_core::ops::CancelToken;
 use hidegit_core::ops::ProgressUpdate;
@@ -59,7 +59,22 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     welcome.app.active = None;
     let mut portuguese = sample::changed();
     portuguese.app.text = Catalogue::for_locale("pt-BR");
+    let mut picked = sample::changed();
+    if let DetailPane::WorkingDirectory { lines, .. } = &mut picked.app.repos[0].detail {
+        lines.extend([(0, 2), (0, 3)]);
+    }
+    let mut beside = sample::commit();
+    beside.app.repos[0].diff_mode = DiffMode::SideBySide;
+    let mut binary = sample::commit();
+    if let DetailPane::Commit { file, .. } = &mut binary.app.repos[0].detail {
+        *file = 3;
+    }
     vec![
+        ("commit", sample::commit(), |_, _, _| {}),
+        ("side-by-side", beside, |_, _, _| {}),
+        ("binary", binary, |_, _, _| {}),
+        ("picked", picked, |_, _, _| {}),
+        ("blame", sample::blamed(), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
         }),

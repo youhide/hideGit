@@ -21,7 +21,7 @@ use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const LINE: f32 = 20.;
 /// Room for a short hash, a name and how long ago.
-const GUTTER: f32 = 260.;
+const GUTTER: f32 = 210.;
 
 pub struct Blame {
     model: Entity<Model>,
@@ -220,7 +220,8 @@ impl Render for Blame {
                 .child(
                     div()
                         .flex_1()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.muted)
                         .child(at),

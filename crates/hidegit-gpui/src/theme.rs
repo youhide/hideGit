@@ -262,7 +262,7 @@ impl Theme {
     }
 }
 
-fn colour(color: Hsla) -> hidegit_app::colour::Rgb {
+pub(crate) fn colour(color: Hsla) -> hidegit_app::colour::Rgb {
     let color = gpui::Rgba::from(color);
     hidegit_app::colour::Rgb::from_rgb(color.r, color.g, color.b)
 }
