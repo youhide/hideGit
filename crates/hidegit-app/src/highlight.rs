@@ -50,8 +50,12 @@ static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_
 
 /// Grammars that never finish some lines: the parser goes round without moving on,
 /// and takes memory each time. Nothing can stop it in the middle of a line, so
-/// their files are drawn plain. An empty first line is enough for this one.
-const ENDLESS: [&str; 1] = ["Command Help"];
+/// their files are drawn plain. An empty first line does it to `Command Help`, and
+/// `{ a: b@->` to `Scala`.
+///
+/// syntect has the cure in its repository and not yet in a release: after 5.3.0,
+/// run the search in `endless.rs` and see whether this can go.
+const ENDLESS: [&str; 2] = ["Command Help", "Scala"];
 
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
@@ -297,6 +301,9 @@ impl SyntaxTheme {
 }
 
 #[cfg(test)]
+mod endless;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -331,6 +338,7 @@ mod tests {
             ("a.php", "<script>\na = 1 /* b */\n</script>"),
             ("a.help", "\nUsage: a"),
             ("a.command help", "\n"),
+            ("a.scala", "{ a: b@->"),
         ] {
             let mut painter = painter(name);
             for line in source.lines() {
