@@ -295,8 +295,22 @@ impl Sshd {
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         let let_in = read("plain.pub") + &read("locked.pub");
         std::fs::write(dir.join("authorized"), let_in).unwrap();
-        let port = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = port.local_addr().unwrap().port();
+        // It cannot be told to choose a port, and one that is free now can be taken by
+        // another test before it gets there.
+        let started = (0..10).find_map(|_| Self::listening(program, &dir));
+        let Some((port, server)) = started else {
+            eprintln!("skipped: sshd does not start here:\n{}", read("log"));
+            return None;
+        };
+        let sshd = Self { port, dir, server };
+        sshd.knows("host");
+        Some(sshd)
+    }
+
+    fn listening(program: &str, dir: &Path) -> Option<(u16, Child)> {
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
         let at = dir.display();
         let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {at}/host\n\
@@ -305,26 +319,25 @@ impl Sshd {
              PermitRootLogin yes\nPidFile none\n"
         );
         std::fs::write(dir.join("sshd.conf"), config).unwrap();
-        let log = std::fs::File::create(dir.join("log")).unwrap();
+        let log = dir.join("log");
         let mut server = Command::new(program)
             .args(["-D", "-e", "-f"])
             .arg(dir.join("sshd.conf"))
             .stdin(Stdio::null())
-            .stderr(log)
+            .stderr(std::fs::File::create(&log).unwrap())
             .spawn()
             .ok()?;
         let end = Instant::now() + Duration::from_secs(10);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        // Somebody else may answer on that port, so it has to say so itself.
+        while !std::fs::read_to_string(&log).is_ok_and(|said| said.contains("Server listening")) {
             if Instant::now() > end || server.try_wait().unwrap().is_some() {
                 let _ = server.kill();
-                eprintln!("skipped: sshd does not start here:\n{}", read("log"));
+                let _ = server.wait();
                 return None;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let sshd = Self { port, dir, server };
-        sshd.knows("host");
-        Some(sshd)
+        Some((port, server))
     }
 
     /// The key the client has on record for the server. None at all for "".
