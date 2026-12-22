@@ -426,7 +426,7 @@ impl GitBackend for HybridBackend {
 
         // `--all` so a path that names a deleted file records the deletion
         // rather than being skipped for not existing.
-        self.write(GitCommand::new("add").arg("--all").operands(paths))
+        self.write(GitCommand::new("add").arg("--all").paths(paths))
     }
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
@@ -447,14 +447,14 @@ impl GitBackend for HybridBackend {
             return self.write(
                 GitCommand::new("rm")
                     .args(["--cached", "--quiet", "-r"])
-                    .operands(paths),
+                    .paths(paths),
             );
         }
 
         self.write(
             GitCommand::new("restore")
                 .args(["--staged", "--source=HEAD"])
-                .operands(paths),
+                .paths(paths),
         )
     }
 
@@ -474,11 +474,7 @@ impl GitBackend for HybridBackend {
             .partition(|p| status.untracked.iter().any(|u| u == *p));
 
         if !tracked.is_empty() {
-            self.write(
-                GitCommand::new("restore")
-                    .arg("--worktree")
-                    .operands(&tracked),
-            )?;
+            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
         }
         if !untracked.is_empty() {
             // `-d` because an untracked entry may be a whole directory: the
@@ -486,7 +482,7 @@ impl GitBackend for HybridBackend {
             self.write(
                 GitCommand::new("clean")
                     .args(["--force", "-d", "--quiet"])
-                    .operands(&untracked),
+                    .paths(&untracked),
             )?;
         }
 
