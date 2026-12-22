@@ -186,6 +186,20 @@ impl HybridBackend {
         }
     }
 
+    /// What keeps a new branch from following the one of a remote it starts from,
+    /// unless it has that one's name.
+    ///
+    /// Git makes it follow, and then refuses to push it because the names differ.
+    /// hideGit pushes to what a branch follows, which would put the work in a
+    /// `topic` started from `origin/main` straight into `main`.
+    fn following(name: &str, from: &StartPoint) -> Option<&'static str> {
+        let StartPoint::Ref(from) = from else {
+            return None;
+        };
+        let (_, theirs) = from.strip_prefix("refs/remotes/")?.split_once('/')?;
+        (theirs != name).then_some("--no-track")
+    }
+
     /// The commit `HEAD` currently points at.
     ///
     /// Read through `git rev-parse` rather than gitoxide because every caller
@@ -879,6 +893,7 @@ impl GitBackend for HybridBackend {
             // starting with `-` is still a value and never a flag.
             CheckoutTarget::NewBranch { name, from } => GitCommand::new("switch")
                 .arg(format!("--create={name}"))
+                .args(Self::following(name, from))
                 .operands([Self::start_point(from)]),
 
             // `--track` is what makes the new branch's upstream the remote
@@ -898,7 +913,11 @@ impl GitBackend for HybridBackend {
 
     fn create_branch(&self, name: &str, from: &StartPoint) -> Result<(), GitError> {
         self.guard_index()?;
-        self.write(GitCommand::new("branch").operands([name.to_owned(), Self::start_point(from)]))
+        self.write(
+            GitCommand::new("branch")
+                .args(Self::following(name, from))
+                .operands([name.to_owned(), Self::start_point(from)]),
+        )
     }
 
     fn rename_branch(&self, from: &str, to: &str) -> Result<(), GitError> {

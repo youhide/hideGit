@@ -195,6 +195,10 @@ be done to it. Under a list is the way to make what it holds.
 **A branch only a remote has is under that remote's name**, and one a local branch tracks is left out,
 because it is the same line of work. A remote that has been added and never fetched says so in its own list.
 
+**A new branch follows the branch of a remote it was started from only if it has the same name.** Git makes it
+follow in any case and then refuses to push it there; hideGit pushes to what a branch follows, and a `topic`
+started from `origin/main` would have gone into `main`. It is published under its own name instead.
+
 **Ahead/behind has three states that must stay distinct.** A branch that tracks nothing shows nothing
 at all, because `↑0 ↓0` would claim an upstream that does not exist. A branch level with its upstream
 also shows nothing — the absence *is* the "no news" state, and a column of zeroes is noise. Only real

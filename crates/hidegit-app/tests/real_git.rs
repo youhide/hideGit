@@ -12,7 +12,7 @@ use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
 use hidegit_core::model::{Head, ObjectId, RepoState};
-use hidegit_core::ops::{CheckoutTarget, ResetMode, StashOp};
+use hidegit_core::ops::{CheckoutTarget, ForceMode, ResetMode, StartPoint, StashOp};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -446,4 +446,37 @@ fn a_repository_is_found_inside_a_folder_that_is_new() {
     let status = &app.repo().status;
     assert!(!status.nested.is_empty(), "{status:?}");
     assert_eq!(status.new_repositories(&status.untracked), status.nested);
+}
+
+/// `git` leaves the new branch following the one it was started from, and refuses
+/// to push it there. Here the push went to `main` of everybody.
+#[test]
+fn a_branch_started_from_one_of_a_remote_is_published_under_its_own_name() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git init -q --bare .git/up && git remote add origin .git/up
+             git push -q origin main && git fetch -q origin");
+    let before = repo.sh("git -C .git/up rev-parse main");
+    let mut app = repo.opened();
+    app.send(RepoMessage::CheckoutRequested(CheckoutTarget::NewBranch {
+        name: "topic".to_owned(),
+        from: StartPoint::Ref("refs/remotes/origin/main".to_owned()),
+    }));
+    app.until("it is checked out", |app| on(app, "topic"));
+    repo.sh("echo 2 > f && git commit -qam second");
+    app.send(RepoMessage::PushConfirmed {
+        force: ForceMode::None,
+    });
+    app.until("it is pushed", |app| {
+        let repo = &app.app.repos[0];
+        repo.pending.is_none() && repo.refs.locals.iter().any(|b| b.upstream.is_some())
+    });
+    assert_eq!(repo.sh("git -C .git/up rev-parse main"), before);
+    assert_eq!(
+        repo.sh("git -C .git/up rev-parse topic"),
+        repo.sh("git rev-parse HEAD")
+    );
+}
+
+fn on(app: &Hidegit, branch: &str) -> bool {
+    matches!(&app.app.repos[0].head, Head::Branch { name, .. } if name.short == branch)
 }
