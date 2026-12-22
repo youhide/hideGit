@@ -560,9 +560,11 @@ impl PushTarget {
 pub struct Toast {
     pub id: u64,
     pub summary: String,
+    /// What hideGit has to say about it, such as what to do.
+    pub advice: String,
+    /// What Git said, or the forge or the system.
     pub details: String,
-    /// Whether nothing failed, and the details are a sentence of hideGit's rather
-    /// than what Git said.
+    /// Whether nothing failed.
     pub is_note: bool,
     /// Where a note leads, for the button on it.
     pub link: Option<String>,
@@ -1697,39 +1699,44 @@ impl App {
         if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
             return;
         }
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        let (summary, details) = match error.kind {
+        let (summary, advice) = match error.kind {
             ErrorKind::Auth(problem) => self.what_to_do(problem, error),
             ErrorKind::Signing(problem) => {
-                let body = self.text.get(match problem {
+                let say = |key: &str| self.text.get(key).to_owned();
+                let what = match problem {
                     SigningProblem::Locked => "sign.locked",
                     SigningProblem::WrongPassphrase => "sign.wrong-passphrase",
                     SigningProblem::NoKey => "sign.no-key",
                     SigningProblem::NoProgram => "sign.no-program",
                     SigningProblem::Other => "sign.other",
-                });
-                let title = self.text.get("sign.title").to_owned();
-                (title, format!("{body}\n\n{}", error.details))
+                };
+                (say("sign.title"), say(what))
             }
             ErrorKind::LeaseRefused => {
-                let body = self.text.get("toast.lease.body");
-                let title = self.text.get("toast.lease.title").to_owned();
-                (title, format!("{body}\n\n{}", error.details))
+                let say = |key: &str| self.text.get(key).to_owned();
+                (say("toast.lease.title"), say("toast.lease.body"))
             }
-            _ => (error.summary.clone(), error.details.clone()),
+            _ => (error.summary.clone(), String::new()),
         };
+        let details = error.details.trim_end().to_owned();
+        self.add_toast(summary, advice, details);
+    }
+
+    fn add_toast(&mut self, summary: String, advice: String, details: String) -> &mut Toast {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
         self.toasts.push(Toast {
             id,
             summary,
+            advice,
             details,
             is_note: false,
             link: None,
         });
+        self.toasts.last_mut().expect("one was just added")
     }
 
-    /// What happened at a remote that let nobody in, and what to do about it, over
-    /// what Git said.
+    /// What happened at a remote that let nobody in, and what to do about it.
     fn what_to_do(&self, problem: AuthProblem, error: &UiError) -> (String, String) {
         let (title, body) = match problem {
             AuthProblem::NoCredentials => ("auth.no-credentials.title", "auth.no-credentials.body"),
@@ -1757,23 +1764,25 @@ impl App {
         };
         let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);
-        let details = format!("{body}\n\n{}", error.details);
-        (self.text.fill(title, &what), details.trim_end().to_owned())
+        (self.text.fill(title, &what), body)
     }
 
-    /// Something worth saying when nothing failed. `title` and `body` are keys of
-    /// the catalogue, and `values` go into both.
-    pub fn note(
-        &mut self,
-        title: &str,
-        body: &str,
-        values: &[(&str, &dyn std::fmt::Display)],
-    ) -> &mut Toast {
-        let (title, body) = (self.text.fill(title, values), self.text.fill(body, values));
-        self.toast(&UiError::new(title, body));
-        let note = self.toasts.last_mut().expect("one was just added");
+    /// Something that is not right and that hideGit noticed itself. `title` and `body`
+    /// are keys of the catalogue, and `values` go into both.
+    pub fn complain(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) {
+        self.say(title, body, values);
+    }
+
+    /// Something worth saying when nothing failed, from the catalogue too.
+    pub fn note(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) -> &mut Toast {
+        let note = self.say(title, body, values);
         note.is_note = true;
         note
+    }
+
+    fn say(&mut self, title: &str, body: &str, values: &[(&str, &dyn Display)]) -> &mut Toast {
+        let (title, body) = (self.text.fill(title, values), self.text.fill(body, values));
+        self.add_toast(title, body, String::new())
     }
 
     pub fn dismiss_toast(&mut self, id: u64) {

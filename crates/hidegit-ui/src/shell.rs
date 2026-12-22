@@ -21,7 +21,7 @@ use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
-use crate::components::{Button, IconButton, Segmented, caption};
+use crate::components::{Button, IconButton, Segmented, caption, prose};
 use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
@@ -662,7 +662,7 @@ impl Shell {
                 let label = text.get("toast.update.open").to_owned();
                 let button = Button::new(("toast-open", id), label).icon(Icon::External);
                 Some(button.on_click(move |_, window, cx| open(window, cx)))
-            } else if toast.is_note || toast.details.is_empty() {
+            } else if toast.is_note || (toast.advice.is_empty() && toast.details.is_empty()) {
                 None
             } else {
                 let label = text.get("toast.copy").to_owned();
@@ -701,17 +701,26 @@ impl Shell {
                             .on_click(move |_, window, cx| dismiss(window, cx)),
                         ),
                 )
+                // Under the title. The words of others get the whole width.
+                .when(!toast.advice.is_empty(), |card| {
+                    let advice = div().id(("toast-advice", id)).pl(px(22.));
+                    card.child(
+                        advice
+                            .debug_selector(|| format!("toast-advice-{id}"))
+                            .max_h(px(TOAST_DETAILS))
+                            .overflow_y_scroll()
+                            .text_color(theme.muted)
+                            .child(prose(&toast.advice, cx)),
+                    )
+                })
                 .when(!toast.details.is_empty(), |card| {
                     card.child(
                         div()
                             .id(("toast-details", id))
                             .max_h(px(TOAST_DETAILS))
                             .overflow_y_scroll()
-                            // Under the title. Git's own words get the whole width.
-                            .when(toast.is_note, |details| details.pl(px(22.)))
-                            .when(!toast.is_note, |details| {
-                                details.font_family(MONOSPACE).text_xs()
-                            })
+                            .font_family(MONOSPACE)
+                            .text_xs()
                             .text_color(theme.muted)
                             .child(toast.details.clone()),
                     )

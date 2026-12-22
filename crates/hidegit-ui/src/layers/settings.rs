@@ -12,7 +12,7 @@ use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 
-use crate::components::{Stepper, Toggle, caption};
+use crate::components::{Stepper, Toggle, caption, prose};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::theme::{ActiveTheme, Theme};
@@ -280,7 +280,7 @@ impl Settings {
                     .py_2()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(app.text.get(none).to_owned());
+                    .child(prose(app.text.get(none), cx));
                 all.push(none.into_any_element());
             }
             all.extend(tools.into_iter().enumerate().map(|(at, tool)| {

@@ -373,8 +373,12 @@ silent: the refresh that follows an operation is its result, and a toast per cli
 one exception — a push that was *partly* refused says so, because a push that appears to have worked
 and did not is exactly the lie the silence rule exists to avoid.
 
+What hideGit has to say itself, such as what to do about a refused key, is a sentence between the title and
+that text, in the font of the interface. Git's words are monospaced below it, so that the two cannot be taken
+for each other. **Copy details** takes all of it.
+
 A **note** is a toast for what nothing else on screen would tell when nothing failed: a stash that was
-kept, commits a rebase left out, a missing `git-lfs`, a newer hideGit. It has the accent and not the danger
+kept, commits a rebase left out, a missing `git-lfs`, a newer hideGit, a sign-in that ran out. It has the accent and not the danger
 colour, reads as a sentence and not as output, and has no **Copy details**.
 
 A question that names files puts each on a line of its own, five at most and then how many more.

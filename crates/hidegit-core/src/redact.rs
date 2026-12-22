@@ -5,8 +5,8 @@ use std::borrow::Cow;
 /// `text` without the passwords and tokens of the addresses in it.
 ///
 /// A remote can have them in its URL, and the URL is in the command that failed, in
-/// the log and in the list of remotes. A name on its own before the `@` is taken
-/// out for HTTP too, because that is how a token is written: `https://ghp_…@host`.
+/// the log and in the list of remotes. For HTTP the name goes too, because a token is
+/// written there: `https://ghp_…@host`, or `https://ghp_…:x-oauth-basic@host`.
 pub fn without_passwords(text: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut rest = text;
@@ -22,8 +22,8 @@ pub fn without_passwords(text: &str) -> Cow<'_, str> {
         let who = &host[..end];
         let is_http = before.ends_with("http://") || before.ends_with("https://");
         match who.split_once(':') {
+            _ if is_http => out.push_str("***"),
             Some((user, _)) => out.push_str(&format!("{user}:***")),
-            None if is_http => out.push_str("***"),
             None => out.push_str(who),
         }
         rest = &after[end..];
@@ -44,13 +44,17 @@ mod tests {
         for (text, shown) in [
             (
                 "https://ana:pw@h.example/r.git",
-                "https://ana:***@h.example/r.git",
+                "https://***@h.example/r.git",
             ),
             ("https://ghp_token@h.example/r", "https://***@h.example/r"),
-            ("https://a:p@w@h.example/r", "https://a:***@h.example/r"),
+            (
+                "https://ghp_token:x-oauth-basic@h.example/r",
+                "https://***@h.example/r",
+            ),
+            ("https://a:p@w@h.example/r", "https://***@h.example/r"),
             (
                 "clone http://a:b@h 'https://c:d@i/x' end",
-                "clone http://a:***@h 'https://c:***@i/x' end",
+                "clone http://***@h 'https://***@i/x' end",
             ),
             // The name says who logs in there, and is no secret.
             ("ssh://git@h.example:22/r", "ssh://git@h.example:22/r"),

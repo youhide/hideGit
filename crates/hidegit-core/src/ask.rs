@@ -220,7 +220,9 @@ fn read(prompt: &str) -> Option<Question> {
             return None;
         }
         let fingerprint = said.lines().find_map(|line| {
-            let (_, print) = line.split_once(" key fingerprint is ")?;
+            // With a colon or without, and with a full stop or without.
+            let (_, print) = line.split_once(" key fingerprint is")?;
+            let print = print.trim_start_matches(':').trim();
             Some(print.trim_end_matches('.').to_owned())
         })?;
         Wanted::Trust { fingerprint }
@@ -521,10 +523,7 @@ mod tests {
     #[test]
     fn what_is_said_cannot_look_like_something_else() {
         let said = plain("a\u{202e}b\u{1b}[2Jc\u{200b}d\r\ne https://ana:pw@h/r");
-        assert_eq!(
-            said,
-            "a\\u{202e}b\\u{1b}[2Jc\\u{200b}d\ne https://ana:***@h/r"
-        );
+        assert_eq!(said, "a\\u{202e}b\\u{1b}[2Jc\\u{200b}d\ne https://***@h/r");
         assert_eq!(plain(&"x".repeat(LONGEST * 2)).len(), LONGEST);
     }
 

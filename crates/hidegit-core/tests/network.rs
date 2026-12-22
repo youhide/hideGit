@@ -21,6 +21,9 @@ use hidegit_core::ops::{
 use hidegit_core::process::GitCommand;
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
+/// In seconds. Much longer than any of it takes, for a machine with other work.
+const PATIENCE: u64 = 90;
+
 /// Runs what may never come back, and gives up on it after a while.
 fn within<T: Send + 'static>(seconds: u64, work: impl FnOnce() -> T + Send + 'static) -> T {
     let (done, waiting) = channel();
@@ -45,7 +48,7 @@ fn cancelled_soon(after: Duration) -> CancelToken {
 
 fn fetch(here: &Path, cancel: CancelToken) -> Result<FetchOutcome, GitError> {
     let backend = HybridBackend::open(here).unwrap();
-    within(20, move || {
+    within(PATIENCE, move || {
         backend.fetch("origin", &FetchOpts::default(), &NoProgress, &cancel)
     })
 }
@@ -85,7 +88,7 @@ fn a_clone_that_is_cancelled_leaves_nothing_and_can_be_done_again() {
     let into = place.path().join("cloned");
     let clone = |url: String, cancel: CancelToken| {
         let into = into.clone();
-        within(20, move || {
+        within(PATIENCE, move || {
             clone_repository(&url, &into, &NoProgress, &cancel)
         })
     };
@@ -160,7 +163,7 @@ fn elsewhere(here: &Path, env: &[(&str, &str)], in_a_terminal: bool) -> Option<S
         .envs(env.iter().copied())
         .env("HIDEGIT_TEST_HERE", here)
         .stdin(Stdio::null());
-    let out = match within(20, move || command.output()) {
+    let out = match within(PATIENCE, move || command.output()) {
         Ok(out) => out,
         Err(error) => {
             eprintln!("skipped: no `script` to make a terminal with: {error}");

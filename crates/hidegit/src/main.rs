@@ -218,10 +218,8 @@ fn application(
     // Deliberately not "hideGit crashed": a panic in Git or network work leaves
     // the window open.
     if let Some(path) = &session.unannounced_panic {
-        ui.app.toast(&hidegit_app::message::UiError::new(
-            ui.app.text.get("toast.panic.title"),
-            ui.app.text.fill("toast.panic.body", &[("path", &path)]),
-        ));
+        let (title, body) = ("toast.panic.title", "toast.panic.body");
+        ui.app.complain(title, body, &[("path", path)]);
     }
 
     let check = update_check::check(

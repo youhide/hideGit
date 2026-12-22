@@ -216,6 +216,7 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     state.app.toasts = vec![Toast {
         id: 7,
         summary: "Push was refused".to_owned(),
+        advice: String::new(),
         details: "fetch first".to_owned(),
         is_note: false,
         link: None,
