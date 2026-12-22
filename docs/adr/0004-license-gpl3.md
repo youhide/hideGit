@@ -1,6 +1,6 @@
 # 0004 — License under GPL-3.0
 
-- **Status:** Accepted
+- **Status:** Superseded by [0014](./0014-mit-or-apache-license.md)
 - **Date:** 2026-07-29
 
 ## Context

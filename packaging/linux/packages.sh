@@ -33,7 +33,10 @@ files=$stage/files
 DESTDIR="$files" PREFIX=/usr "$here/install.sh" install >/dev/null
 mkdir -p "$files/usr/share/doc/hidegit"
 {
-	cat "$root/LICENSE"
+	printf 'hideGit is licensed under either of the two licences below, at your option.\n\n'
+	cat "$root/LICENSE-MIT"
+	printf '\n\n'
+	cat "$root/LICENSE-APACHE"
 	printf '\n\nThe fonts inside /usr/bin/hidegit are under a licence of their own:\n\n'
 	cat "$root/assets/fonts/LICENSE-DejaVu.txt"
 } > "$files/usr/share/doc/hidegit/copyright"
@@ -89,7 +92,7 @@ Name: hidegit
 Version: $package_version
 Release: 1
 Summary: $summary
-License: GPL-3.0-only AND Bitstream-Vera
+License: (MIT OR Apache-2.0) AND Bitstream-Vera
 URL: $homepage
 Requires: git-core >= 2.30
 Requires: hicolor-icon-theme

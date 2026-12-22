@@ -145,7 +145,7 @@ TEMPLATE = """<!DOCTYPE html>
 
   <footer>
     <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
-    <p>Made with Rust by <a href="https://github.com/youhide">youhide</a>. GPL-3.0.</p>
+    <p>Made with Rust by <a href="https://github.com/youhide">youhide</a>. MIT or Apache-2.0.</p>
     <nav>
       <a href="{github}">GitHub</a>
       <a href="{sponsor}">Sponsor</a>

@@ -26,7 +26,7 @@ BEGIN
             VALUE "FileDescription",  "A cross-platform desktop Git client with pull request alerts built in."
             VALUE "FileVersion",      "@VERSION@"
             VALUE "InternalName",     "hidegit"
-            VALUE "LegalCopyright",   "GPL-3.0-only \251 hideGit contributors"
+            VALUE "LegalCopyright",   "MIT OR Apache-2.0 \251 hideGit contributors"
             VALUE "OriginalFilename", "hidegit.exe"
             VALUE "ProductName",      "hideGit"
             VALUE "ProductVersion",   "@VERSION@"
