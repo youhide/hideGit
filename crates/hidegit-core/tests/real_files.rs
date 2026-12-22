@@ -7,7 +7,7 @@ use std::process::Command;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::ops::{MergeOpts, Patch, StartPoint, TagSpec};
+use hidegit_core::ops::{MergeOpts, MergeOutcome, Patch, StartPoint, TagSpec};
 use hidegit_core::patch::{self, Selection};
 
 struct Repo {
@@ -436,4 +436,17 @@ fn a_command_that_does_not_read_its_input_still_gives_its_reason() {
         panic!("{refused:?}");
     };
     assert!(stderr.contains("unmerged files"), "{stderr}");
+}
+
+#[test]
+fn merging_into_a_branch_with_no_commit_takes_the_other_one() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git switch -q --orphan new");
+    let backend = repo.backend();
+    let outcome = backend.merge("main", &MergeOpts::default()).unwrap();
+    assert!(
+        matches!(outcome, MergeOutcome::FastForwarded(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(repo.sh("git rev-parse new"), repo.sh("git rev-parse main"));
 }

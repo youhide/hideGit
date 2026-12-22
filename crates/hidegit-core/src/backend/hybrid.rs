@@ -1050,7 +1050,8 @@ impl GitBackend for HybridBackend {
     fn merge(&self, from: &str, opts: &MergeOpts) -> Result<MergeOutcome, GitError> {
         self.guard_index()?;
 
-        let before = self.head_id()?;
+        // On a branch with no commit yet, Git takes the other one as it is.
+        let before = gix_read::head(&self.repo())?.target();
 
         let mut command = GitCommand::new("merge");
         match opts.fast_forward {
@@ -1088,10 +1089,10 @@ impl GitBackend for HybridBackend {
         // repository rather than parsed out of `git merge`'s human summary,
         // whose wording is localised and has changed between versions.
         let after = self.head_id()?;
-        if after == before {
+        if before == Some(after) {
             return Ok(MergeOutcome::UpToDate);
         }
-        if self.is_merge_commit(after)? {
+        if before.is_some() && self.is_merge_commit(after)? {
             Ok(MergeOutcome::Merged(after))
         } else {
             Ok(MergeOutcome::FastForwarded(after))
