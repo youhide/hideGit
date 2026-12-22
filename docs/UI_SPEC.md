@@ -124,9 +124,10 @@ changed", rather than each operation remembering which views it invalidated.
 └──────────────────┴────────────────────────────────────────────────────────────┘
 ```
 
-**The bar is the title bar.** It moves the window, and a double click does what the platform does with
-one, and some of it is empty however narrow the window is. Where the system draws no buttons to minimise,
-maximise and close, hideGit does, and gives the settings a title bar too.
+**The bar is the title bar.** It moves the window, and a double click does what the platform does with one, and some
+of it is empty however narrow the window is. The window can be made 900 by 560 pixels small. A compositor that makes
+it narrower all the same cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
+close, hideGit does, and gives the settings a title bar too.
 
 **The first cell is the repository.** It lists the open ones, then the recent ones, and opens or clones
 another. `Cmd+1` … `Cmd+9` go to an open one. Paths given on the command line open one each.
@@ -157,7 +158,8 @@ settings. On Windows and Linux the [menus](#menu-bar) are in a button at its sta
 
 **A repository in the middle of something** — a merge, a rebase, a cherry-pick — has a banner across the
 window with Continue, Skip and Abort. It cannot be dismissed, because the repository genuinely is in that
-state and hiding it is how people lose work. Continue is off, with the reason, while there are conflicts.
+state and hiding it is how people lose work. Continue is off, with the reason, while there are conflicts. A merge
+has nothing to skip.
 Bisecting is named and not driven.
 
 **Opening or cloning a repository** has a banner in the same place, over the welcome screen too, because
@@ -165,8 +167,8 @@ there is no repository yet to put it in. It names the repository and the step �
 hideGit"* — because two paths given on the command line open at the same time. Opening has named steps and
 no bar: nothing knows how long counting a hundred thousand commits will take, and the walk that orders
 them measures **1.19 s**. It has no Cancel either: the read is already off the UI thread, and stopping half
-way would leave a repository neither open nor closed. The banner clears **after** the repository is on
-screen.
+way would leave a repository neither open nor closed. A clone says how far it is in words, and can be cancelled.
+The banner clears **after** the repository is on screen.
 
 **The column** switches between Changes and History by selecting something that belongs to each, so the
 two sides of the window never show different things. A stash or a pull request belongs to neither and
@@ -199,8 +201,9 @@ be done to it. Under a list is the way to make what it holds.
 | Worktrees | Opens it | Remove, or clear the registration when its folder is gone | |
 | Submodules | Does the one thing it needs | | |
 
-**A branch only a remote has is under that remote's name**, and one a local branch tracks is left out,
-because it is the same line of work. A remote that has been added and never fetched says so in its own list.
+**A branch only a remote has is under that remote's name**, with nothing in its menu but its last commit, and one a
+local branch tracks is left out, because it is the same line of work. A remote that has been added and never fetched
+says so in its own list.
 
 **A new branch follows the branch of a remote it was started from only if it has the same name.** Git makes it
 follow in any case and then refuses to push it there; hideGit pushes to what a branch follows, and a `topic`
@@ -316,7 +319,8 @@ How the lanes are laid out and drawn is in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md).
 - A branch or a tag is a badge on its commit. **A branch dragged onto another** offers to merge or rebase.
   A tag cannot be dragged: nothing merges or rebases onto one.
 - A commit's menu has cherry-pick, revert and the three resets, each under its own name: the difference
-  between them is the difference between keeping work and losing it.
+  between them is the difference between keeping work and losing it. A merge is picked or reverted against its
+  first parent, and that is asked first.
 
 **The scrollbar is draggable, and it takes the click before the rows do.** A strip wider than the bar it
 draws answers to a press — an 8px target is one people miss, and missing it would select a commit. Dragging
@@ -325,10 +329,12 @@ from its middle. The thumb has a minimum height: at a hundred thousand commits i
 under a pixel.
 
 **A commit** shows its message, author, date and hash, which copies when pressed, then its files beside the
-diff of one of them. The committer is named when they are not the author, and a merge names its parents. A
+diff of one of them. The committer is named when they are not the author or committed it at another time, as after
+a rebase, and a merge names its parents. A
 file can be blamed, and opened elsewhere.
 
-**The file list has a filter.** Matching is substring over the path, case-insensitive. Rows address the
+**The file list has a filter**, as the list of changes has. Every word typed has to be somewhere in the path, in
+any order and in either case. Rows address the
 commit's own list and not the filtered one: an index taken from the visible list would open whichever file
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
 be hidden with nothing on screen saying why. Nothing matching says so.
@@ -388,9 +394,10 @@ What hideGit has to say itself, such as what to do about a refused key, is a sen
 that text, in the font of the interface. Git's words are monospaced below it, so that the two cannot be taken
 for each other. **Copy details** takes all of it.
 
-A **note** is a toast for what nothing else on screen would tell when nothing failed: a stash that was
-kept, commits a rebase left out, a missing `git-lfs`, a newer hideGit, a sign-in that ran out. It has the accent and not the danger
-colour, reads as a sentence and not as output, and has no **Copy details**.
+A **note** is a toast for what nothing else on screen would tell when nothing failed: a stash that was kept, commits
+a rebase left out, a missing `git-lfs`, a newer hideGit, a sign-in that ran out. It has the accent and not the
+danger colour, reads as a sentence and not as output, and has no **Copy details**. That of a newer hideGit has a
+button to its page.
 
 A question that names files puts each on a line of its own, five at most and then how many more.
 
@@ -410,9 +417,13 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- Hunk headers carry a stage/unstage action; the file header carries one for the whole file
-- Clicking a changed line picks it out; the file header then offers those lines instead, because
-  acting on the whole hunk would silently include what was left out
+- Hunk headers carry stage and discard, or unstage; the file header stages or unstages the whole file
+- Pressing the margin of a changed line picks it out, and dragging picks a run of them. The file header then
+  offers those lines instead, and their hunk offers nothing, because acting on the whole hunk would silently
+  include what was left out
+- The right button copies a line, or the ones that are picked
+- The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
+  version has nothing to blame
 - A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
   text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
@@ -498,9 +509,9 @@ renamed: taking it would commit them. Before Git 2.34, a file whose name became 
 other side cannot be settled here. Taking a file where there is a folder is refused on any version,
 because Git would delete the folder with everything in it.
 
-The changes column stays, because it lists the files in conflict. The result is always a text field, and **Start over** takes a decision back. Aborting,
-skipping and continuing are in the banner over the window. When fewer than 840px are left of the
-column, the result goes under the two sides.
+The changes column stays, because it lists the files in conflict. The result is always a text field, and **Start
+over** takes a decision back. Aborting, skipping and continuing are in the banner over the window. When fewer than
+840px are left of the column, the result goes under the two sides.
 
 ## Rebase plan
 
@@ -528,15 +539,15 @@ in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration).
 - Choosing one shows it in the window; opening it goes to the browser
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
 
-A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign
-in, install, or a new pull request, which is offered once the branch is on the remote and has none
-open. Refresh and signing out are beside it. The description is shown as it was written, Markdown and
-all; the page renders it.
+A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign in, install, or a new
+pull request, which is offered once the branch is on the remote and has none open. It goes into `main`, `master`,
+`trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
+and signing out are beside it. The description is shown as it was written, Markdown and all; the page renders it.
 
-**A pull request is listed once, under its strongest role** — author, then reviewer, then assignee
-— because listing one you wrote *and* were assigned to under two headings would count it twice. Having already reviewed something keeps it under *awaiting
-your review*: otherwise approving it drops it the instant you act, and there is nowhere left to see
-that checks later failed on it.
+**A pull request is listed once, under its strongest role** — author, then reviewer, then assignee — because listing
+one you wrote *and* were assigned to under two headings would count it twice. Having already reviewed something
+keeps it under *awaiting your review*: otherwise approving it drops it the instant you act, and there is nowhere
+left to see that checks later failed on it.
 
 **Check and review state are glyphs in fixed positions, not colours.** Passing and failing would
 otherwise differ only in hue. "No checks configured" shows nothing at all, which is a different
@@ -823,8 +834,8 @@ The keys are those of the themes hideGit had before it had sixteen colours. The 
 are used now, and the rest are worked out from them.
 
 Every colour not named is inherited from `based_on`. Requiring all of them would make changing the accent a
-twenty-line file with as many chances to be rejected over a colour the author never cared about. `lanes` is all six or none — accepting four and
-repeating them would quietly change how many lines the graph can tell apart.
+twenty-line file with as many chances to be rejected over a colour the author never cared about. `lanes` is all six
+or none — accepting four and repeating them would quietly change how many lines the graph can tell apart.
 
 An unrecognised key is an error, not a shrug: a file with `acccent` in it and no complaint looks
 exactly like hideGit ignoring the setting, which is the failure the settings screen exists to stop.
@@ -858,11 +869,10 @@ which is enough for a small diff, and past that draws the text plain and the col
 
 ## Interaction rules
 
-**Destructive actions.** Discard, hard reset, force push, branch delete, tag delete, remote removal and
-stash drop each name what will be lost — "Discard changes to 3 files? This cannot be undone." — and
-never rely on a generic confirmation. Force push is `--force-with-lease
---force-if-includes`: a lease alone holds again after any fetch, also one made only to look. Its confirmation says what the
-lease protects. No control offers a plain `--force`.
+**Destructive actions.** Discard, hard reset, force push, branch delete, tag delete, remote removal and stash drop
+each name what will be lost — "Changes to 3 files will be lost. This cannot be undone." — and never rely on a generic
+confirmation. Force push is `--force-with-lease --force-if-includes`: a lease alone holds again after any fetch,
+also one made only to look. Its confirmation says what the lease protects. No control offers a plain `--force`.
 
 **What Git would replace without a word is asked about first.** It refuses to touch an untracked file, except
 in a hard reset, and it replaces an *ignored* one in every operation: a switch, a merge, a rebase, a
@@ -944,7 +954,7 @@ discoverability of the gesture is the point, but not at the cost of an unintende
 
 Three things fall out of that:
 
-- A press only becomes a drag once the pointer has travelled a few pixels, so clicking a badge still
+- A press only becomes a drag once the pointer has travelled more than two pixels, so clicking a badge still
   selects its commit. Without the threshold, a slightly unsteady click would arm a merge.
 - Both operations act on the branch that is **checked out**, so the direction of the drag does not
   change what is on offer — only which two branches were named. The title records the drag as it
