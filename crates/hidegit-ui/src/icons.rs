@@ -83,6 +83,7 @@ icons! {
     Search => "search",
     Settings => "settings",
     Sparkle => "sparkle",
+    Spinner => "spinner",
     Stash => "stash",
     Tag => "tag",
     Terminal => "terminal",

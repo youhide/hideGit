@@ -102,6 +102,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
         #[cfg(target_os = "linux")]
         crate::fonts::lend(cx);
         crate::init(cx);
+        cx.set_reduce_motion(crate::motion::unwanted());
         cx.set_global(Theme::chosen(&app.app, cx.window_appearance()));
         keys::bind(&app.app.keymap, cx);
 

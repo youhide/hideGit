@@ -20,7 +20,7 @@ use hidegit_core::model::{ChangeStatus, CommitDetail};
 use crate::blame::Blame;
 use crate::changes::{mark, split, what_happened};
 use crate::components::{Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, spoken};
-use crate::diff::{DiffView, changes, said};
+use crate::diff::{DiffView, being_read, changes, said};
 use crate::icons::Icon;
 use crate::model::Model;
 use crate::pull_request::PullRequestView;
@@ -486,7 +486,9 @@ impl Render for Detail {
                 )
             }
             DetailPane::WorkingDirectory { .. } => base.child(self.reading(repo)),
-            DetailPane::Loading => base.child(said(text.get("detail.loading").to_owned(), theme)),
+            DetailPane::Loading => {
+                base.child(being_read(text.get("detail.loading").to_owned(), theme))
+            }
             DetailPane::Failed(error) => base.child(failure(error, theme)),
             DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
             DetailPane::Empty => base,

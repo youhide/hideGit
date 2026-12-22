@@ -156,7 +156,7 @@ such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what t
 it is done without a question.
 
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
-42/100"*), a progress bar, and Cancel. The bar is drawn only once a total is known. One operation at a
+42/100"*), a progress bar, and Cancel. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
 time per repository.
 
 **Cancel only asks.** The worker notices, kills the subprocess, and reports back like any other
@@ -1010,6 +1010,13 @@ removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
 A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
 cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
 one that is stopped half way leaves files of both sides behind.
+
+**Motion says that something is under way, or where something came from.** A ring turns while something is fetched,
+pulled, pushed or read. The mark of a row of choices and the knob of a switch glide to the new place. A menu, a
+dialog and a toast fade in over 180 ms and come the last 4 to 8 pixels. What appears can be used from its first
+frame, and what closes is gone at once. All of it is made in `hidegit-ui/src/motion.rs`, and nothing else moves by
+itself. With *Reduce motion* on in macOS everything is where it ends up at once, and the ring stands still beside its
+words. Windows and Linux are not asked for that setting yet.
 
 **Anything whose length nobody chose scrolls, and is capped before it does.** A commit message takes at most
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as

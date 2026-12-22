@@ -27,6 +27,7 @@ use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segment
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::motion;
 use crate::outside;
 use crate::pictures::{framed, image};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
@@ -942,6 +943,20 @@ pub fn said(what: String, theme: Theme) -> impl IntoElement {
         .text_center()
         .text_color(theme.muted)
         .child(div().max_w(px(420.)).reads("said", what))
+}
+
+/// The same for what is still being read.
+pub fn being_read(what: String, theme: Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .p_6()
+        .text_color(theme.muted)
+        .child(motion::spinner(px(14.), theme.accent))
+        .child(div().reads("said", what))
 }
 
 fn tick(picked: bool, theme: Theme) -> impl IntoElement {
