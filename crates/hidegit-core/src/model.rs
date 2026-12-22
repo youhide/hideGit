@@ -550,6 +550,14 @@ pub enum DiffTarget {
     Unstaged,
 }
 
+/// Everything a file holds on the two sides of a diff.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sides {
+    /// `None` when there is no file on this side.
+    pub old: Option<Vec<u8>>,
+    pub new: Option<Vec<u8>>,
+}
+
 /// A whole diff.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Diff {

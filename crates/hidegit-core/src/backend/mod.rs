@@ -32,8 +32,9 @@ use std::path::Path;
 
 use crate::error::GitError;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, Head, LogPage, ObjectId, ReflogEntry,
-    Refs, Remote, RepoState, RevSpec, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
@@ -92,6 +93,14 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+
+    /// The whole of a file on both sides of `target`, for what is not shown as
+    /// lines. `from` is what it is called on the old side.
+    fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
+
+    /// The diff that adding an untracked file would make, or `None` when `path`
+    /// is a folder.
+    fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
 
@@ -341,6 +350,22 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Moves `HEAD` to `target`, taking the index and working tree with it as
     /// far as `mode` says.
     fn reset(&self, target: &StartPoint, mode: ResetMode) -> Result<(), GitError>;
+
+    /// Takes back `id`, the commit that was just made: its changes end up staged,
+    /// as they were before it.
+    ///
+    /// Refused unless `id` is still what `HEAD` points at. Anything committed on
+    /// top of it since, in a terminal for example, would go with it.
+    fn undo_commit(&self, id: ObjectId) -> Result<(), GitError> {
+        let pushed = self.refs()?.remotes.iter().any(|b| b.target == id);
+        if pushed || self.head()?.target() != Some(id) {
+            return Err(GitError::NotUndoable);
+        }
+        match self.commit(id)?.commit.parents[..] {
+            [parent] => self.reset(&StartPoint::Commit(parent), ResetMode::Soft),
+            _ => Err(GitError::NotUndoable),
+        }
+    }
 
     /// Continues, aborts or skips the operation currently in progress.
     ///

@@ -175,7 +175,13 @@ fn main() -> iced::Result {
             session.unannounced_panic.as_deref(),
         );
         let keeper = Box::new(Keeper::new(paths, config, session));
-        hidegit_gpui::run(app, task, (geometry.width, geometry.height), keeper);
+        let place = Placement {
+            width: geometry.width,
+            height: geometry.height,
+            origin: geometry.x.zip(geometry.y),
+            display: geometry.display.clone(),
+        };
+        hidegit_gpui::run(app, task, place, keeper);
         return Ok(());
     }
 
@@ -340,6 +346,10 @@ fn application(
     // Set here rather than passed through `Hidegit::new`: the interface only
     // shows this one, and the shell is what acts on it.
     ui.app.remember_geometry = config.window.remember_geometry;
+    ui.app.tools = hidegit_ui::tools::Chosen {
+        editor: config.tools.editor.clone(),
+        terminal: config.tools.terminal.clone(),
+    };
     // Clamped on the way in by `Layout::restore`, so a hand-edited file cannot
     // open hideGit with a sidebar wider than the window.
     ui.app.layout = panes.into();
@@ -584,6 +594,7 @@ impl Keeper {
                 | Message::RememberGeometryToggled
                 | Message::PanicReportsToggled
                 | Message::UpdateCheckToggled
+                | Message::ToolChosen(..)
         );
         // Opening a repository is what changes the recents list, and it is
         // the only thing that does. Written at once rather than at exit,
@@ -613,6 +624,8 @@ impl Keeper {
             self.config.theme.name = app.theme_name().to_owned();
             self.config.alerts = app.alerts.clone();
             self.config.window.remember_geometry = app.remember_geometry;
+            self.config.tools.editor = app.tools.editor.clone();
+            self.config.tools.terminal = app.tools.terminal.clone();
             self.config.diagnostics.panic_reports = app.panic_reports;
             self.config.diagnostics.check_for_updates = app.check_for_updates;
 
@@ -627,6 +640,8 @@ impl Keeper {
                         remember_geometry: self.config.window.remember_geometry,
                         panic_reports: self.config.diagnostics.panic_reports,
                         check_for_updates: self.config.diagnostics.check_for_updates,
+                        editor: self.config.tools.editor.clone(),
+                        terminal: self.config.tools.terminal.clone(),
                     },
                 ),
                 None => Err(config::SaveError::NoConfigDirectory),
@@ -685,6 +700,9 @@ impl Keeper {
 }
 
 #[cfg(feature = "gpui")]
+use hidegit_gpui::model::Placement;
+
+#[cfg(feature = "gpui")]
 impl hidegit_gpui::model::Keeper for Keeper {
     fn notice(&mut self, message: &Message) {
         Self::notice(self, message);
@@ -692,6 +710,17 @@ impl hidegit_gpui::model::Keeper for Keeper {
 
     fn keep(&mut self, app: &mut App) {
         Self::keep(self, app);
+    }
+
+    fn moved(&mut self, to: Placement, app: &App) {
+        self.geometry = Geometry {
+            width: to.width,
+            height: to.height,
+            x: to.origin.map(|at| at.0),
+            y: to.origin.map(|at| at.1),
+            display: to.display,
+        };
+        self.persist(app);
     }
 }
 
@@ -1070,6 +1099,7 @@ mod tests {
                 height: 800.0,
                 x: Some(64.0),
                 y: Some(32.0),
+                display: None,
             },
             ..State::default()
         };

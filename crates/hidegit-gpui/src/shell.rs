@@ -29,6 +29,7 @@ use crate::icons::{Icon, icon};
 use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
+use crate::outside;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
@@ -337,7 +338,17 @@ impl Shell {
                             .text_color(theme.muted)
                             .child(text.get(body).to_owned()),
                     )
-                    .children(cards),
+                    .children(cards)
+                    .child(div().pt_1().flex().flex_wrap().gap_2().children(
+                        outside::ways(state).into_iter().map(|way| {
+                            let model = self.model.clone();
+                            Button::new(("way-out", way.kind as usize), way.label)
+                                .icon(way.icon)
+                                .on_click(move |_, window, cx| {
+                                    outside::open(&model, way.kind, None, window, cx);
+                                })
+                        }),
+                    )),
             )
     }
 

@@ -5,6 +5,8 @@ use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
 
+use hidegit_app::tools::Kind;
+
 use super::*;
 use crate::sample;
 
@@ -104,6 +106,22 @@ fn with_nothing_to_commit_it_says_what_to_do_next(cx: &mut TestAppContext) {
         bench.last(),
         Message::Repo(0, RepoMessage::PushRequested { .. })
     ));
+}
+
+#[gpui::test]
+fn the_repository_opens_in_what_is_installed(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    for (button, kind) in [
+        ("way-out-0", Kind::Editor),
+        ("way-out-1", Kind::Terminal),
+        ("way-out-2", Kind::Files),
+    ] {
+        bench.click(button);
+        assert!(matches!(
+            bench.last(),
+            Message::Repo(0, RepoMessage::OpenIn(asked, None)) if asked == kind
+        ));
+    }
 }
 
 #[gpui::test]

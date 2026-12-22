@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::GitBackend;
 use crate::error::GitError;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, Head, LogPage,
-    ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec, StashEntry,
-    Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
+    Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
+    Sides, StashEntry, Submodule, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, MergeOpts,
@@ -462,6 +462,16 @@ impl GitBackend for FakeBackend {
     fn diff(&self, _target: &DiffTarget) -> Result<Diff, GitError> {
         self.check()?;
         Ok(Diff::default())
+    }
+
+    fn sides(&self, _: &DiffTarget, _: &Path, _: &Path) -> Result<Sides, GitError> {
+        self.check()?;
+        Ok(Sides::default())
+    }
+
+    fn untracked(&self, _: &Path) -> Result<Option<FileDiff>, GitError> {
+        self.check()?;
+        Ok(None)
     }
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {

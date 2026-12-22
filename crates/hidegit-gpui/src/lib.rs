@@ -36,6 +36,7 @@ pub mod keys;
 pub mod layers;
 pub mod menu;
 pub mod model;
+mod outside;
 pub mod picker;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;

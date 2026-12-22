@@ -9,7 +9,8 @@ use hidegit_core::model::{DiffLine, FileDiff, FileDiffContent, Hunk, LfsPointer,
 
 use crate::format;
 use crate::i18n::Catalogue;
-use crate::state::{DetailPane, DiffMode, Section};
+use crate::preview::Content;
+use crate::state::{DetailPane, DiffMode, OpenRepo, Section};
 
 /// A line, as the hunk it is in and its place there.
 pub type Place = (usize, usize);
@@ -155,6 +156,15 @@ pub fn counts(file: &FileDiff) -> (usize, usize) {
         }
     }
     counts
+}
+
+/// The diff to draw: the one that is open, or what adding a file that is not
+/// tracked yet would make.
+pub fn shown(repo: &OpenRepo) -> Option<&FileDiff> {
+    open(&repo.detail).or_else(|| match repo.preview.as_ref()?.content.as_ref()? {
+        Content::Added(file) => Some(file),
+        Content::Picture { .. } => None,
+    })
 }
 
 /// The diff that is open: a commit's file, or a row of the working directory.

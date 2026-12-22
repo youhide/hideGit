@@ -151,6 +151,9 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("commit", sample::commit(), |_, _, _| {}),
         ("side-by-side", beside, |_, _, _| {}),
         ("binary", binary, |_, _, _| {}),
+        ("untracked", sample::untracked(), |_, _, _| {}),
+        ("picture", sample::picture(false), |_, _, _| {}),
+        ("picture-added", sample::picture(true), |_, _, _| {}),
         ("picked", picked, |_, _, _| {}),
         ("blame", sample::blamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
@@ -172,6 +175,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
+        ("committed", sample::committed(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
         ("history-wide", wide, |_, _, _| {}),
         ("history-deep", deep, |_, _, _| {}),
@@ -212,7 +216,7 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("window-{name}-{theme}.png")))?;
         }
-        for (section, name) in ["appearance", "window", "alerts", "diagnostics"]
+        for (section, name) in ["appearance", "tools", "window", "alerts", "diagnostics"]
             .into_iter()
             .enumerate()
         {

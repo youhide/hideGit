@@ -809,12 +809,17 @@ pub struct OpenRepo {
     pub graph: GraphView,
     pub selection: Option<Selection>,
     pub detail: DetailPane,
+    /// What the open file's diff has no lines for.
+    pub preview: Option<crate::preview::Preview>,
     pub focus: Pane,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
     /// The commit message being written, and whether it is being amended.
     pub draft: Draft,
+    /// The commit hideGit made last, while nothing else has been asked for.
+    /// [`OpenRepo::undoable`] says whether it can still be taken back.
+    pub last_commit: Option<LastCommit>,
     /// Pull requests for this repository, and what the last poll learned.
     pub prs: PrPanel,
     /// The conflicted file open in the resolver, if one is.
@@ -1161,7 +1166,7 @@ impl Resolver {
 /// Kept on the repository rather than in the widget so it survives a refresh:
 /// staging another hunk halfway through writing a message must not throw the
 /// message away.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Draft {
     pub subject: String,
     pub body: String,
@@ -1201,7 +1206,25 @@ impl Draft {
     }
 }
 
+/// A commit made here, and the message it was made with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastCommit {
+    pub id: ObjectId,
+    /// What goes back into the composer. Kept rather than read back out of the
+    /// commit, which also holds what `--signoff` and the hooks added.
+    pub draft: Draft,
+}
+
 impl OpenRepo {
+    /// The commit that can be taken back: the one just made here, while it is
+    /// where `HEAD` is and only on this machine.
+    pub fn undoable(&self) -> Option<&LastCommit> {
+        let last = self.last_commit.as_ref()?;
+        let id = last.id;
+        let pushed = self.refs.remotes.iter().any(|branch| branch.target == id);
+        (self.head.target() == Some(id) && !pushed && !self.state.is_in_progress()).then_some(last)
+    }
+
     /// The branch name to show in the toolbar.
     pub fn head_label(&self, text: &Catalogue) -> String {
         match &self.head {
@@ -1446,6 +1469,10 @@ pub struct App {
     /// itself belongs to the shell — `hidegit-app` never reads it, and nothing
     /// in this crate behaves differently either way.
     pub remember_geometry: bool,
+    /// The editors and terminals found when hideGit started.
+    pub installed: crate::tools::Installed,
+    /// Which of them to use.
+    pub tools: crate::tools::Chosen,
     next_toast_id: u64,
 }
 
@@ -1481,6 +1508,8 @@ impl Default for App {
             alerts: AlertPrefs::default(),
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
+            installed: crate::tools::Installed::default(),
+            tools: crate::tools::Chosen::default(),
             panic_reports: false,
             check_for_updates: true,
             next_toast_id: 0,
@@ -1489,6 +1518,11 @@ impl Default for App {
 }
 
 impl App {
+    /// The program that `kind` opens with, when there is one.
+    pub fn tool(&self, kind: crate::tools::Kind) -> Option<crate::tools::Tool> {
+        crate::tools::resolve(kind, &self.tools, &self.installed)
+    }
+
     /// An id for an open in flight, unique for the life of the session.
     pub fn next_opening_id(&mut self) -> u64 {
         self.next_opening = self.next_opening.wrapping_add(1);

@@ -77,6 +77,8 @@ pub const REFERENCE: &[Group] = &[
                 ],
                 "shortcut.tab",
             ),
+            Binding::one("Cmd+Shift+E", &["Cmd+Shift+E"], "command.open-editor"),
+            Binding::one("Cmd+Shift+T", &["Cmd+Shift+T"], "command.open-terminal"),
             Binding::one("Cmd+,", &["Cmd+,"], "shortcut.settings"),
             Binding::one("Cmd+/", &["Cmd+/"], "shortcut.list"),
             Binding::one("Cmd+P", &["Cmd+P"], "shortcut.palette"),
@@ -221,8 +223,43 @@ pub fn built_in_chords() -> Vec<&'static str> {
 /// the source does.
 pub fn chord_label(shown: &str) -> String {
     if cfg!(target_os = "macos") {
-        shown.to_owned()
+        shown.split(' ').map(symbols).collect::<Vec<_>>().join(" ")
     } else {
         shown.replace("Cmd", "Ctrl")
+    }
+}
+
+/// One chord the way a Mac's own menus write it: `⇧⌘U`.
+fn symbols(chord: &str) -> String {
+    let Some((held, key)) = chord.rsplit_once('+') else {
+        return chord.to_owned();
+    };
+    // The order the system uses, whatever the order it was written in.
+    let held: String = [("Ctrl", '⌃'), ("Shift", '⇧'), ("Cmd", '⌘')]
+        .into_iter()
+        .filter(|(name, _)| held.split('+').any(|part| part == *name))
+        .map(|(_, symbol)| symbol)
+        .collect();
+    let key = match key {
+        "Enter" => "↩",
+        "Backspace" => "⌫",
+        "Tab" => "⇥",
+        other => other,
+    };
+    format!("{held}{key}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_writes_a_chord_with_its_own_symbols() {
+        assert_eq!(symbols("Cmd+Shift+U"), "⇧⌘U");
+        assert_eq!(symbols("Cmd+Backspace"), "⌘⌫");
+        assert_eq!(symbols("Shift+Tab"), "⇧⇥");
+        assert_eq!(symbols("Cmd+/"), "⌘/");
+        assert_eq!(symbols("Space"), "Space");
+        assert_eq!(symbols("↑"), "↑");
     }
 }

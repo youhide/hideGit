@@ -1503,3 +1503,93 @@ fn the_repositorys_own_info_attributes_counts_too() {
 
     assert!(repo.backend().uses_lfs().expect("readable"));
 }
+
+#[test]
+fn both_versions_of_a_file_are_read_from_every_place_a_diff_compares() {
+    let repo = fixture()
+        .edit("a.png", "one", "first")
+        .edit("a.png", "two", "second")
+        .stage("a.png", "three")
+        .write("a.png", "four")
+        .build();
+    let backend = repo.backend();
+    let path = Path::new("a.png");
+    let read = |target: DiffTarget| {
+        let sides = backend.sides(&target, path, path).unwrap();
+        let text = |side: Option<Vec<u8>>| side.map(|bytes| String::from_utf8(bytes).unwrap());
+        (text(sides.old), text(sides.new))
+    };
+    let some = |old: &str, new: &str| (Some(old.to_owned()), Some(new.to_owned()));
+
+    let (first, second) = (repo.id("first"), repo.id("second"));
+    assert_eq!(read(DiffTarget::Commit(second)), some("one", "two"));
+    assert_eq!(
+        read(DiffTarget::Commit(first)),
+        (None, Some("one".to_owned())),
+        "it was added there"
+    );
+    let range = DiffTarget::Range {
+        from: first,
+        to: second,
+    };
+    assert_eq!(read(range), some("one", "two"));
+    assert_eq!(read(DiffTarget::Staged), some("two", "three"));
+    assert_eq!(read(DiffTarget::Unstaged), some("three", "four"));
+}
+
+#[test]
+fn a_renamed_file_is_read_under_both_its_names() {
+    let repo = fixture()
+        .edit("old.png", "same", "first")
+        .rename("old.png", "new.png")
+        .build();
+    let sides = repo
+        .backend()
+        .sides(
+            &DiffTarget::Staged,
+            Path::new("old.png"),
+            Path::new("new.png"),
+        )
+        .unwrap();
+    assert_eq!(sides.old.as_deref(), Some(&b"same"[..]));
+    assert_eq!(sides.new.as_deref(), Some(&b"same"[..]));
+}
+
+#[test]
+fn a_file_that_is_not_tracked_reads_as_added() {
+    let repo = fixture()
+        .commit("first")
+        .write("notes.txt", "one\ntwo\n")
+        .build();
+    let file = repo.backend().untracked(Path::new("notes.txt")).unwrap();
+    let file = file.expect("a file");
+    assert_eq!(file.status, ChangeStatus::Added);
+    let FileDiffContent::Text { hunks } = &file.content else {
+        panic!("it is text: {:?}", file.content);
+    };
+    let lines: Vec<_> = hunks[0]
+        .lines
+        .iter()
+        .map(|line| (line.kind, line.text.as_str()))
+        .collect();
+    assert_eq!(lines, [(LineKind::Added, "one"), (LineKind::Added, "two")]);
+
+    std::fs::create_dir(repo.path().join("folder")).unwrap();
+    let folder = repo.backend().untracked(Path::new("folder")).unwrap();
+    assert_eq!(folder, None);
+}
+
+/// Git would add the link, and what it leads to may be anywhere.
+#[cfg(unix)]
+#[test]
+fn a_link_that_is_not_tracked_is_not_followed() {
+    let repo = fixture().commit("first").build();
+    let outside = repo.path().join(".git/config");
+    std::os::unix::fs::symlink(&outside, repo.path().join("link")).unwrap();
+    let file = repo.backend().untracked(Path::new("link")).unwrap();
+    let FileDiffContent::Text { hunks } = &file.expect("a link").content else {
+        panic!("where it leads is text");
+    };
+    assert_eq!(hunks[0].lines.len(), 1);
+    assert_eq!(hunks[0].lines[0].text, outside.to_string_lossy());
+}

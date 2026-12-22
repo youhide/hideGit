@@ -113,3 +113,28 @@ fn file_lines(file: &FileDiff) -> usize {
         _ => 0,
     }
 }
+
+#[gpui::test]
+fn a_file_that_is_not_tracked_shows_what_it_holds_and_offers_no_part_of_it(
+    cx: &mut TestAppContext,
+) {
+    let (_, view, cx) = bench(cx, sample::untracked());
+    assert!(cx.debug_bounds("hunk-0").is_some());
+    assert!(
+        cx.debug_bounds("stage-hunk-0").is_none(),
+        "only whole files"
+    );
+    view.read_with(cx, |view, _| assert!(!view.lines.is_empty()));
+}
+
+#[gpui::test]
+fn a_picture_is_drawn_and_goes_when_another_file_opens(cx: &mut TestAppContext) {
+    let (model, _, cx) = bench(cx, sample::picture(false));
+    assert!(cx.debug_bounds("pictures").is_some());
+    model.update_in(cx, |model, window, cx| {
+        model.send(Message::Repo(0, RepoMessage::FileSelected(0)), window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pictures").is_none());
+    assert!(cx.debug_bounds("hunk-0").is_some());
+}

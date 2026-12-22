@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, Head, LogPage, ObjectId, ReflogEntry,
-    Refs, Remote, RepoState, RevSpec, StashEntry, Submodule, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -340,6 +341,14 @@ impl GitBackend for HybridBackend {
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
         gix_read::diff(&self.repo(), target)
+    }
+
+    fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {
+        gix_read::sides(&self.repo(), target, from, path)
+    }
+
+    fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError> {
+        gix_read::untracked(&self.repo(), path)
     }
 
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError> {

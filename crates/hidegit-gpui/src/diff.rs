@@ -2,16 +2,20 @@
 //! file to stage, unstage or discard when it belongs to the working directory.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, Focusable as _, Hsla,
-    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, Render, Role, Stateful, Subscription, Task, Window, div, list, prelude::*, px,
+    Image, ImageFormat, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render, Role, Stateful, Subscription,
+    Task, Window, div, img, list, prelude::*, px,
 };
 use hidegit_app::changes::halves;
 use hidegit_app::diff::{self, Place, Row};
+use hidegit_app::format;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::preview::Content;
 use hidegit_app::state::{DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow};
 use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
@@ -22,6 +26,7 @@ use crate::components::{Button, IconButton, Segmented};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::outside;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// The height of a line that fits on one row.
@@ -52,6 +57,8 @@ pub struct DiffView {
     list: ListState,
     file: Option<FileDiff>,
     section: Option<Section>,
+    /// The two versions of a picture, ready to draw.
+    pictures: Option<[Option<Arc<Image>>; 2]>,
     mode: DiffMode,
     rows: Vec<Row>,
     lines: Vec<Vec<Line>>,
@@ -84,6 +91,7 @@ impl DiffView {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             file: None,
             section: None,
+            pictures: None,
             mode: DiffMode::Unified,
             rows: Vec::new(),
             lines: Vec::new(),
@@ -122,11 +130,16 @@ impl DiffView {
         cx.notify();
         let Some(repo) = self.repo(cx) else {
             self.file = None;
+            self.pictures = None;
             self.rebuild(cx);
             return;
         };
         let (mode, hunk, section) = (repo.diff_mode, repo.hunk, section(&repo.detail));
-        let now = diff::open(&repo.detail);
+        let now = diff::shown(repo);
+        let pictures = pictures(repo);
+        if pictures != self.pictures {
+            self.pictures = pictures;
+        }
         if now == self.file.as_ref() && mode == self.mode && section == self.section {
             if hunk != self.hunk {
                 self.hunk = hunk;
@@ -324,7 +337,15 @@ impl DiffView {
         .icon(Icon::Person)
         .disabled(blamed_at.is_none());
         let copy = copies(text.get("diff.copy-path"), path.display().to_string());
-        let menu = cx.new(|cx| Menu::new(cx).at(at).item(blame).item(copy));
+        let gone = matches!(
+            self.file.as_ref().map(|file| &file.status),
+            Some(ChangeStatus::Deleted)
+        );
+        let outside = outside::file_items(&self.model, &path, gone, cx);
+        let menu = cx.new(|cx| {
+            let menu = Menu::new(cx).at(at).item(blame).item(copy).separator();
+            outside.into_iter().fold(menu, Menu::item)
+        });
         self.open_menu(menu, window, cx);
     }
 
@@ -763,9 +784,10 @@ impl Render for DiffView {
             .header(&path, status, repo, text, cx)
             .into_any_element();
         base.child(header)
-            .child(match instead {
-                Some(instead) => said(instead, theme).into_any_element(),
-                None => div()
+            .child(match (&self.pictures, instead) {
+                (Some(both), _) => compared(both, text, theme).into_any_element(),
+                (None, Some(instead)) => said(instead, theme).into_any_element(),
+                (None, None) => div()
                     .flex_1()
                     .min_h_0()
                     .text_size(px(12.))
@@ -785,6 +807,97 @@ impl Render for DiffView {
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
+}
+
+/// The two versions of the picture that is open.
+fn pictures(repo: &OpenRepo) -> Option<[Option<Arc<Image>>; 2]> {
+    let preview = repo.preview.as_ref()?;
+    let Some(Content::Picture { old, new }) = &preview.content else {
+        return None;
+    };
+    let ending = preview.of.path.extension()?.to_str()?.to_lowercase();
+    let format = match ending.as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "gif" => ImageFormat::Gif,
+        "webp" => ImageFormat::Webp,
+        "bmp" => ImageFormat::Bmp,
+        "ico" => ImageFormat::Ico,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        _ => return None,
+    };
+    let ready = |bytes: &Option<Arc<Vec<u8>>>| {
+        let bytes = bytes.as_ref().filter(|bytes| !bytes.is_empty())?;
+        Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+    };
+    let both = [ready(old), ready(new)];
+    both.iter().any(Option::is_some).then_some(both)
+}
+
+/// The versions of a picture beside each other, each fitted to its half. One that
+/// was added or deleted has the pane to itself.
+fn compared(both: &[Option<Arc<Image>>; 2], text: &Catalogue, theme: Theme) -> impl IntoElement {
+    let keys = match both {
+        [None, _] => ["diff.picture.before", "diff.picture.added"],
+        [_, None] => ["diff.picture.deleted", "diff.picture.after"],
+        _ => ["diff.picture.before", "diff.picture.after"],
+    };
+    let tones = [theme.danger, theme.success];
+    let versions = both.iter().zip(keys).zip(tones).enumerate();
+    div()
+        .debug_selector(|| "pictures".into())
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap_3()
+        .p_3()
+        .children(versions.filter_map(|(at, ((picture, key), tone))| {
+            let picture = picture.clone()?;
+            let size = format::bytes(picture.bytes().len() as u64);
+            let broken = text.get("diff.picture.broken").to_owned();
+            let version = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .text_xs()
+                        .child(div().text_color(tone).child(text.get(key).to_owned()))
+                        .child(div().text_color(theme.muted).child(size)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .p_3()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.card)
+                        .child(
+                            img(picture)
+                                .id(("picture", at))
+                                .max_w_full()
+                                .max_h_full()
+                                .object_fit(ObjectFit::ScaleDown)
+                                .with_fallback(move || {
+                                    div()
+                                        .text_color(theme.muted)
+                                        .child(broken.clone())
+                                        .into_any_element()
+                                }),
+                        ),
+                );
+            Some(version)
+        }))
 }
 
 /// `+12 −3`.

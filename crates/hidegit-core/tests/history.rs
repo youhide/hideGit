@@ -346,6 +346,49 @@ fn a_soft_reset_keeps_the_change_staged() {
 }
 
 #[test]
+fn undoing_a_commit_leaves_its_change_staged() {
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "two")
+        .build();
+    let backend = repo.backend();
+    let last = backend.head().unwrap().target().unwrap();
+
+    backend
+        .undo_commit(last)
+        .expect("the last commit is undone");
+
+    assert_ne!(backend.head().unwrap().target(), Some(last));
+    let status = backend.status().expect("status reads");
+    assert_eq!(status.staged.len(), 1);
+    assert_eq!(read(repo.path(), "file.txt"), "first\n");
+}
+
+#[test]
+fn only_the_last_commit_is_undone_and_never_the_first() {
+    let repo = fixture()
+        .commit("one")
+        .edit("file.txt", "first\n", "two")
+        .build();
+    let backend = repo.backend();
+    let last = backend.head().unwrap().target().unwrap();
+    let first = backend.commit(last).unwrap().commit.parents[0];
+
+    assert!(matches!(
+        backend.undo_commit(first),
+        Err(GitError::NotUndoable)
+    ));
+    assert_eq!(backend.head().unwrap().target(), Some(last));
+
+    backend.undo_commit(last).unwrap();
+    assert!(matches!(
+        backend.undo_commit(first),
+        Err(GitError::NotUndoable)
+    ));
+    assert_eq!(backend.head().unwrap().target(), Some(first));
+}
+
+#[test]
 fn a_mixed_reset_leaves_the_change_unstaged() {
     let repo = fixture()
         .commit("one")

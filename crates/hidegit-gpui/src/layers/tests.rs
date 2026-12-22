@@ -10,6 +10,8 @@ use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
 use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
 use hidegit_forge::DeviceCode;
 
+use hidegit_app::tools::Kind;
+
 use super::*;
 use crate::shell::Shell;
 use crate::{keys, sample};
@@ -459,11 +461,16 @@ fn each_setting_sends_what_changes_it(cx: &mut TestAppContext) {
     appearance.click("theme-hidegit-light");
     assert!(matches!(appearance.last(), Message::ThemeChosen(name) if name == "hidegit-light"));
 
-    let mut window = settings(cx, sample::changed(), 1);
+    let mut tools = settings(cx, sample::changed(), 1);
+    tools.click("editor-zed");
+    assert!(matches!(tools.last(), Message::ToolChosen(Kind::Editor, id) if id == "zed"));
+    assert_eq!(tools.app(|app| app.tools.editor.clone()), "zed");
+
+    let mut window = settings(cx, sample::changed(), 2);
     window.click("remember");
     assert!(matches!(window.last(), Message::RememberGeometryToggled));
 
-    let mut diagnostics = settings(cx, sample::changed(), 3);
+    let mut diagnostics = settings(cx, sample::changed(), 4);
     diagnostics.click("reports");
     assert!(matches!(diagnostics.last(), Message::PanicReportsToggled));
     diagnostics.click("updates");
@@ -475,7 +482,7 @@ fn the_quiet_hours_go_round_the_clock(cx: &mut TestAppContext) {
     let mut state = sample::changed();
     state.app.alerts.quiet_hours.enabled = true;
     state.app.alerts.quiet_hours.from = 23;
-    let mut bench = settings(cx, state, 2);
+    let mut bench = settings(cx, state, 3);
     bench.click("quiet-from-more");
     assert_eq!(bench.app(|app| app.alerts.quiet_hours.from), 0);
     bench.click("quiet-from-less");
@@ -486,7 +493,7 @@ fn the_quiet_hours_go_round_the_clock(cx: &mut TestAppContext) {
 fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestAppContext) {
     let mut state = sample::changed();
     state.app.alerts.enabled = false;
-    let mut bench = settings(cx, state, 2);
+    let mut bench = settings(cx, state, 3);
     assert!(bench.drawn("alert-0"));
     assert!(!bench.drawn("alert-1") && !bench.drawn("quiet") && !bench.drawn("muted-0"));
     bench.click("alert-0");

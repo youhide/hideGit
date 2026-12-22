@@ -34,14 +34,15 @@ use crate::message::{
     CommitLoad, ErrorKind, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page,
     PrsLoad, Refreshed, RepoMessage, StatusLoad, UiError,
 };
+use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
-    ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, OpenRepo, Operation, PAGE_SIZE,
-    PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind, RebaseEditor,
-    Resolver, Screen, Section, Selection,
+    ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
+    PAGE_SIZE, PROMPT_FIELD_IDS, Pane, PrPanel, PrState, Prompt, PromptField, PromptKind,
+    RebaseEditor, Resolver, Screen, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
-use crate::{alerts, commands, forge, watcher};
+use crate::{alerts, commands, forge, tools, watcher};
 
 /// How many search hits to stop at.
 ///
@@ -371,7 +372,7 @@ impl Hidegit {
 
         // The forge client is built off the UI thread, because building it
         // reads the keychain and a keychain can prompt.
-        let mut tasks = vec![forge::boot()];
+        let mut tasks = vec![forge::boot(), tools::look()];
         // One tab each, in the order given. The last one opened ends up active,
         // which matches the order they were typed.
         for path in initial {
@@ -528,6 +529,16 @@ impl Hidegit {
                 // and decides what to write. Kept here because the panel that
                 // owns every other setting lives here too.
                 self.app.remember_geometry = !self.app.remember_geometry;
+                Task::none()
+            }
+
+            Message::ToolsFound(installed) => {
+                self.app.installed = installed;
+                Task::none()
+            }
+
+            Message::ToolChosen(kind, id) => {
+                self.app.tools.set(kind, id);
                 Task::none()
             }
 
@@ -968,7 +979,16 @@ impl Hidegit {
                 Task::none()
             }
 
-            Message::Repo(index, message) => self.update_repo(index, message),
+            Message::Repo(index, message) => {
+                // Read again after the files were: the one that is open may
+                // have been saved.
+                let again = matches!(message, RepoMessage::StatusLoaded(_));
+                let task = self.update_repo(index, message);
+                match self.preview_task(index, again) {
+                    Some(preview) => Task::batch([task, preview]),
+                    None => task,
+                }
+            }
         }
     }
 
@@ -1116,10 +1136,12 @@ impl Hidegit {
             graph,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
+            preview: None,
             focus: Pane::Graph,
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             draft: Draft::default(),
+            last_commit: None,
             prs: PrPanel {
                 repo: forge_repo,
                 ..PrPanel::default()
@@ -1395,6 +1417,29 @@ impl Hidegit {
         Task::none()
     }
 
+    /// Reads what the open file's diff has no lines for, if that is not what is
+    /// there already.
+    fn preview_task(&mut self, index: usize, again: bool) -> Option<Task<Message>> {
+        let repo = self.app.repos.get_mut(index)?;
+        let wanted = preview::wanted(repo);
+        let known = repo.preview.as_ref().map(|preview| &preview.of);
+        if known == wanted.as_ref() && !(again && wanted.is_some()) {
+            return None;
+        }
+        if known != wanted.as_ref() {
+            repo.preview = wanted.clone().map(|of| Preview { of, content: None });
+        }
+        let of = wanted?;
+        let backend = Arc::clone(&repo.backend);
+        let read = of.clone();
+        Some(
+            blocking(move || preview::read(backend.as_ref(), &read)).map(move |result| {
+                let loaded = RepoMessage::PreviewLoaded(Box::new(of.clone()), Box::new(result));
+                Message::Repo(index, loaded)
+            }),
+        )
+    }
+
     fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
         // Answered before the repository is even looked up: a divider inside
         // the working directory addresses the window's layout, not this
@@ -1564,7 +1609,7 @@ impl Hidegit {
 
             RepoMessage::HunkStepped(delta) => {
                 if let Some(FileDiffContent::Text { hunks }) =
-                    crate::diff::open(&repo.detail).map(|file| &file.content)
+                    crate::diff::shown(repo).map(|file| &file.content)
                 {
                     let last = hunks.len().saturating_sub(1);
                     repo.hunk = (repo.hunk as i64 + delta as i64).clamp(0, last as i64) as usize;
@@ -3190,12 +3235,17 @@ impl Hidegit {
             }
 
             RepoMessage::Committed(result) => match *result {
-                Ok(_) => {
+                Ok(id) => {
                     let then_push = repo.draft.push_after_commit;
                     // The draft is only cleared once the commit actually
                     // landed. A failed hook must not cost the user the message
                     // they wrote.
-                    repo.draft = Draft::default();
+                    let draft = std::mem::take(&mut repo.draft);
+                    // Undoing an amend would have to bring the replaced commit
+                    // back, and the first commit has nothing to go back to.
+                    let first = matches!(repo.head, Head::Unborn { .. });
+                    repo.last_commit =
+                        (!draft.amend && !then_push && !first).then_some(LastCommit { id, draft });
                     let mut tasks = vec![Task::done(Message::Repo(
                         index,
                         RepoMessage::RepositoryChanged(Change::Repository),
@@ -3214,6 +3264,66 @@ impl Hidegit {
                     // The push is abandoned with it: pushing a commit that was
                     // never made is not what was asked for.
                     repo.draft.push_after_commit = false;
+                    self.app.toast(&error);
+                    Task::none()
+                }
+            },
+
+            RepoMessage::PreviewLoaded(of, result) => {
+                // Another file may have been opened since.
+                if let Some(preview) = &mut repo.preview
+                    && preview.of == *of
+                {
+                    match *result {
+                        Ok(content) => preview.content = content,
+                        // The pane says there is nothing to show, which is so.
+                        Err(error) => {
+                            tracing::warn!(error = %error.summary, "no preview of the open file");
+                            preview.content = None;
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            RepoMessage::OpenIn(kind, file) => {
+                let folder = repo.path.clone();
+                let file = file.map(|file| folder.join(file));
+                let tool = self.app.tool(kind);
+                tools::open(kind, tool, folder, file)
+            }
+
+            RepoMessage::UndoCommitRequested => {
+                let Some(last) = repo.undoable() else {
+                    self.app.toast(&GitError::NotUndoable.into());
+                    return Task::none();
+                };
+                let id = last.id;
+                let backend = Arc::clone(&repo.backend);
+                blocking(move || backend.undo_commit(id)).map(move |result| {
+                    Message::Repo(index, RepoMessage::CommitUndone(Box::new(result)))
+                })
+            }
+
+            RepoMessage::CommitUndone(result) => match *result {
+                Ok(()) => {
+                    // A message begun since the commit is the newer one, and
+                    // stays. The old one is still in the reflog.
+                    if let Some(last) = repo.last_commit.take()
+                        && repo.draft.subject.trim().is_empty()
+                        && repo.draft.body.trim().is_empty()
+                    {
+                        repo.draft = Draft {
+                            editing: repo.draft.editing,
+                            ..last.draft
+                        };
+                    }
+                    Task::done(Message::Repo(
+                        index,
+                        RepoMessage::RepositoryChanged(Change::Repository),
+                    ))
+                }
+                Err(error) => {
                     self.app.toast(&error);
                     Task::none()
                 }
@@ -3907,6 +4017,12 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         // make the binding depend on the keyboard.
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("f") => {
             repo(RepoMessage::FetchRequested)
+        }
+        Key::Character(c) if command && shift && c.eq_ignore_ascii_case("e") => {
+            repo(RepoMessage::OpenIn(tools::Kind::Editor, None))
+        }
+        Key::Character(c) if command && shift && c.eq_ignore_ascii_case("t") => {
+            repo(RepoMessage::OpenIn(tools::Kind::Terminal, None))
         }
         Key::Character(c) if command && shift && c.eq_ignore_ascii_case("p") => {
             repo(RepoMessage::PullRequested)
@@ -6352,7 +6468,12 @@ mod tests {
         // word appears in, not only the rows that start with it.
         assert_eq!(
             titles("  commit  "),
-            ["Commit", "Commit and push", "Search commits"]
+            [
+                "Commit",
+                "Commit and push",
+                "Undo the last commit",
+                "Search commits"
+            ]
         );
         assert!(titles("").len() > 10, "an empty query offers everything");
         assert!(titles("zzz").is_empty());
@@ -7421,6 +7542,79 @@ mod tests {
         ));
 
         assert!(!app.app.active_repo().unwrap().draft.push_after_commit);
+    }
+
+    /// Commits "one" and lets the refresh find it at `HEAD`.
+    fn app_that_committed() -> Hidegit {
+        let mut app = app_with(3);
+        let id = ObjectId::from_hex(&"a".repeat(40)).unwrap();
+        app.app.repos[0].draft = Draft {
+            subject: "one".to_owned(),
+            body: "why".to_owned(),
+            sign_off: true,
+            ..Draft::default()
+        };
+        let _ = app.update(Message::Repo(0, RepoMessage::Committed(Box::new(Ok(id)))));
+        if let Head::Branch { target, .. } = &mut app.app.repos[0].head {
+            *target = id;
+        }
+        app
+    }
+
+    #[test]
+    fn undoing_a_commit_puts_its_message_back() {
+        let mut app = app_that_committed();
+        assert!(app.app.repos[0].draft.subject.is_empty());
+        assert!(app.app.repos[0].undoable().is_some());
+
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::CommitUndone(Box::new(Ok(()))),
+        ));
+        let repo = &app.app.repos[0];
+        assert_eq!(repo.draft.subject, "one");
+        assert_eq!(repo.draft.body, "why");
+        assert!(repo.draft.sign_off);
+        assert!(repo.undoable().is_none(), "it is gone");
+    }
+
+    #[test]
+    fn undoing_a_commit_keeps_a_message_begun_since() {
+        let mut app = app_that_committed();
+        app.app.repos[0].draft.subject = "two".to_owned();
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::CommitUndone(Box::new(Ok(()))),
+        ));
+        assert_eq!(app.app.repos[0].draft.subject, "two");
+    }
+
+    #[test]
+    fn a_commit_that_left_or_was_built_on_is_not_offered_for_undoing() {
+        let id = ObjectId::from_hex(&"a".repeat(40)).unwrap();
+
+        let mut app = app_that_committed();
+        app.app.repos[0].refs.remotes.push(hidegit_core::Branch {
+            name: RefName {
+                full: "refs/remotes/origin/main".to_owned(),
+                short: "origin/main".to_owned(),
+                kind: hidegit_core::RefKind::RemoteBranch,
+            },
+            target: id,
+            upstream: None,
+        });
+        assert!(app.app.repos[0].undoable().is_none(), "pushed");
+
+        let mut app = app_that_committed();
+        if let Head::Branch { target, .. } = &mut app.app.repos[0].head {
+            *target = ObjectId::from_hex(&"b".repeat(40)).unwrap();
+        }
+        assert!(app.app.repos[0].undoable().is_none(), "no longer the last");
+
+        let mut app = app_with(3);
+        app.app.repos[0].draft.amend = true;
+        let _ = app.update(Message::Repo(0, RepoMessage::Committed(Box::new(Ok(id)))));
+        assert!(app.app.repos[0].last_commit.is_none(), "an amend");
     }
 
     #[test]

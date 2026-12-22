@@ -41,6 +41,6 @@ pub mod widget {
 pub use adapter::Element;
 pub use hidegit_app::{
     Hidegit, Message, RepoMessage, Task, app, commands, highlight, i18n, keyboard, keymap, layout,
-    message, running, shortcuts, state, task, watcher,
+    message, running, shortcuts, state, task, tools, watcher,
 };
 pub use theme::{Palette, Theme};

@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::{app_with_branches, change, commits};
+use hidegit_app::preview::{self, Content, Preview};
 use hidegit_app::state::{
-    BlameView, DetailPane, GraphView, PrState, Section, Selection, StagingRow,
+    BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Section, Selection, StagingRow,
 };
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
@@ -30,6 +31,7 @@ fn local(name: &str) -> RefName {
 pub fn repository() -> Hidegit {
     let mut app = app_with_branches();
     app.app.recents = ["/work/hideterm", "/work/hidecore"].map(Into::into).into();
+    app.app.installed = hidegit_app::tools::Installed::stand_in();
     let repo = &mut app.app.repos[0];
     let target = repo.graph.commits[0].id;
     repo.path = "/work/hidegit".into();
@@ -126,6 +128,62 @@ pub fn changed() -> Hidegit {
         }),
         lines: BTreeSet::new(),
     };
+    app
+}
+
+/// The same, with the untracked file open.
+pub fn untracked() -> Hidegit {
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    if let DetailPane::WorkingDirectory { selected, .. } = &mut repo.detail {
+        *selected = Some(StagingRow {
+            section: Section::Untracked,
+            index: 0,
+        });
+    }
+    let file = diff_of("notes.txt", ChangeStatus::Added, NEW);
+    repo.preview = preview::wanted(repo).map(|of| Preview {
+        of,
+        content: Some(Content::Added(file)),
+    });
+    app
+}
+
+/// A commit whose open file is a picture: changed, or only added.
+pub fn picture(added: bool) -> Hidegit {
+    let mut app = commit();
+    let repo = &mut app.app.repos[0];
+    if let DetailPane::Commit { file, diff, .. } = &mut repo.detail {
+        *file = 3;
+        if !added {
+            diff.files[3].status = ChangeStatus::Modified;
+        }
+    }
+    let old = include_bytes!("../../../assets/generated/window-icon-256.png").to_vec();
+    let new = include_bytes!("../../../assets/generated/icon-512.png").to_vec();
+    repo.preview = preview::wanted(repo).map(|of| Preview {
+        of,
+        content: Some(Content::Picture {
+            old: (!added).then(|| old.into()),
+            new: Some(new.into()),
+        }),
+    });
+    app
+}
+
+/// A repository whose last commit was just made here.
+pub fn committed() -> Hidegit {
+    let mut app = changed();
+    let repo = &mut app.app.repos[0];
+    let draft = Draft {
+        subject: "Draw merges without crossing lanes".to_owned(),
+        ..Draft::default()
+    };
+    if let Some(id) = repo.head.target() {
+        repo.last_commit = Some(LastCommit { id, draft });
+    }
+    // Or it would have been pushed already.
+    repo.refs.remotes.clear();
     app
 }
 

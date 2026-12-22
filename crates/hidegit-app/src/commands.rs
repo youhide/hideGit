@@ -7,6 +7,7 @@
 
 use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
+use crate::tools::{FILES_KEY, Kind};
 
 /// One entry.
 ///
@@ -76,6 +77,27 @@ pub const COMMANDS: &[Command] = &[
         message: |_| Some(Message::ShortcutsRequested),
     },
     Command {
+        id: "open-editor",
+        title: "command.open-editor",
+        section: "section.repositories",
+        chord: Some("Cmd+Shift+E"),
+        message: |active| repo(active, RepoMessage::OpenIn(Kind::Editor, None)),
+    },
+    Command {
+        id: "open-terminal",
+        title: "command.open-terminal",
+        section: "section.repositories",
+        chord: Some("Cmd+Shift+T"),
+        message: |active| repo(active, RepoMessage::OpenIn(Kind::Terminal, None)),
+    },
+    Command {
+        id: "show-files",
+        title: FILES_KEY,
+        section: "section.repositories",
+        chord: None,
+        message: |active| repo(active, RepoMessage::OpenIn(Kind::Files, None)),
+    },
+    Command {
         id: "fetch",
         title: "command.fetch",
         section: "section.remotes",
@@ -116,6 +138,13 @@ pub const COMMANDS: &[Command] = &[
         section: "section.working-directory",
         chord: Some("Cmd+Shift+Enter"),
         message: |active| repo(active, RepoMessage::CommitAndPushRequested),
+    },
+    Command {
+        id: "undo-commit",
+        title: "command.undo-commit",
+        section: "section.working-directory",
+        chord: None,
+        message: |active| repo(active, RepoMessage::UndoCommitRequested),
     },
     Command {
         id: "discard",

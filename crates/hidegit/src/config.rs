@@ -58,6 +58,7 @@ pub struct Config {
     /// rather than a config copy and a UI copy that drift apart.
     pub alerts: hidegit_forge::AlertPrefs,
     pub diagnostics: DiagnosticsConfig,
+    pub tools: ToolsConfig,
     /// `command = "chord"`, overriding the built-in bindings.
     ///
     /// Held as plain strings: which command names exist and what a chord may
@@ -81,6 +82,17 @@ impl Default for ThemeConfig {
             name: hidegit_ui::theme::Theme::SYSTEM_NAME.to_owned(),
         }
     }
+}
+
+/// What to open a repository with outside hideGit.
+///
+/// Either a name from the settings screen or a program to run. Empty for the
+/// first one that is installed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolsConfig {
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,6 +234,10 @@ pub struct Geometry {
     pub height: f32,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    /// The display `x` and `y` are measured on. Without it they are measured
+    /// from the main one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
 }
 
 impl Default for Geometry {
@@ -231,6 +247,7 @@ impl Default for Geometry {
             height: 900.0,
             x: None,
             y: None,
+            display: None,
         }
     }
 }
@@ -246,6 +263,7 @@ impl Geometry {
             height: self.height.clamp(400.0, 16_384.0),
             x: self.x.filter(|v| v.is_finite() && *v > -10_000.0),
             y: self.y.filter(|v| v.is_finite() && *v > -10_000.0),
+            display: self.display.clone(),
         }
     }
 }
@@ -456,6 +474,7 @@ mod tests {
                 height: 800.0,
                 x: Some(40.0),
                 y: Some(60.0),
+                display: None,
             },
             recents: vec![RecentRepository {
                 path: PathBuf::from("/src/hideGit"),
@@ -506,6 +525,7 @@ mod tests {
             height: -100.0,
             x: Some(-999_999.0),
             y: Some(f32::NAN),
+            display: None,
         }
         .sanitised();
 
@@ -555,6 +575,14 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
     let diagnostics = doc["diagnostics"].or_insert(Item::Table(toml_edit::Table::new()));
     diagnostics["panic_reports"] = value(settings.panic_reports);
     diagnostics["check_for_updates"] = value(settings.check_for_updates);
+
+    // Written once there is a choice to keep, and not before: an empty name
+    // means nothing to somebody reading the file.
+    if !(settings.editor.is_empty() && settings.terminal.is_empty()) || doc.contains_key("tools") {
+        let tools = doc["tools"].or_insert(Item::Table(toml_edit::Table::new()));
+        tools["editor"] = value(settings.editor.clone());
+        tools["terminal"] = value(settings.terminal.clone());
+    }
 
     let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
     alerts["enabled"] = value(settings.alerts.enabled);
@@ -631,6 +659,9 @@ pub struct Settings {
     pub panic_reports: bool,
     /// Ask GitHub, at most once a day, whether there is a newer hideGit.
     pub check_for_updates: bool,
+    /// What to open a repository with, as [`ToolsConfig`] holds it.
+    pub editor: String,
+    pub terminal: String,
 }
 
 #[cfg(test)]
@@ -644,6 +675,8 @@ mod settings_tests {
             remember_geometry: true,
             panic_reports: false,
             check_for_updates: true,
+            editor: String::new(),
+            terminal: String::new(),
         }
     }
 
@@ -755,6 +788,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -795,6 +830,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -898,6 +935,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");
@@ -926,6 +965,8 @@ mod settings_tests {
                 remember_geometry: true,
                 panic_reports: false,
                 check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
             },
         )
         .expect("a writable file saves");

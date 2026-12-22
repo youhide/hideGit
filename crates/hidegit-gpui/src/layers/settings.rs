@@ -9,6 +9,7 @@ use gpui::{
 use hidegit_app::message::{AlertToggle, Message, QuietBound};
 use hidegit_app::state::App as State;
 use hidegit_app::theme::Theme as Named;
+use hidegit_app::tools::Kind;
 
 use crate::components::{Stepper, Toggle, caption};
 use crate::icons::{Icon, icon};
@@ -61,14 +62,16 @@ pub(super) fn open(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Appearance,
+    Tools,
     Window,
     Alerts,
     Diagnostics,
 }
 
 impl Section {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Appearance,
+        Self::Tools,
         Self::Window,
         Self::Alerts,
         Self::Diagnostics,
@@ -77,6 +80,7 @@ impl Section {
     fn key(self) -> &'static str {
         match self {
             Self::Appearance => "settings.section.appearance",
+            Self::Tools => "settings.section.tools",
             Self::Window => "settings.section.window",
             Self::Alerts => "settings.section.alerts",
             Self::Diagnostics => "settings.section.diagnostics",
@@ -86,6 +90,7 @@ impl Section {
     fn icon(self) -> Icon {
         match self {
             Self::Appearance => Icon::Appearance,
+            Self::Tools => Icon::External,
             Self::Window => Icon::Window,
             Self::Alerts => Icon::Bell,
             Self::Diagnostics => Icon::Warning,
@@ -190,42 +195,100 @@ impl Settings {
             .themes
             .iter()
             .map(|theme| (theme.name.as_str(), theme.label(&app.text)));
-        let hover = theme.hover;
         std::iter::once(system)
             .chain(themes)
             .enumerate()
             .map(|(at, (name, label))| {
-                let on = name == chosen;
-                let choose = self.sends(Message::ThemeChosen(name.to_owned()));
-                let accent = theme.accent;
-                div()
-                    .id(("theme", at))
-                    .debug_selector(|| format!("theme-{name}"))
-                    .role(Role::RadioButton)
-                    .aria_label(label.to_owned())
-                    .aria_selected(on)
-                    .tab_index(0)
-                    .h(px(34.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .focus_visible(move |style| style.border_color(accent))
-                    .on_click(move |_, window, cx| choose(window, cx))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .children(on.then(|| icon(Icon::Check, px(14.), accent))),
-                    )
-                    .child(label.to_owned())
-                    .into_any_element()
+                let choose = Message::ThemeChosen(name.to_owned());
+                self.choice(("theme", at), name, label, name == chosen, choose, theme)
             })
             .collect()
+    }
+
+    /// One of several, of which one is chosen.
+    fn choice(
+        &self,
+        id: (&'static str, usize),
+        name: &str,
+        label: &str,
+        on: bool,
+        message: Message,
+        theme: &Theme,
+    ) -> AnyElement {
+        let choose = self.sends(message);
+        let (hover, accent) = (theme.hover, theme.accent);
+        div()
+            .id(id)
+            .debug_selector(|| format!("{}-{name}", id.0))
+            .role(Role::RadioButton)
+            .aria_label(label.to_owned())
+            .aria_selected(on)
+            .tab_index(0)
+            .h(px(34.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .focus_visible(move |style| style.border_color(accent))
+            .on_click(move |_, window, cx| choose(window, cx))
+            .child(
+                div()
+                    .w(px(16.))
+                    .children(on.then(|| icon(Icon::Check, px(14.), accent))),
+            )
+            .child(label.to_owned())
+            .into_any_element()
+    }
+
+    /// The editors and terminals that are installed, and which one is used. A
+    /// program named in the file is listed too, though hideGit does not know it.
+    fn tools(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+        let mut all = Vec::new();
+        for (kind, id, title, none) in [
+            (
+                Kind::Editor,
+                "editor",
+                "settings.tools.editor",
+                "settings.tools.editor.none",
+            ),
+            (
+                Kind::Terminal,
+                "terminal",
+                "settings.tools.terminal",
+                "settings.tools.terminal.none",
+            ),
+        ] {
+            let title = caption(app.text.get(title).to_owned(), cx);
+            let title = title.when(!all.is_empty(), |title| title.pt_4());
+            all.push(title.into_any_element());
+
+            let used = app.tool(kind);
+            let mut tools = app.installed.of(kind).to_vec();
+            if let Some(used) = &used
+                && !tools.contains(used)
+            {
+                tools.push(used.clone());
+            }
+            if tools.is_empty() {
+                let none = div()
+                    .py_2()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(app.text.get(none).to_owned());
+                all.push(none.into_any_element());
+            }
+            all.extend(tools.into_iter().enumerate().map(|(at, tool)| {
+                let on = used.as_ref() == Some(&tool);
+                let choose = Message::ToolChosen(kind, tool.id.clone());
+                self.choice((id, at), &tool.id, &tool.name, on, choose, theme)
+            }));
+        }
+        all
     }
 
     fn alerts(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
@@ -359,6 +422,7 @@ impl Settings {
         let text = &app.text;
         match self.section {
             Section::Appearance => self.appearance(app, theme),
+            Section::Tools => self.tools(app, theme, cx),
             Section::Window => vec![
                 self.switch(
                     "remember",

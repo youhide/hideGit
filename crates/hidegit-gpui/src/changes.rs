@@ -18,6 +18,7 @@ use crate::components::{Button, Checkbox, Checked};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::outside;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
 
@@ -202,13 +203,12 @@ impl Changes {
             .danger()
             .disabled(conflicted || file.staged == Staged::Everything);
 
+        let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
+        let outside = outside::file_items(&self.model, &file.path, gone, cx);
         let menu = cx.new(|cx| {
-            Menu::new(cx)
-                .at(at)
-                .item(stage)
-                .item(unstage)
-                .separator()
-                .item(discard)
+            let menu = Menu::new(cx).at(at).item(stage).item(unstage).separator();
+            let menu = outside.into_iter().fold(menu, Menu::item);
+            menu.separator().item(discard)
         });
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -420,6 +420,38 @@ impl Changes {
                         this.update(cx, |this, cx| this.commit(window, cx));
                     }),
             )
+            .children(repo.undoable().map(|last| {
+                let subject = last.draft.subject.trim();
+                let model = self.model.clone();
+                div()
+                    .debug_selector(|| "last-commit".into())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(text.fill("commit.last", &[("subject", &subject)])),
+                    )
+                    .child(
+                        Button::new("undo-commit", text.get("commit.undo").to_owned())
+                            .icon(Icon::Undo)
+                            .compact()
+                            .on_click(move |_, window, cx| {
+                                model.update(cx, |model, cx| {
+                                    if let Some(index) = model.state().app.active {
+                                        let undo = RepoMessage::UndoCommitRequested;
+                                        model.send(Message::Repo(index, undo), window, cx);
+                                    }
+                                });
+                            }),
+                    )
+            }))
     }
 }
 

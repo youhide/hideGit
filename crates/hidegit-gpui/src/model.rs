@@ -11,6 +11,7 @@
 //! in the order it arrived.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -34,7 +35,24 @@ pub trait Keeper {
     fn notice(&mut self, message: &Message);
     /// It was, and `app` is the result.
     fn keep(&mut self, app: &mut App);
+    /// The window has stopped somewhere new.
+    fn moved(&mut self, to: Placement, app: &App);
 }
+
+/// Where a window is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub width: f32,
+    pub height: f32,
+    /// From the top left corner of its display. `None` to centre it.
+    pub origin: Option<(f32, f32)>,
+    /// Which display, by the name the system keeps for it.
+    pub display: Option<String>,
+}
+
+/// How long a window has to stay put before where it is is written down. A drag
+/// reports every frame.
+const SETTLED: Duration = Duration::from_millis(500);
 
 /// The application, and everything it has going on.
 pub struct Model {
@@ -46,6 +64,9 @@ pub struct Model {
     #[cfg(any(test, feature = "fixtures"))]
     sent: Vec<Message>,
     _activation: Option<Subscription>,
+    /// Watches the window move, and waits for it to stop.
+    _bounds: Option<Subscription>,
+    settling: Option<gpui::Task<()>>,
 }
 
 impl std::fmt::Debug for Model {
@@ -144,6 +165,14 @@ impl Model {
             );
         });
 
+        let bounds = cx.observe_window_bounds(window, |model, window, cx| {
+            model.settling = Some(cx.spawn_in(window, async move |model, cx| {
+                cx.background_executor().timer(SETTLED).await;
+                // The window may have closed meanwhile.
+                let _ = model.update_in(cx, |model, window, cx| model.moved(window, cx));
+            }));
+        });
+
         let mut model = Self {
             state,
             keeper: None,
@@ -157,6 +186,8 @@ impl Model {
             #[cfg(any(test, feature = "fixtures"))]
             sent: Vec::new(),
             _activation: Some(activation),
+            _bounds: Some(bounds),
+            settling: None,
         };
         model.start(task);
         Ok(model)
@@ -167,6 +198,23 @@ impl Model {
     pub fn kept_by(mut self, keeper: Box<dyn Keeper>) -> Self {
         self.keeper = Some(keeper);
         self
+    }
+
+    /// Has the place of the window written down.
+    fn moved(&mut self, window: &Window, cx: &gpui::App) {
+        let Some(keeper) = &mut self.keeper else {
+            return;
+        };
+        // Of a window that fills the screen, where it goes back to.
+        let bounds = window.window_bounds().get_bounds();
+        let display = window.display(cx).and_then(|display| display.uuid().ok());
+        let to = Placement {
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+            origin: Some((bounds.origin.x.into(), bounds.origin.y.into())),
+            display: display.map(|uuid| uuid.to_string()),
+        };
+        keeper.moved(to, &self.state.app);
     }
 
     pub fn state(&self) -> &Hidegit {
@@ -342,6 +390,8 @@ impl Model {
             fields: Fields::default(),
             sent: Vec::new(),
             _activation: None,
+            _bounds: None,
+            settling: None,
         }
     }
 

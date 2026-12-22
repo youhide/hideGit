@@ -388,6 +388,10 @@ pub enum Message {
     UpdateCheckToggled,
     /// The window should — or should no longer — reopen where it was left.
     RememberGeometryToggled,
+    /// The editors and terminals that are installed here.
+    ToolsFound(crate::tools::Installed),
+    /// Which one to open things with, by its name in `config.toml`.
+    ToolChosen(crate::tools::Kind, String),
     RepositoryMuteToggled(String),
 
     /// A divider between two panes was grabbed, dragged or released.
@@ -543,6 +547,19 @@ pub enum RepoMessage {
     /// The commit landed; its id is read back rather than assumed, because a
     /// hook or a signature can change what was actually recorded.
     Committed(Box<Result<ObjectId, UiError>>),
+    /// Take back the commit that was just made, keeping its changes staged and
+    /// putting its message back.
+    ///
+    /// Not confirmed: nothing is lost, and committing again redoes it.
+    UndoCommitRequested,
+    /// What the open file's diff has no lines for was read.
+    PreviewLoaded(
+        Box<crate::preview::Of>,
+        Box<Result<Option<crate::preview::Content>, UiError>>,
+    ),
+    /// Open the repository, or this file of it, in another program.
+    OpenIn(crate::tools::Kind, Option<PathBuf>),
+    CommitUndone(Box<Result<(), UiError>>),
     /// Asks to discard, which raises a confirmation rather than acting.
     DiscardRequested(Vec<PathBuf>),
     /// The confirmation was accepted. Only ever sent by the dialog.
