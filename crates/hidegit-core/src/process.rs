@@ -470,7 +470,7 @@ impl GitCommand {
             return Err(GitError::Command {
                 argv,
                 status: status.code(),
-                stderr: reason(stderr, &stdout),
+                stderr: reason(without_progress(&stderr), &stdout),
             });
         }
 
@@ -546,6 +546,31 @@ fn signal_all(child: &Child, _at_once: bool) {
     if let Err(error) = stopped {
         tracing::warn!(%error, "could not stop what git had started");
     }
+}
+
+/// What is left of Git's stderr when it stops counting. Every step of every
+/// percentage is in it, and the reason comes after all of them.
+fn without_progress(stderr: &str) -> String {
+    let counts = |line: &str| {
+        let line = line.trim_start_matches("remote: ");
+        ProgressUpdate::parse(line).is_some()
+            // These go with it, and have no steps.
+            || line.starts_with("Enumerating objects: ")
+            || line.starts_with("Delta compression using ")
+            || (line.starts_with("Total ") && line.contains("pack-reused"))
+    };
+    let mut kept = String::new();
+    // `ssh` ends its lines in both.
+    for line in stderr.replace("\r\n", "\n").split(['\r', '\n']) {
+        // What the server says is filled up with spaces, to cover what was there.
+        let line = line.trim_end();
+        if !counts(line) && !(line.is_empty() && kept.is_empty()) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept.truncate(kept.trim_end().len());
+    kept
 }
 
 /// What Git said about a failure. Some of it goes to stdout, "nothing to commit"

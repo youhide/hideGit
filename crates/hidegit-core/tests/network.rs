@@ -14,7 +14,7 @@ use std::time::Duration;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::clone_repository;
 use hidegit_core::error::{AuthProblem, GitError};
-use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, NoProgress};
+use hidegit_core::ops::{CancelToken, FetchOpts, FetchOutcome, ForceMode, NoProgress, PushSpec};
 use hidegit_core::process::GitCommand;
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
 
@@ -393,4 +393,33 @@ fn a_password_comes_from_the_helper_and_is_forgotten_when_it_is_wrong() {
         other => panic!("{other:?}"),
     }
     assert!(!place.sh("git -C here branch -r --list 'free/*'").is_empty());
+}
+
+/// The reason stood behind every step of every percentage.
+#[test]
+fn a_push_that_a_hook_refuses_says_why_and_not_how_far_it_got() {
+    let place = Place::new();
+    let http = Http::serving(place.path());
+    place.hook(
+        "pre-receive",
+        "echo 'main is protected: open a pull request' >&2; exit 1",
+    );
+    place.sh(&format!(
+        "cd here && git remote add origin {} && echo 2 > f && git commit -qam second",
+        http.url("open")
+    ));
+    let backend = HybridBackend::open(&place.here()).unwrap();
+    let spec = PushSpec {
+        refspec: "main".to_owned(),
+        force: ForceMode::None,
+        set_upstream: false,
+    };
+    let refused = backend.push("origin", &spec, &NoProgress, &CancelToken::new());
+    let Err(GitError::Command { stderr, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    let first = stderr.lines().next().unwrap();
+    assert_eq!(first, "remote: main is protected: open a pull request");
+    assert!(stderr.contains("(pre-receive hook declined)"), "{stderr}");
+    assert!(!stderr.contains("objects"), "{stderr}");
 }

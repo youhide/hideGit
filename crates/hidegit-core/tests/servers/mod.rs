@@ -47,6 +47,15 @@ impl Place {
         self.path().join("here")
     }
 
+    /// Gives the server a hook.
+    pub fn hook(&self, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = self.path().join("far.git/hooks").join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// Runs a script in the folder that holds both.
     pub fn sh(&self, script: &str) -> String {
         let out = Command::new("sh")
