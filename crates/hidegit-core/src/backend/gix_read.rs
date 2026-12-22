@@ -5,6 +5,7 @@
 //! path fast enough to lay out a 100,000-commit graph and what removes the C
 //! toolchain from the build. See `docs/adr/0002-git-backend-hybrid.md`.
 
+use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -1329,7 +1330,11 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
 }
 
 fn path_from(location: &gix::bstr::BStr) -> PathBuf {
-    PathBuf::from(location.to_str_lossy().into_owned())
+    // A name is bytes to Git, and to every system but Windows: one that is not
+    // UTF-8 has to come out as it is, or nothing can be done to the file.
+    gix::path::try_from_bstr(location)
+        .map(Cow::into_owned)
+        .unwrap_or_else(|_| PathBuf::from(location.to_str_lossy().into_owned()))
 }
 
 /// What kind of thing a path holds, coarsely enough to answer "did the type
@@ -1822,9 +1827,11 @@ impl ConsumeHunk for HunkCollector {
                 // model: a patch built without the `\ No newline at end of
                 // file` marker silently appends one.
                 let no_newline = !raw.ends_with(b"\n");
-                let text = String::from_utf8_lossy(raw)
-                    .trim_end_matches('\n')
-                    .to_owned();
+                let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+                let (text, bytes) = match String::from_utf8_lossy(line) {
+                    Cow::Borrowed(text) => (text.to_owned(), None),
+                    Cow::Owned(shown) => (shown, Some(line.to_vec())),
+                };
                 match kind {
                     DiffLineKind::Context => {
                         let line = DiffLine {
@@ -1832,6 +1839,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: Some(old_lineno),
                             new_lineno: Some(new_lineno),
                             text,
+                            bytes,
                             no_newline,
                         };
                         old_lineno += 1;
@@ -1844,6 +1852,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: Some(old_lineno),
                             new_lineno: None,
                             text,
+                            bytes,
                             no_newline,
                         };
                         old_lineno += 1;
@@ -1855,6 +1864,7 @@ impl ConsumeHunk for HunkCollector {
                             old_lineno: None,
                             new_lineno: Some(new_lineno),
                             text,
+                            bytes,
                             no_newline,
                         };
                         new_lineno += 1;

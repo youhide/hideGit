@@ -16,7 +16,6 @@
 //!   line, and an unselected addition disappears.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::model::{ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind};
@@ -101,7 +100,7 @@ impl Selection {
 /// Git LFS — whose hunks would be the pointer's three lines rather than the
 /// file's content — and a selection that resolves to no changed lines at all — in each case there is no patch to
 /// hand to `git apply`, and an empty one is an error rather than a no-op.
-pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
+pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<Vec<u8>> {
     build(file, selection, Direction::Forward)
 }
 
@@ -111,7 +110,7 @@ pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
 /// Not the same text. `git apply --reverse` looks for the *new* side of the
 /// patch, so it is what was left out of the selection on that side that has to
 /// be there as context.
-pub fn serialize_reverse(file: &FileDiff, selection: &Selection) -> Option<String> {
+pub fn serialize_reverse(file: &FileDiff, selection: &Selection) -> Option<Vec<u8>> {
     build(file, selection, Direction::Reverse)
 }
 
@@ -121,7 +120,7 @@ enum Direction {
     Reverse,
 }
 
-fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option<String> {
+fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option<Vec<u8>> {
     let FileDiffContent::Text { hunks } = &file.content else {
         return None;
     };
@@ -134,7 +133,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
     // ones after it start somewhere other than where the original diff said
     // they did.
     let mut drift: i64 = 0;
-    let mut body = String::new();
+    let mut body = Vec::new();
 
     for (index, hunk) in hunks.iter().enumerate() {
         let rendered = if selection.includes_hunk(index) {
@@ -146,7 +145,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
         match rendered {
             Some(rendered) => {
                 drift += rendered.drift;
-                body.push_str(&rendered.text);
+                body.extend(rendered.text);
             }
             // A hunk left out of the patch does not happen at all, so the side
             // being produced keeps the other's line numbering across it.
@@ -159,12 +158,17 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
     }
 
     let mut patch = if stays_in_place(file, hunks, selection, direction) {
-        let path = quote(&file.path);
-        format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n")
+        let (old, new) = (Name::new("a/", &file.path), Name::new("b/", &file.path));
+        [
+            line("diff --git ", &[&old.quoted, b" ", &new.quoted]),
+            line("--- ", &[&old.ended()]),
+            line("+++ ", &[&new.ended()]),
+        ]
+        .concat()
     } else {
         header(file)
     };
-    patch.push_str(&body);
+    patch.extend(body);
     Some(patch)
 }
 
@@ -210,50 +214,84 @@ fn stays_in_place(
 /// A file being created has no old side and a file being deleted has no new
 /// one; `git apply` wants `/dev/null` there rather than a path that is not
 /// supposed to exist.
-fn header(file: &FileDiff) -> String {
-    let new = quote(&file.path);
-    let old = match &file.status {
-        ChangeStatus::Renamed { from } | ChangeStatus::Copied { from } => quote(from),
-        _ => new.clone(),
+fn header(file: &FileDiff) -> Vec<u8> {
+    let before = match &file.status {
+        ChangeStatus::Renamed { from } | ChangeStatus::Copied { from } => from,
+        _ => &file.path,
     };
+    let (old, new) = (Name::new("a/", before), Name::new("b/", &file.path));
+    let mut out = line("diff --git ", &[&old.quoted, b" ", &new.quoted]);
 
-    let mut out = format!("diff --git a/{old} b/{new}\n");
-
-    match &file.status {
-        ChangeStatus::Renamed { .. } => {
-            let _ = write!(out, "rename from {old}\nrename to {new}\n");
-        }
-        ChangeStatus::Copied { .. } => {
-            let _ = write!(out, "copy from {old}\ncopy to {new}\n");
-        }
-        _ => {}
+    let moved = match &file.status {
+        ChangeStatus::Renamed { .. } => Some(("rename from ", "rename to ")),
+        ChangeStatus::Copied { .. } => Some(("copy from ", "copy to ")),
+        _ => None,
+    };
+    if let Some((from, to)) = moved {
+        out.extend(line(from, &[&Name::new("", before).quoted]));
+        out.extend(line(to, &[&Name::new("", &file.path).quoted]));
     }
 
-    match file.status {
-        ChangeStatus::Added => {
-            let _ = write!(out, "--- /dev/null\n+++ b/{new}\n");
-        }
-        ChangeStatus::Deleted => {
-            let _ = write!(out, "--- a/{old}\n+++ /dev/null\n");
-        }
-        _ => {
-            let _ = write!(out, "--- a/{old}\n+++ b/{new}\n");
-        }
-    }
-
+    let nothing = || b"/dev/null".to_vec();
+    let (old, new) = match file.status {
+        ChangeStatus::Added => (nothing(), new.ended()),
+        ChangeStatus::Deleted => (old.ended(), nothing()),
+        _ => (old.ended(), new.ended()),
+    };
+    out.extend(line("--- ", &[&old]));
+    out.extend(line("+++ ", &[&new]));
     out
 }
 
-/// Renders a path the way Git writes it in a patch header.
-///
-/// Git uses forward slashes regardless of platform, so a patch built on Windows
-/// applies to the same repository elsewhere.
-fn quote(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+/// One line of a header.
+fn line(start: &str, rest: &[&[u8]]) -> Vec<u8> {
+    [start.as_bytes(), &rest.concat(), b"\n"].concat()
+}
+
+/// A path the way Git writes it in a patch header.
+struct Name {
+    quoted: Vec<u8>,
+    /// Whether it holds a space, where `git apply` may take the name to end.
+    spaced: bool,
+}
+
+impl Name {
+    /// In quotes when it holds what would end the line or the quotes. Other bytes
+    /// stay as they are, UTF-8 or not.
+    fn new(prefix: &str, path: &Path) -> Self {
+        // Git uses forward slashes regardless of platform, so a patch built on
+        // Windows applies to the same repository elsewhere.
+        let path = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+        let is_plain = |byte: &u8| !byte.is_ascii_control() && !matches!(byte, b'"' | b'\\');
+        let mut quoted = prefix.as_bytes().to_vec();
+        if path.iter().all(is_plain) {
+            quoted.extend_from_slice(&path);
+        } else {
+            for byte in path.iter() {
+                match byte {
+                    b'"' | b'\\' => quoted.extend([b'\\', *byte]),
+                    _ if is_plain(byte) => quoted.push(*byte),
+                    _ => quoted.extend(format!("\\{byte:03o}").bytes()),
+                }
+            }
+            quoted.insert(0, b'"');
+            quoted.push(b'"');
+        }
+        Self {
+            spaced: path.contains(&b' '),
+            quoted,
+        }
+    }
+
+    /// For the lines that may carry a date after the name, which a tab begins.
+    fn ended(&self) -> Vec<u8> {
+        let tab: &[u8] = if self.spaced { b"\t" } else { b"" };
+        [&self.quoted, tab].concat()
+    }
 }
 
 struct RenderedHunk {
-    text: String,
+    text: Vec<u8>,
     /// How much this hunk moves everything after it on the side being produced.
     drift: i64,
 }
@@ -265,7 +303,7 @@ fn render_hunk(
     direction: Direction,
     drift: i64,
 ) -> Option<RenderedHunk> {
-    let mut lines = String::new();
+    let mut lines = Vec::new();
     let mut old_count: u32 = 0;
     let mut new_count: u32 = 0;
     let mut changed = false;
@@ -275,17 +313,17 @@ fn render_hunk(
 
         match (line.kind, selected) {
             (LineKind::Context, _) => {
-                emit(&mut lines, ' ', line);
+                emit(&mut lines, b' ', line);
                 old_count += 1;
                 new_count += 1;
             }
             (LineKind::Removed, true) => {
-                emit(&mut lines, '-', line);
+                emit(&mut lines, b'-', line);
                 old_count += 1;
                 changed = true;
             }
             (LineKind::Added, true) => {
-                emit(&mut lines, '+', line);
+                emit(&mut lines, b'+', line);
                 new_count += 1;
                 changed = true;
             }
@@ -295,12 +333,12 @@ fn render_hunk(
             // otherwise not find its place. Going forward that is a removal, and
             // in reverse an addition.
             (LineKind::Removed, false) if direction == Direction::Forward => {
-                emit(&mut lines, ' ', line);
+                emit(&mut lines, b' ', line);
                 old_count += 1;
                 new_count += 1;
             }
             (LineKind::Added, false) if direction == Direction::Reverse => {
-                emit(&mut lines, ' ', line);
+                emit(&mut lines, b' ', line);
                 old_count += 1;
                 new_count += 1;
             }
@@ -321,15 +359,14 @@ fn render_hunk(
         Direction::Forward => (hunk.old_start, moved(hunk.new_start)),
         Direction::Reverse => (moved(hunk.old_start), hunk.new_start),
     };
-    let mut text = format!(
+    let header = format!(
         "@@ -{} +{} @@\n",
         range(old_start, old_count),
         range(new_start, new_count)
     );
-    text.push_str(&lines);
 
     Some(RenderedHunk {
-        text,
+        text: [header.as_bytes(), &lines].concat(),
         drift: growth(old_count, new_count, direction)
             - growth(hunk.old_lines, hunk.new_lines, direction),
     })
@@ -347,12 +384,12 @@ fn range(start: u32, count: u32) -> String {
     }
 }
 
-fn emit(out: &mut String, marker: char, line: &DiffLine) {
+fn emit(out: &mut Vec<u8>, marker: u8, line: &DiffLine) {
     out.push(marker);
-    out.push_str(&line.text);
-    out.push('\n');
+    out.extend_from_slice(line.raw());
+    out.push(b'\n');
     if line.no_newline {
-        out.push_str("\\ No newline at end of file\n");
+        out.extend_from_slice(b"\\ No newline at end of file\n");
     }
 }
 
@@ -361,12 +398,17 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn line(kind: LineKind, text: &str) -> DiffLine {
+    fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
+        super::serialize(file, selection).map(|patch| String::from_utf8(patch).unwrap())
+    }
+
+    fn diff_line(kind: LineKind, text: &str) -> DiffLine {
         DiffLine {
             kind,
             old_lineno: None,
             new_lineno: None,
             text: text.to_owned(),
+            bytes: None,
             no_newline: false,
         }
     }
@@ -380,10 +422,10 @@ mod tests {
             new_lines: 3,
             header: String::new(),
             lines: vec![
-                line(LineKind::Context, "above"),
-                line(LineKind::Removed, "one"),
-                line(LineKind::Added, "ONE"),
-                line(LineKind::Context, "below"),
+                diff_line(LineKind::Context, "above"),
+                diff_line(LineKind::Removed, "one"),
+                diff_line(LineKind::Added, "ONE"),
+                diff_line(LineKind::Context, "below"),
             ],
         }
     }
@@ -466,9 +508,9 @@ mod tests {
             new_lines: 3,
             header: String::new(),
             lines: vec![
-                line(LineKind::Context, "top"),
-                line(LineKind::Added, "extra one"),
-                line(LineKind::Added, "extra two"),
+                diff_line(LineKind::Context, "top"),
+                diff_line(LineKind::Added, "extra one"),
+                diff_line(LineKind::Added, "extra two"),
             ],
         };
 
@@ -512,7 +554,7 @@ mod tests {
             new_start: 1,
             new_lines: 1,
             header: String::new(),
-            lines: vec![line(LineKind::Added, "hello")],
+            lines: vec![diff_line(LineKind::Added, "hello")],
         };
 
         let patch = serialize(
@@ -537,7 +579,7 @@ mod tests {
             new_start: 0,
             new_lines: 0,
             header: String::new(),
-            lines: vec![line(LineKind::Removed, "goodbye")],
+            lines: vec![diff_line(LineKind::Removed, "goodbye")],
         };
 
         let patch = serialize(
@@ -601,10 +643,10 @@ mod tests {
 
     #[test]
     fn paths_use_forward_slashes_whatever_the_platform_wrote_them_with() {
-        assert_eq!(quote(Path::new("a/b/c.rs")), "a/b/c.rs");
+        assert_eq!(Name::new("", Path::new("a/b/c.rs")).quoted, b"a/b/c.rs");
         assert_eq!(
-            quote(&PathBuf::from("a").join("b").join("c.rs")),
-            "a/b/c.rs",
+            Name::new("", &PathBuf::from("a").join("b").join("c.rs")).quoted,
+            b"a/b/c.rs",
             "a patch built on Windows has to apply everywhere else"
         );
     }

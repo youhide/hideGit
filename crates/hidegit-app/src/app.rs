@@ -1309,7 +1309,8 @@ impl Hidegit {
         };
         let changed = |line: &&str| line.starts_with(['+', '-']);
         // After the header, whose own lines start with the same signs.
-        let body = text.split_once("\n@@").map_or("", |(_, body)| body);
+        let shown = String::from_utf8_lossy(&text);
+        let body = shown.split_once("\n@@").map_or("", |(_, body)| body);
         let count = body.lines().filter(changed).count();
 
         let say = &self.app.text;
@@ -8040,6 +8041,7 @@ mod tests {
                             old_lineno: None,
                             new_lineno: None,
                             text: (*text).to_owned(),
+                            bytes: None,
                             no_newline: false,
                         })
                         .collect(),
@@ -8173,7 +8175,8 @@ mod tests {
             panic!("the dialog does something else");
         };
         assert!(patch.reverse);
-        assert!(patch.text.contains("--- old\n+new\n+\n"), "{}", patch.text);
+        let text = String::from_utf8(patch.text).unwrap();
+        assert!(text.contains("--- old\n+new\n+\n"), "{text}");
     }
 
     #[test]

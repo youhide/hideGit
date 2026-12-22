@@ -385,6 +385,7 @@ pub fn diff_of(path: &str, status: ChangeStatus, hunks: &str) -> FileDiff {
             old_lineno: number(&mut old, LineKind::Added),
             new_lineno: number(&mut new, LineKind::Removed),
             text: line.get(1..).unwrap_or_default().to_owned(),
+            bytes: None,
             no_newline: false,
         };
         if let Some(hunk) = parsed.last_mut() {

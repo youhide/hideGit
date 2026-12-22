@@ -41,7 +41,9 @@ pub struct Patch {
     /// [`crate::patch::serialize_reverse`] when `reverse` is set, from the diff
     /// the staging view is already showing, so what is applied is what was on
     /// screen.
-    pub text: String,
+    ///
+    /// Bytes, because a file is not always UTF-8 and has to come back as it was.
+    pub text: Vec<u8>,
     /// Apply in reverse — how unstaging and discarding are expressed.
     pub reverse: bool,
 }

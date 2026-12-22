@@ -141,7 +141,7 @@ impl HybridBackend {
             .operands(["-"])
             .cwd(&self.workdir)
             .takes_locks()
-            .run_with_stdin(Some(patch.text.as_bytes()))?;
+            .run_with_stdin(Some(&patch.text))?;
         self.invalidate();
         Ok(())
     }

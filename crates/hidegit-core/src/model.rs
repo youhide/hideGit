@@ -662,12 +662,22 @@ pub struct DiffLine {
     /// The line's content, without its leading `+`/`-`/space marker and
     /// without a trailing newline.
     pub text: String,
+    /// What the line really holds, when that is not UTF-8. `text` is then only
+    /// good for showing: a patch made of it would write other bytes.
+    pub bytes: Option<Vec<u8>>,
     /// This line ends the file and the file does not end with a newline.
     ///
     /// Kept because a patch has to say so — the `\ No newline at end of file`
     /// marker. Dropping it means a patch built from this diff silently appends
     /// a newline to the file it is applied to.
     pub no_newline: bool,
+}
+
+impl DiffLine {
+    /// The line as it is in the file, without its newline.
+    pub fn raw(&self) -> &[u8] {
+        self.bytes.as_deref().unwrap_or(self.text.as_bytes())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

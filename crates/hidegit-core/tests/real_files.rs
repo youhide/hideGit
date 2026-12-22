@@ -6,6 +6,8 @@ use std::process::Command;
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
+use hidegit_core::ops::Patch;
+use hidegit_core::patch::{self, Selection};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -114,4 +116,97 @@ fn a_folder_or_a_link_where_there_was_a_file_is_read_as_what_it_is() {
         "where it leads, as Git has it"
     );
     assert_eq!(lines("other"), ["1", "2"]);
+}
+
+/// The part of a file the staging view would pick: a whole hunk.
+fn part(file: &FileDiff, hunk: usize, reverse: bool) -> Patch {
+    let selection = Selection::hunk(hunk);
+    let text = if reverse {
+        patch::serialize_reverse(file, &selection)
+    } else {
+        patch::serialize(file, &selection)
+    };
+    Patch {
+        file: file.path.clone(),
+        text: text.expect("a patch"),
+        reverse,
+    }
+}
+
+/// It went through a `String`, which has no room for these bytes: staging was
+/// refused, and discarding wrote three others in place of each.
+#[test]
+fn a_file_that_is_not_utf_8_keeps_its_bytes() {
+    let repo = Repo::holding(r"printf 'caf\351\none\n' > latin");
+    let backend = repo.backend();
+
+    // Staged.
+    let changed = b"th\xe9\none\ntwo \xff\n";
+    std::fs::write(repo.path().join("latin"), changed).unwrap();
+    let diff = file(&backend, &DiffTarget::Unstaged, "latin");
+    backend.stage_patch(&part(&diff, 0, false)).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "M  latin");
+
+    // And taken back out, and thrown away.
+    let diff = file(&backend, &DiffTarget::Staged, "latin");
+    backend.stage_patch(&part(&diff, 0, true)).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), " M latin");
+    let diff = file(&backend, &DiffTarget::Unstaged, "latin");
+    backend.discard_patch(&part(&diff, 0, true)).unwrap();
+    let now = std::fs::read(repo.path().join("latin")).unwrap();
+    assert_eq!(now, b"caf\xe9\none\n");
+}
+
+/// Names Git allows and a patch header has to be careful with. The last is not
+/// UTF-8, and no such file could be staged at all.
+#[cfg(unix)]
+#[test]
+fn a_file_of_any_name_is_staged_whole_and_in_part() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let names: [&[u8]; 11] = [
+        b"with space",
+        b" around ",
+        b"-dash",
+        b"star*",
+        b"[ab]",
+        b"quo\"te",
+        b"back\\slash",
+        b"tab\there",
+        b"new\nline",
+        "ação/x b/y".as_bytes(),
+        b"latin\xe9",
+    ];
+    let repo = Repo::holding("echo x > other");
+    let backend = repo.backend();
+    for name in names {
+        let name = Path::new(OsStr::from_bytes(name));
+        let full = repo.path().join(name);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(&full, "one\n").unwrap();
+        // A folder that is new as a whole is one entry.
+        let found = backend.status().unwrap().untracked;
+        assert!(
+            name.starts_with(&found[0]),
+            "{name:?} came out as {found:?}"
+        );
+        backend.stage(&[&found[0]]).unwrap();
+        backend.create_commit("add", Default::default()).unwrap();
+
+        std::fs::write(&full, "one\ntwo\n").unwrap();
+        let find = |target| {
+            let files = backend.diff(target).unwrap().files;
+            files.into_iter().find(|file| file.path == name)
+        };
+        let diff = find(&DiffTarget::Unstaged).unwrap();
+        backend.stage_patch(&part(&diff, 0, false)).unwrap();
+        assert!(find(&DiffTarget::Unstaged).is_none(), "{name:?} is staged");
+        let diff = find(&DiffTarget::Staged).unwrap();
+        backend.stage_patch(&part(&diff, 0, true)).unwrap();
+        let diff = find(&DiffTarget::Unstaged).unwrap();
+        backend.discard_patch(&part(&diff, 0, true)).unwrap();
+        assert_eq!(repo.sh("git status --porcelain"), "", "{name:?}");
+        assert_eq!(std::fs::read(&full).unwrap(), b"one\n");
+    }
 }
