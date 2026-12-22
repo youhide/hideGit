@@ -2130,6 +2130,11 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
 
     status.staged.sort_by(|a, b| a.path.cmp(&b.path));
     status.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
+    // What a merge left of a file that one side deleted is on disk under a name
+    // that only the conflict knows. It is that conflict, and not a new file.
+    let conflicted = &status.conflicted;
+    let is_new = |path: &PathBuf| !conflicted.iter().any(|conflict| conflict.path == *path);
+    status.untracked.retain(is_new);
     status.untracked.sort();
     status.conflicted.sort_by(|a, b| a.path.cmp(&b.path));
 

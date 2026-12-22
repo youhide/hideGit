@@ -7,7 +7,7 @@ use std::process::Command;
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent};
-use hidegit_core::ops::Patch;
+use hidegit_core::ops::{MergeOpts, Patch};
 use hidegit_core::patch::{self, Selection};
 
 struct Repo {
@@ -360,4 +360,18 @@ fn a_file_added_by_name_only_is_a_new_file() {
         repo.sh("git status --porcelain; git show :new"),
         "A  new\none"
     );
+}
+
+/// It was listed twice: as the conflict, and as a new file with a button that
+/// deletes it.
+#[test]
+fn a_file_in_conflict_is_not_a_new_file_as_well() {
+    let repo = Repo::holding("echo 1 > f");
+    repo.sh("git switch -q -c side && echo theirs > f && git commit -qam theirs");
+    repo.sh("git switch -q main && git rm -q f && git commit -qm ours");
+    let backend = repo.backend();
+    backend.merge("side", &MergeOpts::default()).unwrap();
+    let status = backend.status().unwrap();
+    assert_eq!(status.conflicted.len(), 1);
+    assert_eq!(status.untracked, Vec::<PathBuf>::new());
 }
