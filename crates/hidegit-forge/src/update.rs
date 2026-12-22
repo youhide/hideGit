@@ -158,7 +158,7 @@ async fn releases(api: &str, repository: &str) -> Result<Vec<Release>, UpdateErr
     // octocrab rather than a second HTTP client, and `get` with hideGit's own
     // type rather than octocrab's `Release`, which carries three dozen fields
     // this does not read and every one of them would have to be faked in a test.
-    let client = octocrab::Octocrab::builder()
+    let client = crate::github::builder(crate::github::PATIENCE)
         .base_uri(api)
         .map_err(|error| UpdateError(error.to_string()))?
         .build()

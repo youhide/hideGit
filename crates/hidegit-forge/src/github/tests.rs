@@ -882,3 +882,159 @@ async fn a_refused_creation_is_reported_rather_than_invented() {
         "got {error:?}"
     );
 }
+
+/// A token of a GitHub App is good for eight hours, and hideGit is left open for
+/// longer than that.
+#[tokio::test]
+async fn a_token_that_runs_out_while_hidegit_is_open_is_replaced() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/login/oauth/access_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "ghu_next",
+            "expires_in": 28_800,
+            "refresh_token": "ghr_next",
+            "refresh_token_expires_in": 15_811_200,
+        })))
+        // Every refresh token is good once, so two at a time would sign out.
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(|request: &Request| {
+            let with = request.headers.get("authorization").unwrap();
+            if with.to_str().unwrap().contains("ghu_next") {
+                ResponseTemplate::new(200).set_body_json(poll_body(vec![]))
+            } else {
+                ResponseTemplate::new(401).set_body_json(json!({ "message": "Bad credentials" }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let store = Arc::new(MemoryStore::default());
+    let github = signed_out(&server, store.clone());
+    github.adopt(&StoredToken {
+        login: "youhide".to_owned(),
+        access: SecretString::new("ghu_first"),
+        expires_at: Some(crate::token::to_unix(time::OffsetDateTime::now_utc())),
+        refresh: Some(SecretString::new("ghr_first")),
+        refresh_expires_at: None,
+    });
+    let (here, there) = (repo(), repo());
+    let (one, two) = tokio::join!(
+        github.pull_requests(&here, None),
+        github.pull_requests(&there, None)
+    );
+    one.unwrap();
+    two.unwrap();
+    let kept = store.load(PUBLIC_HOST).unwrap().unwrap();
+    assert_eq!(kept.access.expose(), "ghu_next");
+}
+
+/// The refresh token is not what was wrong, and signing in again would be asked for
+/// nothing.
+#[tokio::test]
+async fn a_session_survives_being_opened_without_a_network() {
+    let store = Arc::new(MemoryStore::default());
+    let token = StoredToken {
+        login: "youhide".to_owned(),
+        access: SecretString::new("ghu_first"),
+        expires_at: Some(crate::token::to_unix(time::OffsetDateTime::now_utc())),
+        refresh: Some(SecretString::new("ghr_first")),
+        refresh_expires_at: None,
+    };
+    store.save(PUBLIC_HOST, &token).unwrap();
+    // Nobody listens there.
+    let nowhere = Endpoint::testing("http://127.0.0.1:9");
+    let github = GitHub::new(nowhere, auth::CLIENT_ID, store);
+    let who = github.resume().await.unwrap().expect("still signed in");
+    assert_eq!(who.login, "youhide");
+}
+
+/// Once each, and when to ask again is for the schedule to say. Asking on at once is
+/// what GitHub blocks people for.
+#[tokio::test]
+async fn a_server_that_says_no_is_not_asked_again_at_once() {
+    for (status, message) in [
+        (403, "You have exceeded a secondary rate limit"),
+        (429, "API rate limit exceeded for user ID 1."),
+        (500, "Server Error"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(json!({ "message": message })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let error = client(&server).await.pull_requests(&repo(), None).await;
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            format!("{status}: {message}")
+        );
+    }
+}
+
+/// GitHub sends the request on, and what is in it has to go along.
+#[tokio::test]
+async fn a_pull_request_is_opened_on_a_repository_that_was_renamed() {
+    let server = MockServer::start().await;
+    let there = format!("{}/repositories/1/pulls", server.uri());
+    Mock::given(path("/repos/youhide/hideGit/pulls"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", there))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repositories/1/pulls"))
+        .and(body_string_contains(draft_pr().title))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "message": "got it" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let github = client(&server).await;
+    let answer = github.create_pull_request(&repo(), draft_pr()).await;
+    assert_eq!(answer.unwrap_err().to_string(), "422: got it");
+}
+
+/// The token goes along with a request, so it is only sent on to the same server.
+#[tokio::test]
+async fn a_request_is_not_sent_on_to_somebody_else() {
+    let (server, other) = (MockServer::start().await, MockServer::start().await);
+    Mock::given(path("/repos/youhide/hideGit/pulls"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/repositories/1/pulls", other.uri())),
+        )
+        .mount(&server)
+        .await;
+    let github = client(&server).await;
+    assert!(
+        github
+            .create_pull_request(&repo(), draft_pr())
+            .await
+            .is_err()
+    );
+    assert!(other.received_requests().await.unwrap().is_empty());
+}
+
+/// It would be the last one, because the next waits for its answer.
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_on() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .mount(&server)
+        .await;
+    let github = client(&server)
+        .await
+        .patient_for(Duration::from_millis(200));
+    let (here, asked) = (repo(), Duration::from_secs(20));
+    let answer = tokio::time::timeout(asked, github.pull_requests(&here, None)).await;
+    assert!(matches!(
+        answer.expect("it gives up"),
+        Err(ForgeError::Network { .. })
+    ));
+}

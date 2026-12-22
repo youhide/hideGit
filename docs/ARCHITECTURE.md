@@ -641,7 +641,8 @@ truth.
 
 **User tokens expire**, eight hours by default, and arrive with a refresh token. The keychain holds
 the access token, the refresh token and the expiry together, and a token within a minute of expiry
-is refreshed before it is used. If the App has expiry turned off, GitHub issues no refresh token,
+is refreshed before it is used, whenever that is: hideGit is left open for longer than eight hours. A
+refresh token is good once, so the requests of several repositories wait for one refresh. If the App has expiry turned off, GitHub issues no refresh token,
 the refresh path is never taken, and nothing has to be configured for either shape to work.
 
 **GitHub Enterprise is not wired up.** A self-hosted instance puts REST on `/api/v3` and GraphQL on
@@ -651,6 +652,9 @@ is a change in one place; detection alone only ever claims `github.com`, because
 a host hideGit merely guessed was GitHub is not a guess worth making.
 
 ### Polling
+
+A request that gets no answer for thirty seconds is given up on, and one that fails is not sent again by
+itself: the schedule below says when to ask next.
 
 Only repositories currently open in hideGit are polled. **One GraphQL query per repository per
 poll** returns every field the list and every notification need — review decision, check rollup,
