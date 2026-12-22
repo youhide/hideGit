@@ -56,7 +56,7 @@ pub struct Choose(pub SharedString);
 pub(crate) fn bind_chords(keymap: &Keymap, cx: &mut App) {
     for command in COMMANDS {
         if let Some(chord) = keymap.chord_for(command) {
-            keys::listen(chord, &Choose(command.id.into()), cx);
+            keys::listen_in_menu(chord, &Choose(command.id.into()), cx);
         }
     }
 }

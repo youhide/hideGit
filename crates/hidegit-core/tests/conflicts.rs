@@ -21,7 +21,9 @@ impl Repo {
         let repo = Self {
             dir: tempfile::tempdir().unwrap(),
         };
-        repo.sh("git init -q -b main . && echo x > other");
+        // A Windows machine turns line endings into its own, and `sh` below does not
+        // read the configuration that says so.
+        repo.sh("git init -q -b main . && git config core.autocrlf false && echo x > other");
         for (branch, script) in [("main", base), ("side", theirs), ("main", ours)] {
             repo.sh(&format!(
                 "git switch -q {branch} 2>/dev/null || git switch -q -c {branch}"
