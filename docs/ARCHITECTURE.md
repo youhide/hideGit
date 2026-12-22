@@ -474,7 +474,8 @@ pub struct Divergence { pub ahead: usize, pub behind: usize }
 
 /// One stash entry. `index` is the `n` in `stash@{n}`, which is what every stash
 /// subcommand takes; `id` is a commit, which is what lets its contents be read
-/// with an ordinary `DiffTarget::Commit`.
+/// with an ordinary `DiffTarget::Commit`. `StashOp` names an entry by its `id`,
+/// because another `git stash` moves every index.
 pub struct StashEntry {
     pub index: usize,
     pub id: ObjectId,
@@ -489,14 +490,16 @@ happening — the UI reads this to decide which actions are even available.
 
 `DiffTarget::Staged` and `DiffTarget::Unstaged` take their set of changed paths from `status`
 rather than from a traversal of their own, so the staging view's file list and the diff it shows
-for a file cannot disagree about what changed.
+for a file cannot disagree about what changed. The side on disk goes through the filters `git add`
+would run, `core.autocrlf` among them, so both sides are what Git stores.
 
 ### Building a patch
 
 Staging part of a file means handing `git apply --cached` a patch, so a diff has to be able to
 become patch text again. `hidegit_core::patch::serialize` does that, over a `Selection` of hunks
 or of individual lines. Applying it in reverse is how unstaging and hunk-level discard are
-expressed — one code path for all four.
+expressed — one code path for all four. A patch is bytes and not a `String`: a file, or its name, is
+not always UTF-8, and it has to come back as it was.
 
 Two things there are easy to get wrong and invisible when you do. A file whose last line has no
 newline needs the `\ No newline at end of file` marker, or every partial stage silently appends
