@@ -47,6 +47,12 @@ fi
 rm -f "$probe"
 
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
+# From these sources, whatever is in the target folder. When two worktrees share it,
+# Cargo has taken the program of an older commit for a current one.
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo clean --quiet --release --target "$target" \
+        -p hidegit -p hidegit-app -p hidegit-ui -p hidegit-core -p hidegit-forge
+done
 cargo build --release --locked -p hidegit --target aarch64-apple-darwin
 cargo build --release --locked -p hidegit --target x86_64-apple-darwin
 rm -rf dist
