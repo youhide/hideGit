@@ -239,6 +239,61 @@ impl HybridBackend {
         Ok(None)
     }
 
+    /// Commits what was resolved, where `--continue` would spoil the message.
+    ///
+    /// Git takes the lines that begin with `#` out of it, and "#42 fix" is a
+    /// subject. That is meant for the names of the files in conflict, which it
+    /// added itself, and there is no option to keep the rest.
+    fn commit_as_written(&self, state: RepoState) -> Result<bool, GitError> {
+        if !matches!(state, RepoState::CherryPicking | RepoState::Rebasing) {
+            return Ok(false);
+        }
+        // Several messages in one, which Git divides with comments of its own.
+        let squashes = std::fs::read(self.git_dir.join("rebase-merge/current-fixups"));
+        if squashes.is_ok_and(|squashes| !squashes.is_empty()) {
+            return Ok(false);
+        }
+        let status = self.status()?;
+        if !status.conflicted.is_empty() || status.staged.is_empty() {
+            return Ok(false);
+        }
+
+        let paused = self.rebase_paused()?;
+        let amend = paused.is_some_and(|paused| paused.applied);
+        let mark = gix_read::comment_mark(&self.repo());
+        let message = if amend {
+            // Something was committed on top since, which is for Git to refuse.
+            let stopped_at = std::fs::read_to_string(self.git_dir.join("rebase-merge/amend"))?;
+            if stopped_at.trim() != self.head_id()?.to_hex() {
+                return Ok(false);
+            }
+            let show = GitCommand::new("show").args(["--no-patch", "--format=%B", "HEAD"]);
+            show.cwd(&self.workdir).run()?.stdout
+        } else {
+            match std::fs::read(self.git_dir.join("MERGE_MSG")) {
+                Ok(message) => message,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let Ok(message) = String::from_utf8(message) else {
+            return Ok(false);
+        };
+        let message = without_conflicts(&message, &mark);
+        if !message.lines().any(|line| line.starts_with(&mark)) {
+            return Ok(false);
+        }
+
+        let author_of = paused.filter(|_| !amend).map(|paused| paused.at);
+        let opts = CommitOpts {
+            amend,
+            author_of,
+            ..CommitOpts::default()
+        };
+        self.create_commit(message, opts)?;
+        Ok(true)
+    }
+
     /// Whether a sequence that just ran is finished or stopped part-way.
     ///
     /// Both look like a successful `git` invocation — a cherry-pick that stops
@@ -1249,6 +1304,13 @@ impl GitBackend for HybridBackend {
             return Err(GitError::NotSkippable);
         }
 
+        if control == SequenceControl::Continue && self.commit_as_written(state)? {
+            // That was all, unless there are more to come.
+            if !self.repo_state()?.is_in_progress() {
+                return Ok(SequenceOutcome::Completed);
+            }
+        }
+
         let result = GitCommand::new(subcommand)
             .arg(flag)
             // `--continue` opens an editor for the commit message unless told
@@ -1345,6 +1407,22 @@ impl GitBackend for HybridBackend {
 
     fn reflog(&self, ref_name: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError> {
         gix_read::reflog(&self.repo(), ref_name, limit)
+    }
+}
+
+/// A message without the list of files in conflict that Git puts at its end.
+fn without_conflicts<'a>(message: &'a str, mark: &str) -> &'a str {
+    let Some(at) = message.rfind(&format!("{mark} Conflicts:\n")) else {
+        return message;
+    };
+    let is_name = |line: &str| {
+        line.strip_prefix(mark)
+            .is_some_and(|name| name.starts_with('\t'))
+    };
+    if (at == 0 || message[..at].ends_with('\n')) && message[at..].lines().skip(1).all(is_name) {
+        &message[..at]
+    } else {
+        message
     }
 }
 

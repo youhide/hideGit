@@ -8,8 +8,8 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
-    MergeOpts, MergeOutcome, Patch, SequenceControl, SequenceOutcome, StartPoint, StashOp,
-    StashOutcome, TagSpec,
+    MergeOpts, MergeOutcome, Patch, RebaseAction, RebasePlan, RebaseStep, SequenceControl,
+    SequenceOutcome, StartPoint, StashOp, StashOutcome, TagSpec,
 };
 use hidegit_core::patch::{self, Selection};
 
@@ -501,11 +501,43 @@ fn with_a_message_like_comments() -> Repo {
     repo
 }
 
+const LIKE_COMMENTS: &str = "#42 fix\n\n# Why\nbecause";
+
 fn commits(repo: &Repo, revisions: &str) -> Vec<ObjectId> {
     let ids = repo.sh(&format!("git rev-list --reverse {revisions}"));
     ids.lines()
         .map(|id| ObjectId::from_hex(id).unwrap())
         .collect()
+}
+
+/// Git strips such lines on `--continue`, and gives up when none are left.
+#[test]
+fn continuing_keeps_the_lines_of_a_message_that_begin_with_a_hash() {
+    let pick = |repo: &Repo| {
+        let ids = commits(repo, "main..side");
+        repo.backend().cherry_pick(&ids).unwrap()
+    };
+    let rebase = |repo: &Repo| {
+        repo.sh("git switch -q side");
+        let plan = RebasePlan::Ordinary;
+        repo.backend().rebase("main", &plan).unwrap()
+    };
+    let ways: [&dyn Fn(&Repo) -> SequenceOutcome; 2] = [&pick, &rebase];
+    for way in ways {
+        let repo = with_a_message_like_comments();
+        let stopped = way(&repo);
+        assert!(
+            matches!(stopped, SequenceOutcome::Stopped { .. }),
+            "{stopped:?}"
+        );
+        repo.sh("echo both > f && git add f");
+        let done = repo.backend().control_sequence(SequenceControl::Continue);
+        assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+        assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
+        assert_eq!(repo.sh("git log --format=%s -2"), "B\nA");
+        assert_eq!(repo.sh("git log -1 --format=%an HEAD~2"), "A");
+        assert_eq!(repo.sh("git status --porcelain"), "");
+    }
 }
 
 /// `git commit` in a terminal settles the one that stopped, and the rest are
@@ -533,4 +565,30 @@ fn the_rest_of_a_cherry_pick_waits_after_a_commit_in_a_terminal() {
             assert_eq!(repo.sh("git log --format=%s -3"), "B\nA\nsettled");
         }
     }
+}
+
+/// The same where a rebase stops for the commit to be changed.
+#[test]
+fn changing_a_commit_in_a_rebase_keeps_its_message() {
+    let repo = with_a_message_like_comments();
+    repo.sh("git switch -q side");
+    let backend = repo.backend();
+    let mut steps: Vec<_> = commits(&repo, "main..side")
+        .into_iter()
+        .map(|commit| RebaseStep {
+            action: RebaseAction::Pick,
+            commit,
+        })
+        .collect();
+    steps[0].action = RebaseAction::Edit;
+    let stopped = backend.rebase("main~1", &RebasePlan::Steps(steps)).unwrap();
+    assert!(
+        matches!(stopped, SequenceOutcome::Stopped { .. }),
+        "{stopped:?}"
+    );
+    repo.sh("echo more > more && git add more");
+    let done = backend.control_sequence(SequenceControl::Continue);
+    assert_eq!(done.unwrap(), SequenceOutcome::Completed);
+    assert_eq!(repo.sh("git log -1 --format=%B HEAD~2"), LIKE_COMMENTS);
+    assert_eq!(repo.sh("git show --format= --name-only HEAD~2"), "f\nmore");
 }

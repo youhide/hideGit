@@ -1660,6 +1660,19 @@ fn index_entry<'a>(index: &'a gix::index::File, path: &Path) -> Option<&'a gix::
     index.entry_by_path(name.as_ref())
 }
 
+/// What a line of a message begins with to be a comment to Git.
+pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
+    let config = repo.config_snapshot();
+    let set = ["core.commentString", "core.commentChar"]
+        .into_iter()
+        .find_map(|key| config.string(key));
+    match set {
+        // With `auto`, what Git adds itself still begins with this.
+        Some(mark) if !mark.is_empty() && **mark != *b"auto" => mark.to_str_lossy().into_owned(),
+        _ => "#".to_owned(),
+    }
+}
+
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
 pub(crate) fn is_only_named(repo: &gix::Repository, path: &Path) -> bool {
     repo.index_or_empty().is_ok_and(|index| {
