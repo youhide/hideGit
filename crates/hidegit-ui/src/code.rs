@@ -2,13 +2,15 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use gpui::{
-    FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString, StyledText, combine_highlights,
+    AppContext as _, Context, FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString,
+    StyledText, Task, combine_highlights,
 };
 use hidegit_app::colour::Rgb;
 use hidegit_app::contained::contained;
-use hidegit_app::highlight::Painter;
+use hidegit_app::highlight::{Extent, Painter};
 use hidegit_core::model::{Hunk, LineKind};
 
 use crate::theme::Theme;
@@ -29,6 +31,35 @@ impl Line {
     }
 }
 
+/// How long the window waits for colours before it draws without them. Half a frame,
+/// and enough for a small diff, which then never shows plain first.
+const WAIT: Duration = Duration::from_millis(8);
+
+/// Colours on another thread. A grammar can take a quarter of a second the first
+/// time it is used, however little there is to read.
+///
+/// Gives what `colour` made if that is ready at once. If not, the caller draws the
+/// lines plain and keeps the task, and `done` gets them later.
+pub fn colouring<V: 'static, T: Send + 'static>(
+    cx: &mut Context<V>,
+    colour: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&mut V, T) + 'static,
+) -> Result<T, Task<()>> {
+    let coloured = cx.background_spawn(async move { colour() });
+    let later = match cx.foreground_executor().block_with_timeout(WAIT, coloured) {
+        Ok(ready) => return Ok(ready),
+        Err(later) => later,
+    };
+    Err(cx.spawn(async move |this, cx| {
+        let coloured = later.await;
+        // Nothing to do when the view has gone.
+        let _ = this.update(cx, |this, cx| {
+            done(this, coloured);
+            cx.notify();
+        });
+    }))
+}
+
 /// Every line of a diff, by hunk.
 pub fn hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
     coloured(path, |path| paint_hunks(path, hunks, theme))
@@ -41,14 +72,17 @@ fn coloured<T>(path: &Path, paint: impl Fn(&Path) -> T) -> T {
 }
 
 fn paint_hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
-    let count = hunks.iter().map(|hunk| hunk.lines.len()).sum();
+    let lines = hunks.iter().flat_map(|hunk| &hunk.lines);
+    let extent = Extent::of(lines.map(|line| line.text.as_str()));
     let palette = theme.code();
-    let mut painter = Painter::new(path, count, &palette);
+    let mut painter = Painter::new(path, extent, &palette);
     hunks
         .iter()
         .map(|hunk| {
             let mut edits = vec![None; hunk.lines.len()];
-            for (at, edit) in hidegit_app::diff::edits(hunk) {
+            // Without it, whole lines are what changed.
+            let words = contained("the word-level diff", || hidegit_app::diff::edits(hunk));
+            for (at, edit) in words.unwrap_or_default() {
                 edits[at] = Some(edit);
             }
             // A carriage return is drawn only where it is part of what changed.
@@ -83,7 +117,7 @@ fn paint_hunks(path: &Path, hunks: &[Hunk], theme: &Theme) -> Vec<Vec<Line>> {
 /// Every line of a file, as it is.
 pub fn file<'a>(
     path: &Path,
-    lines: impl ExactSizeIterator<Item = &'a str> + Clone,
+    lines: impl Iterator<Item = &'a str> + Clone,
     theme: &Theme,
 ) -> Vec<Line> {
     coloured(path, |path| paint_file(path, lines.clone(), theme))
@@ -91,11 +125,11 @@ pub fn file<'a>(
 
 fn paint_file<'a>(
     path: &Path,
-    lines: impl ExactSizeIterator<Item = &'a str>,
+    lines: impl Iterator<Item = &'a str> + Clone,
     theme: &Theme,
 ) -> Vec<Line> {
     let palette = theme.code();
-    let mut painter = Painter::new(path, lines.len(), &palette);
+    let mut painter = Painter::new(path, Extent::of(lines.clone()), &palette);
     lines
         .map(|line| {
             paint(
@@ -260,6 +294,17 @@ mod tests {
         let whole: Vec<_> = text.lines().collect();
         let lines = file(Path::new("a.rs"), whole.iter().copied(), &theme);
         assert!(plain(&lines) && lines.len() == 2);
+    }
+
+    #[test]
+    fn a_word_diff_that_panics_leaves_whole_lines() {
+        let trip = format!("a {TRIPWIRE}");
+        for (is, marked) in [("a c", true), (trip.as_str(), false)] {
+            let lines = [(LineKind::Removed, "a b"), (LineKind::Added, is)];
+            let lines = painted("", &lines);
+            assert_eq!(lines[0].styles.is_empty(), !marked, "{is}");
+            assert_eq!(lines[1].text, is);
+        }
     }
 
     #[test]

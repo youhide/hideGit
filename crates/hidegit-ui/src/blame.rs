@@ -4,9 +4,11 @@
 //! arrived together, so a commit is named once per block, and the blocks take
 //! turns in colour.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ListAlignment, ListState, Render, Subscription,
-    Window, div, list, prelude::*, px,
+    Task, Window, div, list, prelude::*, px,
 };
 use hidegit_app::format::relative_time;
 use hidegit_app::message::{Message, RepoMessage};
@@ -30,6 +32,8 @@ pub struct Blame {
     lines: Vec<Line>,
     blocks: Vec<usize>,
     theme: Theme,
+    /// Colouring the lines, on another thread.
+    colouring: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -66,6 +70,7 @@ impl Blame {
             lines: Vec::new(),
             blocks: Vec::new(),
             theme: cx.theme(),
+            colouring: None,
             _subscription: subscription,
         };
         this.refresh(cx);
@@ -82,6 +87,7 @@ impl Blame {
         let Some(blame) = self.open(cx) else {
             self.of = None;
             self.lines.clear();
+            self.colouring = None;
             self.list.reset(0);
             return;
         };
@@ -90,9 +96,17 @@ impl Blame {
             return;
         }
         let theme = cx.theme();
-        let text = blame.lines.iter().map(|line| line.text.as_str());
-        self.lines = code::file(&blame.path, text, &theme);
-        self.blocks = blocks(&blame.lines);
+        let text: Vec<_> = blame.lines.iter().map(|line| line.text.clone()).collect();
+        let path = blame.path.clone();
+        let blocks = blocks(&blame.lines);
+        let plain = code::file(Path::new(""), text.iter().map(String::as_str), &theme);
+        let colour = move || code::file(&path, text.iter().map(String::as_str), &theme);
+        let done = |this: &mut Self, lines| this.lines = lines;
+        (self.lines, self.colouring) = match code::colouring(cx, colour, done) {
+            Ok(lines) => (lines, None),
+            Err(later) => (plain, Some(later)),
+        };
+        self.blocks = blocks;
         self.theme = theme;
         if of != self.of {
             self.list.reset(self.lines.len());

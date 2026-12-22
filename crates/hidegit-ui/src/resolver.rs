@@ -4,9 +4,11 @@
 //! like one enormous decision. Aborting and continuing are in the banner above,
 //! which counts the files that are left: they end the operation, not this file.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
-    ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
+    ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription, Task,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::i18n::Catalogue;
@@ -43,6 +45,8 @@ pub struct Resolver {
     theme: Theme,
     /// Which conflict of which file is on screen.
     at: Option<(std::path::PathBuf, usize)>,
+    /// Colouring both sides, on another thread.
+    colouring: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -88,6 +92,7 @@ impl Resolver {
             sides: Default::default(),
             theme: cx.theme(),
             at: None,
+            colouring: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -128,15 +133,38 @@ impl Resolver {
     }
 
     /// Colours both sides again.
-    fn paint(&mut self, cx: &App) {
-        let lines = self.open(cx).and_then(|(_, open)| {
+    fn paint(&mut self, cx: &mut Context<Self>) {
+        self.colouring = None;
+        let open = self.open(cx).and_then(|(_, open)| {
             let region = open.focused_region()?;
-            Some([&region.ours, &region.theirs].map(|side| {
-                let lines = side.iter().map(|line| line.trim_end_matches(['\r', '\n']));
-                code::file(&open.path, lines, &self.theme)
-            }))
+            Some((
+                open.path.clone(),
+                [region.ours.clone(), region.theirs.clone()],
+            ))
         });
-        for (side, lines) in self.sides.iter_mut().zip(lines.unwrap_or_default()) {
+        let Some((path, texts)) = open else {
+            self.show(Default::default());
+            return;
+        };
+        let theme = self.theme;
+        let coloured = move |path: &Path| {
+            texts.each_ref().map(|side| {
+                let lines = side.iter().map(|line| line.trim_end_matches(['\r', '\n']));
+                code::file(path, lines, &theme)
+            })
+        };
+        let plain = coloured(Path::new(""));
+        match code::colouring(cx, move || coloured(&path), Self::show) {
+            Ok(lines) => self.show(lines),
+            Err(later) => {
+                self.show(plain);
+                self.colouring = Some(later);
+            }
+        }
+    }
+
+    fn show(&mut self, lines: [Vec<Line>; 2]) {
+        for (side, lines) in self.sides.iter_mut().zip(lines) {
             side.lines = lines;
         }
     }

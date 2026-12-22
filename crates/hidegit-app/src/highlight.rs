@@ -73,11 +73,42 @@ pub fn warm_up() {
 
 /// Above this many lines in one file's diff, the file is rendered plain.
 ///
-/// syntect is not free, and the pane redraws on every frame it is scrolled. The
+/// syntect is not free. The
 /// number is deliberately generous — a diff this size is already a wall of text
 /// nobody reads line by line — and the cost of being wrong is colour, not
 /// correctness.
 pub const MAX_LINES: usize = 4_000;
+
+/// And above this many bytes. The slowest grammar takes 18 ms for each thousand,
+/// which makes this some seconds of one processor, for nothing if the reader has
+/// moved on: it cannot be stopped half way.
+pub const MAX_BYTES: usize = 200_000;
+
+/// And with a line longer than this, as minified code has. Colours are drawn again
+/// on every frame, and those of a line of 50,000 bytes take half of one.
+pub const MAX_LINE_BYTES: usize = 20_000;
+
+/// How much there is to colour.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extent {
+    lines: usize,
+    bytes: usize,
+    longest: usize,
+}
+
+impl Extent {
+    pub fn of<'a>(lines: impl Iterator<Item = &'a str>) -> Self {
+        lines.fold(Self::default(), |sum, line| Self {
+            lines: sum.lines + 1,
+            bytes: sum.bytes + line.len(),
+            longest: sum.longest.max(line.len()),
+        })
+    }
+
+    fn is_coloured(self) -> bool {
+        self.lines <= MAX_LINES && self.bytes <= MAX_BYTES && self.longest <= MAX_LINE_BYTES
+    }
+}
 
 /// A run of one line that is drawn one way.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,14 +193,14 @@ impl Painter {
     /// one big enough that colouring it would cost more than it is worth. An
     /// extension syntect does not know is not a failure: it resolves to plain
     /// text and every line comes back in one piece.
-    pub fn new(path: &Path, lines: usize, palette: &Palette) -> Self {
+    pub fn new(path: &Path, extent: Extent, palette: &Palette) -> Self {
         let token = path
             .extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or_default()
             .to_lowercase();
 
-        if token.is_empty() || lines > MAX_LINES {
+        if token.is_empty() || !extent.is_coloured() {
             return Self {
                 sides: None,
                 palette: *palette,
@@ -310,7 +341,7 @@ mod tests {
     const RUST: &str = "let answer = 42; // and a comment";
 
     fn painter(name: &str) -> Painter {
-        Painter::new(Path::new(name), 10, &Palette::DARK)
+        Painter::new(Path::new(name), Extent::default(), &Palette::DARK)
     }
 
     fn text_of(spans: &[Piece<'_>]) -> String {
@@ -363,15 +394,19 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_past_the_line_budget_is_not_coloured() {
+    fn a_file_past_any_of_the_budgets_is_not_coloured() {
         // The cost of being wrong here is colour, not correctness.
-        let big = Painter::new(Path::new("src/main.rs"), MAX_LINES + 1, &Palette::DARK).line(
-            LineKind::Added,
-            RUST,
-            Rgb::WHITE,
-        );
-
-        assert_eq!(big.len(), 1);
+        let pieces = |lines: usize, bytes: usize| {
+            let line = "x".repeat(bytes);
+            let extent = Extent::of(std::iter::repeat_n(line.as_str(), lines));
+            let mut painter = Painter::new(Path::new("src/main.rs"), extent, &Palette::DARK);
+            painter.line(LineKind::Added, RUST, Rgb::WHITE).len()
+        };
+        assert!(pieces(MAX_LINES, 40) > 1);
+        assert_eq!(pieces(MAX_LINES + 1, 1), 1, "too many lines");
+        assert!(pieces(1, MAX_LINE_BYTES) > 1);
+        assert_eq!(pieces(1, MAX_LINE_BYTES + 1), 1, "a line too long");
+        assert_eq!(pieces(100, MAX_BYTES / 100 + 1), 1, "too much of it");
     }
 
     #[test]
@@ -421,7 +456,8 @@ mod tests {
 
         for palette in [Palette::DARK, Palette::LIGHT] {
             for kind in [LineKind::Added, LineKind::Removed, LineKind::Context] {
-                let mut painter = Painter::new(Path::new("src/main.rs"), 10, &palette);
+                let mut painter =
+                    Painter::new(Path::new("src/main.rs"), Extent::default(), &palette);
                 let behind = painter.behind(kind);
 
                 for line in sample {

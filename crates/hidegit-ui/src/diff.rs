@@ -30,10 +30,6 @@ use crate::outside;
 use crate::pictures::{framed, image};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
-/// A diff with more lines than this is drawn plain first, and coloured when
-/// another thread is done with it.
-const COLOURED_AT_ONCE: usize = 300;
-
 /// The line numbers and the text of one side of a side-by-side diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
@@ -183,28 +179,18 @@ impl DiffView {
             self.lines.clear();
             return;
         };
-        let count: usize = self.hunks().iter().map(|hunk| hunk.lines.len()).sum();
-        if count <= COLOURED_AT_ONCE {
-            self.lines = code::hunks(&file.path, self.hunks(), &theme);
-            return;
-        }
-
-        self.lines = code::hunks(Path::new(""), self.hunks(), &theme);
         let file = file.clone();
-        let coloured = cx.background_spawn(async move {
-            match &file.content {
-                FileDiffContent::Text { hunks } => code::hunks(&file.path, hunks, &theme),
-                _ => Vec::new(),
+        let colour = move || match &file.content {
+            FileDiffContent::Text { hunks } => code::hunks(&file.path, hunks, &theme),
+            _ => Vec::new(),
+        };
+        match code::colouring(cx, colour, |this: &mut Self, lines| this.lines = lines) {
+            Ok(lines) => self.lines = lines,
+            Err(later) => {
+                self.lines = code::hunks(Path::new(""), self.hunks(), &theme);
+                self.colouring = Some(later);
             }
-        });
-        self.colouring = Some(cx.spawn(async move |this, cx| {
-            let lines = coloured.await;
-            // Nothing to do when the view has gone.
-            let _ = this.update(cx, |this, cx| {
-                this.lines = lines;
-                cx.notify();
-            });
-        }));
+        }
     }
 
     fn reveal_hunk(&self) {

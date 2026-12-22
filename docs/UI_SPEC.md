@@ -785,7 +785,12 @@ a custom theme gets the right one.
 Context lines lose their muting, because every line now carries its own colours. What separates
 added from removed is the marker glyph and the row background — which is what has to carry it
 anyway, since colour alone never does. A file whose extension syntect does not know, a diff over
-4,000 lines, or a file the highlighter fails on, renders plain.
+4,000 lines or 200,000 bytes, or with a line of more than 20,000, or a file the highlighter fails on, renders
+plain.
+
+**Colouring never holds the window.** It runs on another thread, because the slowest grammars take 18 ms for
+each thousand bytes and up to a quarter of a second the first time they are used. The window waits 8 ms for it,
+which is enough for a small diff, and past that draws the text plain and the colours when they come.
 
 ## Interaction rules
 
