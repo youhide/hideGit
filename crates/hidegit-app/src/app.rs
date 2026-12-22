@@ -457,12 +457,14 @@ impl Hidegit {
         // The forge client is built off the UI thread, because building it
         // reads the keychain and a keychain can prompt.
         let mut tasks = vec![forge::boot(), tools::look()];
-        // One tab each, in the order given. The last one opened ends up active,
-        // which matches the order they were typed.
+        // One after the other, or the slowest would end up on screen: they keep the
+        // order given, and it is the last that stays there.
+        let mut opening = Task::none();
         for path in initial {
             // At once, so that the first thing on screen says that it is opening.
-            tasks.push(this.update(Message::OpenRepository(path)));
+            opening = opening.chain(this.update(Message::OpenRepository(path)));
         }
+        tasks.push(opening);
 
         (this, Task::batch(tasks))
     }
@@ -4239,6 +4241,12 @@ impl Hidegit {
     /// The clone in flight, if any.
     pub fn cloning(&self) -> Option<&Operation> {
         self.cloning.as_ref()
+    }
+
+    /// Whether Git is at work, on a repository or on a clone.
+    pub(crate) fn is_at_work(&self) -> bool {
+        let mut repos = self.app.repos.iter();
+        self.cloning.is_some() || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
     }
 
     /// What a key press means at this moment.

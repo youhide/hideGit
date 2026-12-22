@@ -215,26 +215,26 @@ impl App {
     }
 
     /// The user closed a toast. When it told of a newer hideGit, that is not told
-    /// again until there is a newer one still.
+    /// again until there is a newer one still. One that failed to install is.
     pub(crate) fn update_dismissed(&mut self, id: u64) {
         if self.updates.toast != Some(id) {
             return;
         }
         self.updates.toast = None;
+        let mut toasts = self.toasts.iter();
+        if toasts.any(|toast| toast.id == id && !toast.is_note) {
+            return;
+        }
         if let (Stage::Idle, Some((found, _))) = (&self.updates.stage, &self.updates.found) {
             self.announced_update = Some(found.tag.clone());
         }
-    }
-
-    /// Whether Git is at work. It would lose the program it runs.
-    fn is_at_work(&self) -> bool {
-        let mut repos = self.repos.iter();
-        repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
     }
 }
 
 impl Hidegit {
     pub(crate) fn update_updates(&mut self, message: UpdateMessage) -> Task<Message> {
+        // It would lose the program it runs.
+        let is_at_work = self.is_at_work();
         let app = &mut self.app;
         match message {
             UpdateMessage::Look { asked } => match app.updates.stage {
@@ -325,7 +325,7 @@ impl Hidegit {
             }
 
             UpdateMessage::RestartRequested => {
-                if app.is_at_work() {
+                if is_at_work {
                     app.note("toast.update.busy.title", "toast.update.busy.body", &[]);
                     return Task::none();
                 }
@@ -343,10 +343,16 @@ impl Hidegit {
                 return Task::perform(work, |done| UpdateMessage::Applied(done).into());
             }
             UpdateMessage::Applied(Ok(prepared)) => {
-                let repositories = app.repos.iter().map(|repo| repo.path.clone());
+                let mut repositories: Vec<_> =
+                    app.repos.iter().map(|repo| repo.path.clone()).collect();
+                // The last one given is the one on screen.
+                if let Some(active) = app.active.filter(|at| *at < repositories.len()) {
+                    let active = repositories.remove(active);
+                    repositories.push(active);
+                }
                 return Task::request(UiRequest::Leave {
                     opens: prepared.opens(),
-                    repositories: repositories.collect(),
+                    repositories,
                 });
             }
             UpdateMessage::Applied(Err(error)) => app.update_failed(error),
@@ -357,7 +363,7 @@ impl Hidegit {
     /// Puts a hideGit that is ready in the place of this one, which is about to end.
     /// Blocks.
     pub fn on_the_way_out(&mut self) {
-        if self.app.is_at_work() {
+        if self.is_at_work() {
             return;
         }
         if let Stage::Ready(prepared) = std::mem::take(&mut self.app.updates.stage)

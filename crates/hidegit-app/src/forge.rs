@@ -164,14 +164,14 @@ pub fn open_url(url: String) -> Task<Message> {
         async move {
             (
                 url.clone(),
-                tokio::task::spawn_blocking(move || open::that(url)).await,
+                tokio::task::spawn_blocking(move || crate::tools::open_address(&url)).await,
             )
         },
         |(url, joined)| match joined {
             Ok(Ok(())) => Message::ToastDismissed(u64::MAX),
             Ok(Err(error)) => Message::OpenUrlFailed(Box::new(UiError::new(
                 format!("could not open {url}"),
-                error.to_string(),
+                error,
             ))),
             Err(error) => Message::OpenUrlFailed(Box::new(UiError::new(
                 format!("could not open {url}"),

@@ -145,6 +145,44 @@ fn a_download_says_how_far_it_is_and_can_be_cancelled() {
 }
 
 #[test]
+fn closing_the_notice_of_a_failure_is_not_a_wish_to_hear_no_more() {
+    let mut app = found();
+    hears(&mut app, UpdateMessage::InstallRequested);
+    let outcome = Err("no network".to_owned());
+    hears(
+        &mut app,
+        UpdateMessage::Prepared {
+            attempt: 1,
+            outcome,
+        },
+    );
+    let id = toast(&app).id;
+    hears(&mut app, Message::ToastDismissed(id));
+    assert_eq!(app.app.announced_update, None);
+    hears(&mut app, looked(false, Ok(Some(update("v9.0.0")))));
+    assert_eq!(toast(&app).offers.last(), Some(&Offer::Install));
+}
+
+#[test]
+fn a_restart_opens_what_was_open_with_the_one_on_screen_last() {
+    use crate::task::{Item, UiRequest};
+    use futures::StreamExt as _;
+    let mut app = crate::fixtures::app_with_tabs(3);
+    let paths: Vec<_> = app.app.repos.iter().map(|repo| repo.path.clone()).collect();
+    app.app.active = Some(0);
+    let applied = UpdateMessage::Applied(Ok(install::Prepared::of_nothing()));
+    let mut asked = app.update(applied.into()).into_stream().unwrap();
+    let asked = futures::executor::block_on(asked.next());
+    let Some(Item::Request(UiRequest::Leave { repositories, .. })) = asked else {
+        panic!("it leaves");
+    };
+    let [first, second, third] = &paths[..] else {
+        panic!("three of them");
+    };
+    assert_eq!(repositories, [second.clone(), third.clone(), first.clone()]);
+}
+
+#[test]
 fn one_that_waits_is_not_put_in_place_while_git_is_at_work() {
     let mut app = crate::fixtures::app_with(3);
     app.app.toasts.clear();
