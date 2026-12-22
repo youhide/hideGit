@@ -1,5 +1,6 @@
 //! What reaches the two files hideGit writes, and what it starts with.
 
+use hidegit_app::updates::UpdateMessage;
 use hidegit_forge::update::Update;
 use hidegit_ui::model::Keeper as _;
 
@@ -94,36 +95,32 @@ fn with_nowhere_to_write_a_setting_says_so() {
 }
 
 #[test]
-fn an_update_is_announced_once_and_never_installed() {
+fn an_update_that_was_dismissed_is_not_told_on_the_next_start() {
     let found = || {
-        Message::UpdateChecked(Some(Box::new(Update {
-            tag: "v9.9.9".to_owned(),
-            url: "https://example.invalid/9".to_owned(),
-        })))
+        Message::from(UpdateMessage::Looked {
+            asked: false,
+            installed: None,
+            found: Ok(Some(Update {
+                tag: "v9.9.9".to_owned(),
+                url: "https://example.invalid/9".to_owned(),
+                package: None,
+            })),
+        })
     };
     let mut first = bench();
     first.send(found());
-    let toast = first.app.app.toasts.first().expect("it was said");
-    assert!(toast.advice.contains("does not install"));
+    let toast = first.app.app.toasts.first().expect("it was said").id;
+    assert_eq!(first.state().announced_update, None, "nobody closed it");
+    first.send(Message::ToastDismissed(toast));
 
     // The next start knows it from the file.
-    let state = first.state();
     let session = Session {
-        announced_update: state.announced_update,
-        last_update_check: state.last_update_check,
+        announced_update: first.state().announced_update,
         ..Session::default()
     };
     let (mut app, _) = application(Vec::new(), None, &Config::default(), &session);
     let _ = app.update(found());
     assert!(app.app.toasts.is_empty());
-}
-
-#[test]
-fn a_check_that_found_nothing_still_counts_as_having_asked() {
-    let mut bench = bench();
-    bench.send(Message::UpdateChecked(None));
-    assert!(bench.state().last_update_check.is_some());
-    assert!(bench.app.app.toasts.is_empty(), "nothing to say");
 }
 
 #[test]
@@ -162,4 +159,26 @@ fn every_path_on_the_command_line_is_opened_and_an_option_answers_instead() {
         };
         assert!(said.contains(answer), "{line}: {said}");
     }
+}
+
+#[test]
+fn it_opens_where_it_was_left_unless_it_is_told_where() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let here = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::create_dir(&path).expect("it is made");
+        path
+    };
+    let (last, before, told) = (here("last"), here("before"), here("told"));
+    let session = Session {
+        recents: vec![folder.path().join("gone"), last.clone(), before],
+        ..Session::default()
+    };
+    let opening = |initial| {
+        let (app, _) = application(initial, None, &Config::default(), &session);
+        let paths = app.app.opening.iter().map(|opening| opening.path.clone());
+        paths.collect::<Vec<_>>()
+    };
+    assert_eq!(opening(Vec::new()), [last]);
+    assert_eq!(opening(vec![told.clone()]), [told]);
 }

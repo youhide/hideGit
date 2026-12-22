@@ -6,7 +6,7 @@ packages and publishes the release. It is the process
 
 ## Cutting a release
 
-1. Bump `version` under `[workspace.package]` in `Cargo.toml`, commit, and get it onto `main`.
+1. Bump `version` under `[workspace.package]` in `Cargo.toml`, and that of the crates below it, commit, and get it onto `main`.
 2. On a Mac, from an up-to-date `main`:
 
 ```sh
@@ -17,7 +17,7 @@ It refuses to start from a dirty tree, another branch, an unpushed commit or a v
 tagged. It then builds both architectures, packages `hideGit.app` in a `.dmg` with
 [`scripts/package-macos.sh`](../scripts/package-macos.sh), creates a draft release holding it, and
 pushes the tag. The tag runs [`.github/workflows/release.yml`](../.github/workflows/release.yml), which
-adds the Windows and Linux packages and a `SHA256SUMS.txt` and publishes the draft as a pre-release.
+adds the Windows and Linux packages and a `SHA256SUMS.txt` and publishes the draft.
 
 ### What the Mac needs
 
@@ -49,10 +49,22 @@ To test a change to the workflow without publishing, run it from the Actions tab
 publishing job is skipped. `scripts/package-macos.sh VERSION` does the same for the `.dmg`, once both
 architectures are built; without a certificate it leaves the ad-hoc signature in place.
 
-Releases are published as **pre-releases**, which has a consequence worth knowing: GitHub excludes
-pre-releases from "latest". `/releases/latest` redirects to the releases list rather than to a
-release, and the API endpoint behind it answers 404. That is why the README points at
-`/releases` — a link that would only start working at 1.0 is worse than one that always works.
+What is new goes in `docs/releases/<version>.md`. The release has it first, then
+[`packaging/release-notes.md`](../packaging/release-notes.md) with the downloads, then GitHub's list of changes.
+
+Up to 0.0.3 every release was a pre-release. From 0.1.0 they are not, so `/releases/latest` works, and Homebrew
+finds them. The cask is in [youhide/homebrew-tap](https://github.com/youhide/homebrew-tap), which looks for a new
+release every six hours. To skip the wait: `gh workflow run update.yml --repo youhide/homebrew-tap`.
+
+### What an installed hideGit expects of a release
+
+It [replaces itself](./adr/0015-hidegit-replaces-itself.md) with what it finds here, so these cannot change
+without leaving somebody behind:
+
+- The tag is `v<version>`, and `hidegit --version` and the macOS bundle say the same version.
+- The names of the files end as in the table below.
+- The macOS application keeps its identifier and is signed by the same Developer ID team.
+- The Windows installer understands `/reopen=yes`.
 
 ## What ships
 

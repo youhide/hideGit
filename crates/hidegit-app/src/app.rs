@@ -460,7 +460,8 @@ impl Hidegit {
         // One tab each, in the order given. The last one opened ends up active,
         // which matches the order they were typed.
         for path in initial {
-            tasks.push(Task::done(Message::OpenRepository(path)));
+            // At once, so that the first thing on screen says that it is opening.
+            tasks.push(this.update(Message::OpenRepository(path)));
         }
 
         (this, Task::batch(tasks))
@@ -678,8 +679,7 @@ impl Hidegit {
                 // idea of its state, and the one you were not looking at would
                 // be wrong the moment you committed in the other.
                 if let Some(at) = self.app.repos.iter().position(|repo| repo.path == path) {
-                    self.app.active = Some(at);
-                    return Task::none();
+                    return self.update(Message::RepositorySelected(at));
                 }
 
                 // Said on screen while it happens. Opening a hundred thousand
@@ -718,7 +718,13 @@ impl Hidegit {
             Message::RepositorySelected(index) => {
                 if index < self.app.repos.len() {
                     self.app.active = Some(index);
+                    self.app.remember_active();
                 }
+                Task::none()
+            }
+
+            Message::RepositoryForgotten(path) => {
+                self.app.recents.retain(|recent| *recent != path);
                 Task::none()
             }
 
@@ -735,10 +741,12 @@ impl Hidegit {
                     0 => None,
                     len => Some(index.min(len - 1)),
                 };
+                self.app.remember_active();
                 Task::none()
             }
 
             Message::ToastDismissed(id) => {
+                self.app.update_dismissed(id);
                 self.app.dismiss_toast(id);
                 Task::none()
             }
@@ -912,20 +920,7 @@ impl Hidegit {
                 Task::none()
             }
 
-            Message::UpdateChecked(None) => Task::none(),
-            Message::UpdateChecked(Some(update)) => {
-                if self.app.announced_update.as_deref() != Some(update.tag.as_str()) {
-                    let current = env!("CARGO_PKG_VERSION");
-                    let note = self.app.note(
-                        "toast.update.title",
-                        "toast.update.body",
-                        &[("version", &update.tag), ("current", &current)],
-                    );
-                    note.link = Some(update.url);
-                    self.app.announced_update = Some(update.tag);
-                }
-                Task::none()
-            }
+            Message::Update(message) => self.update_updates(*message),
 
             Message::ConfirmationAccepted => match self.app.confirming.take() {
                 Some(confirmation) => Task::done(*confirmation.action),
@@ -4312,7 +4307,9 @@ impl Hidegit {
         // the two.
         let pointer = self.app.layout.is_dragging().then_some(Running::Pointer);
 
-        watches.chain(polls).chain(pointer).collect()
+        let updates = self.app.check_for_updates.then_some(Running::Updates);
+
+        watches.chain(polls).chain(pointer).chain(updates).collect()
     }
 
     /// Which modal, if any, currently owns the keyboard.
@@ -5537,27 +5534,6 @@ mod tests {
         let _ = app.update(Message::Repo(0, RepoMessage::CommitActionsRequested(id)));
 
         assert!(app.app.sheet.is_none());
-    }
-
-    #[test]
-    fn a_newer_hidegit_is_announced_once() {
-        let mut app = Hidegit::default();
-        let found = |tag: &str| {
-            Message::UpdateChecked(Some(Box::new(hidegit_forge::update::Update {
-                tag: tag.to_owned(),
-                url: "https://example.invalid/release".to_owned(),
-            })))
-        };
-        let _ = app.update(Message::UpdateChecked(None));
-        assert!(app.app.toasts.is_empty(), "nothing newer is no news");
-
-        let _ = app.update(found("v9.0.0"));
-        let _ = app.update(found("v9.0.0"));
-        assert_eq!(app.app.toasts.len(), 1);
-        assert!(app.app.toasts[0].summary.contains("v9.0.0"));
-
-        let _ = app.update(found("v9.1.0"));
-        assert_eq!(app.app.toasts.len(), 2);
     }
 
     #[test]
@@ -10797,6 +10773,23 @@ mod tests {
 
         assert!(app.app.repos.is_empty());
         assert_eq!(app.app.active, None);
+    }
+
+    #[test]
+    fn the_repository_on_screen_is_the_first_of_the_list() {
+        let mut app = app_with_tabs(3);
+        let paths: Vec<_> = app.app.repos.iter().map(|repo| repo.path.clone()).collect();
+        let _ = app.update(Message::RepositorySelected(1));
+        assert_eq!(app.app.recents.first(), Some(&paths[1]));
+        let _ = app.update(Message::OpenRepository(paths[0].clone()));
+        assert_eq!(app.app.recents[..2], [paths[0].clone(), paths[1].clone()]);
+
+        let _ = app.update(Message::CloseRepository(0));
+        let shown = app.app.active_repo().expect("another one").path.clone();
+        assert_eq!(app.app.recents.first(), Some(&shown));
+
+        let _ = app.update(Message::RepositoryForgotten(paths[0].clone()));
+        assert!(!app.app.recents.contains(&paths[0]));
     }
 
     #[test]

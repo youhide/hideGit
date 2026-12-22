@@ -23,6 +23,7 @@ and re-litigated every six months.
 | [0012](./0012-menus-drawn-by-gpui.md) | The same menus on every platform, through GPUI | Accepted |
 | [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
 | [0014](./0014-mit-or-apache-license.md) | License under MIT or Apache-2.0, like the rest of the family | Accepted |
+| [0015](./0015-hidegit-replaces-itself.md) | hideGit replaces itself, when its user says so | Accepted |
 
 ## Conventions
 

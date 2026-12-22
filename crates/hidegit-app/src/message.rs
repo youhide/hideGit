@@ -416,6 +416,8 @@ pub enum Message {
     CloneCancelled,
     /// `Cmd+1` … `Cmd+9`, or a click on a tab.
     RepositorySelected(usize),
+    /// Takes one that is not open off the list. Its folder stays.
+    RepositoryForgotten(PathBuf),
     CloseRepository(usize),
     Repo(usize, RepoMessage),
     /// What came of something begun for the repository with this serial number, which
@@ -523,8 +525,8 @@ pub enum Message {
     /// hideGit polls. A minimised window asking every minute is exactly what
     /// the interval table exists to prevent.
     WindowFocused(bool),
-    /// The update check answered: a newer release, or nothing.
-    UpdateChecked(Option<Box<hidegit_forge::update::Update>>),
+    /// Hearing of a newer hideGit, and getting it.
+    Update(Box<crate::updates::UpdateMessage>),
 }
 
 impl Message {

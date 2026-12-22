@@ -463,18 +463,17 @@ Everything between "works" and "someone who does not write Rust can install it".
   `flatpak-spawn --host`, which restores them and makes the sandbox a formality, and which
   `hidegit-core` would have to be taught — an architectural change that needs a superseding ADR
   rather than a manifest. [RELEASING](./RELEASING.md#why-there-is-no-flatpak) lays out the three
-  options and what each costs. **The update check has landed**, and never installs anything: one unauthenticated `GET`
-  against the releases of `youhide/hideGit`, at most once a day, and a toast naming the version and
-  linking to it.
+  options and what each costs. **hideGit updates itself**
+  ([ADR-0015](./adr/0015-hidegit-replaces-itself.md)): it reads the releases of `youhide/hideGit` when it starts
+  and every hour, and a toast offers to install a newer one. It is downloaded, checked and put in place when
+  hideGit restarts or quits. A copy from the `.deb`, the `.rpm` or the Windows `.zip` gets a link instead.
 
-  It **cannot** use `/releases/latest`. That route skips pre-releases and every hideGit release is
-  one until 1.0, so with nothing but pre-releases it answers 404. That was checked against the live
-  repository, not assumed. The full list is read instead and the newest usable entry taken from it,
-  by version rather than by publication order: GitHub sorts by creation, so a patch to an older line
-  published after a newer release comes first.
+  It does not use `/releases/latest`, which skips pre-releases, as every version up to 0.0.3 was. The full list is
+  read instead and the newest usable entry taken from it, by version rather than by publication order: GitHub sorts
+  by creation, so a patch to an older line published after a newer release comes first.
 
   On by default, unlike panic reports, and the reason is specific: hideGit ships from GitHub
-  Releases and no operating system will ever update it, so a build with a bug in it
+  Releases and most operating systems will never update it, so a build with a bug in it
   has no other way of learning there is a fix. It is a read — nothing about the machine or what is
   done with it is sent — which is the line the telemetry entry below draws, and it stays on the
   right side of it. Switchable from the settings panel, which says what it contacts

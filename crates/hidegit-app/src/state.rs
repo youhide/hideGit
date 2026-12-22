@@ -32,6 +32,7 @@ use hidegit_forge::{
 use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
+use crate::updates::UpdateMessage;
 
 /// How many commits one background load fetches.
 ///
@@ -588,8 +589,39 @@ pub struct Toast {
     pub details: String,
     /// Whether nothing failed.
     pub is_note: bool,
-    /// Where a note leads, for the button on it.
-    pub link: Option<String>,
+    /// What a note has buttons for.
+    pub offers: Vec<Offer>,
+}
+
+/// What a note about a newer hideGit offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// Its page, by its address.
+    Page(String),
+    Install,
+    Cancel,
+    Restart,
+}
+
+impl Offer {
+    /// What its button says, by its key.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Page(_) => "toast.update.open",
+            Self::Install => "toast.update.install",
+            Self::Cancel => "toast.update.cancel",
+            Self::Restart => "toast.update.restart",
+        }
+    }
+
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Page(url) => Message::OpenUrl(url.clone()),
+            Self::Install => UpdateMessage::InstallRequested.into(),
+            Self::Cancel => UpdateMessage::CancelRequested.into(),
+            Self::Restart => UpdateMessage::RestartRequested.into(),
+        }
+    }
 }
 
 /// Loaded history, plus where the viewport sits in it.
@@ -853,6 +885,10 @@ pub struct OpenRepo {
     /// nothing on screen to explain it.
     pub file_filter: String,
 }
+
+/// How many repositories are remembered. The list is the way back to each of them,
+/// and it has a search field.
+const MOST_RECENTS: usize = 100;
 
 /// How far along opening a repository is.
 ///
@@ -1605,10 +1641,11 @@ pub struct App {
     /// Held here for the same reason as the geometry switch: the panel shows it,
     /// the shell acts on it. Nothing in this crate reads it.
     pub panic_reports: bool,
-    /// Ask GitHub, at most once a day, whether there is a newer hideGit.
+    /// Ask GitHub whether there is a newer hideGit, now and every hour.
     pub check_for_updates: bool,
-    /// The release the user was last told about, so they are told once.
+    /// The release the user wants to hear no more of.
     pub announced_update: Option<String>,
+    pub updates: crate::updates::Updates,
     /// Reopen at the size and position the window was last closed at.
     ///
     /// Held here only so the settings panel can show and change it. The window
@@ -1659,8 +1696,10 @@ impl Default for App {
             tools: crate::tools::Chosen::default(),
             git: crate::git::Choice::default(),
             panic_reports: false,
-            check_for_updates: true,
+            // Nobody asks GitHub anything until the configuration says so.
+            check_for_updates: false,
             announced_update: None,
+            updates: crate::updates::Updates::default(),
             next_toast_id: 0,
         }
     }
@@ -1785,7 +1824,7 @@ impl App {
             advice,
             details,
             is_note: false,
-            link: None,
+            offers: Vec::new(),
         });
         self.toasts.last_mut().expect("one was just added")
     }
@@ -1848,7 +1887,16 @@ impl App {
     pub fn remember(&mut self, path: PathBuf) {
         self.recents.retain(|p| p != &path);
         self.recents.insert(0, path);
-        self.recents.truncate(10);
+        self.recents.truncate(MOST_RECENTS);
+    }
+
+    /// The one on screen is the first of the list, and the one hideGit opens with
+    /// next time.
+    pub(crate) fn remember_active(&mut self) {
+        if let Some(repo) = self.active_repo() {
+            let path = repo.path.clone();
+            self.remember(path);
+        }
     }
 }
 
@@ -1912,11 +1960,12 @@ mod tests {
     #[test]
     fn the_recent_list_does_not_grow_without_bound() {
         let mut app = App::default();
-        for i in 0..25 {
+        for i in 0..2 * MOST_RECENTS {
             app.remember(PathBuf::from(format!("/repo{i}")));
         }
-        assert_eq!(app.recents.len(), 10);
-        assert_eq!(app.recents[0], PathBuf::from("/repo24"));
+        assert_eq!(app.recents.len(), MOST_RECENTS);
+        let last = 2 * MOST_RECENTS - 1;
+        assert_eq!(app.recents[0], PathBuf::from(format!("/repo{last}")));
     }
 
     #[test]

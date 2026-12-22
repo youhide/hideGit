@@ -7,6 +7,7 @@ use hidegit_app::keymap::Keymap;
 use hidegit_app::state::{Section, StagingRow};
 
 use hidegit_app::tools::Kind;
+use hidegit_app::updates::UpdateMessage;
 
 use super::*;
 use crate::sample;
@@ -219,7 +220,7 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
         advice: String::new(),
         details: "fetch first".to_owned(),
         is_note: false,
-        link: None,
+        offers: Vec::new(),
     }];
     let mut bench = bench(cx, state);
     bench.click("toast-copy-7");
@@ -232,18 +233,24 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
 fn a_note_has_nothing_to_copy_and_opens_where_it_leads(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.note("toast.lfs.title", "toast.lfs.body", &[]).id = 1;
-    let update = ("toast.update.title", "toast.update.body");
+    let update = ("toast.update.found.title", "toast.update.found.body");
     let note = state.app.note(update.0, update.1, &[]);
     note.id = 2;
-    note.link = Some("https://example.invalid/release".to_owned());
+    let page = "https://example.invalid/release".to_owned();
+    note.offers = vec![Offer::Page(page), Offer::Install];
     let mut bench = bench(cx, state);
     assert!(bench.drawn("toast-1") && !bench.drawn("toast-copy-1"));
     assert!(!bench.drawn("toast-copy-2"));
-    bench.click("toast-open-2");
+    bench.click("toast-offer-20");
     let Message::OpenUrl(url) = bench.last() else {
         panic!("it opens nothing");
     };
     assert_eq!(url, "https://example.invalid/release");
+    bench.click("toast-offer-21");
+    let Message::Update(asked) = bench.last() else {
+        panic!("it installs nothing");
+    };
+    assert!(matches!(*asked, UpdateMessage::InstallRequested));
 }
 
 #[gpui::test]
@@ -254,9 +261,19 @@ fn with_no_repository_open_it_offers_to_open_one(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     bench.click("welcome-open");
     assert!(matches!(bench.last(), Message::OpenDialogRequested));
-    bench.click("recent-0");
-    assert!(matches!(bench.last(), Message::OpenRepository(path)
-        if path.ends_with("hideterm")));
+    bench.click("welcome-clone");
+    assert!(matches!(bench.last(), Message::ClonePromptRequested));
+    assert!(bench.drawn("bar-repository"), "the others are in its list");
+}
+
+#[gpui::test]
+fn one_that_is_opening_is_not_asked_for(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos.clear();
+    state.app.active = None;
+    let _ = state.update(Message::OpenRepository("/work/hideterm".into()));
+    let mut bench = bench(cx, state);
+    assert!(!bench.drawn("welcome"));
 }
 
 /// The window binds the arrows, Enter and Escape, and an open menu needs them.

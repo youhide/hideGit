@@ -55,8 +55,6 @@ def rewrite_links(text: str, source: str) -> str:
             return f"{label}({GITHUB}/blob/main/README.md{anchor})"
         if resolved in PAGE_OF:
             return f"{label}({PAGE_OF[resolved]}.html{anchor})"
-        if resolved.startswith("docs/screenshots/"):
-            return f"{label}(../assets/screenshots/{posixpath.basename(resolved)})"
         return f"{label}({GITHUB}/blob/main/{resolved}{anchor})"
 
     return LINK.sub(fix, text)

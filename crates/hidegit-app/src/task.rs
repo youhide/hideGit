@@ -32,6 +32,12 @@ pub enum UiRequest {
     IsTyping(Reply<bool>),
     /// Puts text on the clipboard.
     Copy(String),
+    /// Quits, and opens `opens` once this hideGit is gone.
+    Leave {
+        opens: Option<PathBuf>,
+        /// For it to open.
+        repositories: Vec<PathBuf>,
+    },
     /// Raises the platform's own folder picker. `None` when it is cancelled.
     PickFolder {
         title: String,

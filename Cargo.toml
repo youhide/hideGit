@@ -20,7 +20,7 @@ default-members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.0.3"
+version = "0.1.0"
 edition = "2024"
 # Set by GPUI, which uses `str::trim_prefix`. Close enough to the current stable
 # that CI, which builds with stable, has no separate job for it. See ADR-0010.
@@ -32,10 +32,10 @@ authors = ["The hideGit contributors"]
 # Only the load-bearing versions are pinned deliberately; see
 # docs/ARCHITECTURE.md#third-party-crates.
 [workspace.dependencies]
-hidegit-app = { path = "crates/hidegit-app", version = "0.0.3" }
-hidegit-core = { path = "crates/hidegit-core", version = "0.0.3" }
-hidegit-ui = { path = "crates/hidegit-ui", version = "0.0.3" }
-hidegit-forge = { path = "crates/hidegit-forge", version = "0.0.3" }
+hidegit-app = { path = "crates/hidegit-app", version = "0.1.0" }
+hidegit-core = { path = "crates/hidegit-core", version = "0.1.0" }
+hidegit-ui = { path = "crates/hidegit-ui", version = "0.1.0" }
+hidegit-forge = { path = "crates/hidegit-forge", version = "0.1.0" }
 
 # No network-transport feature is enabled: gitoxide is the read half only, and
 # every network operation shells out to `git`. See ADR-0002.
@@ -53,8 +53,9 @@ gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] 
 notify-debouncer-full = "0.6"
 # Overwrites a password when it is dropped.
 zeroize = "1"
-# Stops a whole group of processes, which the standard library cannot.
+# Stops a whole group of processes and exchanges the names of two folders, which the standard library cannot.
 rustix = { version = "1", features = ["process"] }
+tempfile = "3"
 thiserror = "2"
 time = "0.3"
 tracing = "0.1"

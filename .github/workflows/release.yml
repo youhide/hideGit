@@ -117,6 +117,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the Git in reserve does not run" }
           $installed = (Get-Item "$app\hidegit.exe").VersionInfo.ProductVersion
           if ($installed -notlike "$env:VERSION*") { throw "installed $installed, not $env:VERSION" }
+          # Over itself, as hideGit does to update.
+          # `-Wait` would wait for the hideGit it opens too.
+          $update = Start-Process $setup -PassThru -ArgumentList "/SILENT", "/reopen=yes", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART"
+          if (-not $update.WaitForExit(120000)) { throw "the update did not end" }
+          if (-not (Test-Path "$app\hidegit.exe")) { throw "the update left nothing in $app" }
+          Start-Sleep -Seconds 2
+          $open = Get-Process hidegit -ErrorAction SilentlyContinue
+          if ($open) { $open | Stop-Process -Force -PassThru | Wait-Process } else { Write-Warning "hideGit was not open after the update" }
           Start-Process "$app\unins000.exe" -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
 
       - uses: actions/upload-artifact@v7

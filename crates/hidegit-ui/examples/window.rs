@@ -18,7 +18,8 @@ use hidegit_app::conflicts::{OnDisk, Version};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage, UiError};
 use hidegit_app::state::{
-    DetailPane, DiffMode, Operation, PrState, Prompt, PromptField, PromptKind, Selection, Toast,
+    DetailPane, DiffMode, Offer, Operation, PrState, Prompt, PromptField, PromptKind, Selection,
+    Toast,
 };
 use hidegit_core::ask::{Question, Wanted};
 use hidegit_core::conflict::Resolution;
@@ -220,10 +221,11 @@ fn noting() -> Hidegit {
     let mut state = sample::history(2_000);
     let (title, body) = ("toast.autostash.title", "toast.autostash.body");
     state.app.note(title, body, &[]);
-    let (title, body) = ("toast.update.title", "toast.update.body");
+    let (title, body) = ("toast.update.found.title", "toast.update.found.body");
     let values: [(&str, &dyn Display); 2] = [("version", &"1.1.0"), ("current", &"1.0.0")];
     let note = state.app.note(title, body, &values);
-    note.link = Some("https://example.invalid".to_owned());
+    let page = Offer::Page("https://example.invalid".to_owned());
+    note.offers = vec![page, Offer::Install];
     state
 }
 
@@ -353,7 +355,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         details: "! [rejected] main -> main (fetch first)\nerror: failed to push some refs"
             .to_owned(),
         is_note: false,
-        link: None,
+        offers: Vec::new(),
     }];
     let mut welcome = sample::repository();
     welcome.app.repos.clear();

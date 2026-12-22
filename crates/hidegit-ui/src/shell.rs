@@ -13,16 +13,16 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
-use hidegit_app::state::{App as State, OpenRepo, Selection, Toast};
+use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
-use crate::bar::{Bar, branch_caption, sends};
+use crate::bar::{Bar, branch_caption, folder_name, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{
-    Accessible as _, Button, IconButton, Reads as _, Segmented, caption, prose, spoken,
+    Accessible as _, Button, IconButton, Reads as _, Segmented, prose, spoken,
 };
 use crate::detail::Detail;
 use crate::history::History;
@@ -506,11 +506,11 @@ impl Shell {
             .opening
             .iter()
             .map(|opening| {
-                let name = opening.path.file_name().map_or_else(
-                    || opening.path.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                line(name, text.get(opening.phase.key()).to_owned()).into_any_element()
+                line(
+                    folder_name(&opening.path),
+                    text.get(opening.phase.key()).to_owned(),
+                )
+                .into_any_element()
             })
             .collect();
         if let Some(cloning) = hidegit.cloning() {
@@ -527,6 +527,8 @@ impl Shell {
         lines
     }
 
+    /// With no repository at all. One that is on its way has a line of its own, and
+    /// those hideGit knows are in the list of the bar.
     fn welcome(&self, state: &State, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &state.text;
@@ -534,49 +536,6 @@ impl Shell {
             let act = self.sends(message);
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| act(window, cx)
         };
-        let recents: Vec<_> = state
-            .recents
-            .iter()
-            .enumerate()
-            .map(|(at, path)| {
-                let name: SharedString = path
-                    .file_name()
-                    .map_or_else(
-                        || path.display().to_string(),
-                        |name| name.to_string_lossy().into_owned(),
-                    )
-                    .into();
-                div()
-                    .id(("recent", at))
-                    .debug_selector(|| format!("recent-{at}"))
-                    .role(Role::Button)
-                    .aria_label(name.clone())
-                    .aria_description(path.display().to_string())
-                    .tab_index(0)
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(move |style| style.border_color(theme.accent))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.hover))
-                    .on_click(press(Message::OpenRepository(path.clone())))
-                    .child(icon(Icon::Folder, px(16.), theme.muted))
-                    .child(
-                        div().flex_1().min_w_0().child(name).child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(theme.muted)
-                                .child(path.display().to_string()),
-                        ),
-                    )
-            })
-            .collect();
         div()
             .id("welcome")
             .debug_selector(|| "welcome".into())
@@ -628,23 +587,7 @@ impl Shell {
                                 .icon(Icon::Remote)
                                 .on_click(press(Message::ClonePromptRequested)),
                             ),
-                    )
-                    .when(!recents.is_empty(), |page| {
-                        page.child(
-                            // Out by the rows' own padding, so that their icons
-                            // line up with the button above.
-                            div()
-                                .mx(px(-12.))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    caption(text.get("repositories.section.recent").to_owned(), cx)
-                                        .px_3(),
-                                )
-                                .children(recents),
-                        )
-                    }),
+                    ),
             )
     }
 
@@ -668,18 +611,24 @@ impl Shell {
             } else {
                 (Icon::Warning, theme.danger)
             };
-            let button = if let Some(link) = &toast.link {
-                let open = self.sends(Message::OpenUrl(link.clone()));
-                let label = text.get("toast.update.open").to_owned();
-                let button = Button::new(("toast-open", id), label).icon(Icon::External);
-                Some(button.on_click(move |_, window, cx| open(window, cx)))
-            } else if toast.is_note || (toast.advice.is_empty() && toast.details.is_empty()) {
-                None
-            } else {
+            let mut buttons: Vec<Button> = Vec::new();
+            for (at, offer) in toast.offers.iter().enumerate() {
+                let does = self.sends(offer.message());
+                let label = text.get(offer.label()).to_owned();
+                let button = Button::new(("toast-offer", id * 10 + at), label)
+                    .on_click(move |_, window, cx| does(window, cx));
+                buttons.push(match offer {
+                    Offer::Page(_) => button.icon(Icon::External).quiet(),
+                    Offer::Cancel => button.quiet(),
+                    Offer::Install | Offer::Restart => button.primary(),
+                });
+            }
+            if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
-                Some(button.on_click(move |_, window, cx| copy(window, cx)))
-            };
+                let button = button.on_click(move |_, window, cx| copy(window, cx));
+                buttons.push(button.quiet());
+            }
             div()
                 .id(("toast", id))
                 .debug_selector(|| format!("toast-{id}"))
@@ -740,7 +689,9 @@ impl Shell {
                             .child(spoken(("toast-words", id), toast.details.clone())),
                     )
                 })
-                .children(button.map(|button| div().flex().justify_end().child(button.quiet())))
+                .when(!buttons.is_empty(), |card| {
+                    card.child(div().flex().justify_end().gap_2().children(buttons))
+                })
         };
         Some(
             div()
@@ -899,6 +850,7 @@ impl Render for Shell {
                         )
                     })
                     .into_any_element(),
+                None if !state.opening.is_empty() => div().flex_1().into_any_element(),
                 None => self.welcome(state, cx).into_any_element(),
             })
             .children(self.toasts(state, cx))

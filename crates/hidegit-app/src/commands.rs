@@ -8,6 +8,7 @@
 use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
 use crate::tools::{FILES_KEY, Kind};
+use crate::updates::UpdateMessage;
 
 /// One entry.
 ///
@@ -68,6 +69,13 @@ pub const COMMANDS: &[Command] = &[
         section: "section.repositories",
         chord: Some("Cmd+,"),
         message: |_| Some(Message::SettingsRequested),
+    },
+    Command {
+        id: "updates",
+        title: "command.updates",
+        section: "section.repositories",
+        chord: None,
+        message: |_| Some(UpdateMessage::Look { asked: true }.into()),
     },
     Command {
         id: "shortcuts",

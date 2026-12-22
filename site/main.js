@@ -65,7 +65,7 @@ if (os) {
   if (card) document.querySelector("[data-primary-download]").href = card.href;
 }
 
-// Every release so far is a pre-release, and GitHub's "latest" skips those. So
+// The names of the files have the version in them. So
 // the links go to the releases page until the list says which files are newest.
 const matchers = {
   mac: (n) => n.endsWith("-macos-universal.dmg") || n.endsWith("-macos-universal.zip"),

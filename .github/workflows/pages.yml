@@ -27,9 +27,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Put the site together
         run: |
-          mkdir -p _site/assets/screenshots
+          mkdir -p _site
           cp -r site/. _site/
-          cp docs/screenshots/*.png _site/assets/screenshots/
           touch _site/.nojekyll
       - name: Build the documentation
         run: |
