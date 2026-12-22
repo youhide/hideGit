@@ -532,7 +532,7 @@ impl RenderOnce for Segmented {
                 let chosen = i == selected;
                 let on_change = self.on_change.clone();
                 let id = SharedString::from(format!("{}-{i}", self.id));
-                div()
+                let segment = div()
                     .id(id.clone())
                     .debug_selector(|| id.to_string())
                     .role(Role::Tab)
@@ -561,12 +561,10 @@ impl RenderOnce for Segmented {
                     .when(chosen, |segment| {
                         segment
                             .when(!glides, |segment| segment.bg(theme.accent))
-                            .text_color(theme.on_accent)
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!chosen, |segment| {
                         segment
-                            .text_color(theme.muted)
                             .hover(move |style| style.bg(theme.hover).text_color(theme.text))
                             .on_click(move |_, window, cx| on_change(i, window, cx))
                     })
@@ -580,9 +578,28 @@ impl RenderOnce for Segmented {
                                 .child(icon(*glyph, px(14.), color))
                         }
                         None => segment.child(label),
-                    })
+                    });
+                // Its colour follows the mark, or it would be dark before that is there.
+                motion::moves(("segment", i), selected, segment, move |segment, at| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let under = 1. - (at - i as f32).abs().min(1.);
+                    segment.text_color(blend(theme.muted, theme.on_accent, under))
+                })
             }))
     }
+}
+
+/// The colour `part` of the way from one to the other.
+fn blend(from: Hsla, to: Hsla, part: f32) -> Hsla {
+    let (from, to) = (from.to_rgb(), to.to_rgb());
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    gpui::Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+    .into()
 }
 
 /// How far from the first of `places` the mark is, and how wide, `at` being the number
