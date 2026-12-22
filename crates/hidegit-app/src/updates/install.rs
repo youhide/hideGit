@@ -8,7 +8,7 @@
 //! Only a copy that is its user's own replaces itself. What a package manager put
 //! there is the package manager's.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -21,6 +21,9 @@ use tempfile::TempDir;
 
 /// How the names of the folders for a download begin.
 const FOLDER: &str = "hidegit-update-";
+
+/// What says in such a folder that a hideGit is using it.
+const IN_USE: &str = "in-use";
 
 /// A hideGit that can be replaced by its user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,18 +66,24 @@ fn image(program: &Path, image: Option<PathBuf>, folder: Option<PathBuf>) -> Opt
 }
 
 /// Removes what an update left behind: the old hideGit, or a new one that never
-/// took its place.
+/// took its place. One that waits in another hideGit that is open stays.
 pub fn clean() {
     match this() {
         Some(Installed::Setup(_)) => {
             let known = fs::read_dir(std::env::temp_dir()).into_iter().flatten();
             for folder in known.flatten() {
-                if folder.file_name().to_string_lossy().starts_with(FOLDER) {
+                let is_ours = folder.file_name().to_string_lossy().starts_with(FOLDER);
+                if is_ours && !is_held(&folder.path().join(IN_USE)) {
                     let _ = fs::remove_dir_all(folder.path());
                 }
             }
         }
-        Some(installed) => remove(&installed.waiting()),
+        Some(installed) => {
+            let waiting = installed.waiting();
+            if !is_held(&waiting) {
+                remove(&waiting);
+            }
+        }
         None => {}
     }
 }
@@ -215,6 +224,9 @@ impl Installed {
 /// A newer hideGit, ready to take the place of this one.
 #[derive(Debug, Clone)]
 pub struct Prepared {
+    /// Tells every other hideGit that this one is waiting for it. Let go of first:
+    /// for Windows it is a file in the folder below.
+    _held: Option<Arc<File>>,
     installed: Installed,
     version: String,
     /// The Windows installer, and the folder it is in.
@@ -239,6 +251,8 @@ pub async fn prepare(
     // Its name is for a person to know the installer by, and never a path.
     let name = Path::new(&package.name).file_name();
     let path = folder.path().join(name.ok_or(io::ErrorKind::InvalidInput)?);
+    let in_use = File::create_new(folder.path().join(IN_USE))?;
+    let in_use = hold(in_use);
     let mut file = File::create_new(&path)?;
     update::download(&package, &mut file, &cancel, progress)
         .await
@@ -249,19 +263,30 @@ pub async fn prepare(
         // One at a time: a cancelled one takes a moment to end.
         static BUSY: Mutex<()> = Mutex::new(());
         let _busy = BUSY.lock().unwrap_or_else(|broken| broken.into_inner());
-        remove(&installed.waiting());
+        let waiting = installed.waiting();
+        if is_held(&waiting) {
+            let why =
+                "another hideGit that is open has a new version ready: restart or quit that one";
+            return Err(io::Error::other(why));
+        }
+        remove(&waiting);
         let ready = installed
             .unpack(&path)
             .and_then(|()| installed.check(&version));
         if let Err(error) = ready {
-            remove(&installed.waiting());
+            remove(&waiting);
             return Err(error);
         }
         let setup = matches!(installed, Installed::Setup(_));
+        let held = match setup {
+            true => in_use,
+            false => File::open(&waiting).ok().and_then(hold),
+        };
         Ok(Prepared {
             installed,
             version,
             setup: setup.then(|| (Arc::new(folder), path)),
+            _held: held.map(Arc::new),
         })
     };
     tokio::task::spawn_blocking(work)
@@ -277,6 +302,7 @@ impl Prepared {
             installed: Installed::Program(PathBuf::from("/nowhere/hidegit")),
             version: "9.0.0".to_owned(),
             setup: None,
+            _held: None,
         }
     }
 
@@ -332,6 +358,18 @@ fn is_writable(folder: &Path) -> bool {
         .prefix(".hidegit-")
         .tempfile_in(folder)
         .is_ok()
+}
+
+/// Marks a file or a folder as in use for as long as what this returns is there. The
+/// system forgets it with the program, however that ends. `None` where it cannot.
+fn hold(file: File) -> Option<File> {
+    file.try_lock_shared().is_ok().then_some(file)
+}
+
+/// Whether a hideGit that is running holds it.
+fn is_held(path: &Path) -> bool {
+    let tried = File::open(path).map(|file| file.try_lock());
+    matches!(tried, Ok(Err(TryLockError::WouldBlock)))
 }
 
 /// A folder, a file, or nothing.
@@ -533,6 +571,7 @@ mod tests {
             installed: installed.clone(),
             version: "9.0.0".to_owned(),
             setup: None,
+            _held: None,
         };
         assert_eq!(prepared.opens(), Some(program.clone()));
         prepared.apply(true).unwrap();
@@ -553,6 +592,28 @@ mod tests {
         installed.unpack(&tarball(folder.path(), "0.0.1")).unwrap();
         let why = installed.check("9.0.0").unwrap_err().to_string();
         assert!(why.contains("hidegit 0.0.1"), "{why}");
+    }
+
+    #[test]
+    fn what_waits_in_a_hidegit_that_is_open_is_known_to_the_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let waiting = folder.path().join(".hidegit.update");
+        assert!(!is_held(&waiting), "there is none");
+        fs::write(&waiting, "new").unwrap();
+        assert!(!is_held(&waiting), "left behind");
+
+        let held = hold(File::open(&waiting).unwrap());
+        assert!(held.is_some());
+        assert!(is_held(&waiting));
+        fs::rename(&waiting, folder.path().join("hidegit")).unwrap();
+        drop(held);
+        assert!(!is_held(&folder.path().join("hidegit")));
+        // The one of macOS is a folder.
+        #[cfg(unix)]
+        {
+            let held = hold(File::open(folder.path()).unwrap());
+            assert!(held.is_some() && is_held(folder.path()));
+        }
     }
 
     #[cfg(unix)]
