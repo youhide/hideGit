@@ -10836,7 +10836,9 @@ mod tests {
                 let _ = app.update(message);
             }
         }
-        let opened: Vec<_> = app.app.repos.iter().map(|repo| repo.path.clone()).collect();
+        // Windows has two ways to write a path, and `canonicalize` gives the longer one.
+        let opened = app.app.repos.iter().map(|repo| &repo.path);
+        let opened: Vec<_> = opened.map(|path| path.canonicalize().unwrap()).collect();
         assert_eq!(opened, paths);
         assert_eq!(app.app.active, Some(1), "the last one is on screen");
     }
