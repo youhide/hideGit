@@ -189,7 +189,12 @@ impl Installed {
             Self::Setup(_) => return Ok(()),
             Self::Image(_) | Self::Program(_) => {
                 let said = run(Command::new(&new).arg("--version"))?;
-                said.trim().trim_start_matches("hidegit ").to_owned()
+                // The start of an AppImage has warnings, and says them there too.
+                let mut lines = said
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("hidegit "));
+                let found = lines.find(|found| found.trim() == version);
+                found.unwrap_or(&said).to_owned()
             }
         };
         if found.trim() != version {
@@ -487,7 +492,8 @@ mod tests {
     fn tarball(folder: &Path, version: &str) -> PathBuf {
         let stage = folder.join("hidegit-9.0.0-linux-x86_64");
         fs::create_dir(&stage).unwrap();
-        let program = format!("#!/bin/sh\necho a warning >&2\necho hidegit {version}\n");
+        let program =
+            format!("#!/bin/sh\necho a warning\necho another >&2\necho hidegit {version}\n");
         fs::write(stage.join("hidegit"), program).unwrap();
         let file = folder.join("hidegit-9.0.0-linux-x86_64.tar.gz");
         run(Command::new("tar")
@@ -521,7 +527,7 @@ mod tests {
         prepared.apply(true).unwrap();
         assert_eq!(
             run(Command::new(&program).arg("--version")).unwrap(),
-            "hidegit 9.0.0\n"
+            "a warning\nhidegit 9.0.0\n"
         );
         assert!(!installed.waiting().exists());
         assert!(prepared.apply(true).is_err(), "there is no other");
@@ -534,7 +540,8 @@ mod tests {
         let program = home.path().join("hidegit");
         let installed = Installed::Program(program);
         installed.unpack(&tarball(folder.path(), "0.0.1")).unwrap();
-        assert!(installed.check("9.0.0").is_err());
+        let why = installed.check("9.0.0").unwrap_err().to_string();
+        assert!(why.contains("hidegit 0.0.1"), "{why}");
     }
 
     #[cfg(unix)]
