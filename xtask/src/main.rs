@@ -118,9 +118,16 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What `cargo run` says of this package now. Worktrees that share a target folder can
+/// be given each other's `xtask`, which knows only where, and of which version, it was
+/// compiled.
+fn told(name: &str, compiled: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| compiled.to_owned())
+}
+
 /// The workspace root. `xtask/` sits directly inside it.
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(&told("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR")))
         .parent()
         .expect("xtask/ always has a parent directory")
         .to_path_buf()
@@ -292,7 +299,10 @@ fn bundle_macos(root: &Path) -> Result<()> {
     fs::create_dir_all(contents.join("Resources"))?;
 
     let template = root.join("packaging/macos/Info.plist");
-    let plist = fs::read_to_string(&template)?.replace("$VERSION", env!("CARGO_PKG_VERSION"));
+    let plist = fs::read_to_string(&template)?.replace(
+        "$VERSION",
+        &told("CARGO_PKG_VERSION", env!("CARGO_PKG_VERSION")),
+    );
     fs::write(contents.join("Info.plist"), plist)?;
 
     // fs::copy carries the executable bit across on Unix.

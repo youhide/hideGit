@@ -24,7 +24,17 @@ trap 'rm -rf "$stage" "$stage.programs"' EXIT
 lipo -create -output target/release/hidegit \
     "$target/aarch64-apple-darwin/release/hidegit" \
     "$target/x86_64-apple-darwin/release/hidegit"
+rm -rf target/release/bundle
 cargo run --locked -p xtask -- bundle-macos
+# What is about to be signed is this program, with this version and this icon.
+made=target/release/bundle/hideGit.app/Contents
+[[ $(plutil -extract CFBundleShortVersionString raw "$made/Info.plist") == "$version" ]] \
+    || { echo "the application is not version $version" >&2; exit 1; }
+# The signature changes the file, and not the identifier the linker gave each half.
+halves() { xcrun dwarfdump --uuid "$1" | cut -d ' ' -f 2,3; }
+[[ $(halves target/release/hidegit) == "$(halves "$made/MacOS/hidegit")" ]] \
+    || { echo "the application is not the program that was built" >&2; exit 1; }
+cmp assets/generated/hidegit.icns "$made/Resources/hidegit.icns"
 app=$stage/hideGit.app
 ditto target/release/bundle/hideGit.app "$app"
 # The Git that steps in on a Mac that has none, or only an old one.
