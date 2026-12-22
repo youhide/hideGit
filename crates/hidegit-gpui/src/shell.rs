@@ -10,7 +10,7 @@ use gpui::{
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
-use hidegit_app::layout::Split;
+use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{
@@ -27,6 +27,7 @@ use crate::detail::Detail;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
+use crate::layers::Layers;
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -40,6 +41,7 @@ pub struct Shell {
     changes: Entity<Changes>,
     history: Entity<History>,
     detail: Entity<Detail>,
+    layers: Entity<Layers>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
@@ -73,11 +75,12 @@ impl Shell {
             // until the next click: a panel that closes takes its focus along.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             // Said once when the window opens too, with nothing changed.
-            cx.observe_window_appearance(window, move |_, window, cx| {
+            cx.observe_window_appearance(window, move |this, window, cx| {
                 let now = window.appearance();
                 if now != appearance {
                     appearance = now;
-                    cx.set_global(Theme::for_appearance(now));
+                    let chosen = Theme::chosen(&this.model.read(cx).state().app, now);
+                    cx.set_global(chosen);
                     window.refresh();
                 }
             }),
@@ -89,6 +92,7 @@ impl Shell {
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
+            layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
             model,
             past: false,
             focus,
@@ -140,6 +144,13 @@ impl Shell {
         });
     }
 
+    /// Whether the history takes the whole window. Only while it is the commit
+    /// that is selected: what is selected to the right of it would be hidden.
+    fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
+        let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
+        self.past && commit && state.layout.wide_history()
+    }
+
     fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let text = &state.text;
@@ -152,14 +163,19 @@ impl Shell {
         let this = cx.entity();
         div()
             .debug_selector(|| "column".into())
-            .flex_none()
+            .map(|column| {
+                if self.wide(state, repo) {
+                    column.flex_1().min_w_0()
+                } else {
+                    column.flex_none().w(px(state.layout.sidebar()))
+                }
+            })
             .h_full()
-            .w(px(state.layout.sidebar()))
             .flex()
             .flex_col()
             .bg(theme.sidebar)
             .child(
-                div().flex_none().p_2().child(
+                div().flex_none().p_2().max_w(px(Layout::SIDEBAR)).child(
                     Segmented::new(
                         "view",
                         [changes, text.get("view.history").to_owned()],
@@ -774,17 +790,19 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(self.column(state, repo, cx))
-                    .child(self.divider(state, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.selected(state, index, repo, cx)),
-                    )
+                    .when(!self.wide(state, repo), |row| {
+                        row.child(self.divider(state, cx)).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.selected(state, index, repo, cx)),
+                        )
+                    })
                     .into_any_element(),
                 None => self.welcome(state, cx).into_any_element(),
             })
             .children(self.toasts(state, cx))
+            .child(self.layers.clone())
             .when(chrome::draws_frame(window), |frame| {
                 frame.child(chrome::resize_edges())
             })

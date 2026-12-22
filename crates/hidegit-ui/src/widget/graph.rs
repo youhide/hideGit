@@ -19,7 +19,7 @@ use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Vector, mouse}
 use crate::format;
 use crate::message::RepoMessage;
 use crate::metrics;
-use crate::state::{GraphView, ROW_HEIGHT, Selection};
+use crate::state::{GraphView, ROW_HEIGHT, Selection, Thumb};
 use crate::theme::Palette;
 
 /// Horizontal distance between lanes.
@@ -43,12 +43,6 @@ const SCROLLBAR_WIDTH: f32 = 8.0;
 /// Wider than the bar it draws, because an 8px target is a target people miss —
 /// and missing it selects a commit, which is the wrong thing to do by accident.
 const SCROLLBAR_HIT: f32 = 16.0;
-
-/// The shortest the thumb is allowed to get.
-///
-/// At a hundred thousand commits the proportional height is under a pixel, and
-/// a thumb nobody can grab is the same as no thumb.
-const MIN_THUMB: f32 = 24.0;
 
 /// How far the pointer must travel before a press becomes a drag.
 ///
@@ -99,18 +93,6 @@ pub struct GraphCanvas<'a> {
     pub cache: Rc<canvas::Cache>,
 }
 
-/// Where the scrollbar's thumb is, and how far it can travel.
-///
-/// `None` when everything fits, which is also when no scrollbar is drawn — the
-/// two have to agree or the bar would be draggable while invisible.
-#[derive(Debug, Clone, Copy)]
-struct Thumb {
-    top: f32,
-    height: f32,
-    /// The distance the top may move, so a position maps back to a fraction.
-    travel: f32,
-}
-
 /// What the canvas remembers between events.
 ///
 /// A drag has to survive the cursor leaving the widget — releasing the button
@@ -139,31 +121,7 @@ struct Press {
 impl GraphCanvas<'_> {
     /// The scrollbar's geometry, or `None` when there is nothing to scroll.
     fn thumb(&self, height: f32) -> Option<Thumb> {
-        // Sized against the total reachable commits, not just the loaded ones,
-        // so the thumb does not jump as pages arrive.
-        let total = self.view.total.max(self.view.commits.len()).max(1) as f32;
-        let visible = self.viewport_rows.max(1) as f32;
-        if visible >= total {
-            return None;
-        }
-
-        let thumb_height = (visible / total * height).max(MIN_THUMB);
-        let travel = (height - thumb_height).max(0.0);
-        let progress = (self.view.scroll / (total - visible)).clamp(0.0, 1.0);
-
-        Some(Thumb {
-            top: progress * travel,
-            height: thumb_height,
-            travel,
-        })
-    }
-
-    /// The scroll fraction a thumb top of `y` corresponds to.
-    fn fraction_at(&self, y: f32, thumb: Thumb) -> f32 {
-        if thumb.travel <= 0.0 {
-            return 0.0;
-        }
-        (y / thumb.travel).clamp(0.0, 1.0)
+        self.view.thumb(self.viewport_rows, height)
     }
 
     /// The row index under a point, or `None` past the end of history.
@@ -213,7 +171,7 @@ impl canvas::Program<RepoMessage> for GraphCanvas<'_> {
                 iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                     let y = cursor.position()?.y - bounds.y;
                     let thumb = self.thumb(bounds.height)?;
-                    let fraction = self.fraction_at(y - grab, thumb);
+                    let fraction = thumb.fraction_at(y - grab);
                     return Some(
                         canvas::Action::publish(RepoMessage::GraphScrolledTo(fraction))
                             .and_capture(),
@@ -282,7 +240,10 @@ impl canvas::Program<RepoMessage> for GraphCanvas<'_> {
                     mouse::ScrollDelta::Lines { y, .. } => -y * ROW_HEIGHT * 3.0,
                     mouse::ScrollDelta::Pixels { y, .. } => -y,
                 };
-                Some(canvas::Action::publish(RepoMessage::GraphScrolled(pixels)).and_capture())
+                Some(
+                    canvas::Action::publish(RepoMessage::GraphScrolled(pixels / ROW_HEIGHT))
+                        .and_capture(),
+                )
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 // The scrollbar takes the click before the rows do. Without
@@ -292,19 +253,10 @@ impl canvas::Program<RepoMessage> for GraphCanvas<'_> {
                 if let Some(thumb) = self.thumb(bounds.height)
                     && position.x >= bounds.width - SCROLLBAR_HIT
                 {
-                    let on_thumb = (thumb.top..thumb.top + thumb.height).contains(&position.y);
-
-                    // Clicking the track jumps the thumb under the cursor and
-                    // then drags from its middle, so the page follows the
-                    // pointer instead of leaping once and stopping.
-                    let grab = if on_thumb {
-                        position.y - thumb.top
-                    } else {
-                        thumb.height / 2.0
-                    };
+                    let grab = thumb.grab(position.y);
                     state.grab = Some(grab);
 
-                    let fraction = self.fraction_at(position.y - grab, thumb);
+                    let fraction = thumb.fraction_at(position.y - grab);
                     return Some(
                         canvas::Action::publish(RepoMessage::GraphScrolledTo(fraction))
                             .and_capture(),
