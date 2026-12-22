@@ -12,6 +12,7 @@ Layout sketches are structural, not visual design.
 - [Application state](#application-state)
 - [Main window](#main-window)
 - [Diff view](#diff-view)
+- [Opening things elsewhere](#opening-things-elsewhere)
 - [Conflict resolver](#conflict-resolver)
 - [Rebase plan](#rebase-plan)
 - [PR panel](#pr-panel)
@@ -405,8 +406,9 @@ left, the selected file's diff on the right.
   reader has to pair up themselves.
 - Status is carried by a glyph (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour, so the list
   reads without hue.
-- Untracked files have no diff to show — nothing in the repository has ever seen them — so the
-  pane says so rather than rendering every line as an addition against nothing.
+- An untracked file has no diff, because nothing in the repository has ever seen it. The GPUI window
+  shows what it holds, with every line as added; the iced one says there is nothing to compare. A file
+  over 20 MB is not read, and a symbolic link is not followed.
 - A clean working directory says *"Nothing to commit"* and what that means, per the empty-state
   rule below.
 
@@ -448,6 +450,13 @@ open. Subject and description are separate fields; `Enter` in the subject commit
 - The Commit button says why it is unavailable rather than leaving it to be guessed: *"A summary is
   required"*, *"Nothing staged"*, *"A rebase in progress"*.
 - A failed commit keeps the message. A rejected hook must not cost the user what they wrote.
+- **The last commit can be undone**, in the GPUI window. A line under the Commit button names the
+  commit just made and offers Undo, which moves the branch back to its parent, leaves the changes
+  staged and puts the message back in the composer, unless another has been begun there. It is
+  offered only for a commit made here in this session, while it is still where `HEAD` is, no remote
+  branch points at it and nothing is in progress. Where `HEAD` is, and that no remote has it, are
+  checked again when it runs. The first commit of a repository has no parent to go back to, so
+  undoing it is refused.
 
 ## Layers over the screen
 
@@ -525,7 +534,27 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
   content should be reads as corruption, and naming what is missing is the whole fix. Read once, at
   open — neither half of the question changes while a repository is on screen, and a toast that came
   back on every file save would be worse than what it reports
-- Syntax highlighting deferred past M1 — correct diffing first
+- **A picture is shown, not described**, in the GPUI window: before and after side by side, or the one
+  version there is when it was added or deleted. Either version over 20 MB is left unread, and the pane
+  says so
+
+## Opening things elsewhere
+
+In the GPUI window, a repository or a file opens in the editor, the terminal or the file manager, from
+the file's menu, the command palette or the suggestions for a clean working directory.
+
+- hideGit looks for the editors and terminals it knows and offers the ones installed. Settings, under
+  **Open in**, chooses between them, and `config.toml` keeps the choice:
+
+  ```toml
+  [tools]
+  editor = "zed"
+  terminal = "ghostty"
+  ```
+
+  An empty or missing value takes the first one found.
+- Each program is started directly, with the absolute path as one argument. No shell reads it.
+- hideTerm is offered from the version after 0.1.17, the first that can be told where to start.
 
 ## Conflict resolver
 
@@ -706,6 +735,8 @@ platform and absent on two.
 | `Cmd+Shift+O` | Clone repository — checked before the unshifted `O`, or it would open a picker |
 | `Cmd+1` … `Cmd+9` | Switch repository tab. Past the last tab does nothing rather than clamping to it |
 | `Cmd+,` | Settings |
+| `Cmd+Shift+E` | Open in the editor |
+| `Cmd+Shift+T` | Open in the terminal |
 | `Cmd+/` | This table, on screen. Modified deliberately: a bare `?`, which terminal tools use, would hit the same hazard `Space` did and open the reference instead of typing the first character of a commit message |
 | **Navigation** | |
 | `↑` / `↓` | Move selection in the focused list |
@@ -882,7 +913,8 @@ clips a label that truncation had already called short enough. A compile-time as
 ## Theming
 
 Dark is the default and is designed first. Light is a designed theme, not an inverted dark one —
-`hidegit-light` ships alongside it, selected with `theme.name` in `config.toml`.
+`hidegit-light` ships alongside it, selected with `theme.name` in `config.toml`. `theme.name = "system"`,
+the default, follows the system.
 
 What "not inverted" means concretely, since it is easy to say and easy to skip:
 

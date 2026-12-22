@@ -183,6 +183,16 @@ cost the arithmetic scroll mapping, which is what keeps scrolling a 100,000-comm
 
 **Target: 60fps scrolling on a 100,000-commit repository.**
 
+The GPUI window meets it on a Mac, in a release build: 600 frames of scrolling through 100,000 commits
+with `cargo run --release -p hidegit-gpui --features fixtures --example scroll`.
+
+| Form | Between frames, median | Work in a frame: median / 95% / worst | Frames over 25 ms |
+|---|---|---|---|
+| Column | 16.67 ms | 2.67 / 3.79 / 4.97 ms | 0 |
+| Whole window | 16.67 ms | 10.55 / 15.70 / 27.43 ms | 5 |
+
+The whole-window form has little room left: a slower machine would drop frames there first.
+
 Measured, not assumed. `cargo bench -p hidegit-core` builds a 100,000-commit repository with
 `git fast-import` and times the layout against it. On an Apple M4 Max, macOS 15, release build:
 

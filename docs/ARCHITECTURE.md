@@ -172,6 +172,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
+    fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
+    fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
     fn status(&self) -> Result<WorktreeStatus, GitError>;
     fn remotes(&self) -> Result<Vec<Remote>, GitError>;
     fn stashes(&self) -> Result<Vec<StashEntry>, GitError>;
@@ -180,6 +182,7 @@ pub trait GitBackend: Send + Sync + Debug {
     fn uses_lfs(&self) -> Result<bool, GitError>;
     fn divergence(&self) -> Result<HashMap<String, Divergence>, GitError>;
     fn blame(&self, path: &Path, at: ObjectId) -> Result<Blame, GitError>;
+    fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError>;
     fn invalidate(&self);
 
     // ---- write: git CLI -----------------------------------------------
@@ -212,6 +215,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn merge(&self, from: &str, opts: &MergeOpts) -> Result<MergeOutcome, GitError>; // M5
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError>;    // M5
     fn cherry_pick(&self, ids: &[ObjectId]) -> Result<SequenceOutcome, GitError>;    // M5
+    fn reset(&self, target: &StartPoint, mode: ResetMode) -> Result<(), GitError>;   // M5
+    fn undo_commit(&self, id: ObjectId) -> Result<(), GitError>;
 }
 ```
 
@@ -716,6 +721,9 @@ Some of these deserve emphasis:
   real maintenance cost, and anything unrecognised falls back to the verbatim `Command` error: a
   phrase we stop recognising degrades to "here is exactly what git said" rather than to a confident
   wrong diagnosis.
+- **`TooLarge`** is a file over 20 MB, which `sides` and `untracked` do not read into memory.
+- **`NotUndoable`** is `undo_commit` refusing: the commit is no longer where `HEAD` is, a remote branch
+  points at it, or it does not have exactly one parent.
 - **`Command`** carries the argument vector and raw stderr so a bug report contains what is needed
   to reproduce it. `status` is `None` when the process was killed by a signal.
 - **`Gix`** boxes its source and names the operation, because gitoxide has no crate-wide error type
@@ -734,7 +742,7 @@ Paths come from `directories`, so each platform gets its conventional location.
 
 | What | Location | Format |
 |---|---|---|
-| Settings, repository list, alert preferences | Config dir | TOML — `AlertPrefs` is defined in `hidegit-forge`, so config and UI share one definition |
+| Settings, repository list, alert preferences, `[tools]` | Config dir | TOML — `AlertPrefs` is defined in `hidegit-forge`, so config and UI share one definition |
 | Graph layout cache, avatars, forge response cache | Cache dir | Binary; safe to delete |
 | Window geometry, recent repositories | Data dir | TOML |
 | **Tokens** | **OS keychain** | Never a file |
@@ -761,6 +769,10 @@ Geometry means size **and position**. It did not: `x` and `y` were read at start
 window and written back unchanged, because only resizes were listened for. iced has a
 `resize_events()` helper and no `move_events()` to match it, so the moves are filtered out of the
 full window event stream — which is the whole reason the position was missed.
+
+The GPUI window also keeps **which display** it was on, because macOS measures a window's position from
+its own display. It saves half a second after the window stops moving. A position that no display would
+show any more is dropped, and the window opens in the middle.
 
 ## Testing strategy
 
