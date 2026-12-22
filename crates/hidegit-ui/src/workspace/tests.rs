@@ -229,12 +229,17 @@ fn those_that_are_not_there_yet_say_where_they_come_from(cx: &mut TestAppContext
 fn the_dialog_takes_addresses_and_says_what_becomes_of_a_folder(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::gathering());
     let heard = bench.heard();
+    // A folder is written the way the system writes it, and what is heard is JSON.
+    let at = |name: &str| {
+        let path = std::path::Path::new("/work").join(name);
+        path.display().to_string().replace('\\', r"\\")
+    };
     for said in [
-        "/work/app stays as it is",
-        "Not committed there: 3. Commits not pushed: 2",
-        "/work/infra is moved here with everything in it",
+        format!("{} stays as it is", at("app")),
+        "Not committed there: 3. Commits not pushed: 2".to_owned(),
+        format!("{} is moved here with everything in it", at("infra")),
     ] {
-        assert!(heard.contains(said), "“{said}” is not in {heard}");
+        assert!(heard.contains(&said), "“{said}” is not in {heard}");
     }
     assert!(!bench.draws("gather-move-2"), "it has other worktrees");
     bench.click("gather-move-1");
