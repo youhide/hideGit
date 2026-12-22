@@ -29,7 +29,7 @@ use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
 use crate::outside;
-use crate::resolver::Resolver;
+use crate::resolver::{Resolver, WholeFile};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
@@ -44,11 +44,15 @@ pub struct Shell {
     detail: Entity<Detail>,
     layers: Entity<Layers>,
     resolver: Entity<Resolver>,
+    whole: Entity<WholeFile>,
     /// Which of the column's views is up. It follows the selection, and stays
     /// where it is for a stash or a pull request, which belong to neither.
     past: bool,
     /// What has the keyboard when no field does.
     focus: FocusHandle,
+    /// Has it when what is on the right does and none of its controls: from here
+    /// Tab goes on inside it, and not from the top of the window.
+    side: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
 
@@ -75,7 +79,10 @@ impl Shell {
             }),
             // Something always has to have the keyboard, or no shortcut is heard
             // until the next click: a panel that closes takes its focus along.
-            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+            cx.on_focus_lost(window, |this, window, cx| {
+                let near = window.focus_lost_restore_target(cx);
+                window.focus(&near.unwrap_or_else(|| this.focus.clone()), cx);
+            }),
             // Said once when the window opens too, with nothing changed.
             cx.observe_window_appearance(window, move |this, window, cx| {
                 let now = window.appearance();
@@ -96,9 +103,11 @@ impl Shell {
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
             layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
             resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
+            whole: cx.new(|cx| WholeFile::new(model.clone(), cx)),
             model,
             past: false,
             focus,
+            side: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -145,6 +154,27 @@ impl Shell {
                 model.send(Message::Repo(index, select), window, cx);
             }
         });
+    }
+
+    /// Into what is open on the right, or back out of it. Out of a pull request
+    /// or a stash there is one step more, to what the column shows.
+    fn turn(&mut self, turn: keys::Turn, window: &mut Window, cx: &mut Context<Self>) {
+        if turn == keys::Turn::In {
+            window.focus(&self.side, cx);
+            window.focus_next(cx);
+            if !self.side.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        if !self.focus.is_focused(window) {
+            return window.focus(&self.focus, cx);
+        }
+        let repo = self.model.read(cx).state().app.active_repo();
+        let selection = repo.and_then(|repo| repo.selection.as_ref());
+        if let Some(Selection::Stash(_) | Selection::PullRequest(_)) = selection {
+            self.show(self.past, window, cx);
+        }
     }
 
     /// Whether the history takes the whole window. Only while it is the commit
@@ -246,6 +276,9 @@ impl Shell {
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
         if repo.resolving().is_some() {
             return self.resolver.clone().into_any_element();
+        }
+        if repo.choosing().is_some() {
+            return self.whole.clone().into_any_element();
         }
         let clean = repo.status.is_clean() && !repo.state.is_in_progress();
         if clean && matches!(repo.selection, Some(Selection::WorkingDirectory) | None) {
@@ -790,7 +823,12 @@ impl Render for Shell {
             true
         };
 
-        keys::shell(&self.model, &self.focus, step, cx)
+        let this = cx.entity();
+        let turn = move |turn, window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.turn(turn, window, cx));
+        };
+
+        keys::shell(&self.model, &self.focus, step, turn, cx)
             .debug_selector(|| "shell".into())
             .flex()
             .flex_col()
@@ -808,6 +846,7 @@ impl Render for Shell {
                     .when(!self.wide(state, repo), |row| {
                         row.child(self.divider(state, cx)).child(
                             div()
+                                .track_focus(&self.side)
                                 .flex_1()
                                 .min_w_0()
                                 .child(self.selected(state, index, repo, cx)),

@@ -33,7 +33,7 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-def
 
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["executor"] }
-hidegit-core = { workspace = true, features = ["fake"] }
+hidegit-core = { workspace = true, features = ["fake", "fixture"] }
 hidegit-forge = { workspace = true, features = ["fake"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }

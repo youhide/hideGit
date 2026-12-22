@@ -15,7 +15,7 @@ use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StashEntry, Submodule, Worktree,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Submodule, Worktree,
     WorktreeStatus,
 };
 use crate::ops::{
@@ -23,7 +23,7 @@ use crate::ops::{
     ForceMode, MergeOpts, MergeOutcome, Patch, ProgressSink, PullOpts, PullOutcome, PushOutcome,
     PushSpec, RebaseAction, RebasePaused, RebasePlan, RebaseStep, ResetMode, SearchQuery,
     SearchResults, SequenceControl, SequenceOutcome, StartPoint, StashOp, StashOutcome,
-    SubmoduleUpdate, TagSpec, WorktreeSpec,
+    SubmoduleUpdate, TagSpec, Take, WorktreeSpec,
 };
 use crate::process::GitCommand;
 
@@ -111,6 +111,14 @@ impl HybridBackend {
     /// sees what just happened.
     fn write(&self, command: GitCommand) -> Result<(), GitError> {
         command.cwd(&self.workdir).takes_locks().run()?;
+        self.invalidate();
+        Ok(())
+    }
+
+    /// Like [`Self::write`], with what the command reads.
+    fn feed(&self, command: GitCommand, input: &[u8]) -> Result<(), GitError> {
+        let command = command.cwd(&self.workdir).takes_locks();
+        command.run_with_stdin(Some(input))?;
         self.invalidate();
         Ok(())
     }
@@ -426,7 +434,7 @@ impl GitBackend for HybridBackend {
 
         // `--all` so a path that names a deleted file records the deletion
         // rather than being skipped for not existing.
-        self.write(GitCommand::new("add").arg("--all").operands(paths))
+        self.write(GitCommand::new("add").arg("--all").paths(paths))
     }
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
@@ -447,14 +455,14 @@ impl GitBackend for HybridBackend {
             return self.write(
                 GitCommand::new("rm")
                     .args(["--cached", "--quiet", "-r"])
-                    .operands(paths),
+                    .paths(paths),
             );
         }
 
         self.write(
             GitCommand::new("restore")
                 .args(["--staged", "--source=HEAD"])
-                .operands(paths),
+                .paths(paths),
         )
     }
 
@@ -474,11 +482,7 @@ impl GitBackend for HybridBackend {
             .partition(|p| status.untracked.iter().any(|u| u == *p));
 
         if !tracked.is_empty() {
-            self.write(
-                GitCommand::new("restore")
-                    .arg("--worktree")
-                    .operands(&tracked),
-            )?;
+            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
         }
         if !untracked.is_empty() {
             // `-d` because an untracked entry may be a whole directory: the
@@ -486,7 +490,7 @@ impl GitBackend for HybridBackend {
             self.write(
                 GitCommand::new("clean")
                     .args(["--force", "-d", "--quiet"])
-                    .operands(&untracked),
+                    .paths(&untracked),
             )?;
         }
 
@@ -1213,6 +1217,48 @@ impl GitBackend for HybridBackend {
             return Ok(SequenceOutcome::Completed);
         }
         self.sequence_state()
+    }
+
+    fn conflict_stages(&self, path: &Path) -> Result<Stages, GitError> {
+        gix_read::conflict_stages(&self.repo(), path)
+    }
+
+    fn take(&self, path: &Path, take: Take) -> Result<(), GitError> {
+        self.guard_index()?;
+        let stages = self.conflict_stages(path)?;
+        let stage = match take {
+            Take::Ours => stages.ours,
+            Take::Theirs => stages.theirs,
+            Take::Neither => {
+                let remove = GitCommand::new("rm").args(["--force", "--quiet"]);
+                return self.write(remove.paths([path]));
+            }
+        };
+        let stage = stage.ok_or_else(|| GitError::NoSuchSide(path.to_owned()))?;
+
+        // The index first, by id. `git checkout --ours` and an `add` would do for
+        // a file, but adding a submodule records the commit that is checked out
+        // in it, whichever side was asked for.
+        let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+        let id = stage.id.to_hex();
+        let mut entries = format!("0 {}\t", "0".repeat(id.len())).into_bytes();
+        entries.extend_from_slice(&name);
+        entries.extend_from_slice(format!("\0{:06o} {id} 0\t", stage.mode).as_bytes());
+        entries.extend_from_slice(&name);
+        entries.push(0);
+        self.feed(
+            GitCommand::new("update-index").args(["-z", "--index-info"]),
+            &entries,
+        )?;
+
+        // And from there to the disk, through whatever filters the file has. A
+        // submodule keeps the commit it has checked out, as after any merge.
+        let mut names = name.to_vec();
+        names.push(0);
+        self.feed(
+            GitCommand::new("checkout-index").args(["--force", "-z", "--stdin"]),
+            &names,
+        )
     }
 
     fn rebase_paused(&self) -> Result<Option<RebasePaused>, GitError> {

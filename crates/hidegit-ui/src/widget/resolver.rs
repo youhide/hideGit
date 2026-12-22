@@ -21,6 +21,8 @@ use crate::state::Resolver;
 use crate::theme::Palette;
 use crate::widget::common;
 use crate::widget::text_area::text_area;
+use hidegit_app::conflicts::{OnDisk, Whole};
+use hidegit_core::ops::Take;
 
 /// Monospaced, because every pane here is source code.
 const CODE: Font = Font::MONOSPACE;
@@ -35,25 +37,7 @@ pub fn view<'a>(
     palette: &'a Palette,
 ) -> Element<'a, RepoMessage> {
     let Some(region) = resolver.focused_region() else {
-        // A conflicted path with no markers in it: a binary file, or one
-        // already resolved by hand. Neither is an error, and neither has
-        // anything for the panes to show.
-        return container(
-            column![
-                text("Nothing to resolve in this file")
-                    .size(metrics::text::BODY)
-                    .color(palette.text),
-                text(
-                    "It has no conflict markers — it may be binary, or already resolved by hand. \
-                     Stage it to accept it as it is."
-                )
-                .size(metrics::text::LABEL)
-                .color(palette.muted),
-            ]
-            .spacing(6),
-        )
-        .center(Fill)
-        .into();
+        return Space::new().into();
     };
 
     let chosen = resolver
@@ -69,6 +53,48 @@ pub fn view<'a>(
         footer(resolver, state, conflicted_paths, palette),
     ]
     .height(Fill)
+    .into()
+}
+
+/// A path that is settled as a whole. Plain, because this window is on its way
+/// out: it only has to leave nobody stuck.
+pub fn whole<'a>(whole: &'a Whole, palette: &'a Palette) -> Element<'a, RepoMessage> {
+    let choice = |label: &'a str, message: RepoMessage| {
+        button(text(label).size(metrics::text::LABEL))
+            .padding([5, 10])
+            .style(move |_, status| preset_style(false, status, palette))
+            .on_press(message)
+    };
+    let mut choices = row![].spacing(8);
+    for (label, take) in [
+        ("Take ours", Take::Ours),
+        ("Take theirs", Take::Theirs),
+        ("Delete the file", Take::Neither),
+    ] {
+        if whole.can_take(take) {
+            choices = choices.push(choice(label, RepoMessage::ConflictTaken(take)));
+        }
+    }
+    if whole.disk == OnDisk::Ready {
+        choices = choices.push(choice(
+            "Use the file as it is on disk",
+            RepoMessage::ConflictTakenAsIs,
+        ));
+    }
+    container(
+        column![
+            text(whole.path.display().to_string())
+                .size(metrics::text::BODY)
+                .color(palette.text),
+            text("This conflict has no lines to choose between.")
+                .size(metrics::text::LABEL)
+                .color(palette.muted),
+            choices,
+        ]
+        .spacing(8)
+        .align_x(Center),
+    )
+    .center(Fill)
     .into()
 }
 
@@ -111,6 +137,21 @@ fn header<'a>(
     // Said rather than silently swapped. Swapping the panes would make hideGit
     // disagree with `git status`, with every tutorial, and with the terminal
     // the user drops to when something goes wrong.
+    if resolver.changed {
+        stack = stack.push(
+            row![
+                text("The file changed on disk. Nothing was written.")
+                    .size(metrics::text::LABEL)
+                    .color(palette.danger),
+                button(text("Read it again").size(metrics::text::LABEL))
+                    .padding([4, 8])
+                    .style(move |_, status| preset_style(false, status, palette))
+                    .on_press(RepoMessage::ConflictReadAgain),
+            ]
+            .align_y(Center)
+            .spacing(8),
+        );
+    }
     if let Some(note) = inversion_note(state) {
         stack = stack.push(text(note).size(metrics::text::LABEL).color(palette.warning));
     }

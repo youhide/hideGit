@@ -584,8 +584,20 @@ Rules:
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
-  Decisions are kept per file until the operation ends. A file that changed on disk since starts again.
+  Decisions are kept per file until the operation ends.
+- **Mark resolved** never writes over a file that changed on disk since it was read. It says so, and
+  reading it again keeps the decisions about the conflicts that are still the same.
 - Text typed into the result takes the file's own line endings, and never joins the line after it.
+
+**What has no lines to choose between is settled whole.** A picture, another binary file, a link, a
+submodule, and a file that one side deleted or renamed show what each side has, a picture as a
+picture, and offer to take ours, take theirs, or delete the file. What an editor or another program
+left on disk can be used as it is, unless it still has conflict markers. A text file gets there with
+**Whole file…**, which is how a lock file is settled.
+
+A side is not offered when Git filled it with conflict markers, as it does with a file both sides
+renamed: taking it would commit them. Before Git 2.34, a file whose name became a directory on the
+other side cannot be settled here, and Git's own message says so.
 
 In the GPUI window the changes column stays, because it lists the files in conflict. The result is
 always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,
@@ -696,17 +708,23 @@ and a new review thread both do notify.
 
 ## Menu bar
 
-**macOS only, and said plainly rather than left to be discovered.** Windows and Linux keep no menu
-bar: attaching one needs a native window handle iced 0.14 does not hand out, and neither platform
-expects an application to own the screen's menu bar the way macOS does. See
+**At the top of the screen on macOS, and in a button at the start of the bar elsewhere.** Both are
+built from `hidegit_app::menus`, which says what is in each menu, what an entry is called, which
+shortcut runs it and whether it is on. What only a Mac has, such as Services and Hide, is left out of
+the button. The iced window has the first and not the second: attaching a menu on Windows or Linux
+needs a native window handle iced 0.14 does not hand out. See
 [ADR-0009](./adr/0009-native-menu-bar.md).
+
+Undo, Cut, Copy, Paste and Select All act on the field that had the keyboard, and are off when none
+did. In the GPUI window, macOS adds its list of open windows only to a menu called "Window", so in
+Portuguese that list is missing.
 
 ```
 hideGit   File   Edit   View   Repository   Pull Requests   Window   Help
 ```
 
 **Every entry is a command id from the same table the command palette reads.** An item's title, the
-message it sends and the shortcut beside it come from `widget::palette::COMMANDS`, so a menu item
+message it sends and the shortcut beside it come from `commands::COMMANDS`, so a menu item
 that disagreed with the palette would have to disagree with itself. Adding a command to that table
 does not add it to a menu — that is a deliberate choice about where it belongs, and a test holds
 that every id a menu names exists.
@@ -718,7 +736,8 @@ it wrongly.
 
 **An entry is greyed out exactly when its command has nothing to do.** Push with no repository open
 is the case that matters, and it is the same rule that decides whether the palette's own entry does
-anything: the item cannot be enabled and inert.
+anything: the item cannot be enabled and inert. In the GPUI window every command is off while a
+question or a panel is up, because nothing runs behind one.
 
 **Cut, Copy, Paste, Undo, Minimise and Quit are the platform's own items**, not hideGit messages
 wearing their names. Editing belongs to the operating system's machinery, and reimplementing it
@@ -788,6 +807,12 @@ asserted by test.
 they are drawn, and the one with the keyboard has an accent edge. `↑` and `↓` move whichever list the
 column shows, the files or the commits. `Space` does nothing on a file in conflict, because staging it
 tells Git it is resolved.
+
+`Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`
+leaves a pull request or a stash for what the column shows. The two sides of a conflict, a whole file
+and a pull request take the keyboard themselves, and the arrows, `PageUp`, `PageDown`, `Home` and `End`
+scroll them. When the control with the keyboard goes away or turns off, `Tab` goes on from the part of
+the window it was in.
 
 In the iced window, `↑` / `↓` act on the pane that has focus. In the graph they move the commit selection; in the
 staging view they move the file row — the row `Space` stages, which before this could only be moved

@@ -17,7 +17,7 @@ use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
     LfsPointer, LineKind, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState,
-    RevSpec, Sides, Signature, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
+    RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag, Worktree, WorktreeStatus,
 };
 use crate::ops::{Blame, BlameLine, SearchField, SearchHit, SearchQuery, SearchResults};
 
@@ -1192,6 +1192,28 @@ pub(crate) fn commit_detail(
         commit,
         changes,
         stats: diff.stats,
+    })
+}
+
+/// The versions of a path in conflict that the index holds.
+pub(crate) fn conflict_stages(repo: &gix::Repository, path: &Path) -> Result<Stages, GitError> {
+    use gix::index::entry::Stage as Side;
+
+    let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path));
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| GitError::gix("reading the index", e))?;
+    let stage = |side| {
+        let entry = index.entry_by_path_and_stage(name.as_ref(), side)?;
+        Some(Stage {
+            id: to_id(&entry.id),
+            mode: entry.mode.bits(),
+            bytes: repo.find_header(entry.id).map_or(0, |header| header.size()),
+        })
+    };
+    Ok(Stages {
+        ours: stage(Side::Ours),
+        theirs: stage(Side::Theirs),
     })
 }
 

@@ -208,3 +208,29 @@ fn a_long_plan_keeps_the_selected_commit_in_view(cx: &mut TestAppContext) {
     let card = bench.cx.debug_bounds("layer-card").unwrap();
     assert!(row.bottom() < card.bottom() && row.top() > card.top());
 }
+
+/// A button that can go no further is off, and the keyboard once went with it to
+/// the window behind the plan.
+#[gpui::test]
+fn the_buttons_of_the_plan_are_pressed_by_keyboard(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::planning());
+    bench.send(Message::Repo(0, RepoMessage::PlanRowSelected(0)));
+    let first = bench.order();
+    let last = first.len() - 1;
+    // The six things to do, then up, then down.
+    bench.keys("tab tab tab space");
+    assert_eq!(bench.action(0), RebaseAction::Edit);
+    bench.keys("tab tab tab tab");
+    for _ in 0..last {
+        bench.keys("space");
+    }
+    assert_eq!(bench.planned(|plan| plan.selected), last);
+    assert_eq!(bench.order()[last], first[0]);
+    // Down is off now. Still in the plan: Tab begins again at the first one.
+    bench.keys("tab space");
+    assert_eq!(bench.action(last), RebaseAction::Pick);
+    bench.keys("up");
+    assert_eq!(bench.planned(|plan| plan.selected), last - 1);
+    bench.keys("escape");
+    assert!(!bench.drawn("layer-card"));
+}

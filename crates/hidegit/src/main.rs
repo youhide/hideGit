@@ -6,6 +6,7 @@
 
 mod config;
 mod crash;
+#[cfg(target_os = "macos")]
 mod menu;
 
 use std::path::PathBuf;
@@ -538,7 +539,7 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             // The menu carries command ids, not actions, so what a menu item
             // does is whatever the command palette would have done — including
             // nothing, for a repository command with no repository open.
-            match menu::message(&id, shell.ui.app.active) {
+            match hidegit_ui::menus::message(&id, shell.ui.app.active) {
                 Some(message) => update(shell, ShellMessage::Ui(message)),
                 None => Task::none(),
             }

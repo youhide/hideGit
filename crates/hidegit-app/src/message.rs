@@ -9,12 +9,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, Resolution};
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
     Submodule, Worktree, WorktreeStatus,
 };
+use hidegit_core::ops::Take;
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
     PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
@@ -55,6 +57,8 @@ pub enum ErrorKind {
     Cancelled { left_a_lock: bool },
     /// This machine has nowhere to keep a token.
     NoKeychain,
+    /// A file changed on disk since it was read, and was not written over.
+    FileChanged,
 }
 
 impl UiError {
@@ -74,6 +78,7 @@ impl From<GitError> for UiError {
             GitError::Cancelled { stale_lock } => ErrorKind::Cancelled {
                 left_a_lock: stale_lock.is_some(),
             },
+            GitError::FileChanged(_) => ErrorKind::FileChanged,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -788,6 +793,17 @@ pub enum RepoMessage {
     /// A conflicted file was opened. The file is read and parsed off the UI
     /// thread, so this only asks for it.
     ConflictOpenRequested(PathBuf),
+    /// Reads the open file again, after it changed on disk. What was decided
+    /// about the conflicts that are still the same is kept.
+    ConflictReadAgain,
+    /// Settles the open file as a whole, and not by its parts.
+    ConflictWholeRequested,
+    /// A path in conflict that is settled as a whole was read.
+    ConflictWholeLoaded(Box<Whole>),
+    /// One side of the open path, or neither, is what is wanted.
+    ConflictTaken(Take),
+    /// What the working directory has is what is wanted.
+    ConflictTakenAsIs,
     /// The file was read and parsed, or could not be.
     ///
     /// A parse failure is not a crash: the file may have been edited by hand

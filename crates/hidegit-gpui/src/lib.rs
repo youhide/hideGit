@@ -35,6 +35,7 @@ pub mod icons;
 pub mod keys;
 pub mod layers;
 pub mod menu;
+mod menus;
 pub mod model;
 mod outside;
 pub mod picker;
@@ -42,6 +43,7 @@ pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
+mod scroll;
 pub mod shell;
 pub mod text_field;
 pub mod theme;
@@ -57,4 +59,17 @@ pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
     menu::bind_keys(cx);
     layers::bind_keys(cx);
+}
+
+/// Presses keys as a person does: a button acts when its key is let go, which
+/// `simulate_keystrokes` never does.
+#[cfg(test)]
+pub(crate) fn press_keys(cx: &mut gpui::VisualTestContext, keys: &str) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        let os = cx.read(|cx| cx.platform_info().os);
+        let keystroke = gpui::Keystroke::parse_with_os(key, os).expect("a key");
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
 }

@@ -13,6 +13,7 @@ pub mod app;
 pub mod changes;
 pub mod colour;
 pub mod commands;
+pub mod conflicts;
 pub mod diff;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
@@ -24,6 +25,7 @@ pub mod i18n;
 pub mod keyboard;
 pub mod keymap;
 pub mod layout;
+pub mod menus;
 pub mod message;
 pub mod next;
 pub mod preview;

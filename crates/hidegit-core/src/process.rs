@@ -153,6 +153,20 @@ impl GitCommand {
         self
     }
 
+    /// Appends `--` followed by the names of files, taken literally.
+    ///
+    /// For every command that takes paths. After `--` a path is no flag, but it
+    /// is still a *pattern*: `git restore -- '*'` restores everything, and a
+    /// repository can hold a file of that name. Not set for every command,
+    /// because hooks inherit it, and one that asks for `'*.rs'` means a pattern.
+    pub fn paths<I, S>(self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.env("GIT_LITERAL_PATHSPECS", "1").operands(paths)
+    }
+
     /// Appends `--end-of-options` followed by revisions.
     ///
     /// The counterpart to [`GitCommand::operands`] for commands that take

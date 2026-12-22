@@ -813,7 +813,14 @@ fn pictures(repo: &OpenRepo) -> Option<[Option<Arc<Image>>; 2]> {
     let Some(Content::Picture { old, new }) = &preview.content else {
         return None;
     };
-    let ending = preview.of.path.extension()?.to_str()?.to_lowercase();
+    let ready = |bytes: &Option<Arc<Vec<u8>>>| image(&preview.of.path, bytes.as_ref()?);
+    let both = [ready(old), ready(new)];
+    both.iter().any(Option::is_some).then_some(both)
+}
+
+/// The content of a file as a picture, if its name says that it is one.
+pub fn image(path: &Path, bytes: &[u8]) -> Option<Arc<Image>> {
+    let ending = path.extension()?.to_str()?.to_lowercase();
     let format = match ending.as_str() {
         "png" => ImageFormat::Png,
         "jpg" | "jpeg" => ImageFormat::Jpeg,
@@ -824,12 +831,37 @@ fn pictures(repo: &OpenRepo) -> Option<[Option<Arc<Image>>; 2]> {
         "tif" | "tiff" => ImageFormat::Tiff,
         _ => return None,
     };
-    let ready = |bytes: &Option<Arc<Vec<u8>>>| {
-        let bytes = bytes.as_ref().filter(|bytes| !bytes.is_empty())?;
-        Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
-    };
-    let both = [ready(old), ready(new)];
-    both.iter().any(Option::is_some).then_some(both)
+    (!bytes.is_empty()).then(|| Arc::new(Image::from_bytes(format, bytes.to_vec())))
+}
+
+/// A picture fitted to the room there is. It has a border, because a picture may
+/// end in the colour of the window.
+pub fn framed(picture: Arc<Image>, at: usize, text: &Catalogue, theme: Theme) -> impl IntoElement {
+    let broken = text.get("diff.picture.broken").to_owned();
+    div()
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card)
+        .child(
+            img(picture)
+                .id(("picture", at))
+                .max_w_full()
+                .max_h_full()
+                .object_fit(ObjectFit::ScaleDown)
+                .with_fallback(move || {
+                    div()
+                        .text_color(theme.muted)
+                        .child(broken.clone())
+                        .into_any_element()
+                }),
+        )
 }
 
 /// The versions of a picture beside each other, each fitted to its half. One that
@@ -852,7 +884,6 @@ fn compared(both: &[Option<Arc<Image>>; 2], text: &Catalogue, theme: Theme) -> i
         .children(versions.filter_map(|(at, ((picture, key), tone))| {
             let picture = picture.clone()?;
             let size = format::bytes(picture.bytes().len() as u64);
-            let broken = text.get("diff.picture.broken").to_owned();
             let version = div()
                 .flex_1()
                 .min_w_0()
@@ -868,32 +899,7 @@ fn compared(both: &[Option<Arc<Image>>; 2], text: &Catalogue, theme: Theme) -> i
                         .child(div().text_color(tone).child(text.get(key).to_owned()))
                         .child(div().text_color(theme.muted).child(size)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .p_3()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.card)
-                        .child(
-                            img(picture)
-                                .id(("picture", at))
-                                .max_w_full()
-                                .max_h_full()
-                                .object_fit(ObjectFit::ScaleDown)
-                                .with_fallback(move || {
-                                    div()
-                                        .text_color(theme.muted)
-                                        .child(broken.clone())
-                                        .into_any_element()
-                                }),
-                        ),
-                );
+                .child(framed(picture, at, text, theme));
             Some(version)
         }))
 }

@@ -2,8 +2,12 @@
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
 use hidegit_app::Hidegit;
+use hidegit_app::conflicts::{OnDisk, Version, Whole};
 use hidegit_app::keymap::Keymap;
 use hidegit_app::state::Selection;
+
+use hidegit_core::model::ConflictKind;
+use hidegit_core::ops::Take;
 
 use super::*;
 use crate::shell::Shell;
@@ -41,8 +45,7 @@ impl Bench<'_> {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
-        self.cx.run_until_parked();
+        crate::press_keys(self.cx, keys);
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -179,6 +182,23 @@ fn a_file_is_marked_resolved_once_everything_in_it_is_decided(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_file_that_changed_on_disk_is_read_again_from_the_note(cx: &mut TestAppContext) {
+    let mut state = sample::conflicted();
+    assert!(!bench(cx, sample::conflicted()).drawn("resolver-changed"));
+    state.app.repos[0].resolver.as_mut().unwrap().changed = true;
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("resolver-changed"));
+    bench.click("read-again");
+    let last = bench
+        .model
+        .read_with(bench.cx, |model, _| model.sent().last().cloned());
+    assert!(matches!(
+        last,
+        Some(Message::Repo(0, RepoMessage::ConflictReadAgain))
+    ));
+}
+
+#[gpui::test]
 fn in_a_small_window_the_result_goes_under_the_sides(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     let panes = |bench: &mut Bench<'_>| {
@@ -208,15 +228,119 @@ fn only_what_replays_a_commit_explains_the_sides(cx: &mut TestAppContext) {
     assert!(rebasing.drawn("resolver-note"));
 }
 
+const FILE: Option<Version> = Some(Version::File {
+    bytes: 2_048,
+    picture: None,
+});
+
+/// What is offered for a path, in the order it is drawn.
+fn offered(
+    cx: &mut TestAppContext,
+    kind: ConflictKind,
+    sides: [Option<Version>; 2],
+    disk: OnDisk,
+) -> Vec<&'static str> {
+    let mut bench = bench(cx, sample::whole("logo.bin", kind, sides, disk));
+    assert!(bench.drawn("whole") && !bench.drawn("resolver"));
+    let all = [
+        "whole-ours",
+        "whole-theirs",
+        "whole-parts",
+        "whole-disk",
+        "whole-delete",
+    ];
+    all.into_iter()
+        .filter(|button| bench.drawn(button))
+        .collect()
+}
+
 #[gpui::test]
-fn a_file_without_marks_can_be_marked_resolved(cx: &mut TestAppContext) {
-    let mut state = sample::conflicted();
-    let file = hidegit_core::conflict::parse("by hand\n").unwrap();
-    state.app.repos[0].resolver = Some(Open::new("src/lanes.rs".into(), file));
-    let mut bench = bench(cx, state);
-    assert!(bench.drawn("resolver") && !bench.drawn("pane-ours"));
-    bench.click("mark-resolved");
-    assert!(bench.marked());
+fn every_kind_of_conflict_offers_what_git_would_do(cx: &mut TestAppContext) {
+    use ConflictKind::*;
+
+    let both = offered(cx, BothModified, [FILE, FILE], OnDisk::Ready);
+    assert_eq!(both, ["whole-ours", "whole-theirs", "whole-disk"]);
+    let text = offered(cx, BothModified, [FILE, FILE], OnDisk::Parts);
+    assert_eq!(text, ["whole-ours", "whole-theirs", "whole-parts"]);
+    let broken = OnDisk::Broken("line 3".to_owned());
+    let broken = offered(cx, BothAdded, [FILE, FILE], broken);
+    assert_eq!(broken, ["whole-ours", "whole-theirs"]);
+    let deleted = offered(cx, DeletedByUs, [None, FILE], OnDisk::Ready);
+    assert_eq!(deleted, ["whole-theirs", "whole-disk", "whole-delete"]);
+    // Taking ours would stage the markers Git put into it.
+    let renamed = offered(cx, AddedByUs, [Some(Version::Marked), None], OnDisk::Parts);
+    assert_eq!(renamed, ["whole-parts", "whole-delete"]);
+    let gone = offered(cx, BothDeleted, [None, None], OnDisk::Nothing);
+    assert_eq!(gone, ["whole-delete"]);
+}
+
+#[gpui::test]
+fn a_whole_file_is_settled_by_its_buttons(cx: &mut TestAppContext) {
+    let kind = ConflictKind::DeletedByThem;
+    let state = || sample::whole("logo.bin", kind, [FILE, None], OnDisk::Ready);
+    let press = |cx: &mut TestAppContext, button| {
+        let mut bench = bench(cx, state());
+        bench.click(button);
+        let sent = bench
+            .model
+            .read_with(bench.cx, |model, _| model.sent().last().cloned());
+        match sent {
+            Some(Message::Repo(0, message)) => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(matches!(
+        press(cx, "whole-ours"),
+        RepoMessage::ConflictTaken(Take::Ours)
+    ));
+    assert!(matches!(
+        press(cx, "whole-delete"),
+        RepoMessage::ConflictTaken(Take::Neither)
+    ));
+    assert!(matches!(
+        press(cx, "whole-disk"),
+        RepoMessage::ConflictTakenAsIs
+    ));
+}
+
+#[gpui::test]
+fn a_text_file_can_be_settled_whole_and_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("take-ours");
+    bench.click("whole-file");
+    let whole = Whole {
+        path: "src/lanes.rs".into(),
+        kind: ConflictKind::BothModified,
+        ours: FILE,
+        theirs: FILE,
+        disk: OnDisk::Parts,
+    };
+    let send = |bench: &mut Bench<'_>, message| {
+        let model = bench.model.clone();
+        bench.cx.update(|window, cx| {
+            model.update(cx, |model, cx| {
+                model.send(Message::Repo(0, message), window, cx)
+            });
+        });
+        bench.cx.run_until_parked();
+    };
+    let file = bench.open(|open| open.file.clone());
+    send(
+        &mut bench,
+        RepoMessage::ConflictWholeLoaded(Box::new(whole)),
+    );
+    assert!(bench.drawn("whole") && !bench.drawn("resolver"));
+    let loaded = Ok(("src/lanes.rs".into(), file));
+    send(
+        &mut bench,
+        RepoMessage::ConflictFileLoaded(Box::new(loaded)),
+    );
+    assert!(bench.drawn("resolver") && !bench.drawn("whole"));
+    assert_eq!(
+        bench.chosen(0),
+        Resolution::Ours,
+        "what was decided is kept"
+    );
 }
 
 #[gpui::test]
@@ -259,4 +383,81 @@ fn a_long_side_is_only_drawn_where_it_is_seen(cx: &mut TestAppContext) {
     });
     bench.cx.run_until_parked();
     assert!(bench.drawn("ours-0"));
+}
+
+#[gpui::test]
+fn a_file_is_resolved_without_the_pointer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    let has = |bench: &mut Bench<'_>| bench.cx.update(|window, cx| window.focused(cx));
+    let list = has(&mut bench);
+    // Ours, the result, theirs, the next conflict, and what to take.
+    bench.keys("enter tab tab tab tab space");
+    for at in 1..3 {
+        bench.keys("secondary-] space");
+        assert_eq!(bench.chosen(at), Resolution::Ours);
+    }
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+    // Theirs, both, starting over, the whole file, and being done.
+    bench.keys("tab tab tab tab tab enter");
+    assert!(bench.marked());
+    bench.keys("escape");
+    assert!(has(&mut bench) == list, "back in the list");
+}
+
+/// It once left the keyboard at the top of the window.
+#[gpui::test]
+fn a_button_that_goes_away_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.keys("enter tab tab tab tab space");
+    bench.keys("tab tab tab space");
+    assert!(!bench.drawn("start-over"));
+    assert_eq!(bench.chosen(0), Resolution::Unresolved);
+    bench.keys("tab tab");
+    bench.cx.simulate_input("typed");
+    let typed = Resolution::Custom(vec!["typed".to_owned()]);
+    assert_eq!(bench.chosen(0), typed, "the second control is the result");
+    // Out of the field, and on from there.
+    bench.keys("escape tab tab tab tab tab space");
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+}
+
+#[gpui::test]
+fn a_long_side_is_read_with_the_keyboard(cx: &mut TestAppContext) {
+    let many: String = (0..200).map(|at| format!("line {at}\n")).collect();
+    let marked = format!("<<<<<<< HEAD\n{many}=======\nshort\n>>>>>>> main\n");
+    let mut state = sample::conflicted();
+    let file = hidegit_core::conflict::parse(&marked).unwrap();
+    state.app.repos[0].resolver = Some(Open::new("src/lanes.rs".into(), file));
+    let mut bench = bench(cx, state);
+    bench.keys("enter pagedown pagedown");
+    assert!(!bench.drawn("ours-0") && !bench.drawn("ours-199"));
+    bench.keys("end");
+    assert!(bench.drawn("ours-199"));
+    bench.keys("home down down");
+    assert!(!bench.drawn("ours-0") && bench.drawn("ours-4"));
+}
+
+#[gpui::test]
+fn a_whole_file_is_settled_without_the_pointer(cx: &mut TestAppContext) {
+    let sides = [FILE, None];
+    let state = sample::whole(
+        "logo.bin",
+        ConflictKind::DeletedByThem,
+        sides,
+        OnDisk::Ready,
+    );
+    let mut bench = bench(cx, state);
+    let last = |bench: &mut Bench<'_>| {
+        let sent = |model: &Model, _: &App| model.sent().last().cloned();
+        match bench.model.read_with(bench.cx, sent) {
+            Some(Message::Repo(0, message)) => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    bench.keys("enter tab space");
+    let taken = last(&mut bench);
+    assert!(matches!(taken, RepoMessage::ConflictTaken(Take::Ours)));
+    bench.keys("tab tab enter");
+    let taken = last(&mut bench);
+    assert!(matches!(taken, RepoMessage::ConflictTaken(Take::Neither)));
 }
