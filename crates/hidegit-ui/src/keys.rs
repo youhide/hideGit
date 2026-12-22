@@ -111,6 +111,20 @@ fn keystrokes(chord: &str) -> Vec<String> {
     ways
 }
 
+/// Goes through the controls of a window that has no other use for Tab. The main one asks
+/// the application first.
+pub(crate) fn step_with_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key != "tab" {
+        return;
+    }
+    cx.stop_propagation();
+    if event.keystroke.modifiers.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+}
+
 /// Between a list and what is open from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
