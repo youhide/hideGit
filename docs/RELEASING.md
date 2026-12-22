@@ -87,7 +87,11 @@ Some decisions in there are not obvious:
 - **The `.deb` and the `.rpm` name the windowing libraries by hand**
   ([`packages.sh`](../packaging/linux/packages.sh)). They are opened at run time, so the tools that
   read a binary's dependencies do not see them. The release job installs the `.deb` on Ubuntu before
-  publishing, which is what catches a package name that does not exist. - **The Linux binary carries four small fonts**, 165 KB of DejaVu cut down by
+  publishing, which is what catches a package name that does not exist.
+- **The licences travel with the packages.** The `.deb`, the `.rpm` and the AppImage have a
+  `usr/share/doc/hidegit/copyright`, written by [`copyright.sh`](../packaging/linux/copyright.sh): the
+  licence of hideGit, and that of the fonts below.
+- **The Linux binary carries four small fonts**, 165 KB of DejaVu cut down by
   [`subset-fonts.sh`](../scripts/subset-fonts.sh), and uses them only on a machine that has none of the
   families GPUI looks for, or no DejaVu Sans Mono for code. Without them hideGit would stop as its
   window opens. See [assets](../assets/README.md#fonts).

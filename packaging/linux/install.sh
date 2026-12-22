@@ -59,12 +59,27 @@ refresh_caches() {
 	fi
 }
 
+# A folder that nothing uses any more, with the list the desktop kept of it. `bin` and
+# `share` stay: they belong to the system.
+remove_if_empty() {
+	if [ -n "${2:-}" ] && [ "$(ls -A "$1" 2>/dev/null)" = "$2" ]; then
+		rm -f "$1/$2"
+	fi
+	rmdir "$1" 2>/dev/null || true
+}
+
 if [ "${1:-install}" = "uninstall" ]; then
 	rm -f "$bindir/hidegit" "$appdir/$desktop"
 	for size in $icon_sizes; do
 		rm -f "$icondir/${size}x${size}/apps/com.youhide.hidegit.png"
 	done
 	refresh_caches
+	for size in $icon_sizes; do
+		rmdir "$icondir/${size}x${size}/apps" "$icondir/${size}x${size}" 2>/dev/null || true
+	done
+	remove_if_empty "$icondir" icon-theme.cache
+	remove_if_empty "$DESTDIR$PREFIX/share/icons"
+	remove_if_empty "$appdir" mimeinfo.cache
 	echo "removed hideGit from $PREFIX"
 	exit 0
 fi
