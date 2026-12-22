@@ -861,7 +861,7 @@
 "menu.why.no-remote" = "no remote"
 "menu.why.no-branch" = "not on a branch"
 "menu.why.not-published" = "not published yet"
-"menu.why.in-progress" = "not in the middle of an operation"
+"menu.why.in-progress" = "an operation is in progress"
 "menu.why.deleted" = "deleted"
 "menu.why.new" = "no earlier version"
 "selector.busy" = "Finish or abort what is in progress to check out another branch."

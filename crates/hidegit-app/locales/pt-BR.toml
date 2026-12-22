@@ -838,11 +838,11 @@
 
 "menu.why.conflict" = "em conflito"
 "menu.why.staged" = "já está no stage"
-"menu.why.not-staged" = "fora do stage"
+"menu.why.not-staged" = "não está no stage"
 "menu.why.no-remote" = "sem remoto"
 "menu.why.no-branch" = "fora de uma branch"
 "menu.why.not-published" = "ainda não publicada"
-"menu.why.in-progress" = "não no meio de uma operação"
+"menu.why.in-progress" = "há uma operação em andamento"
 "menu.why.deleted" = "excluído"
 "menu.why.new" = "sem versão anterior"
 "selector.busy" = "Conclua ou aborte a operação em andamento para trocar de branch."

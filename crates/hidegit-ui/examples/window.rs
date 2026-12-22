@@ -445,6 +445,16 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("sync", portuguese, |bar, window, cx| {
             bar.open_sync(window, cx);
         }),
+        ("sync-off", unpublished(), |bar, window, cx| {
+            bar.open_sync(window, cx);
+        }),
+        (
+            "branches-busy",
+            in_portuguese(sample::conflicted()),
+            |bar, window, cx| {
+                bar.open_branches(0, window, cx);
+            },
+        ),
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
@@ -456,6 +466,15 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("rebasing", merging, |_, _, _| {}),
         ("welcome", welcome, |_, _, _| {}),
     ]
+}
+
+/// A branch that no remote has, where the menu says why half of it is off.
+fn unpublished() -> Hidegit {
+    let mut state = in_portuguese(sample::repository());
+    for branch in &mut state.app.repos[0].refs.locals {
+        branch.upstream = None;
+    }
+    state
 }
 
 fn headless(palette: &Palette) -> HeadlessAppContext {
