@@ -208,8 +208,9 @@ fn a_file_where_the_other_side_has_a_directory() {
         "echo mine > d",
     );
     if kinds(&backend)[0].0 == "d" {
-        // Before 2.34 the conflict keeps the name the directory has taken, and Git
-        // does not settle it either way. It says so, and nothing is lost.
+        // Before 2.34 the conflict keeps the name the directory has taken. Git
+        // would delete the directory for the file, and will not delete the file
+        // for the directory.
         for side in [Take::Ours, Take::Neither] {
             assert!(backend.take(Path::new("d"), side).is_err());
         }
@@ -222,6 +223,19 @@ fn a_file_where_the_other_side_has_a_directory() {
     assert_eq!(repo.read("d~HEAD"), b"mine\n");
     assert_eq!(repo.read("d/in"), b"in\n");
     finishes(&repo, &backend);
+}
+
+/// `checkout-index --force` deletes it, and what is in it may be nowhere else.
+#[test]
+fn a_folder_somebody_put_there_is_not_deleted_for_a_side() {
+    let (repo, backend) = Repo::merged("echo base > f", "echo theirs > f", "echo ours > f");
+    repo.sh("rm f && mkdir f && echo mine > f/notes");
+    for side in [Take::Ours, Take::Theirs] {
+        let refused = backend.take(Path::new("f"), side);
+        assert!(matches!(refused, Err(GitError::FolderInTheWay(_))));
+    }
+    assert_eq!(repo.read("f/notes"), b"mine\n");
+    assert_eq!(kinds(&backend).len(), 1);
 }
 
 #[cfg(unix)]

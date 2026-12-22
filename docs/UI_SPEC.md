@@ -597,7 +597,8 @@ left on disk can be used as it is, unless it still has conflict markers. A text 
 
 A side is not offered when Git filled it with conflict markers, as it does with a file both sides
 renamed: taking it would commit them. Before Git 2.34, a file whose name became a directory on the
-other side cannot be settled here, and Git's own message says so.
+other side cannot be settled here. Taking a file where there is a folder is refused on any version,
+because Git would delete the folder with everything in it.
 
 In the GPUI window the changes column stays, because it lists the files in conflict. The result is
 always a text field, so there is no Edit button, and **Start over** takes a decision back. Aborting,

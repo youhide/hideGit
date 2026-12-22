@@ -15,8 +15,8 @@ use super::{GitBackend, gix_read};
 use crate::error::{GitError, classify_remote_failure};
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Submodule, Worktree,
-    WorktreeStatus,
+    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry, Submodule,
+    Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -1235,6 +1235,13 @@ impl GitBackend for HybridBackend {
             }
         };
         let stage = stage.ok_or_else(|| GitError::NoSuchSide(path.to_owned()))?;
+
+        let there = self.workdir().join(path);
+        if stage.kind() != StageKind::Submodule
+            && std::fs::symlink_metadata(&there).is_ok_and(|what| what.is_dir())
+        {
+            return Err(GitError::FolderInTheWay(path.to_owned()));
+        }
 
         // The index first, by id. `git checkout --ours` and an `add` would do for
         // a file, but adding a submodule records the commit that is checked out

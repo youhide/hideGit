@@ -73,6 +73,11 @@ pub enum GitError {
     #[error("{} is no longer in conflict that way; nothing was changed", .0.display())]
     NoSuchSide(PathBuf),
 
+    /// A file of a conflict was asked for where there is a folder. Git would put
+    /// it there by deleting the folder, with whatever is in it.
+    #[error("there is a folder at {}, and it would be deleted; nothing was changed", .0.display())]
+    FolderInTheWay(PathBuf),
+
     /// A file that would be shown whole, and is too big for that.
     #[error("the file is too large to show: {bytes} bytes")]
     TooLarge { bytes: u64 },
