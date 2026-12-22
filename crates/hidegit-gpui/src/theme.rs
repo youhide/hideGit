@@ -244,6 +244,67 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// The theme somebody chose, or the built-in one for the system's appearance
+    /// when that is what they chose.
+    pub fn chosen(app: &hidegit_app::state::App, system: WindowAppearance) -> Self {
+        use hidegit_app::theme::Theme as Named;
+        if app.follows_system {
+            return Self::for_appearance(system);
+        }
+        match app.theme.name.as_str() {
+            Named::DARK_NAME => Self::new(&Palette::DRACULA),
+            Named::LIGHT_NAME => Self::new(&Palette::ALUCARD),
+            _ => Self::new(&Palette::from(&app.theme.palette)),
+        }
+    }
+}
+
+/// A theme file from before hideGit had sixteen colours: the ones it names go
+/// where they are used, and the rest are the closest of those.
+impl From<&hidegit_app::theme::Palette> for Palette {
+    fn from(old: &hidegit_app::theme::Palette) -> Self {
+        let own = |color: hidegit_app::colour::Rgb| {
+            let part = |part: f32| (part.clamp(0., 1.) * 255.).round() as u8;
+            Rgb {
+                r: part(color.r),
+                g: part(color.g),
+                b: part(color.b),
+            }
+        };
+        let (text, muted) = (own(old.text), own(old.muted));
+        let lane = |at: usize| own(old.lanes[at]);
+        let mut ansi = [
+            own(old.background),
+            own(old.danger),
+            own(old.success),
+            own(old.warning),
+            own(old.accent),
+            lane(3),
+            lane(1),
+            text,
+            muted,
+            own(old.danger),
+            own(old.success),
+            own(old.warning),
+            own(old.accent),
+            lane(3),
+            lane(1),
+            text,
+        ];
+        // The lanes, where [`LANES`] will look for them. The accent, the second
+        // and the success colour are theirs already.
+        ansi[LANES[3]] = lane(3);
+        ansi[LANES[4]] = lane(4);
+        ansi[LANES[5]] = lane(5);
+        Self {
+            foreground: text,
+            background: own(old.background),
+            ansi,
+        }
+    }
+}
+
 impl Global for Theme {}
 
 /// What code, and whatever Git printed, is written in: a font each system comes

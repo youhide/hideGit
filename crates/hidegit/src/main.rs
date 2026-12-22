@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, git_preflight};
 use hidegit_ui::message::{LayoutMessage, RepoMessage};
 use hidegit_ui::screen::window::{self as interface, Graphs};
+use hidegit_ui::state::App;
 use hidegit_ui::{Hidegit, Message, adapter};
 use iced::{Size, Subscription, Task, window};
 
@@ -63,23 +64,7 @@ struct Shell {
     ui: Hidegit,
     /// The commit graphs as last drawn, which are the view's and not `ui`'s.
     graphs: Graphs,
-    paths: Option<Paths>,
-    config: Config,
-    geometry: Geometry,
-    /// Window geometry has moved since it was last written.
-    ///
-    /// Resize events arrive per frame while a window is being dragged, so they
-    /// are collected here and flushed on a timer rather than writing a file for
-    /// each one. The recents list is not batched: it changes at most once per
-    /// repository opened, and it is the half worth not losing.
-    unsaved_geometry: bool,
-    /// The last panic report the user was told about, written back out so the
-    /// notice does not repeat on every start.
-    announced_panic: Option<String>,
-    /// The release the user was last told about, for the same reason.
-    announced_update: Option<String>,
-    /// When the update check last ran.
-    last_update_check: Option<i64>,
+    keeper: Keeper,
     /// The native menu bar, once the window exists to hang it from.
     ///
     /// Held because dropping it takes the menu off the screen, and because its
@@ -185,11 +170,12 @@ fn main() -> iced::Result {
             initial,
             paths.as_ref(),
             &config,
-            session.recents,
+            session.recents.clone(),
             session.panes,
             session.unannounced_panic.as_deref(),
         );
-        hidegit_gpui::run(app, task, (geometry.width, geometry.height));
+        let keeper = Box::new(Keeper::new(paths, config, session));
+        hidegit_gpui::run(app, task, (geometry.width, geometry.height), keeper);
         return Ok(());
     }
 
@@ -283,7 +269,7 @@ fn now_seconds() -> i64 {
 /// One value rather than six arguments: they are all the same thing — what was
 /// true when hideGit was last closed — and threading them separately made `boot`
 /// a list nobody could read.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Session {
     recents: Vec<PathBuf>,
     geometry: Geometry,
@@ -379,30 +365,20 @@ fn boot(
     config: Config,
     session: Session,
 ) -> (Shell, Task<ShellMessage>) {
-    let Session {
-        recents,
-        geometry,
-        announced_panic,
-        unannounced_panic,
-        announced_update,
-        last_update_check,
-        panes,
-    } = session;
-
     let (ui, task) = application(
         initial,
         paths.as_ref(),
         &config,
-        recents,
-        panes,
-        unannounced_panic.as_deref(),
+        session.recents.clone(),
+        session.panes,
+        session.unannounced_panic.as_deref(),
     );
 
     // At most once a day, and never when it is off. Off the UI thread like
     // everything else that touches a network.
     let check = if hidegit_forge::update::due(
         config.diagnostics.check_for_updates,
-        last_update_check,
+        session.last_update_check,
         now_seconds(),
     ) {
         Task::perform(
@@ -432,15 +408,7 @@ fn boot(
         Shell {
             ui,
             graphs: Graphs::default(),
-            unsaved_geometry: false,
-            paths,
-            config,
-            geometry,
-            announced_update,
-            last_update_check,
-            // The one just announced, or the one from before if there was
-            // nothing new to say.
-            announced_panic: unannounced_panic.or(announced_panic),
+            keeper: Keeper::new(paths, config, session),
             #[cfg(target_os = "macos")]
             menu: None,
         },
@@ -451,77 +419,9 @@ fn boot(
 fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
     match message {
         ShellMessage::Ui(message) => {
-            // Settings apply as they are made, so they are written as they are
-            // made too. Checked before the message moves into `update`, and the
-            // values are read back out afterwards — the interface owns them
-            // while it runs, the file owns them between runs.
-            let touched_settings = matches!(
-                message,
-                Message::ThemeChosen(_)
-                    | Message::AlertToggled(_)
-                    | Message::QuietHoursToggled
-                    | Message::QuietHourChosen(..)
-                    | Message::RepositoryMuteToggled(_)
-                    | Message::RememberGeometryToggled
-                    | Message::PanicReportsToggled
-                    | Message::UpdateCheckToggled
-            );
-            // Opening a repository is what changes the recents list, and it is
-            // the only thing that does. Written at once rather than at exit,
-            // because there are ordinary ways to quit that never reach an exit
-            // handler — Cmd+Q on macOS closes the window without ever emitting
-            // `CloseRequested`, and a kill or a panic reaches nothing at all.
-            let touched_recents = matches!(message, Message::RepositoryOpened(_));
-            // Written when a drag ends rather than while it runs: the same
-            // reason the window's own geometry is not written per frame, and
-            // here it is one file write instead of one per pointer movement.
-            let touched_panes = matches!(
-                message,
-                Message::Layout(
-                    LayoutMessage::Released
-                        | LayoutMessage::Reset(_)
-                        | LayoutMessage::HistoryWidened(_)
-                ) | Message::Repo(
-                    _,
-                    RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
-                )
-            );
+            shell.keeper.notice(&message);
             let task = adapter::task(shell.ui.update(message)).map(ShellMessage::Ui);
-            if touched_settings {
-                shell.config.theme.name = shell.ui.app.theme.name.clone();
-                shell.config.alerts = shell.ui.app.alerts.clone();
-                shell.config.window.remember_geometry = shell.ui.app.remember_geometry;
-                shell.config.diagnostics.panic_reports = shell.ui.app.panic_reports;
-                shell.config.diagnostics.check_for_updates = shell.ui.app.check_for_updates;
-
-                // The outcome goes back to the panel, which otherwise says the
-                // change was saved whatever happened to the file.
-                let outcome = match &shell.paths {
-                    Some(paths) => config::save_settings(
-                        &paths.config,
-                        &config::Settings {
-                            theme: shell.config.theme.name.clone(),
-                            alerts: shell.config.alerts.clone(),
-                            remember_geometry: shell.config.window.remember_geometry,
-                            panic_reports: shell.config.diagnostics.panic_reports,
-                            check_for_updates: shell.config.diagnostics.check_for_updates,
-                        },
-                    ),
-                    None => Err(config::SaveError::NoConfigDirectory),
-                };
-
-                shell.ui.app.settings_error = match outcome {
-                    Ok(()) => None,
-                    Err(error) => {
-                        tracing::warn!(%error, "the settings change was not written");
-                        Some(error.to_string())
-                    }
-                };
-            }
-
-            if touched_recents || touched_panes {
-                persist(shell);
-            }
+            shell.keeper.keep(&mut shell.ui.app);
 
             // After every message rather than after a list of the ones that
             // could matter: it is a handful of boolean writes against items
@@ -536,26 +436,26 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
         }
 
         ShellMessage::Resized(size) => {
-            shell.geometry.width = size.width;
-            shell.geometry.height = size.height;
-            shell.unsaved_geometry = true;
+            shell.keeper.geometry.width = size.width;
+            shell.keeper.geometry.height = size.height;
+            shell.keeper.unsaved_geometry = true;
             Task::none()
         }
 
         ShellMessage::Moved(position) => {
-            shell.geometry.x = Some(position.x);
-            shell.geometry.y = Some(position.y);
-            shell.unsaved_geometry = true;
+            shell.keeper.geometry.x = Some(position.x);
+            shell.keeper.geometry.y = Some(position.y);
+            shell.keeper.unsaved_geometry = true;
             Task::none()
         }
 
         ShellMessage::UpdateChecked(update) => {
             // Recorded whatever the answer was, so a run that found nothing
             // still counts as having asked today.
-            shell.last_update_check = Some(now_seconds());
+            shell.keeper.last_update_check = Some(now_seconds());
 
             if let Some(update) = update
-                && shell.announced_update.as_deref() != Some(update.tag.as_str())
+                && shell.keeper.announced_update.as_deref() != Some(update.tag.as_str())
             {
                 let app = &mut shell.ui.app;
                 app.toast(&hidegit_ui::message::UiError::new(
@@ -569,18 +469,18 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
                         ],
                     ),
                 ));
-                shell.announced_update = Some(update.tag);
+                shell.keeper.announced_update = Some(update.tag);
             }
 
             // Written now rather than at exit: a check that ran and was then
             // lost to a kill would run again on the next start.
-            persist(shell);
+            shell.keeper.persist(&shell.ui.app);
             Task::none()
         }
 
         ShellMessage::Flush => {
-            if shell.unsaved_geometry {
-                persist(shell);
+            if shell.keeper.unsaved_geometry {
+                shell.keeper.persist(&shell.ui.app);
             }
             Task::none()
         }
@@ -617,49 +517,182 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
         }
 
         ShellMessage::CloseRequested => {
-            persist(shell);
+            shell.keeper.persist(&shell.ui.app);
             iced::exit()
         }
     }
 }
 
-/// Writes what should survive a restart. Never fatal: losing a window position
-/// is not worth refusing to quit over.
+/// What outlives the session, written down as it changes.
 ///
-/// Called as things change rather than only on the way out. Quitting does not
-/// reliably run anything: on macOS, Cmd+Q closes the window without emitting
-/// `CloseRequested` at all, so an exit-only write loses the session for the
-/// most ordinary quit there is.
-fn persist(shell: &mut Shell) {
-    // Cleared first, and unconditionally: with nowhere to write, there is
-    // nothing pending either, and leaving the flag set would have the timer
-    // call this every five seconds for the life of the session.
-    shell.unsaved_geometry = false;
+/// Whichever interface is up tells it about every message, before and after the
+/// message is acted on.
+struct Keeper {
+    /// `None` when the platform offers no config directory. hideGit still runs; it
+    /// just forgets.
+    paths: Option<Paths>,
+    config: Config,
+    geometry: Geometry,
+    /// Window geometry has moved since it was last written.
+    ///
+    /// Resize events arrive per frame while a window is being dragged, so they
+    /// are collected here and flushed on a timer rather than writing a file for
+    /// each one. The recents list is not batched: it changes at most once per
+    /// repository opened, and it is the half worth not losing.
+    unsaved_geometry: bool,
+    /// The last panic report the user was told about, written back out so the
+    /// notice does not repeat on every start.
+    announced_panic: Option<String>,
+    /// The release the user was last told about, for the same reason.
+    announced_update: Option<String>,
+    /// When the update check last ran.
+    last_update_check: Option<i64>,
+    /// What the message being acted on touches.
+    settings: bool,
+    state: bool,
+}
 
-    let Some(paths) = &shell.paths else {
-        return;
-    };
+impl Keeper {
+    fn new(paths: Option<Paths>, config: Config, session: Session) -> Self {
+        Self {
+            paths,
+            config,
+            geometry: session.geometry,
+            unsaved_geometry: false,
+            // The one just announced, or the one from before if there was
+            // nothing new to say.
+            announced_panic: session.unannounced_panic.or(session.announced_panic),
+            announced_update: session.announced_update,
+            last_update_check: session.last_update_check,
+            settings: false,
+            state: false,
+        }
+    }
 
-    let state = State {
-        window: if shell.config.window.remember_geometry {
-            shell.geometry.sanitised()
-        } else {
-            Geometry::default()
-        },
-        recents: shell
-            .ui
-            .app
-            .recents
-            .iter()
-            .map(|path| RecentRepository { path: path.clone() })
-            .collect(),
-        announced_panic: shell.announced_panic.clone(),
-        panes: shell.ui.app.layout.into(),
-        announced_update: shell.announced_update.clone(),
-        last_update_check: shell.last_update_check,
-    };
+    fn notice(&mut self, message: &Message) {
+        // Settings apply as they are made, so they are written as they are
+        // made too. Noticed before the message moves into `update`, and the
+        // values are read back out afterwards — the interface owns them
+        // while it runs, the file owns them between runs.
+        self.settings |= matches!(
+            message,
+            Message::ThemeChosen(_)
+                | Message::AlertToggled(_)
+                | Message::QuietHoursToggled
+                | Message::QuietHourChosen(..)
+                | Message::RepositoryMuteToggled(_)
+                | Message::RememberGeometryToggled
+                | Message::PanicReportsToggled
+                | Message::UpdateCheckToggled
+        );
+        // Opening a repository is what changes the recents list, and it is
+        // the only thing that does. Written at once rather than at exit,
+        // because there are ordinary ways to quit that never reach an exit
+        // handler — Cmd+Q on macOS closes the window without ever emitting
+        // `CloseRequested`, and a kill or a panic reaches nothing at all.
+        self.state |= matches!(message, Message::RepositoryOpened(_));
+        // Written when a drag ends rather than while it runs: the same
+        // reason the window's own geometry is not written per frame, and
+        // here it is one file write instead of one per pointer movement.
+        self.state |= matches!(
+            message,
+            Message::Layout(
+                LayoutMessage::Released
+                    | LayoutMessage::Reset(_)
+                    | LayoutMessage::HistoryWidened(_)
+            ) | Message::Repo(
+                _,
+                RepoMessage::Layout(LayoutMessage::Released | LayoutMessage::Reset(_))
+            )
+        );
+    }
 
-    config::save(&paths.state, &state);
+    /// Writes what the message changed, and tells the settings whether it could.
+    fn keep(&mut self, app: &mut App) {
+        if std::mem::take(&mut self.settings) {
+            self.config.theme.name = app.theme_name().to_owned();
+            self.config.alerts = app.alerts.clone();
+            self.config.window.remember_geometry = app.remember_geometry;
+            self.config.diagnostics.panic_reports = app.panic_reports;
+            self.config.diagnostics.check_for_updates = app.check_for_updates;
+
+            // The outcome goes back to the panel, which otherwise says the
+            // change was saved whatever happened to the file.
+            let outcome = match &self.paths {
+                Some(paths) => config::save_settings(
+                    &paths.config,
+                    &config::Settings {
+                        theme: self.config.theme.name.clone(),
+                        alerts: self.config.alerts.clone(),
+                        remember_geometry: self.config.window.remember_geometry,
+                        panic_reports: self.config.diagnostics.panic_reports,
+                        check_for_updates: self.config.diagnostics.check_for_updates,
+                    },
+                ),
+                None => Err(config::SaveError::NoConfigDirectory),
+            };
+
+            app.settings_error = match outcome {
+                Ok(()) => None,
+                Err(error) => {
+                    tracing::warn!(%error, "the settings change was not written");
+                    Some(error.to_string())
+                }
+            };
+        }
+
+        if std::mem::take(&mut self.state) {
+            self.persist(app);
+        }
+    }
+
+    /// Writes what should survive a restart. Never fatal: losing a window position
+    /// is not worth refusing to quit over.
+    ///
+    /// Called as things change rather than only on the way out. Quitting does not
+    /// reliably run anything: on macOS, Cmd+Q closes the window without emitting
+    /// `CloseRequested` at all, so an exit-only write loses the session for the
+    /// most ordinary quit there is.
+    fn persist(&mut self, app: &App) {
+        // Cleared first, and unconditionally: with nowhere to write, there is
+        // nothing pending either, and leaving the flag set would have the timer
+        // call this every five seconds for the life of the session.
+        self.unsaved_geometry = false;
+
+        let Some(paths) = &self.paths else {
+            return;
+        };
+
+        let state = State {
+            window: if self.config.window.remember_geometry {
+                self.geometry.sanitised()
+            } else {
+                Geometry::default()
+            },
+            recents: app
+                .recents
+                .iter()
+                .map(|path| RecentRepository { path: path.clone() })
+                .collect(),
+            announced_panic: self.announced_panic.clone(),
+            panes: app.layout.into(),
+            announced_update: self.announced_update.clone(),
+            last_update_check: self.last_update_check,
+        };
+
+        config::save(&paths.state, &state);
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl hidegit_gpui::model::Keeper for Keeper {
+    fn notice(&mut self, message: &Message) {
+        Self::notice(self, message);
+    }
+
+    fn keep(&mut self, app: &mut App) {
+        Self::keep(self, app);
+    }
 }
 
 fn view(shell: &Shell) -> iced::Element<'_, ShellMessage> {
@@ -797,13 +830,7 @@ mod tests {
         Shell {
             ui: Hidegit::default(),
             graphs: Graphs::default(),
-            paths: None,
-            config: Config::default(),
-            geometry: Geometry::default(),
-            unsaved_geometry: false,
-            announced_panic: None,
-            announced_update: None,
-            last_update_check: None,
+            keeper: Keeper::new(None, Config::default(), Session::default()),
             #[cfg(target_os = "macos")]
             menu: None,
         }
@@ -816,16 +843,19 @@ mod tests {
         // geometry" remembered the size and reopened at the position from
         // whenever it was last set by hand — or centred, forever.
         let mut shell = shell();
-        assert_eq!(shell.geometry.x, None, "a fresh geometry has no position");
+        assert_eq!(
+            shell.keeper.geometry.x, None,
+            "a fresh geometry has no position"
+        );
 
         let _ = update(
             &mut shell,
             ShellMessage::Moved(iced::Point::new(120.0, 80.0)),
         );
 
-        assert_eq!(shell.geometry.x, Some(120.0));
-        assert_eq!(shell.geometry.y, Some(80.0));
-        assert!(shell.unsaved_geometry, "and it is owed a write");
+        assert_eq!(shell.keeper.geometry.x, Some(120.0));
+        assert_eq!(shell.keeper.geometry.y, Some(80.0));
+        assert!(shell.keeper.unsaved_geometry, "and it is owed a write");
     }
 
     #[test]
@@ -838,10 +868,14 @@ mod tests {
 
         let _ = update(&mut shell, ShellMessage::Resized(Size::new(1000.0, 700.0)));
 
-        assert_eq!(shell.geometry.width, 1000.0);
-        assert_eq!(shell.geometry.height, 700.0);
-        assert_eq!(shell.geometry.x, Some(10.0), "a resize is not a move");
-        assert_eq!(shell.geometry.y, Some(20.0));
+        assert_eq!(shell.keeper.geometry.width, 1000.0);
+        assert_eq!(shell.keeper.geometry.height, 700.0);
+        assert_eq!(
+            shell.keeper.geometry.x,
+            Some(10.0),
+            "a resize is not a move"
+        );
+        assert_eq!(shell.keeper.geometry.y, Some(20.0));
     }
 
     #[test]
@@ -850,11 +884,11 @@ mod tests {
         // life of a session that has no config directory.
         let mut shell = shell();
         let _ = update(&mut shell, ShellMessage::Moved(iced::Point::new(1.0, 2.0)));
-        assert!(shell.unsaved_geometry);
+        assert!(shell.keeper.unsaved_geometry);
 
         let _ = update(&mut shell, ShellMessage::Flush);
 
-        assert!(!shell.unsaved_geometry);
+        assert!(!shell.keeper.unsaved_geometry);
     }
 
     #[test]
@@ -864,7 +898,7 @@ mod tests {
         // than wherever the window happens to be.
         let dir = tempfile::tempdir().unwrap();
         let mut shell = shell();
-        shell.paths = Some(config::Paths {
+        shell.keeper.paths = Some(config::Paths {
             config: dir.path().join("config.toml"),
             state: dir.path().join("state.toml"),
             themes: dir.path().join("themes"),
@@ -904,7 +938,7 @@ mod tests {
         // screen and never reached `config.toml` would be back on at restart.
         let dir = tempfile::tempdir().unwrap();
         let mut shell = shell();
-        shell.paths = Some(config::Paths {
+        shell.keeper.paths = Some(config::Paths {
             config: dir.path().join("config.toml"),
             state: dir.path().join("state.toml"),
             themes: dir.path().join("themes"),
@@ -942,7 +976,7 @@ mod tests {
             "the one thing to be clear about: {:?}",
             toast.details
         );
-        assert_eq!(shell.announced_update.as_deref(), Some("v9.9.9"));
+        assert_eq!(shell.keeper.announced_update.as_deref(), Some("v9.9.9"));
 
         // The same release again says nothing. Repeating on every start until
         // the update is installed teaches people to dismiss without reading.
@@ -956,11 +990,11 @@ mod tests {
         // Otherwise a run with no update available asks again on every start,
         // which is the once-a-day rule quietly not applying.
         let mut shell = shell();
-        assert_eq!(shell.last_update_check, None);
+        assert_eq!(shell.keeper.last_update_check, None);
 
         let _ = update_shell(&mut shell, ShellMessage::UpdateChecked(None));
 
-        assert!(shell.last_update_check.is_some());
+        assert!(shell.keeper.last_update_check.is_some());
         assert!(shell.ui.app.toasts.is_empty(), "nothing to say");
     }
 
@@ -1009,7 +1043,7 @@ mod tests {
     fn toggling_panic_reports_reaches_the_settings_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut shell = shell();
-        shell.paths = Some(config::Paths {
+        shell.keeper.paths = Some(config::Paths {
             config: dir.path().join("config.toml"),
             state: dir.path().join("state.toml"),
             themes: dir.path().join("themes"),

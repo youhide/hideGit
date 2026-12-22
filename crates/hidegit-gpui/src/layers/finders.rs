@@ -1,0 +1,278 @@
+//! The two panels that find something as it is typed: the command palette and
+//! the commit search. The box keeps the keyboard and the arrows move the list.
+
+use std::ops::Range;
+
+use gpui::{AnyElement, App, Context, Role, div, prelude::*, px, uniform_list};
+use hidegit_app::commands::{Command, matching};
+use hidegit_app::format::relative_time;
+use hidegit_app::i18n::Catalogue;
+use hidegit_app::message::{Message, RepoMessage};
+use hidegit_app::shortcuts::chord_label;
+use hidegit_app::state::{App as State, CommandPalette, Search};
+use hidegit_core::ops::SearchField;
+
+use super::Layers;
+use crate::components::caption;
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+const ROW: f32 = 35.;
+
+/// The commands a palette shows, each after its heading if it begins a section.
+fn lines(app: &State, palette: &CommandPalette) -> Vec<(Option<&'static str>, &'static Command)> {
+    let mut section = "";
+    matching(&palette.query, app.active, &app.text)
+        .into_iter()
+        .map(|command| {
+            let heading = (command.section != section).then_some(command.section);
+            section = command.section;
+            (heading, command)
+        })
+        .collect()
+}
+
+/// Which line of the list the chosen command is on, headings counted.
+pub(super) fn line_of(app: &State, palette: &CommandPalette) -> usize {
+    let lines = lines(app, palette);
+    let through = lines.iter().take(palette.selected + 1);
+    let headings = through.filter(|(heading, _)| heading.is_some()).count();
+    // The first command shows the heading over it.
+    if palette.selected == 0 {
+        0
+    } else {
+        palette.selected + headings
+    }
+}
+
+fn where_found(field: SearchField) -> &'static str {
+    match field {
+        SearchField::Summary => "search.in.summary",
+        SearchField::Body => "search.in.body",
+        SearchField::Author => "search.in.author",
+        SearchField::Hash => "search.in.hash",
+    }
+}
+
+/// What the line under the box says about the search.
+fn standing(search: &Search, text: &Catalogue) -> String {
+    let count = search.results.hits.len();
+    if search.running {
+        text.get("search.running").to_owned()
+    } else if search.query.trim().is_empty() {
+        text.get("search.hint").to_owned()
+    } else if search.results.truncated {
+        // The first ones, which is not the same as all of them.
+        text.fill("search.first", &[("count", &count)])
+    } else if count == 0 {
+        text.get("search.none").to_owned()
+    } else {
+        let form = if count == 1 {
+            "search.one"
+        } else {
+            "search.many"
+        };
+        text.fill(form, &[("count", &count)])
+    }
+}
+
+fn nothing(said: &str, theme: &Theme) -> AnyElement {
+    div()
+        .p_6()
+        .text_center()
+        .text_color(theme.muted)
+        .child(said.to_owned())
+        .into_any_element()
+}
+
+impl Layers {
+    pub(super) fn palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (field, _) = self.finder.as_ref()?;
+        let app = &self.model.read(cx).state().app;
+        let palette = app.palette.as_ref()?;
+        let text = &app.text;
+
+        let mut list = Vec::new();
+        for (at, (heading, command)) in lines(app, palette).into_iter().enumerate() {
+            if let Some(section) = heading {
+                let section = caption(text.get(section).to_owned(), cx);
+                list.push(section.px_2().pt_2().pb_1().into_any_element());
+            }
+            let chosen = at == palette.selected;
+            let chord = app.keymap.chord_for(command).map(chord_label);
+            list.push(
+                div()
+                    .id(("command", at))
+                    .debug_selector(|| format!("command-{}", command.id))
+                    .role(Role::ListBoxOption)
+                    .aria_label(text.get(command.title).to_owned())
+                    .aria_selected(chosen)
+                    .h(px(ROW))
+                    .flex_none()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .map(|row| {
+                        if chosen {
+                            row.bg(theme.selection)
+                        } else {
+                            row.hover(move |style| style.bg(theme.hover))
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Closed first, as when Enter runs it.
+                        this.send(Message::PaletteDismissed, window, cx);
+                        let active = this.model.read(cx).state().app.active;
+                        if let Some(message) = (command.message)(active) {
+                            this.send(message, window, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(text.get(command.title).to_owned()),
+                    )
+                    .children(chord.map(|chord| {
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(chord)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let list = if list.is_empty() {
+            nothing(text.get("palette.none"), &theme)
+        } else {
+            div()
+                .id("palette-list")
+                .role(Role::ListBox)
+                .aria_label(text.get("command.shortcuts").to_owned())
+                .min_h_0()
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .px_2()
+                .pb_2()
+                .children(list)
+                .into_any_element()
+        };
+        let card = Self::card(560., &theme)
+            .child(div().p_2().child(field.clone()))
+            .child(list);
+        Some(card.into_any_element())
+    }
+
+    pub(super) fn search(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (field, _) = self.finder.as_ref()?;
+        let text = &self.model.read(cx).state().app.text;
+        let search = self.searching(cx)?;
+        let count = search.results.hits.len();
+        let standing = standing(search, text);
+
+        let hits = (count > 0).then(|| {
+            uniform_list(
+                "search-list",
+                count,
+                cx.processor(|this, range: Range<usize>, _, cx| {
+                    range.filter_map(|at| this.hit(at, cx)).collect()
+                }),
+            )
+            .track_scroll(&self.hits)
+            .h(px((count as f32 * ROW).min(12. * ROW)))
+            .min_h_0()
+            .mx_2()
+            .mb_2()
+        });
+        let card = Self::card(680., &theme)
+            .child(
+                div()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field.clone())
+                    .child(
+                        div()
+                            .debug_selector(|| "search-standing".into())
+                            .px_1()
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(standing),
+                    ),
+            )
+            .children(hits);
+        Some(card.into_any_element())
+    }
+
+    fn searching<'a>(&self, cx: &'a App) -> Option<&'a Search> {
+        let repo = self.model.read(cx).state().app.active_repo()?;
+        repo.search.as_ref()
+    }
+
+    fn hit(&self, at: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let search = self.searching(cx)?;
+        let hit = search.results.hits.get(at)?;
+        let commit = &hit.commit;
+        let id = commit.id;
+        let chosen = at == search.selected;
+        let small = |width: f32| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .truncate()
+                .text_xs()
+                .text_color(theme.muted)
+        };
+        let row = div()
+            .id(("hit", at))
+            .debug_selector(|| format!("hit-{at}"))
+            .role(Role::ListBoxOption)
+            .aria_label(commit.summary.clone())
+            .aria_selected(chosen)
+            .h(px(ROW))
+            .w_full()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded_md()
+            .cursor_pointer()
+            .map(|row| {
+                if chosen {
+                    row.bg(theme.selection)
+                } else {
+                    row.hover(move |style| style.bg(theme.hover))
+                }
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(go) = this.on_repo(RepoMessage::SearchAccepted(id), cx) {
+                    this.send(go, window, cx);
+                }
+            }))
+            .child(small(58.).font_family(MONOSPACE).child(id.short(7)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(commit.summary.clone()),
+            )
+            // Why it is in the list, which its summary may not show.
+            .child(small(92.).child(text.get(where_found(hit.field)).to_owned()))
+            .child(small(100.).child(commit.author.name.clone()))
+            .child(small(34.).child(relative_time(commit.time)));
+        Some(row.into_any_element())
+    }
+}

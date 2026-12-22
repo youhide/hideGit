@@ -41,12 +41,15 @@
 "settings.quiet.title" = "Horário de silêncio"
 "settings.quiet.from" = "das"
 "settings.quiet.to" = "às"
+"settings.quiet.earlier" = "Uma hora antes"
+"settings.quiet.later" = "Uma hora depois"
 "settings.quiet.empty" = "Um intervalo que começa e termina na mesma hora não silencia nada."
 
 "settings.muted.none" = "Os repositórios aparecem aqui assim que um estiver aberto com um remote do GitHub, ou for silenciado no config.toml."
 
 # ---- Temas -----------------------------------------------------------------
 
+"theme.system" = "Igual ao sistema"
 "theme.dark" = "Escuro"
 "theme.light" = "Claro"
 
@@ -272,6 +275,33 @@
 "head.unborn" = "{branch} (sem commits ainda)"
 "head.detached" = "detached em {commit}"
 "operation.starting" = "começando…"
+
+# ---- O que fica por cima da janela ----------------------------------------
+
+"dialog.cancel" = "Cancelar"
+"dialog.close" = "Fechar"
+
+"device.title" = "Entrar no GitHub"
+"device.body" = "Abra a página e digite este código:"
+"device.copy" = "Copiar o código"
+"device.open" = "Abrir a página"
+"device.waiting" = "A hideGit está esperando. Isto se fecha sozinho quando você aprovar."
+
+"palette.placeholder" = "Digite um comando…"
+"palette.none" = "Nada corresponde a isso."
+
+"search.hint" = "Resumo, mensagem, autor ou hash"
+"search.running" = "Buscando…"
+"search.none" = "Nada encontrado."
+"search.one" = "{count} resultado"
+"search.many" = "{count} resultados"
+# Só os primeiros aparecem quando há resultados demais.
+"search.first" = "Os primeiros {count} resultados. Refine a busca para ver o resto."
+# Onde o commit correspondeu, ao lado dele na lista.
+"search.in.summary" = "resumo"
+"search.in.body" = "mensagem"
+"search.in.author" = "autor"
+"search.in.hash" = "hash"
 
 # ---- A barra: a próxima coisa a fazer --------------------------------------
 

@@ -59,6 +59,8 @@
 "settings.quiet.title" = "Quiet hours"
 "settings.quiet.from" = "from"
 "settings.quiet.to" = "to"
+"settings.quiet.earlier" = "An hour earlier"
+"settings.quiet.later" = "An hour later"
 # Shown when the two ends are equal, because that window covers nothing — which
 # is the only reading that does not silence either everything or nothing.
 "settings.quiet.empty" = "A window that starts and ends at the same hour silences nothing."
@@ -72,6 +74,7 @@
 # name nobody chose. A custom theme is shown by its file name, untranslated,
 # because somebody chose that.
 
+"theme.system" = "Same as the system"
 "theme.dark" = "Dark"
 "theme.light" = "Light"
 
@@ -301,6 +304,33 @@
 "head.unborn" = "{branch} (no commits yet)"
 "head.detached" = "detached at {commit}"
 "operation.starting" = "starting…"
+
+# ---- What goes over the window -------------------------------------------
+
+"dialog.cancel" = "Cancel"
+"dialog.close" = "Close"
+
+"device.title" = "Sign in to GitHub"
+"device.body" = "Open the page and enter this code:"
+"device.copy" = "Copy the code"
+"device.open" = "Open the page"
+"device.waiting" = "hideGit is waiting. This closes on its own once you approve it."
+
+"palette.placeholder" = "Type a command…"
+"palette.none" = "Nothing matches that."
+
+"search.hint" = "Summary, message, author or hash"
+"search.running" = "Searching…"
+"search.none" = "Nothing matched."
+"search.one" = "{count} match"
+"search.many" = "{count} matches"
+# Only the first ones are shown when there are too many.
+"search.first" = "The first {count} matches. Narrow the search to see the rest."
+# Where a commit matched, beside it in the list.
+"search.in.summary" = "summary"
+"search.in.body" = "message"
+"search.in.author" = "author"
+"search.in.hash" = "hash"
 
 # ---- The bar: the next thing to do -----------------------------------------
 

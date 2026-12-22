@@ -69,15 +69,16 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeConfig {
-    /// Name of the theme to use. Custom themes are TOML files in the config
-    /// directory (M6); an unknown name falls back to the default.
+    /// Name of the theme to use, or `system` to follow the system. Custom themes
+    /// are TOML files in the config directory (M6); an unknown name falls back to
+    /// the default.
     pub name: String,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            name: "hidegit-dark".to_owned(),
+            name: hidegit_ui::theme::Theme::SYSTEM_NAME.to_owned(),
         }
     }
 }
@@ -337,7 +338,7 @@ mod tests {
     #[test]
     fn a_missing_file_produces_defaults_rather_than_a_failure() {
         let config: Config = load(Path::new("/definitely/not/here/config.toml"));
-        assert_eq!(config.theme.name, "hidegit-dark");
+        assert_eq!(config.theme.name, "system");
         assert!(config.window.remember_geometry);
     }
 
@@ -348,7 +349,7 @@ mod tests {
         std::fs::write(&path, "this is not [ valid toml").unwrap();
 
         let config: Config = load(&path);
-        assert_eq!(config.theme.name, "hidegit-dark");
+        assert_eq!(config.theme.name, "system");
     }
 
     #[test]
@@ -388,7 +389,7 @@ mod tests {
         let config: Config = load(&path);
         assert!(!config.window.remember_geometry);
         assert_eq!(
-            config.theme.name, "hidegit-dark",
+            config.theme.name, "system",
             "an absent section falls back to its default"
         );
     }

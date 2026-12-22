@@ -341,7 +341,11 @@ impl Hidegit {
         // that way to is looking at a window — not at stderr under
         // `HIDEGIT_LOG`, which is where the warning used to go and stop.
         match this.app.themes.iter().find(|t| t.name == theme).cloned() {
-            Some(theme) => this.app.theme = theme,
+            Some(theme) => {
+                this.app.theme = theme;
+                this.app.follows_system = false;
+            }
+            None if theme == crate::theme::Theme::SYSTEM_NAME => {}
             None => {
                 tracing::warn!(
                     requested = theme,
@@ -482,9 +486,14 @@ impl Hidegit {
             Message::ThemeChosen(name) => {
                 // Applied immediately: a theme you have to restart to see is a
                 // theme you cannot choose between.
+                if name == crate::theme::Theme::SYSTEM_NAME {
+                    self.app.follows_system = true;
+                    return Task::none();
+                }
                 match self.app.themes.iter().find(|t| t.name == name).cloned() {
                     Some(theme) => {
                         self.app.theme = theme;
+                        self.app.follows_system = false;
                     }
                     None => tracing::warn!(requested = name, "unknown theme name"),
                 }
@@ -6190,6 +6199,19 @@ mod tests {
     }
 
     // ---- the command palette ---------------------------------------------
+
+    #[test]
+    fn a_theme_is_the_systems_to_choose_until_somebody_does() {
+        let mut app = Hidegit::default();
+        assert_eq!(app.app.theme_name(), "system");
+
+        let _ = app.update(Message::ThemeChosen("hidegit-light".to_owned()));
+        assert_eq!(app.app.theme_name(), "hidegit-light");
+
+        let _ = app.update(Message::ThemeChosen("system".to_owned()));
+        assert_eq!(app.app.theme_name(), "system");
+        assert!(app.app.toasts.is_empty(), "it is not a theme nobody has");
+    }
 
     #[test]
     fn the_palette_matches_a_fragment_of_a_title_in_any_case() {
