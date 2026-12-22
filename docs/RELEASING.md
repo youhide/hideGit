@@ -88,9 +88,11 @@ Some decisions in there are not obvious:
   ([`packages.sh`](../packaging/linux/packages.sh)). They are opened at run time, so the tools that
   read a binary's dependencies do not see them. The release job installs the `.deb` on Ubuntu before
   publishing, which is what catches a package name that does not exist.
-- **The licences travel with the packages.** The `.deb`, the `.rpm` and the AppImage have a
-  `usr/share/doc/hidegit/copyright`, written by [`copyright.sh`](../packaging/linux/copyright.sh): the
-  licence of hideGit, and that of the fonts below.
+- **The licences travel with the packages**, in one `LICENSES.txt`: hideGit's own, that of the fonts below,
+  and the text of every library that is compiled in, which most of them ask for. `cargo run -p xtask --
+  licences TARGET` writes it from `Cargo.lock`, and stops at a library whose licence it has no text for. In
+  the macOS application it is in `Contents/Resources`; the `.deb`, the `.rpm` and the AppImage have it as
+  `usr/share/doc/hidegit/copyright`.
 - **The Linux binary carries four small fonts**, 165 KB of DejaVu cut down by
   [`subset-fonts.sh`](../scripts/subset-fonts.sh), and uses them only on a machine that has none of the
   families GPUI looks for, or no DejaVu Sans Mono for code. Without them hideGit would stop as its

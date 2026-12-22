@@ -1,5 +1,5 @@
 ; The Windows installer, built by the release workflow with Inno Setup:
-;   ISCC /DVersion=X.Y.Z /DSource=<folder with hidegit.exe> /O<output> hidegit.iss
+;   ISCC /DVersion=X.Y.Z /DSource=<folder with hidegit.exe and LICENSES.txt> /O<output> hidegit.iss
 ;
 ; It installs for the current user, in %LOCALAPPDATA%\Programs\hideGit, and asks
 ; for no administrator rights. A newer installer upgrades an installed copy.
@@ -51,8 +51,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#Source}\hidegit.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\LICENSE-MIT"; DestDir: "{app}"; DestName: "LICENSE-MIT.txt"; Flags: ignoreversion
-Source: "..\..\LICENSE-APACHE"; DestDir: "{app}"; DestName: "LICENSE-APACHE.txt"; Flags: ignoreversion
+Source: "{#Source}\LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\git\*"; DestDir: "{app}\git"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; What an older version left there and this one does not have.

@@ -3,6 +3,7 @@
 //! ```sh
 //! cargo run -p xtask -- icons         # regenerate assets/generated/ from assets/icon.svg
 //! cargo run -p xtask -- bundle-macos  # wrap target/release/hidegit into hideGit.app
+//! cargo run -p xtask -- licences x86_64-unknown-linux-gnu  # what a package has to carry
 //! ```
 //!
 //! The generated files are committed, because `crates/hidegit/build.rs` needs
@@ -10,6 +11,7 @@
 //! get a compiling checkout.
 
 mod bench;
+mod licences;
 
 use std::{
     error::Error,
@@ -33,6 +35,7 @@ usage: cargo run -p xtask -- <task>
 tasks:
   icons          regenerate assets/generated/ from assets/icon.svg
   bundle-macos   assemble target/release/bundle/hideGit.app
+  licences       write target/release/LICENSES.txt for the targets named after it
   bench-check    read target/criterion and fail if checkpoints stopped paying";
 
 /// Sizes packed into the Windows `.ico`.
@@ -94,6 +97,7 @@ fn main() -> ExitCode {
     let result = match task.as_deref() {
         Some("icons") => icons(&root),
         Some("bundle-macos") => bundle_macos(&root),
+        Some("licences") => write_licences(&root),
         // Its failure is a sentence, not an `io::Error`: what went wrong is a
         // number, and the message is the whole report.
         Some("bench-check") => bench::check(&root).map_err(Into::into),
@@ -251,6 +255,17 @@ fn report(path: &Path, dimensions: Option<(u32, u32)>, note: Option<String>) {
     }
 }
 
+fn write_licences(root: &Path) -> Result<()> {
+    let targets: Vec<String> = std::env::args().skip(2).collect();
+    let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+    let folder = root.join("target/release");
+    fs::create_dir_all(&folder)?;
+    let file = folder.join("LICENSES.txt");
+    fs::write(&file, licences::all(root, &targets)?)?;
+    println!("{}", file.display());
+    Ok(())
+}
+
 /// Assembles an ad-hoc signed `.app` around an already-built release binary.
 ///
 /// Un-notarised on purpose — that needs a paid certificate, and the release
@@ -286,9 +301,10 @@ fn bundle_macos(root: &Path) -> Result<()> {
         root.join("assets/generated/hidegit.icns"),
         contents.join("Resources/hidegit.icns"),
     )?;
-    for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
-        fs::copy(root.join(licence), contents.join("Resources").join(licence))?;
-    }
+    fs::write(
+        contents.join("Resources/LICENSES.txt"),
+        licences::all(root, &["aarch64-apple-darwin", "x86_64-apple-darwin"])?,
+    )?;
 
     sign_adhoc(&app)?;
 

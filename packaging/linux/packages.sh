@@ -2,6 +2,7 @@
 # Builds the .deb and the .rpm from a finished release binary.
 #
 #   cargo build --release
+#   cargo run -p xtask -- licences x86_64-unknown-linux-gnu
 #   ./packaging/linux/packages.sh 0.1.0        # -> dist/hidegit_0.1.0_amd64.deb
 #                                              #    dist/hidegit-0.1.0-1.x86_64.rpm
 #
@@ -31,7 +32,7 @@ mkdir -p "$out"
 
 files=$stage/files
 DESTDIR="$files" PREFIX=/usr "$here/install.sh" install >/dev/null
-"$here/copyright.sh" "$files/usr/share/doc/hidegit/copyright"
+install -Dm644 "$root/target/release/LICENSES.txt" "$files/usr/share/doc/hidegit/copyright"
 
 summary="A desktop Git client with pull request alerts built in"
 homepage="https://github.com/youhide/hideGit"

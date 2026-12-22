@@ -30,7 +30,7 @@ ditto target/release/bundle/hideGit.app "$app"
 # The Git that steps in on a Mac that has none, or only an old one.
 scripts/fetch-git.sh macos "$app/Contents/Resources/git"
 plutil -lint "$app/Contents/Info.plist"
-for licence in LICENSE-MIT LICENSE-APACHE git/licences/git-COPYING.txt; do
+for licence in LICENSES.txt git/licences/git-COPYING.txt; do
     [[ -s $app/Contents/Resources/$licence ]] || { echo "$licence is not in the application" >&2; exit 1; }
 done
 
