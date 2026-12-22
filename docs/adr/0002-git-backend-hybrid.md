@@ -1,6 +1,7 @@
 # 0002 — Hybrid Git backend: gitoxide for reads, `git` CLI for writes
 
-- **Status:** Accepted
+- **Status:** Accepted. [0011](./0011-a-git-of-our-own-in-reserve.md) amends the requirement that `git` be
+  installed.
 - **Date:** 2026-07-29
 
 The load-bearing decision in this project. It determines the performance ceiling, the build

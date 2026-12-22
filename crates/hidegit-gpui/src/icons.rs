@@ -63,6 +63,7 @@ icons! {
     Folder => "folder",
     History => "history",
     Keyboard => "keyboard",
+    Menu => "menu",
     Merge => "merge",
     Minus => "minus",
     More => "more",

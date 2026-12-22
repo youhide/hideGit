@@ -5,10 +5,11 @@
 //! which counts the files that are left: they end the operation, not this file.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, FontWeight, IntoElement,
-    ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
+    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
+    ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
+use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{OpenRepo, Resolver as Open};
 use hidegit_core::conflict::Resolution;
@@ -18,8 +19,13 @@ use crate::code::{self, Line};
 use crate::components::{Badge, Button, IconButton, Notice, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
+
+mod whole;
+
+pub use whole::WholeFile;
 
 /// Under this, three panes side by side are too narrow to read code in, and the
 /// result goes under the two sides.
@@ -221,7 +227,8 @@ impl Resolver {
             .line_height(px(CODE_LINE))
             .into_any_element()
         };
-        pane(selector, heading, body)
+        let handle = self.sides[which].scroll.0.borrow().base_handle.clone();
+        scroll::reachable(pane(selector, heading, body), handle, theme).into_any_element()
     }
 
     /// What will be written, and where it can be typed.
@@ -259,7 +266,7 @@ impl Resolver {
             .px_2()
             .pb_2()
             .child(self.result.clone());
-        pane("result", heading, field.into_any_element())
+        pane("result", heading, field.into_any_element()).into_any_element()
     }
 
     /// Where among the conflicts this is, and the answers that need no typing.
@@ -339,13 +346,7 @@ impl Resolver {
     fn footer(&self, repo: &OpenRepo, open: &Open, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
-        let others = repo.status.conflicted.len().saturating_sub(1);
-        let after = if others == 0 {
-            text.get("resolver.last").to_owned()
-        } else {
-            text.plural(others, "resolver.others.one", "resolver.others.other")
-                .replace("{count}", &others.to_string())
-        };
+        let after = after(repo, text);
         div()
             .flex()
             .flex_none()
@@ -364,6 +365,14 @@ impl Resolver {
                     .text_color(theme.muted)
                     .child(after),
             )
+            // A lock file is not read line by line.
+            .child(
+                Button::new("whole-file", text.get("resolver.whole").to_owned())
+                    .quiet()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(RepoMessage::ConflictWholeRequested, window, cx);
+                    })),
+            )
             .child(
                 Button::new("mark-resolved", text.get("resolver.mark").to_owned())
                     .primary()
@@ -375,7 +384,17 @@ impl Resolver {
     }
 }
 
-fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> AnyElement {
+/// What is left once this file is settled.
+fn after(repo: &OpenRepo, text: &Catalogue) -> String {
+    let others = repo.status.conflicted.len().saturating_sub(1);
+    if others == 0 {
+        return text.get("resolver.last").to_owned();
+    }
+    text.plural(others, "resolver.others.one", "resolver.others.other")
+        .replace("{count}", &others.to_string())
+}
+
+fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> Stateful<Div> {
     div()
         .id(selector)
         .debug_selector(move || format!("pane-{selector}"))
@@ -383,11 +402,12 @@ fn pane(selector: &'static str, heading: impl IntoElement, body: AnyElement) -> 
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .border_1()
+        .border_color(gpui::transparent_black())
         .flex()
         .flex_col()
         .child(div().flex_none().px_3().py_2().child(heading))
         .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-        .into_any_element()
 }
 
 /// Rebase, cherry-pick and revert replay a commit onto something, so Git's
@@ -434,33 +454,6 @@ impl Render for Resolver {
             .flex()
             .flex_col()
             .text_sm();
-
-        let Some(_) = open.focused_region() else {
-            return whole
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .p_6()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(text.get("resolver.none.title").to_owned()),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(420.))
-                                .text_center()
-                                .text_color(theme.muted)
-                                .child(text.get("resolver.none.body").to_owned()),
-                        ),
-                )
-                .child(self.footer(repo, open, cx));
-        };
 
         let across = f32::from(window.viewport_size().width) - app.layout.sidebar();
         let rule = |across: bool| {
@@ -519,6 +512,23 @@ impl Render for Resolver {
                     )
                     .child(div().flex_none().text_color(tone).child(standing)),
             )
+            .children(open.changed.then(|| {
+                let again = Button::new("read-again", text.get("resolver.read-again").to_owned())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.send(RepoMessage::ConflictReadAgain, window, cx);
+                    }));
+                div()
+                    .debug_selector(|| "resolver-changed".into())
+                    .flex_none()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        Notice::new(text.get("resolver.changed").to_owned())
+                            .tone(Tone::Danger)
+                            .action(again),
+                    )
+            }))
             .children(note(repo.state).map(|key| {
                 div()
                     .debug_selector(|| "resolver-note".into())

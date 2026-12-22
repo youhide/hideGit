@@ -1,13 +1,11 @@
 //! The layers, driven by the keyboard and the pointer.
 
-use gpui::{
-    KeyUpEvent, Keystroke, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
-    WindowAppearance,
-};
+use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, WindowAppearance};
 use hidegit_app::fixtures::commits;
 use hidegit_app::keymap::Keymap;
 use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
 use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
+use hidegit_core::program::Preference;
 use hidegit_forge::DeviceCode;
 
 use hidegit_app::tools::Kind;
@@ -46,8 +44,7 @@ impl Bench<'_> {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
-        self.cx.run_until_parked();
+        crate::press_keys(self.cx, keys);
     }
 
     fn at(&mut self, selector: &'static str) -> Point<Pixels> {
@@ -152,11 +149,6 @@ fn enter_presses_the_button_that_has_the_keyboard(cx: &mut TestAppContext) {
     // One tab from the question is Cancel, and Enter there must not discard.
     let mut bench = bench(cx, confirming());
     bench.keys("tab enter");
-    // A key presses on the way down and clicks on the way up, like the pointer.
-    bench.cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("enter").expect("a key"),
-    });
-    bench.cx.run_until_parked();
     let sent = bench.sent();
     assert!(
         matches!(sent.as_slice(), [Message::ConfirmationDismissed]),
@@ -467,6 +459,12 @@ fn each_setting_sends_what_changes_it(cx: &mut TestAppContext) {
     tools.click("editor-zed");
     assert!(matches!(tools.last(), Message::ToolChosen(Kind::Editor, id) if id == "zed"));
     assert_eq!(tools.app(|app| app.tools.editor.clone()), "zed");
+    tools.click("git-bundled");
+    assert!(matches!(
+        tools.last(),
+        Message::GitChosen(Preference::Reserve)
+    ));
+    assert_eq!(tools.app(|app| app.git.preference), Preference::Reserve);
 
     let mut window = settings(cx, sample::changed(), 2);
     window.click("remember");

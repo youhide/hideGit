@@ -2,13 +2,18 @@
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
+use hidegit_app::keymap::Keymap;
+use hidegit_app::state::Selection;
 
 use super::*;
-use crate::sample;
 use crate::shell::Shell;
+use crate::{keys, press_keys, sample};
 
 fn bench(cx: &mut TestAppContext, state: Hidegit) -> (Entity<Model>, &mut VisualTestContext) {
-    cx.update(crate::init);
+    cx.update(|cx| {
+        crate::init(cx);
+        keys::bind(&Keymap::default(), cx);
+    });
     let model = cx.new(|cx| Model::fixed(state, cx));
     let (_, cx) = cx.add_window_view({
         let model = model.clone();
@@ -89,4 +94,37 @@ fn signs_differ_by_more_than_their_colour() {
         ]
         .map(merge),
     );
+}
+
+#[gpui::test]
+fn it_is_read_opened_and_left_without_the_pointer(cx: &mut TestAppContext) {
+    let (model, cx) = bench(cx, with(|detail| detail.body = "A line.\n".repeat(200)));
+    let top = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("pull-request-open").unwrap().top()
+    };
+    let start = top(cx);
+    press_keys(cx, "enter pagedown");
+    assert!(top(cx) < start);
+    press_keys(cx, "home");
+    assert_eq!(top(cx), start);
+
+    press_keys(cx, "tab enter");
+    let last = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        model.read_with(cx, |model, _| model.sent().last().cloned())
+    };
+    assert!(matches!(
+        last(cx),
+        Some(Message::Repo(0, RepoMessage::PrOpenRequested(41)))
+    ));
+    // Out of it, and then away from it.
+    press_keys(cx, "escape escape");
+    assert!(matches!(
+        last(cx),
+        Some(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory)
+        ))
+    ));
 }

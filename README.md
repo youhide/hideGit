@@ -109,20 +109,18 @@ These are the current release, opened on hideGit's own repository.
 
 ## Requirements
 
-**Git must be installed and on your `PATH`.**
+hideGit reads repositories with gitoxide and runs `git` for everything that writes: `push`, `merge`,
+`rebase`. gitoxide does not implement `push` yet, and running your own `git` means hideGit inherits
+your credential helpers, hooks, submodules, Git LFS and SSH agent configuration exactly as you have
+them configured. The reasoning is in [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
-This is a deliberate architectural choice, not an oversight. hideGit reads repositories with
-gitoxide, but delegates operations that write to a remote or rewrite history — `push`, `merge`,
-`rebase` — to your system `git`. gitoxide does not implement `push` yet, and delegating means
-hideGit inherits your credential helpers, hooks, submodules, Git LFS and SSH agent configuration
-exactly as you have them configured, rather than reimplementing each one imperfectly.
-
-The full reasoning, including how this changes as gitoxide matures, is in
-[ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
+From the next release, the macOS and Windows packages carry a Git too, for a machine that has none or
+one older than 2.39 ([ADR-0011](./docs/adr/0011-a-git-of-our-own-in-reserve.md)). On Linux, and
+in a build from source, Git has to be installed.
 
 | | Minimum |
 |---|---|
-| Git | 2.30 or newer, on `PATH` |
+| Git | 2.30 or newer, on `PATH`, where hideGit does not bring one |
 | Rust | current stable (to build from source) |
 | Platforms | macOS 11+, Windows 10+, Linux with Vulkan / OpenGL 3.3 |
 
@@ -207,7 +205,8 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 | [iced](https://iced.rs) `0.14` | The interface today, drawn on the GPU |
 | [GPUI](https://gpui.rs) | The interface being built — see [ADR-0010](./docs/adr/0010-gpui-for-the-ui.md) |
 | [gitoxide (`gix`)](https://github.com/GitoxideLabs/gitoxide) `0.86` | Git read operations, in pure Rust |
-| system `git` | Push, merge, rebase — see [ADR-0002](./docs/adr/0002-git-backend-hybrid.md) |
+| `git` | Push, merge, rebase — see [ADR-0002](./docs/adr/0002-git-backend-hybrid.md) |
+| [dugite-native](https://github.com/desktop/dugite-native) `2.56.1` | The Git in reserve on macOS and Windows |
 | [octocrab](https://github.com/XAMPPRocky/octocrab) `0.54` | GitHub API client, and the device flow ([M4](./docs/ROADMAP.md#m4--pull-request-alerts)) |
 | [keyring](https://github.com/open-source-cooperative/keyring-rs) `4` | Tokens in the OS keychain — never in a file, never in a log |
 | [notify-rust](https://github.com/hoodie/notify-rust) `4` | Native desktop notifications |

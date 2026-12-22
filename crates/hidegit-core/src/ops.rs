@@ -286,6 +286,15 @@ impl RebasePlan {
     }
 }
 
+/// What becomes of a path in conflict, taken as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Take {
+    Ours,
+    Theirs,
+    /// The path goes away.
+    Neither,
+}
+
 /// The commit a rebase stopped at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RebasePaused {

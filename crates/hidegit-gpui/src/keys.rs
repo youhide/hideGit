@@ -21,6 +21,7 @@ use hidegit_app::message::{LayoutMessage, RepoMessage};
 use hidegit_app::running::Running;
 use hidegit_app::shortcuts;
 
+use crate::menus;
 use crate::model::Model;
 
 /// The key context every hideGit binding applies in.
@@ -33,23 +34,46 @@ pub struct Press(pub SharedString);
 
 /// Listens for every chord hideGit ships with and every one the user added.
 pub fn bind(keymap: &Keymap, cx: &mut App) {
+    menus::bind_chords(keymap, cx);
     let mut chords: Vec<&str> = shortcuts::built_in_chords();
     chords.extend(keymap.chords());
     chords.sort_unstable();
     chords.dedup();
 
+    for chord in chords {
+        listen(chord, &Press(chord.to_owned().into()), cx);
+    }
+}
+
+/// Binds a chord to an action, in every way a keyboard may report it.
+pub(crate) fn listen(chord: &str, action: &dyn Action, cx: &mut App) {
+    bind_ways(chord, keystrokes(chord), action, cx);
+}
+
+/// The same for an entry of a menu. GPUI gives macOS the name of a key it has no
+/// character for, and the menu would say `enter` where others show ↩.
+pub(crate) fn listen_in_menu(chord: &str, action: &dyn Action, cx: &mut App) {
+    let mut ways = keystrokes(chord);
+    if cfg!(target_os = "macos") {
+        for way in &mut ways {
+            if let Some(held) = way.strip_suffix("enter") {
+                *way = format!("{held}\r");
+            }
+        }
+    }
+    bind_ways(chord, ways, action, cx);
+}
+
+fn bind_ways(chord: &str, ways: Vec<String>, action: &dyn Action, cx: &mut App) {
     let context = gpui::KeyBindingContextPredicate::parse(CONTEXT)
         .map(Rc::new)
         .expect("the context is a plain identifier");
-
     let mut bindings = Vec::new();
-    for chord in chords {
-        for keystroke in keystrokes(chord) {
-            let press = Box::new(Press(chord.to_owned().into()));
-            match KeyBinding::load(&keystroke, press, Some(context.clone()), false, None, cx) {
-                Ok(binding) => bindings.push(binding),
-                Err(error) => tracing::warn!(chord, %error, "this chord cannot be listened for"),
-            }
+    for keystroke in ways {
+        let (action, context) = (action.boxed_clone(), Some(context.clone()));
+        match KeyBinding::load(&keystroke, action, context, false, None, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => tracing::warn!(chord, %error, "this chord cannot be listened for"),
         }
     }
     cx.bind_keys(bindings);
@@ -105,14 +129,23 @@ fn keystrokes(chord: &str) -> Vec<String> {
     ways
 }
 
+/// Between a list and what is open from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    In,
+    Out,
+}
+
 /// The outermost element of the window: everything else goes inside it.
 ///
 /// `focus` is what has the keyboard when no field does. `step` moves the selection
 /// of the list on screen, and says whether it did: when not, the history moves.
+/// `turn` hears Enter and Escape when they mean nothing to the application.
 pub fn shell(
     model: &Entity<Model>,
     focus: &FocusHandle,
     step: impl Fn(i32, &mut Window, &mut App) -> bool + 'static,
+    turn: impl Fn(Turn, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
     let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
@@ -120,7 +153,7 @@ pub fn shell(
     let pressed = {
         let (model, focus) = (model.clone(), focus.clone());
         move |press: &Press, window: &mut Window, cx: &mut App| {
-            pressed(&model, &focus, &step, &press.0, window, cx);
+            pressed(&model, &focus, &step, &turn, &press.0, window, cx);
         }
     };
     let unbound = {
@@ -144,6 +177,7 @@ fn pressed(
     model: &Entity<Model>,
     focus: &FocusHandle,
     step: &dyn Fn(i32, &mut Window, &mut App) -> bool,
+    turn: &dyn Fn(Turn, &mut Window, &mut App),
     chord: &str,
     window: &mut Window,
     cx: &mut App,
@@ -182,6 +216,13 @@ fn pressed(
         && step(by, window, cx)
     {
         return;
+    }
+    if message.is_nothing() && !modifiers.command() {
+        match key {
+            Key::Named(Named::Enter) => return turn(Turn::In, window, cx),
+            Key::Named(Named::Escape) => return turn(Turn::Out, window, cx),
+            _ => {}
+        }
     }
     if message.is_nothing() {
         // Not hideGit's after all, so whatever has focus may want it.

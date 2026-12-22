@@ -395,8 +395,8 @@ Everything between "works" and "someone who does not write Rust can install it".
   application, and no File or Edit at all, so no Copy or Paste in a menu and no way to discover
   `Cmd+O` except by already knowing it. It is built from the command palette's own table, so an
   item's title, action and shortcut cannot disagree with the palette's, and the shortcut it shows is
-  the one the user remapped it to rather than the one it ships with. **Windows and Linux keep no
-  menu bar**: attaching one needs a native window handle iced 0.14 does not expose, and on Linux a
+  the one the user remapped it to rather than the one it ships with. The GPUI window has the same
+  menus in a button on Windows and Linux. **The iced one keeps none there**: attaching one needs a native window handle iced 0.14 does not expose, and on Linux a
   GTK window hideGit does not have. Nothing lives only in the menu, which is what makes its absence
   survivable — see [ADR-0009](./adr/0009-native-menu-bar.md)
 - Settings UI covering everything currently in TOML. **Partly landed**: theme and every alert switch
@@ -562,5 +562,7 @@ Saying no in advance is cheaper than saying it later:
 - **An account system.** hideGit is fully usable with no account. Authentication exists only for
   forge features, and only for the forge you choose.
 - **Telemetry.** No usage analytics, opt-in or otherwise.
-- **A bundled Git.** The system `git` is the point — it carries your configuration, your credential
+- **A bundled Git that replaces yours.** One comes with the macOS and Windows packages for a machine
+  that has none ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)), and yours goes first. The
+  system `git` is the point — it carries your configuration, your credential
   helpers and your hooks.

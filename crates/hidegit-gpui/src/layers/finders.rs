@@ -272,7 +272,7 @@ impl Layers {
             // Why it is in the list, which its summary may not show.
             .child(small(92.).child(text.get(where_found(hit.field)).to_owned()))
             .child(small(100.).child(commit.author.name.clone()))
-            .child(small(34.).child(relative_time(commit.time)));
+            .child(small(54.).child(relative_time(commit.time, text)));
         Some(row.into_any_element())
     }
 }

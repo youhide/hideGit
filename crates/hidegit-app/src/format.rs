@@ -1,34 +1,36 @@
 //! Turning domain values into the strings the UI shows.
 
-use time::OffsetDateTime;
+pub use time::OffsetDateTime;
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
+
+use crate::i18n::Catalogue;
 
 /// A compact age: `2m`, `1h`, `3d`, `2y`.
 ///
 /// Ages, not dates, because the graph's question is "how recent is this?" — the
 /// exact timestamp lives in the detail pane, where there is room for it.
-pub fn relative_time(then: OffsetDateTime) -> String {
-    let seconds = (OffsetDateTime::now_utc() - then).whole_seconds();
-
-    // Commit dates lie: clock skew and rebases both produce timestamps in the
-    // future. Saying "now" is better than rendering a negative age.
-    if seconds < 60 {
-        return "now".to_owned();
-    }
-
+pub fn relative_time(then: OffsetDateTime, text: &Catalogue) -> String {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;
     const MONTH: i64 = 30 * DAY;
     const YEAR: i64 = 365 * DAY;
 
+    let seconds = (OffsetDateTime::now_utc() - then).whole_seconds();
+    let several = |count: i64, one, other| {
+        let said = text.plural(usize::try_from(count).unwrap_or_default(), one, other);
+        said.replace("{count}", &count.to_string())
+    };
     match seconds {
-        s if s < HOUR => format!("{}m", s / MINUTE),
-        s if s < DAY => format!("{}h", s / HOUR),
-        s if s < MONTH => format!("{}d", s / DAY),
-        s if s < YEAR => format!("{}mo", s / MONTH),
-        s => format!("{}y", s / YEAR),
+        // Commit dates lie: clock skew and rebases both produce timestamps in the
+        // future. Saying "now" is better than rendering a negative age.
+        s if s < MINUTE => text.get("time.now").to_owned(),
+        s if s < HOUR => text.fill("time.minutes", &[("count", &(s / MINUTE))]),
+        s if s < DAY => text.fill("time.hours", &[("count", &(s / HOUR))]),
+        s if s < MONTH => text.fill("time.days", &[("count", &(s / DAY))]),
+        s if s < YEAR => several(s / MONTH, "time.months.one", "time.months.other"),
+        s => several(s / YEAR, "time.years.one", "time.years.other"),
     }
 }
 
@@ -70,12 +72,13 @@ mod tests {
     #[test]
     fn a_commit_from_the_future_reads_as_now_rather_than_a_negative_age() {
         let future = OffsetDateTime::now_utc() + Duration::hours(3);
-        assert_eq!(relative_time(future), "now");
+        assert_eq!(relative_time(future, &Catalogue::default()), "now");
     }
 
     #[test]
     fn ages_step_through_sensible_units() {
-        let ago = |d: Duration| relative_time(OffsetDateTime::now_utc() - d);
+        let english = Catalogue::default();
+        let ago = |d: Duration| relative_time(OffsetDateTime::now_utc() - d, &english);
 
         assert_eq!(ago(Duration::seconds(10)), "now");
         assert_eq!(ago(Duration::minutes(5)), "5m");
@@ -83,6 +86,15 @@ mod tests {
         assert_eq!(ago(Duration::days(2)), "2d");
         assert_eq!(ago(Duration::days(60)), "2mo");
         assert_eq!(ago(Duration::days(800)), "2y");
+
+        let portuguese = Catalogue::for_locale("pt-BR");
+        let ago = |days| {
+            relative_time(
+                OffsetDateTime::now_utc() - Duration::days(days),
+                &portuguese,
+            )
+        };
+        assert_eq!([ago(0), ago(40), ago(80)], ["agora", "1 mês", "2 meses"]);
     }
 
     #[test]

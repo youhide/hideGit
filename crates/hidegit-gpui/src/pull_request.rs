@@ -16,6 +16,7 @@ use crate::components::{Badge, Button, Tone, caption};
 use crate::diff::changes;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// An icon, how it is coloured, and the key of what it says. The icons differ
@@ -128,7 +129,7 @@ impl PullRequestView {
             Lifecycle::Closed => ("pr.closed", Tone::Danger),
         };
         let branches = text.fill("pr.into", &[("head", &pr.head), ("base", &pr.base)]);
-        let when = relative_time(pr.updated);
+        let when = relative_time(pr.updated, text);
         div()
             .flex()
             .items_start()
@@ -265,7 +266,7 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
                 div()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(relative_time(review.submitted)),
+                    .child(relative_time(review.submitted, text)),
             )
     });
     Some(
@@ -295,10 +296,14 @@ impl Render for PullRequestView {
             // As it was written. The page renders the Markdown.
             div().child(body.replace("\r\n", "\n"))
         };
-        div()
+        let page = div()
             .id("pull-request")
             .debug_selector(|| "pull-request".into())
             .size_full()
+            .border_1()
+            .border_color(gpui::transparent_black());
+        // Read with the keyboard as well: it is prose, and it can be long.
+        scroll::reachable(page, self.scroll.clone(), theme)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(

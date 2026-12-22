@@ -10,6 +10,7 @@ use hidegit_app::message::{AlertToggle, Message, QuietBound};
 use hidegit_app::state::App as State;
 use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
+use hidegit_core::program::{Origin, Preference};
 
 use crate::components::{Stepper, Toggle, caption};
 use crate::icons::{Icon, icon};
@@ -287,6 +288,50 @@ impl Settings {
                 let choose = Message::ToolChosen(kind, tool.id.clone());
                 self.choice((id, at), &tool.id, &tool.name, on, choose, theme)
             }));
+        }
+        all.extend(self.git(app, theme, cx));
+        all
+    }
+
+    /// Which `git` runs. There is a choice only where hideGit came with one.
+    fn git(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+        let text = &app.text;
+        let muted = |line: String| {
+            div()
+                .pt_2()
+                .text_xs()
+                .text_color(theme.muted)
+                .child(line)
+                .into_any_element()
+        };
+        let title = caption(text.get("settings.tools.git").to_owned(), cx);
+        let mut all = vec![title.pt_4().into_any_element()];
+
+        if app.git.reserve.is_some() {
+            let choices = [
+                Preference::Automatic,
+                Preference::Installed,
+                Preference::Reserve,
+            ];
+            all.extend(choices.into_iter().enumerate().map(|(at, preference)| {
+                let (name, label) = match preference {
+                    Preference::Automatic => ("automatic", "settings.tools.git.automatic"),
+                    Preference::Installed => ("installed", "settings.tools.git.installed"),
+                    Preference::Reserve => ("bundled", "settings.tools.git.bundled"),
+                };
+                let on = app.git.preference == preference;
+                let choose = Message::GitChosen(preference);
+                self.choice(("git", at), name, text.get(label), on, choose, theme)
+            }));
+            all.push(muted(text.get("settings.tools.git.note").to_owned()));
+        }
+        if let Some(git) = &app.git.used {
+            let line = match git.origin {
+                Origin::Installed => "settings.tools.git.using.installed",
+                Origin::Reserve => "settings.tools.git.using.bundled",
+            };
+            let version = git.version.to_string();
+            all.push(muted(text.fill(line, &[("version", &version)])));
         }
         all
     }

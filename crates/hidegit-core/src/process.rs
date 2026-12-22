@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use crate::error::{GitError, Version};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
+use crate::program::Program;
 
 /// The oldest `git` hideGit runs against.
 ///
@@ -61,6 +62,13 @@ const INHERITED_VARS: &[&str] = &[
     "XDG_CONFIG_HOME",
     "XDG_RUNTIME_DIR",
 ];
+
+/// What [`INHERITED_VARS`] hold here.
+pub(crate) fn inherited() -> impl Iterator<Item = (OsString, OsString)> {
+    INHERITED_VARS
+        .iter()
+        .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(name), value)))
+}
 
 /// A `git` invocation, built argument by argument.
 #[derive(Debug, Clone)]
@@ -145,6 +153,20 @@ impl GitCommand {
         self
     }
 
+    /// Appends `--` followed by the names of files, taken literally.
+    ///
+    /// For every command that takes paths. After `--` a path is no flag, but it
+    /// is still a *pattern*: `git restore -- '*'` restores everything, and a
+    /// repository can hold a file of that name. Not set for every command,
+    /// because hooks inherit it, and one that asks for `'*.rs'` means a pattern.
+    pub fn paths<I, S>(self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.env("GIT_LITERAL_PATHSPECS", "1").operands(paths)
+    }
+
     /// Appends `--end-of-options` followed by revisions.
     ///
     /// The counterpart to [`GitCommand::operands`] for commands that take
@@ -179,11 +201,9 @@ impl GitCommand {
     }
 
     /// The environment this command runs with, as `(name, value)` pairs.
-    fn environment(&self) -> Vec<(OsString, OsString)> {
-        let mut env: Vec<(OsString, OsString)> = INHERITED_VARS
-            .iter()
-            .filter_map(|name| std::env::var_os(name).map(|v| (OsString::from(name), v)))
-            .collect();
+    fn environment(&self, program: &Program) -> Vec<(OsString, OsString)> {
+        let mut env: Vec<_> = inherited().collect();
+        env.extend(program.environment(std::env::var_os("PATH").as_deref()));
 
         // A subprocess blocking on a hidden prompt is an app that appears to
         // hang, so prompting is off and a missing credential is an error.
@@ -219,11 +239,12 @@ impl GitCommand {
         let argv = self.argv();
         tracing::debug!(argv = ?argv, cwd = ?self.cwd, "running git");
 
-        let mut command = Command::new("git");
+        let program = Program::chosen();
+        let mut command = Command::new(&program.path);
         command
             .args(&self.args)
             .env_clear()
-            .envs(self.environment())
+            .envs(self.environment(&program))
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -304,11 +325,12 @@ impl GitCommand {
         let argv = self.argv();
         tracing::debug!(argv = ?argv, cwd = ?self.cwd, "running git with progress");
 
-        let mut command = Command::new("git");
+        let program = Program::chosen();
+        let mut command = Command::new(&program.path);
         command
             .args(&self.args)
             .env_clear()
-            .envs(self.environment())
+            .envs(self.environment(&program))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -491,37 +513,12 @@ impl GitOutput {
     }
 }
 
-/// Checks that `git` is present on `PATH` and new enough.
-///
-/// Run once at startup: a missing `git` reported here is an actionable message,
-/// whereas the same problem discovered on a first push is a mystery failure.
-pub fn git_preflight() -> Result<Version, GitError> {
-    let output = GitCommand::new("--version").run()?;
-    let found = parse_version(&output.trimmed_stdout()).ok_or_else(|| GitError::Command {
-        argv: vec!["--version".to_owned()],
-        status: Some(0),
-        stderr: format!(
-            "could not parse a version out of {:?}",
-            output.trimmed_stdout()
-        ),
-    })?;
-
-    if found < MINIMUM_GIT_VERSION {
-        return Err(GitError::GitTooOld {
-            found,
-            required: MINIMUM_GIT_VERSION,
-        });
-    }
-
-    Ok(found)
-}
-
 /// Pulls a version out of `git --version` output.
 ///
 /// Distributions decorate the line freely — `git version 2.39.5 (Apple
 /// Git-154)`, `git version 2.45.1.windows.1` — so this takes the first three
 /// dot-separated numbers and ignores everything after them.
-fn parse_version(line: &str) -> Option<Version> {
+pub(crate) fn parse_version(line: &str) -> Option<Version> {
     let rest = line.strip_prefix("git version ")?;
     let mut parts = rest
         .split(|c: char| !c.is_ascii_digit())
@@ -595,7 +592,7 @@ mod tests {
 
     #[test]
     fn prompting_and_locale_are_pinned_on_every_invocation() {
-        let env = GitCommand::new("status").environment();
+        let env = GitCommand::new("status").environment(&Program::chosen());
         let get = |k: &str| {
             env.iter()
                 .find(|(name, _)| name == k)
@@ -608,14 +605,16 @@ mod tests {
 
     #[test]
     fn read_adjacent_commands_do_not_contend_for_the_index_lock() {
-        let reading = GitCommand::new("status").environment();
+        let reading = GitCommand::new("status").environment(&Program::chosen());
         assert!(
             reading
                 .iter()
                 .any(|(k, v)| k == "GIT_OPTIONAL_LOCKS" && v == "0")
         );
 
-        let writing = GitCommand::new("commit").takes_locks().environment();
+        let writing = GitCommand::new("commit")
+            .takes_locks()
+            .environment(&Program::chosen());
         assert!(
             !writing.iter().any(|(k, _)| k == "GIT_OPTIONAL_LOCKS"),
             "a command that legitimately writes must be allowed to lock"
@@ -629,7 +628,7 @@ mod tests {
         // inherited wholesale.
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
 
-        let env = GitCommand::new("status").environment();
+        let env = GitCommand::new("status").environment(&Program::chosen());
         assert!(
             !env.iter().any(|(k, _)| k == "CARGO_MANIFEST_DIR"),
             "variables from the surrounding process must not reach git"
@@ -661,14 +660,6 @@ mod tests {
     fn versions_order_by_component_not_lexically() {
         assert!(Version::new(2, 9, 0) < Version::new(2, 30, 0));
         assert!(Version::new(2, 30, 0) >= MINIMUM_GIT_VERSION);
-    }
-
-    #[test]
-    fn preflight_finds_the_git_this_suite_needs_anyway() {
-        // The fixture builder shells out to git, so a missing binary would
-        // fail everything else too. This asserts the actual check.
-        let version = git_preflight().expect("git on PATH and new enough");
-        assert!(version >= MINIMUM_GIT_VERSION);
     }
 
     #[test]

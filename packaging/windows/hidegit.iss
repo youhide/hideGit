@@ -52,6 +52,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#Source}\hidegit.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "{#Source}\git\*"; DestDir: "{app}\git"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; What an older version left there and this one does not have.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\git"
 
 [Icons]
 Name: "{autoprograms}\hideGit"; Filename: "{app}\hidegit.exe"

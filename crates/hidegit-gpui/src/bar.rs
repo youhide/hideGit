@@ -20,6 +20,7 @@ use crate::chrome::{self, TRAFFIC_LIGHTS};
 use crate::components::{Badge, IconButton};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
+use crate::menus;
 use crate::model::Model;
 use crate::picker::{Action, List, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
@@ -29,8 +30,12 @@ pub const HEIGHT: f32 = 52.;
 
 /// Where the repository's cell ends, which is where the left column does.
 const REPOSITORY_END: f32 = 300.;
+/// The button with the menus, and the room around it.
+const MENUS: f32 = 36.;
 const BRANCH_WIDTH: f32 = 230.;
-const SYNC_WIDTH: f32 = 210.;
+const SYNC_WIDTH: f32 = 230.;
+/// What those two give up when the window has the caption buttons as well.
+const LEAST: f32 = 140.;
 
 type Dismiss = Box<dyn Fn(&mut App)>;
 
@@ -39,6 +44,7 @@ enum Open {
     Repositories(Entity<Picker>),
     Branches(Entity<Picker>),
     Sync(Entity<Menu>),
+    Menus(Entity<Menu>),
 }
 
 pub struct Bar {
@@ -72,7 +78,7 @@ impl Bar {
         let (picker, lists) = match open {
             Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
             Open::Branches(picker) => (picker.clone(), self.branches(cx)),
-            Open::Sync(_) => return,
+            Open::Sync(_) | Open::Menus(_) => return,
         };
         if lists.is_empty() {
             self.open = None;
@@ -214,6 +220,18 @@ impl Bar {
         cx.notify();
     }
 
+    /// Opens the menus macOS has at the top of the screen.
+    pub fn open_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = cx.new(|cx| {
+            let menu = Menu::new(cx);
+            menus::popup(&self.model, menu, window, cx)
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
+        self.open = Some((Open::Menus(menu), closed));
+        cx.notify();
+    }
+
     fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
         sends(&self.model, message)
     }
@@ -300,7 +318,9 @@ impl Bar {
                 )
             }
             // A menu closes itself.
-            Open::Sync(menu) => (menu.clone().into_any_element(), Box::new(|_| {})),
+            Open::Sync(menu) | Open::Menus(menu) => {
+                (menu.clone().into_any_element(), Box::new(|_| {}))
+            }
         };
         let all = window.viewport_size();
         Some(
@@ -430,6 +450,31 @@ fn cell(
 }
 
 impl Bar {
+    fn menus_button(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let label = self.model.read(cx).state().app.text.get("menu.open");
+        div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(px(MENUS))
+            .flex()
+            .items_center()
+            .justify_end()
+            .child(
+                div()
+                    // The field being typed in keeps the keyboard, or there
+                    // would be nothing to cut from or to paste into.
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        IconButton::new("bar-menus", Icon::Menu, label.to_owned()).on_click(
+                            cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
+                        ),
+                    ),
+            )
+            .children(self.panel(|open| matches!(open, Open::Menus(_)), window))
+    }
+
     fn repository_cell(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let state = &self.model.read(cx).state().app;
@@ -438,8 +483,10 @@ impl Bar {
             || text.get("bar.repository.none").to_owned(),
             |(_, repo)| repo.name(),
         );
-        let lights = if chrome::keeps_traffic_lights(window) {
+        let before = if chrome::keeps_traffic_lights(window) {
             TRAFFIC_LIGHTS
+        } else if menus::HAS_BUTTON {
+            MENUS
         } else {
             0.
         };
@@ -447,7 +494,7 @@ impl Bar {
             .relative()
             .flex_none()
             .h_full()
-            .w(px(REPOSITORY_END - lights))
+            .w(px(REPOSITORY_END - before))
             .child(
                 cell(
                     "bar-repository",
@@ -472,9 +519,10 @@ impl Bar {
         let theme = cx.theme();
         div()
             .relative()
-            .flex_none()
+            .flex_shrink(1.)
             .h_full()
             .w(px(BRANCH_WIDTH))
+            .min_w(px(LEAST))
             .border_l_1()
             .border_color(theme.border)
             .child(
@@ -510,9 +558,10 @@ impl Bar {
         };
         div()
             .relative()
-            .flex_none()
+            .flex_shrink(1.)
             .h_full()
             .w(px(SYNC_WIDTH))
+            .min_w(px(LEAST))
             .border_x_1()
             .border_color(theme.border)
             .child(cell)
@@ -665,6 +714,7 @@ impl Bar {
         });
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap_1()
             .px_2()
@@ -724,6 +774,9 @@ impl Render for Bar {
             .text_color(theme.text)
             .when(chrome::keeps_traffic_lights(window), |bar| {
                 bar.child(div().flex_none().w(px(TRAFFIC_LIGHTS)))
+            })
+            .when(menus::HAS_BUTTON, |bar| {
+                bar.child(self.menus_button(window, cx))
             })
             .child(self.repository_cell(window, cx))
             .children(repo.map(|(_, repo)| self.branch_cell(repo, &state.text, window, cx)))

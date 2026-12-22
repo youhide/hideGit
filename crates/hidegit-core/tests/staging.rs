@@ -429,6 +429,52 @@ fn discarding_a_tracked_file_restores_it_from_the_index() {
     assert!(backend.status().unwrap().is_clean());
 }
 
+/// A name is not a pattern. Read as one, discarding the file `*` would discard
+/// every change in the repository. Windows cannot hold such a name.
+#[cfg(unix)]
+#[test]
+fn a_file_named_like_a_pattern_is_only_that_file() {
+    let names = ["*", "a[b].txt", ":(top)c"];
+    for name in names {
+        let repo = fixture()
+            .edit("ab.txt", "old\n", "one")
+            .edit(name, "old\n", "two")
+            .build();
+        let backend = repo.backend();
+        let write = |file: &str| std::fs::write(repo.path().join(file), "new\n").unwrap();
+        let read = |file: &str| std::fs::read_to_string(repo.path().join(file)).unwrap();
+        write("ab.txt");
+        write(name);
+        write("untracked.txt");
+        let path = std::path::Path::new(name);
+
+        backend.stage(&[path]).unwrap();
+        let status = backend.status().unwrap();
+        assert_eq!(status.staged.len(), 1, "{name}");
+        assert_eq!(status.untracked.len(), 1, "{name}");
+
+        backend.unstage(&[path]).unwrap();
+        assert!(backend.status().unwrap().staged.is_empty(), "{name}");
+
+        backend.discard(&[path]).unwrap();
+        assert_eq!(
+            (read(name), read("ab.txt")),
+            ("old\n".into(), "new\n".into())
+        );
+        assert!(repo.path().join("untracked.txt").exists());
+    }
+
+    // Deleting what is not tracked is the one Git does not bring back.
+    let repo = fixture().commit("one").build();
+    for name in ["*", "keep.txt"] {
+        std::fs::write(repo.path().join(name), "").unwrap();
+    }
+    let star = std::path::Path::new("*");
+    repo.backend().discard(&[star]).unwrap();
+    assert!(!repo.path().join("*").exists());
+    assert!(repo.path().join("keep.txt").exists());
+}
+
 #[test]
 fn discarding_an_untracked_file_deletes_it() {
     // A different operation wearing the same name: there is no index entry to

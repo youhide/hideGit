@@ -49,6 +49,12 @@ pub fn view<'a>(
                 text_catalogue,
             )
         }
+        DetailPane::WorkingDirectory { .. } if repo.choosing().is_some() => {
+            repo.choosing().map_or_else(
+                || Space::new().into(),
+                |whole| crate::widget::resolver::whole(whole, palette),
+            )
+        }
         DetailPane::WorkingDirectory {
             staged,
             unstaged,

@@ -24,6 +24,7 @@ use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -86,6 +87,11 @@ impl Layer {
         .into_iter()
         .find_map(|(up, layer)| up.then_some(layer))
     }
+}
+
+/// Whether something is up that has to be answered or closed first.
+pub(crate) fn covers(state: &Hidegit) -> bool {
+    Layer::top(state).is_some()
 }
 
 /// A text field of a layer, and what listens to it.
@@ -482,24 +488,11 @@ impl Layers {
             Named::ArrowDown | Named::ArrowUp | Named::PageDown | Named::PageUp
                 if self.top == Some(Layer::Shortcuts) =>
             {
-                self.scroll_by(key);
+                scroll::by(&self.scroll, key);
                 cx.notify();
             }
             _ => cx.propagate(),
         }
-    }
-
-    fn scroll_by(&self, key: Named) {
-        let page = self.scroll.bounds().size.height * 0.8;
-        let by = match key {
-            Named::ArrowDown => px(-40.),
-            Named::ArrowUp => px(40.),
-            Named::PageDown => -page,
-            _ => page,
-        };
-        let most = self.scroll.max_offset().y;
-        let y = (self.scroll.offset().y + by).clamp(-most, px(0.));
-        self.scroll.set_offset(point(px(0.), y));
     }
 
     /// Moves through the controls of the layer, and never to what is behind it.

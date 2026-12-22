@@ -6,10 +6,11 @@
 //! single-repository shape would be a rewrite rather than an addition.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
@@ -825,6 +826,9 @@ pub struct OpenRepo {
     pub prs: PrPanel,
     /// The conflicted file open in the resolver, if one is.
     pub resolver: Option<Resolver>,
+    /// The path in conflict that is settled as a whole, if one is open. Never at
+    /// the same time as the resolver.
+    pub whole: Option<Whole>,
     /// Files with decisions already made that something else was opened over.
     pub parked: Vec<Resolver>,
     /// The interactive rebase being planned, if one is.
@@ -1131,6 +1135,8 @@ pub struct Resolver {
     /// across a move between conflicts, because its content belongs to the
     /// conflict it was opened on.
     pub editor: Option<String>,
+    /// The file changed on disk since, so what was decided was not written.
+    pub changed: bool,
 }
 
 impl Resolver {
@@ -1142,7 +1148,23 @@ impl Resolver {
             resolutions,
             focused: 0,
             editor: None,
+            changed: false,
         }
+    }
+
+    /// Takes over what `before` had decided about the conflicts that are the same
+    /// here. The two are readings of one file, so they come in the same order.
+    fn carry_over(&mut self, before: &Self) {
+        let decided: Vec<_> = before.file.conflicts().zip(&before.resolutions).collect();
+        let mut from = 0;
+        for (region, resolution) in self.file.conflicts().zip(&mut self.resolutions) {
+            let same = decided[from..].iter().position(|(was, _)| *was == region);
+            if let Some(at) = same {
+                resolution.clone_from(decided[from + at].1);
+                from += at + 1;
+            }
+        }
+        self.focused = before.focused.min(self.conflict_count().saturating_sub(1));
     }
 
     pub fn conflict_count(&self) -> usize {
@@ -1268,11 +1290,25 @@ impl OpenRepo {
     /// The conflicted file to show, while the working directory is what is
     /// selected. A file settled in a terminal meanwhile is not one any more.
     pub fn resolving(&self) -> Option<&Resolver> {
+        let open = self.resolver.as_ref();
+        open.filter(|open| self.is_conflicted_here(&open.path))
+    }
+
+    /// Like [`Self::resolving`], for a path that is settled as a whole.
+    pub fn choosing(&self) -> Option<&Whole> {
+        let open = self.whole.as_ref();
+        open.filter(|open| self.is_conflicted_here(&open.path))
+    }
+
+    fn is_conflicted_here(&self, path: &Path) -> bool {
         let here = matches!(self.selection, Some(Selection::WorkingDirectory) | None);
-        self.resolver.as_ref().filter(|resolver| {
-            let mut conflicted = self.status.conflicted.iter();
-            here && conflicted.any(|entry| entry.path == resolver.path)
-        })
+        here && self.status.conflicted.iter().any(|c| c.path == path)
+    }
+
+    /// Closes whatever file in conflict is open.
+    pub fn close_conflict(&mut self) {
+        self.park_resolver();
+        self.whole = None;
     }
 
     /// Closes the resolver and keeps what was decided in it.
@@ -1286,14 +1322,15 @@ impl OpenRepo {
         }
     }
 
-    /// The resolver for a file, with what was decided in it before. A file that
-    /// has changed since starts again: the decisions were about other text.
+    /// The resolver for a file, with what was decided in it before. In one that
+    /// has changed since, only what was decided about the same text.
     pub fn unpark_resolver(&mut self, path: PathBuf, file: ConflictFile) -> Resolver {
         let parked = self.parked.iter().position(|parked| parked.path == path);
-        match parked.map(|at| self.parked.swap_remove(at)) {
-            Some(parked) if parked.file == file => parked,
-            _ => Resolver::new(path, file),
+        let mut open = Resolver::new(path, file);
+        if let Some(parked) = parked.map(|at| self.parked.swap_remove(at)) {
+            open.carry_over(&parked);
         }
+        open
     }
 
     /// May `HEAD` be moved right now?
@@ -1533,6 +1570,7 @@ pub struct App {
     pub installed: crate::tools::Installed,
     /// Which of them to use.
     pub tools: crate::tools::Chosen,
+    pub git: crate::git::Choice,
     next_toast_id: u64,
 }
 
@@ -1570,6 +1608,7 @@ impl Default for App {
             remember_geometry: true,
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
+            git: crate::git::Choice::default(),
             panic_reports: false,
             check_for_updates: true,
             next_toast_id: 0,

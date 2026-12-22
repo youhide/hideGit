@@ -372,3 +372,17 @@ fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
     assert!(bench.drawn("bar-repository"));
     assert!(!bench.drawn("bar-branch"), "nothing is open any more");
 }
+
+/// The narrowest window there is, less the caption buttons Windows has in it.
+#[gpui::test]
+fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let bench = bench(cx, sample::repository());
+    for width in [900., 900. - 3. * 46.] {
+        bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        bench.cx.run_until_parked();
+        let last = bench.cx.debug_bounds("bar-settings").unwrap();
+        let sync = bench.cx.debug_bounds("bar-sync-more").unwrap();
+        assert!(last.right() <= px(width), "{width}");
+        assert!(sync.right() <= bench.cx.debug_bounds("bar-search").unwrap().left());
+    }
+}

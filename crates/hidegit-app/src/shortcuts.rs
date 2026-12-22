@@ -257,7 +257,7 @@ pub fn chord_label(shown: &str) -> String {
 fn symbols(chord: &str) -> String {
     let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
     // The order the system uses, whatever the order it was written in.
-    let held: String = [("Ctrl", '⌃'), ("Shift", '⇧'), ("Cmd", '⌘')]
+    let held: String = [("Ctrl", '⌃'), ("Alt", '⌥'), ("Shift", '⇧'), ("Cmd", '⌘')]
         .into_iter()
         .filter(|(name, _)| held.split('+').any(|part| part == *name))
         .map(|(_, symbol)| symbol)

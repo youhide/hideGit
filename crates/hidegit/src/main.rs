@@ -6,11 +6,12 @@
 
 mod config;
 mod crash;
+#[cfg(target_os = "macos")]
 mod menu;
 
 use std::path::PathBuf;
 
-use hidegit_core::{GitError, MINIMUM_GIT_VERSION, git_preflight};
+use hidegit_core::{GitError, MINIMUM_GIT_VERSION, choose_git, program};
 use hidegit_ui::message::{LayoutMessage, RepoMessage};
 use hidegit_ui::screen::window::{self as interface, Graphs};
 use hidegit_ui::state::App;
@@ -113,13 +114,6 @@ fn main() -> iced::Result {
         }
     };
 
-    // Checked once, here, so a missing `git` is an actionable message rather
-    // than a mystery failure the first time someone pushes.
-    if let Err(error) = git_preflight() {
-        report_missing_git(&error);
-        return Ok(());
-    }
-
     let paths = Paths::discover();
     if paths.is_none() {
         tracing::warn!("no platform config directory; settings will not persist this session");
@@ -129,6 +123,24 @@ fn main() -> iced::Result {
         .as_ref()
         .map(|p| config::load(&p.config))
         .unwrap_or_default();
+
+    // Settled here, so that having no usable `git` is an actionable message
+    // rather than a mystery failure the first time someone pushes.
+    let mut git = hidegit_ui::git::Choice {
+        preference: hidegit_ui::git::preference(&config.tools.git),
+        reserve: std::env::current_exe()
+            .ok()
+            .and_then(|hidegit| program::beside(&hidegit)),
+        used: None,
+    };
+    match choose_git(git.preference, git.reserve.as_deref()) {
+        Ok(found) => git.used = Some(found),
+        Err(error) => {
+            report_missing_git(&error);
+            return Ok(());
+        }
+    }
+
     let state: State = paths
         .as_ref()
         .map(|p| config::load(&p.state))
@@ -155,6 +167,7 @@ fn main() -> iced::Result {
         Geometry::default()
     };
     let session = Session {
+        git,
         recents: state.recents.into_iter().map(|r| r.path).collect(),
         geometry: geometry.clone(),
         announced_panic: state.announced_panic,
@@ -173,6 +186,7 @@ fn main() -> iced::Result {
             session.recents.clone(),
             session.panes,
             session.unannounced_panic.as_deref(),
+            session.git.clone(),
         );
         let keeper = Box::new(Keeper::new(paths, config, session));
         let place = Placement {
@@ -277,6 +291,8 @@ fn now_seconds() -> i64 {
 /// a list nobody could read.
 #[derive(Debug, Clone, Default)]
 struct Session {
+    /// The `git` that was settled on before there was a window.
+    git: hidegit_ui::git::Choice,
     recents: Vec<PathBuf>,
     geometry: Geometry,
     /// The panic report the user was already told about.
@@ -297,6 +313,7 @@ fn application(
     recents: Vec<PathBuf>,
     panes: config::Panes,
     unannounced_panic: Option<&str>,
+    git: hidegit_ui::git::Choice,
 ) -> (Hidegit, hidegit_ui::Task<Message>) {
     // Off disk once, here, rather than every time the panel is opened: a theme
     // is a file somebody wrote, not something that changes while hideGit runs.
@@ -346,6 +363,7 @@ fn application(
     // Set here rather than passed through `Hidegit::new`: the interface only
     // shows this one, and the shell is what acts on it.
     ui.app.remember_geometry = config.window.remember_geometry;
+    ui.app.git = git;
     ui.app.tools = hidegit_ui::tools::Chosen {
         editor: config.tools.editor.clone(),
         terminal: config.tools.terminal.clone(),
@@ -382,6 +400,7 @@ fn boot(
         session.recents.clone(),
         session.panes,
         session.unannounced_panic.as_deref(),
+        session.git.clone(),
     );
 
     // At most once a day, and never when it is off. Off the UI thread like
@@ -520,7 +539,7 @@ fn update(shell: &mut Shell, message: ShellMessage) -> Task<ShellMessage> {
             // The menu carries command ids, not actions, so what a menu item
             // does is whatever the command palette would have done — including
             // nothing, for a repository command with no repository open.
-            match menu::message(&id, shell.ui.app.active) {
+            match hidegit_ui::menus::message(&id, shell.ui.app.active) {
                 Some(message) => update(shell, ShellMessage::Ui(message)),
                 None => Task::none(),
             }
@@ -595,6 +614,7 @@ impl Keeper {
                 | Message::PanicReportsToggled
                 | Message::UpdateCheckToggled
                 | Message::ToolChosen(..)
+                | Message::GitChosen(_)
         );
         // Opening a repository is what changes the recents list, and it is
         // the only thing that does. Written at once rather than at exit,
@@ -626,6 +646,7 @@ impl Keeper {
             self.config.window.remember_geometry = app.remember_geometry;
             self.config.tools.editor = app.tools.editor.clone();
             self.config.tools.terminal = app.tools.terminal.clone();
+            self.config.tools.git = hidegit_ui::git::name(app.git.preference).to_owned();
             self.config.diagnostics.panic_reports = app.panic_reports;
             self.config.diagnostics.check_for_updates = app.check_for_updates;
 
@@ -642,6 +663,7 @@ impl Keeper {
                         check_for_updates: self.config.diagnostics.check_for_updates,
                         editor: self.config.tools.editor.clone(),
                         terminal: self.config.tools.terminal.clone(),
+                        git: self.config.tools.git.clone(),
                     },
                 ),
                 None => Err(config::SaveError::NoConfigDirectory),
@@ -817,18 +839,17 @@ fn report_missing_git(error: &GitError) {
             "hideGit needs a newer git",
             format!(
                 "Found git {found}, but hideGit needs {MINIMUM_GIT_VERSION} or newer.\n\n\
-                 Reads run on gitoxide, but pushing, merging and rebasing shell out to the \
-                 system git, and the machine-readable formats hideGit parses are only stable \
-                 from {MINIMUM_GIT_VERSION}."
+                 It reads repositories with gitoxide, but pushing, merging and rebasing run git, \
+                 and the machine-readable formats hideGit parses are only stable from \
+                 {MINIMUM_GIT_VERSION}."
             ),
         ),
         _ => (
-            "hideGit needs git on your PATH",
+            "hideGit needs git",
             format!(
-                "No git binary was found.\n\n\
-                 hideGit reads repositories with gitoxide, but pushing, merging and rebasing \
-                 shell out to the system git — which also carries your credential helpers, \
-                 hooks and configuration.\n\n\
+                "No git was found on your PATH.\n\n\
+                 hideGit reads repositories with gitoxide, but pushing, merging and rebasing run \
+                 git, which also brings your credential helpers, hooks and configuration.\n\n\
                  Install git {MINIMUM_GIT_VERSION} or newer and start hideGit again."
             ),
         ),

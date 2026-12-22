@@ -1,22 +1,14 @@
 //! The window, and starting the application in it.
 
 use gpui::{
-    App, AppContext as _, Bounds, DisplayId, KeyBinding, Menu, MenuItem, Pixels, TitlebarOptions,
-    WindowBounds, WindowDecorations, WindowOptions, actions, point, px, size,
+    App, AppContext as _, Bounds, DisplayId, Pixels, TitlebarOptions, WindowBounds,
+    WindowDecorations, WindowOptions, point, px, size,
 };
 use hidegit_app::{Hidegit, Message, Task};
 
 use crate::model::{Keeper, Placement};
 use crate::shell::Shell;
-use crate::{Assets, Model, Theme, keys};
-
-actions!(
-    hidegit,
-    [
-        /// Leaves hideGit.
-        Quit
-    ]
-);
+use crate::{Assets, Model, Theme, keys, menus};
 
 /// Where macOS puts the close button, so that it sits in the middle of the bar.
 pub const TRAFFIC_LIGHT: (f32, f32) = (18., 19.);
@@ -59,12 +51,6 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
         crate::init(cx);
         cx.set_global(Theme::chosen(&app.app, cx.window_appearance()));
         keys::bind(&app.app.keymap, cx);
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([KeyBinding::new(crate::secondary!("q"), Quit, None)]);
-        cx.set_menus([Menu::new("hideGit").items([MenuItem::action(
-            app.app.text.get("window.quit").to_owned(),
-            Quit,
-        )])]);
 
         let (bounds, display_id) = opening_bounds(&place, cx);
         let options = WindowOptions {
@@ -92,6 +78,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
                     .expect("the system can start a few threads")
                     .kept_by(keeper)
             });
+            menus::install(&model, window, cx);
             cx.new(|cx| Shell::new(model, window, cx))
         });
         cx.spawn(async move |cx| {

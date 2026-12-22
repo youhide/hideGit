@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use hidegit_app::Hidegit;
+use hidegit_app::conflicts::{self, OnDisk, Whole};
 use hidegit_app::fixtures::{app_with_branches, change, commits};
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::{self, Content, Preview};
@@ -18,6 +19,7 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::BlameLine;
 use hidegit_core::ops::RebaseAction;
+use hidegit_core::program::{Git, Origin};
 use hidegit_forge::{
     CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail, RepoRef,
     Review, ReviewState, ReviewVerdict,
@@ -38,6 +40,14 @@ pub fn repository() -> Hidegit {
     let mut app = app_with_branches();
     app.app.recents = ["/work/hideterm", "/work/hidecore"].map(Into::into).into();
     app.app.installed = hidegit_app::tools::Installed::stand_in();
+    app.app.git = hidegit_app::git::Choice {
+        reserve: Some("/Applications/hideGit.app/Contents/Resources/git/aarch64".into()),
+        used: Some(Git {
+            origin: Origin::Installed,
+            version: hidegit_core::Version::new(2, 50, 1),
+        }),
+        ..Default::default()
+    };
     let repo = &mut app.app.repos[0];
     let target = repo.graph.commits[0].id;
     repo.path = "/work/hidegit".into();
@@ -441,6 +451,31 @@ const COLORS: usize = 8; // As many as the theme has, so that no two lanes side 
         });
     }
     repo.resolver = Some(Resolver::new("src/lanes.rs".into(), file));
+    app
+}
+
+/// A merge stopped by a path that is settled as a whole.
+pub fn whole(
+    path: &str,
+    kind: ConflictKind,
+    sides: [Option<conflicts::Version>; 2],
+    disk: OnDisk,
+) -> Hidegit {
+    let mut app = conflicted();
+    let repo = &mut app.app.repos[0];
+    repo.resolver = None;
+    repo.status.conflicted[0] = Conflict {
+        path: path.into(),
+        kind,
+    };
+    let [ours, theirs] = sides;
+    repo.whole = Some(Whole {
+        path: path.into(),
+        kind,
+        ours,
+        theirs,
+        disk,
+    });
     app
 }
 

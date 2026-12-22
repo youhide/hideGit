@@ -6,7 +6,7 @@
 //! thousand of them scroll. That arithmetic is `hidegit-app`'s: this draws the
 //! rows it says are on screen.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
@@ -23,6 +23,7 @@ use hidegit_core::model::{Commit, Head, ObjectId, RefKind, RefName};
 use crate::components::{IconButton, Tooltip, caption};
 use crate::graph::{self, Band, Columns};
 use crate::icons::{Icon, icon};
+use crate::letters::{Letters, Style};
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -57,6 +58,8 @@ pub struct History {
     model: Entity<Model>,
     /// Where the rows were last drawn, which only drawing them can tell.
     list: Rc<Cell<Bounds<Pixels>>>,
+    /// What the columns of the wide form are written with.
+    letters: Rc<RefCell<[Letters; 2]>>,
     /// Where the scrollbar's thumb is held, from its top.
     held: Option<f32>,
     _model: Subscription,
@@ -76,6 +79,7 @@ impl History {
         Self {
             model,
             list: Rc::default(),
+            letters: Rc::default(),
             held: None,
             _model: changed,
         }
@@ -241,7 +245,7 @@ impl History {
             // And for what presses without a pointer.
             .on_click(cx.listener(move |this, _, window, cx| this.select(id, window, cx)))
             .child(if form.wide {
-                self.one_line(at, commit, repo, form, &theme, cx)
+                self.one_line(at, commit, repo, form, cx)
             } else {
                 self.two_lines(at, commit, repo, form, &theme, cx)
             })
@@ -257,7 +261,9 @@ impl History {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let by = format!("{} · {}", commit.author.name, relative_time(commit.time));
+        let text = &self.model.read(cx).state().app.text;
+        let when = relative_time(commit.time, text);
+        let by = format!("{} · {when}", commit.author.name);
         div()
             .size_full()
             .flex()
@@ -282,19 +288,13 @@ impl History {
         commit: &Commit,
         repo: &OpenRepo,
         form: Form,
-        theme: &Theme,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let [author, hash, date] = in_columns([
-            div().child(commit.author.name.clone()),
-            div().font_family(MONOSPACE).child(commit.id.short(7)),
-            div().child(timestamp(commit.time)),
-        ]);
         div()
             .size_full()
             .flex()
             .items_center()
-            .gap_4()
+            .gap(px(GAP))
             .child(
                 div()
                     .flex_1()
@@ -311,7 +311,69 @@ impl History {
                             .child(commit.summary.clone()),
                     ),
             )
-            .children([author, hash, date].map(|cell| cell.text_xs().text_color(theme.muted)))
+            // Painted for every row at once: see `columns`.
+            .child(div().flex_none().w(px(COLUMNS)))
+    }
+
+    /// Who made each commit, its hash and when, for all of the rows. An element for
+    /// every one of them, with its text shaped anew, was most of a frame.
+    fn columns(
+        &self,
+        from: usize,
+        bands: &[Band],
+        repo: &OpenRepo,
+        row: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let commits = repo.graph.commits[from..].iter().zip(bands);
+        let rows: Vec<_> = commits
+            .map(|(commit, band)| {
+                let name = commit.author.name.clone();
+                let (hash, date) = (commit.id.short(7), timestamp(commit.time));
+                (px(band.top + row / 2.), name, hash, date)
+            })
+            .collect();
+        let letters = Rc::clone(&self.letters);
+        let color = cx.theme().muted;
+        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            let text = window.text_style();
+            let size = text.font_size.to_pixels(window.rem_size());
+            let prose = Style {
+                font: text.font(),
+                size,
+                color,
+            };
+            let code = Style {
+                font: gpui::font(MONOSPACE),
+                size,
+                color,
+            };
+            let start = bounds.right() - px(BAR_STRIP + COLUMNS);
+            let [name_at, hash_at, date_at] = [
+                start,
+                start + px(AUTHOR + GAP),
+                start + px(AUTHOR + HASH + 2. * GAP),
+            ];
+            let [prose_letters, code_letters] = &mut *letters.borrow_mut();
+            // One layer for all of them: each on its own has to be placed among
+            // everything else in the window.
+            window.paint_layer(|window| {
+                for (y, name, hash, date) in rows {
+                    let at = |x| gpui::point(x, bounds.top() + y);
+                    prose_letters.paint_name(&name, at(name_at), px(AUTHOR), &prose, window);
+                    code_letters.paint(&hash, at(hash_at), &code, window);
+                    prose_letters.paint(&date, at(date_at), &prose, window);
+                }
+            });
+        };
+        let columns = canvas(|_, _, _| (), paint).size_full();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .text_xs()
+            .child(columns)
     }
 
     /// The branches and tags on a commit, and how many more there are.
@@ -570,11 +632,12 @@ fn chip(name: &RefName, current: bool, theme: &Theme) -> gpui::Div {
         .child(div().truncate().child(name.short.clone()))
 }
 
-/// The columns to the right of the summary, in the rows and above them alike.
-fn in_columns([author, hash, date]: [gpui::Div; 3]) -> [gpui::Div; 3] {
-    [(author, 130.), (hash, 62.), (date, 172.)]
-        .map(|(cell, width)| cell.flex_none().w(px(width)).truncate())
-}
+/// The columns to the right of the summary, and what is between them.
+const AUTHOR: f32 = 130.;
+const HASH: f32 = 62.;
+const DATE: f32 = 172.;
+const GAP: f32 = 16.;
+const COLUMNS: f32 = AUTHOR + HASH + DATE + 2. * GAP;
 
 fn selected(repo: &OpenRepo) -> Option<ObjectId> {
     match &repo.selection {
@@ -637,6 +700,10 @@ impl Render for History {
             .map(|(nth, band)| self.row(first + nth, repo, form, band.top, indent, cx))
             .collect();
 
+        let written = form
+            .wide
+            .then(|| self.columns(first, &bands, repo, form.row, cx));
+
         let captions = form.wide.then(|| {
             let say = |key: &str| caption(text.get(key).to_owned(), cx);
             div()
@@ -645,15 +712,18 @@ impl Render for History {
                 .pr(px(BAR_STRIP))
                 .pb_1()
                 .flex()
-                .gap_4()
+                .gap(px(GAP))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(say("history.column.commit").flex_1().min_w_0())
-                .children(in_columns([
-                    say("history.column.author"),
-                    say("history.column.hash"),
-                    say("history.column.date"),
-                ]))
+                .children(
+                    [
+                        (say("history.column.author"), AUTHOR),
+                        (say("history.column.hash"), HASH),
+                        (say("history.column.date"), DATE),
+                    ]
+                    .map(|(cell, width)| cell.flex_none().w(px(width)).truncate()),
+                )
         });
 
         frame
@@ -673,6 +743,7 @@ impl Render for History {
                         this.scrolled(event, form.row, window, cx);
                     }))
                     .children(rows)
+                    .children(written)
                     .child(self.lanes(bands, columns, view.viewport_rows, form, cx))
                     .children(self.scrollbar(repo, cx)),
             )
