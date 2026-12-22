@@ -42,6 +42,7 @@ mod menus;
 pub mod model;
 mod outside;
 pub mod picker;
+mod pictures;
 pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]

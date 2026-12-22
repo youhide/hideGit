@@ -390,7 +390,7 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
   back on every file save would be worse than what it reports
 - **A picture is shown, not described**: before and after side by side, or the one
   version there is when it was added or deleted. Either version over 20 MB is left unread, and the pane
-  says so
+  says so. One of more than 64 million pixels, or that no decoder can read, says that it cannot be shown
 
 ## Opening things elsewhere
 
@@ -783,8 +783,8 @@ a custom theme gets the right one.
 
 Context lines lose their muting, because every line now carries its own colours. What separates
 added from removed is the marker glyph and the row background — which is what has to carry it
-anyway, since colour alone never does. A file whose extension syntect does not know, or a diff over
-4,000 lines, renders plain.
+anyway, since colour alone never does. A file whose extension syntect does not know, a diff over
+4,000 lines, or a file the highlighter fails on, renders plain.
 
 ## Interaction rules
 

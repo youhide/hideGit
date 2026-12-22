@@ -289,8 +289,14 @@ says rather than leaves to be assumed. The hook chains to the previous one, so `
 working.
 
 They are called panic reports, not crash reports. A panic on a blocking task is caught and shown as a toast,
-and the window stays. One on the window's own thread, or in work the window waits for, such as colouring a long
-diff, closes it. A report is evidence of a bug, and does not say which of the two it was.
+and the window stays. One on the window's own thread, or in work the window waits for, closes it. A report is
+evidence of a bug, and does not say which of the two it was.
+
+**What a repository holds must not close the window.** Two things read it with other people's code where the
+window runs or awaits the work: the syntax highlighter and the picture decoders. Both go through
+`hidegit_app::contained`, which catches the panic after the hook has written its report. A diff is then shown
+without colours, and a picture as one that cannot be shown. A picture of more than 64 million pixels, its
+frames together, is refused before it is decoded, because a file of a few bytes can ask for any size.
 
 **Topological order is computed by hideGit, not by gitoxide.** `gix` offers breadth-first and
 date-ordered traversal but not `--topo-order`, so the date-ordered walk is corrected afterwards by

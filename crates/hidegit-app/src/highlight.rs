@@ -119,6 +119,9 @@ impl Side {
     /// A line the grammar chokes on comes back in one piece rather than as an
     /// error: there is nothing to be done about it, and the text is unharmed.
     fn read(&mut self, line: &str) -> Vec<(Range<usize>, StyleModifier)> {
+        #[cfg(any(test, feature = "fixtures"))]
+        assert!(!line.contains(crate::contained::TRIPWIRE), "on purpose");
+
         let changes = self.parser.parse_line(line, &SYNTAXES).unwrap_or_default();
 
         // syntect says where the scope changes, so each change closes the

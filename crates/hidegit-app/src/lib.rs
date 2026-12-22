@@ -14,6 +14,7 @@ pub mod changes;
 pub mod colour;
 pub mod commands;
 pub mod conflicts;
+pub mod contained;
 pub mod diff;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
