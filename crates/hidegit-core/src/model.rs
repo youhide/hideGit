@@ -596,6 +596,45 @@ impl WorktreeStatus {
     }
 }
 
+/// A repository, and those in its folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    /// The one around the others.
+    pub root: PathBuf,
+    /// By path. It does not have the one around them.
+    pub members: Vec<PathBuf>,
+    /// What its `workspace.toml` adds to that.
+    pub list: crate::listed::List,
+}
+
+/// What there is to know at a glance of a repository that is not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberSummary {
+    pub head: Head,
+    pub state: RepoState,
+    /// How many files the staging view would list.
+    pub changes: usize,
+    /// Whether there is anywhere to fetch from or push to.
+    pub has_remote: bool,
+    /// What the branch follows, such as `origin/main`.
+    pub upstream: Option<String>,
+    /// `None` without an upstream, and for one that is gone.
+    pub divergence: Option<Divergence>,
+    /// When it was last fetched. `None` when nothing tells.
+    pub fetched: Option<time::OffsetDateTime>,
+    /// The branch that others are merged into, such as `main`. `None` when nothing
+    /// tells.
+    pub trunk: Option<String>,
+}
+
+/// Whether a branch can be called `name`.
+pub fn is_branch_name(name: &str) -> bool {
+    let full = format!("refs/heads/{name}");
+    // Git has one that begins with `-` for an option, and `HEAD` for something else.
+    let is_plain = !name.starts_with('-') && name != "HEAD";
+    is_plain && gix::validate::reference::name(full.as_str().into()).is_ok()
+}
+
 /// `paths`, and for each that is a renamed file in `changes`, the name it had.
 ///
 /// A rename is one entry and two paths to Git. Given the new one alone, it takes
@@ -854,6 +893,16 @@ pub enum RevSpec {
     Ref(String),
     /// From one commit.
     Commit(ObjectId),
+}
+
+/// What one stretch of history has of a folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stretch {
+    /// Those that changed something in it, newest first.
+    pub commits: Vec<Commit>,
+    /// How many commits were read up to here, from the newest on.
+    pub read: usize,
+    pub total: usize,
 }
 
 /// Which slice of history to return.

@@ -163,6 +163,9 @@ impl Model {
         // Focus decides how often pull requests are polled, so it has to be
         // observed rather than assumed.
         let activation = cx.observe_window_activation(window, |model, window, cx| {
+            // It is changed in the system's settings, so on the way back from there.
+            #[cfg(not(test))]
+            crate::motion::follow(model.state().app.reduce_motion, cx);
             model.send(
                 Message::WindowFocused(window.is_window_active()),
                 window,

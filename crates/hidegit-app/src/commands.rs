@@ -9,6 +9,10 @@ use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
 use crate::tools::{FILES_KEY, Kind};
 use crate::updates::UpdateMessage;
+use crate::workspaces::WorkspaceMessage;
+use crate::workspaces::making::MakingMessage;
+use crate::workspaces::rounds::Action;
+use crate::workspaces::tasks::TaskMessage;
 
 /// One entry.
 ///
@@ -27,7 +31,24 @@ pub struct Command {
     /// The chord that also runs it, exactly as the shortcut reference spells
     /// it. Checked against that table by test, so the two cannot drift.
     pub chord: Option<&'static str>,
-    pub message: fn(Option<usize>) -> Option<Message>,
+    pub message: fn(Front) -> Option<Message>,
+}
+
+/// What is in front, for a command to act on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Front {
+    pub repo: Option<usize>,
+    /// The repository is in a workspace, or around one.
+    pub in_workspace: bool,
+}
+
+impl From<Option<usize>> for Front {
+    fn from(repo: Option<usize>) -> Self {
+        Self {
+            repo,
+            in_workspace: false,
+        }
+    }
 }
 
 /// The prompt `Cmd+Shift+O` raises.
@@ -44,8 +65,12 @@ pub fn clone_prompt(text: &Catalogue) -> crate::state::Prompt {
 }
 
 /// Turns a repository-scoped message into one, given somewhere to send it.
-fn repo(active: Option<usize>, message: RepoMessage) -> Option<Message> {
-    active.map(|index| Message::Repo(index, message))
+fn repo(front: Front, message: RepoMessage) -> Option<Message> {
+    front.repo.map(|index| Message::Repo(index, message))
+}
+
+fn workspace(front: Front, message: WorkspaceMessage) -> Option<Message> {
+    front.in_workspace.then(|| message.into())
 }
 
 pub const COMMANDS: &[Command] = &[
@@ -62,6 +87,13 @@ pub const COMMANDS: &[Command] = &[
         section: "section.repositories",
         chord: Some("Cmd+Shift+O"),
         message: |_| Some(Message::ClonePromptRequested),
+    },
+    Command {
+        id: "new-workspace",
+        title: "command.new-workspace",
+        section: "section.repositories",
+        chord: None,
+        message: |_| Some(MakingMessage::Asked { is_new: true }.into()),
     },
     Command {
         id: "settings",
@@ -89,44 +121,44 @@ pub const COMMANDS: &[Command] = &[
         title: "command.open-editor",
         section: "section.repositories",
         chord: Some("Cmd+Shift+E"),
-        message: |active| repo(active, RepoMessage::OpenIn(Kind::Editor, None)),
+        message: |front| repo(front, RepoMessage::OpenIn(Kind::Editor, None)),
     },
     Command {
         id: "open-terminal",
         title: "command.open-terminal",
         section: "section.repositories",
         chord: Some("Cmd+Shift+T"),
-        message: |active| repo(active, RepoMessage::OpenIn(Kind::Terminal, None)),
+        message: |front| repo(front, RepoMessage::OpenIn(Kind::Terminal, None)),
     },
     Command {
         id: "show-files",
         title: FILES_KEY,
         section: "section.repositories",
         chord: None,
-        message: |active| repo(active, RepoMessage::OpenIn(Kind::Files, None)),
+        message: |front| repo(front, RepoMessage::OpenIn(Kind::Files, None)),
     },
     Command {
         id: "fetch",
         title: "command.fetch",
         section: "section.remotes",
         chord: Some("Cmd+Shift+F"),
-        message: |active| repo(active, RepoMessage::FetchRequested),
+        message: |front| repo(front, RepoMessage::FetchRequested),
     },
     Command {
         id: "pull",
         title: "command.pull",
         section: "section.remotes",
         chord: Some("Cmd+Shift+P"),
-        message: |active| repo(active, RepoMessage::PullRequested),
+        message: |front| repo(front, RepoMessage::PullRequested),
     },
     Command {
         id: "push",
         title: "command.push",
         section: "section.remotes",
         chord: Some("Cmd+Shift+U"),
-        message: |active| {
+        message: |front| {
             repo(
-                active,
+                front,
                 RepoMessage::PushRequested {
                     force: hidegit_core::ops::ForceMode::None,
                 },
@@ -134,55 +166,100 @@ pub const COMMANDS: &[Command] = &[
         },
     },
     Command {
+        id: "workspace",
+        title: "command.workspace",
+        section: "section.workspace",
+        chord: Some("Cmd+0"),
+        message: |front| workspace(front, WorkspaceMessage::Overview),
+    },
+    Command {
+        id: "fetch-all",
+        title: "command.fetch-all",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Begun(Action::Fetch)),
+    },
+    Command {
+        id: "pull-all",
+        title: "command.pull-all",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Begun(Action::Pull)),
+    },
+    Command {
+        id: "start-task",
+        title: "command.start-task",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Task(TaskMessage::StartAsked)),
+    },
+    Command {
+        id: "add-repository",
+        title: "command.add-repository",
+        section: "section.workspace",
+        chord: None,
+        message: |front| {
+            let add = MakingMessage::Asked { is_new: false };
+            workspace(front, WorkspaceMessage::Making(add))
+        },
+    },
+    Command {
+        id: "save-list",
+        title: "command.save-list",
+        section: "section.workspace",
+        chord: None,
+        message: |front| workspace(front, WorkspaceMessage::Making(MakingMessage::ListAsked)),
+    },
+    Command {
         id: "commit",
         title: "command.commit",
         section: "section.working-directory",
         chord: Some("Cmd+Enter"),
-        message: |active| repo(active, RepoMessage::CommitRequested),
+        message: |front| repo(front, RepoMessage::CommitRequested),
     },
     Command {
         id: "commit-and-push",
         title: "command.commit-and-push",
         section: "section.working-directory",
         chord: Some("Cmd+Shift+Enter"),
-        message: |active| repo(active, RepoMessage::CommitAndPushRequested),
+        message: |front| repo(front, RepoMessage::CommitAndPushRequested),
     },
     Command {
         id: "undo-commit",
         title: "command.undo-commit",
         section: "section.working-directory",
         chord: None,
-        message: |active| repo(active, RepoMessage::UndoCommitRequested),
+        message: |front| repo(front, RepoMessage::UndoCommitRequested),
     },
     Command {
         id: "discard",
         title: "command.discard",
         section: "section.working-directory",
         chord: Some("Cmd+Backspace"),
-        message: |active| repo(active, RepoMessage::DiscardSelectedRequested),
+        message: |front| repo(front, RepoMessage::DiscardSelectedRequested),
     },
     Command {
         id: "search",
         title: "command.search",
         section: "section.history",
         chord: Some("Cmd+F"),
-        message: |active| repo(active, RepoMessage::SearchRequested),
+        message: |front| repo(front, RepoMessage::SearchRequested),
     },
     Command {
         id: "diff-mode",
         title: "command.diff-mode",
         section: "section.history",
         chord: Some("Cmd+D"),
-        message: |active| repo(active, RepoMessage::DiffModeToggled),
+        message: |front| repo(front, RepoMessage::DiffModeToggled),
     },
     Command {
         id: "continue",
         title: "command.continue",
         section: "section.history",
         chord: Some("Cmd+Shift+."),
-        message: |active| {
+        message: |front| {
             repo(
-                active,
+                front,
                 RepoMessage::SequenceControlRequested(hidegit_core::ops::SequenceControl::Continue),
             )
         },
@@ -192,7 +269,7 @@ pub const COMMANDS: &[Command] = &[
         title: "command.refresh-pull-requests",
         section: "section.pull-requests",
         chord: None,
-        message: |active| repo(active, RepoMessage::PrsRefreshRequested),
+        message: |front| repo(front, RepoMessage::PrsRefreshRequested),
     },
     Command {
         id: "connect",
@@ -209,12 +286,13 @@ pub const COMMANDS: &[Command] = &[
 /// puts "Discard the selected changes" under `push` because the letters appear
 /// in order is worse than no match at all, and this list is fifteen rows, not
 /// fifteen hundred.
-pub fn matching(query: &str, active: Option<usize>, text: &Catalogue) -> Vec<&'static Command> {
+pub fn matching(query: &str, front: impl Into<Front>, text: &Catalogue) -> Vec<&'static Command> {
+    let front = front.into();
     let needle = query.trim().to_lowercase();
 
     COMMANDS
         .iter()
-        .filter(|command| (command.message)(active).is_some())
+        .filter(|command| (command.message)(front).is_some())
         .filter(|command| {
             needle.is_empty() || text.get(command.title).to_lowercase().contains(&needle)
         })

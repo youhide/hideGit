@@ -199,14 +199,21 @@ impl Settings {
             .themes
             .iter()
             .map(|theme| (theme.name.as_str(), theme.label(&app.text)));
-        std::iter::once(system)
-            .chain(themes)
-            .enumerate()
-            .map(|(at, (name, label))| {
-                let choose = Message::ThemeChosen(name.to_owned());
-                self.choice(("theme", at), name, label, name == chosen, choose, theme)
-            })
-            .collect()
+        let themes = std::iter::once(system).chain(themes).enumerate();
+        let themes = themes.map(|(at, (name, label))| {
+            let choose = Message::ThemeChosen(name.to_owned());
+            self.choice(("theme", at), name, label, name == chosen, choose, theme)
+        });
+        let motion = self.switch(
+            "motion",
+            app.text.get("settings.appearance.motion"),
+            Some(app.text.get("settings.appearance.motion.note")),
+            app.reduce_motion,
+            Message::ReduceMotionToggled,
+            theme,
+        );
+        let motion = div().pt_2().child(motion).into_any_element();
+        themes.chain(std::iter::once(motion)).collect()
     }
 
     /// One of several, of which one is chosen.

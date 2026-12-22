@@ -134,6 +134,10 @@ close, hideGit does, and gives the settings a title bar too.
 clones another. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
+In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
+members under it, each with its branch, how far it is from its upstream, and a dot when something is not committed.
+The ones that are not open are there too, and open when they are chosen.
+
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
 gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last
 is on screen. When the last run ended while it was opening that repository, or within three seconds of it, hideGit
@@ -152,7 +156,7 @@ such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what t
 it is done without a question.
 
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
-42/100"*), a progress bar, and Cancel. The bar is drawn only once a total is known. One operation at a
+42/100"*), a progress bar, and Cancel. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
 time per repository.
 
 **Cancel only asks.** The worker notices, kills the subprocess, and reports back like any other
@@ -176,9 +180,9 @@ them measures **1.19 s**. It has no Cancel either: the read is already off the U
 way would leave a repository neither open nor closed. A clone says how far it is in words, and can be cancelled.
 The banner clears **after** the repository is on screen.
 
-**The column** switches between Changes and History by selecting something that belongs to each, so the
-two sides of the window never show different things. A stash or a pull request belongs to neither and
-leaves the column where it was.
+**The column** switches between Changes and History, and the [Overview](#workspaces) of a workspace, by selecting
+something that belongs to each, so the two sides of the window never show different things. A stash or a pull request
+belongs to neither and leaves the column where it was.
 
 **The two dividers can be dragged**: the column against the rest, and a commit's files against its diff.
 Each is one pixel with a wider area to take hold of. A double click puts it back where it shipped, which is
@@ -189,6 +193,100 @@ out of existence.
 **Where they end up is written to `state.toml`, not to `config.toml`.** It is state, like the window's
 size and position — written when the drag ends, and clamped again on the way back in, so a hand-edited file
 cannot open hideGit with a column wider than the window.
+
+### Workspaces
+
+A repository with others in its folders is a [workspace](./adr/0016-workspaces-are-found.md). Nothing has to be set up,
+and a repository without any looks as it always did.
+
+**The control at the top of the column gets a first view, *Overview*, and a workspace opens on it.** It has a row for
+each member: its branch or the operation that is not finished, how many files are not committed, commits to push and
+to pull, and when it was last fetched. A click goes there. `Cmd+0` comes back from any member. The outer repository has
+no row, because it is in the bar, and its own changes are one view further. The commit box is there and not beside the
+overview, where it would be taken for one that commits to all of them. In a column that is too narrow for the three
+words they are icons, which a tooltip names.
+
+The line above the table counts repositories, not commits: how many have changes, how many have something to push and
+how many something to pull. A branch the remote does not know counts as something to push. Each part narrows the table
+to those it counts, and again shows all of them.
+
+- What is not known is said to be: *Unknown* where nothing tells when it was fetched, *Gone* for a branch whose
+  upstream was deleted, *No remote* where there is nowhere to push to.
+- A member that cannot be read says why in its row. The others are not affected.
+- The rows are read again when the window gets the focus, and that of a member after a fetch, a pull or a push. A
+  member that is open is shown as it is open.
+
+***Fetch all* and *Pull all*** are beside the title, in the command palette and in the menus. Four repositories are
+worked on at a time, each row says how far it is, and *Cancel* stops them all. The outer repository takes part if it
+has a remote, and has a row for as long as there is something to say of it.
+
+Pull all moves a branch forwards and does nothing else, whatever `pull.rebase` says. Every repository is fetched first.
+One that has changes, commits of its own, no upstream or an operation that is not finished is left as it was, and its
+row says which it is. So is one where the pull would write over a file that Git ignores. A failure says in its row what
+Git said, without a toast, and holds nothing else up. What came of it stays until it is dismissed or the next one
+begins. What was cancelled is counted as that, and not as failed.
+
+A member that is open shows the operation in its bar too, and can be cancelled there alone. One where something else is
+under way is left out.
+
+There is no push for all and no commit to all.
+
+**A new workspace is made in a dialog**, from the list of repositories, the menus or the command palette. It takes a name
+and a folder, which is the one of the repository that was worked on last unless another is chosen, and the repositories:
+an address each, or one that is on this machine. hideGit makes the outer repository, with a line for each in
+`.gitignore` and a short README, and opens it. The repositories are rows of the overview from then on, and arrive there.
+One that is still being cloned is no member: Git makes its folder first, and nothing in it can be read before the end.
+While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the same.
+The first commit is for the person to make, and a line above the table says so.
+
+One that is on this machine is **cloned anew from where it comes from, and its folder stays as it is**. The dialog says
+what stays only there: the number of files that are not committed and of commits that are not pushed. A switch moves the
+folder instead, with everything in it. That is one step for the file system, and refused where it would not be, on
+another disk, and where something knows the repository by its path: a worktree, a submodule, or another worktree of it. An
+open one is closed first.
+
+*Add a repository*, the button after *Pull all*, does the same for the workspace that is there. The line for
+`.gitignore` is added at the end, and only if the rules that are there do not cover the folder already.
+
+A repository that fails keeps its row, with what Git said, *Try again*, and a way to take it off. Two with the same name
+get a number. What is in the way is never written over.
+
+**The list of the repositories** is `workspace.toml` in the outer repository ([ADR-0017](./adr/0017-a-list-of-repositories-when-asked.md)).
+*Save the list of repositories*, a button below the table while one of them is not in it, a menu and the palette, adds
+those that are not. A note says that it is there to be committed, and which ones were left out for having no address that
+others can use. What the list has and the folder does not is a row with its address, its branch if it names one, and
+*Clone*. With two or more a line above the table offers *Clone all…*, which shows every address in a dialog before
+anything is cloned. The dialog is about what it shows: if the file changes while it is open, an entry that is not the same
+any more stays where it is.
+
+What the list may not say is in a warning, with the path and the reason, the first three of them. A file that cannot be
+read is one too, with what is wrong with it.
+
+**One task in several repositories** ([ADR-0018](./adr/0018-one-task-in-several-repositories.md)). Members that have the same
+branch checked out, other than the one that others are merged into, are a task, and the column beside the overview shows
+it. Without one it offers to start one.
+
+- **Starting one** asks for the name of the branch and which repositories take part. Each row has what its branch starts
+  from, `origin/main` or whatever the remote says, and a list to choose another from. What is in the way is said there
+  before anything runs: files that are not committed and go along, a branch of that name to go to, an operation that is
+  not finished, in which case there is nothing to tick.
+- **The column** has the branch, and below it each repository with its changed files. Its checkbox is whether anything is
+  done in it. With something staged in a repository only that goes into the commit, and the other files are quieter. A
+  file shows its diff in place of the table, without opening the repository. It is there to be read: staging a part of a
+  file is done in the repository. *Overview* or the cross brings the table back.
+- **Committing** lists what goes where first, and says that each is a commit of its own. What came of it is in the row of
+  each, as for *Fetch all*. The message is kept until it is in all that were chosen, and those that did not go through are
+  what the button is about then. A repository whose files changed after they were listed is left as it was.
+- **Pushing** sends the branch under its own name in those that are chosen, and never by force.
+- **Pull requests** are one title and one text for all, which start as the message that was committed last. The dialog has a
+  row for each repository: what goes into what, a pull request that is there already, commits that were not pushed, or
+  that no remote is on GitHub. What hideGit may not open, or nobody is signed in for, has a button that opens the page in
+  the browser with everything filled in. When all have their numbers, the text of each gets links to the others at its
+  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. The
+  dialog stays, and says what came of each.
+- **Their checks and reviews** are a line under the repository's name, which opens the pull request in the browser. A
+  repository that is open has them from its own polling. The others have what was read when the dialog was opened, or
+  with *Read the pull requests again* in the menu beside the branch.
 
 ### Branch selector
 
@@ -344,6 +442,23 @@ any order and in either case. Rows address the
 commit's own list and not the filtered one: an index taken from the visible list would open whichever file
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
 be hidden with nothing on screen saying why. Nothing matching says so.
+
+### One package of several
+
+A repository with several packages has **areas**, which are their folders. The tracked files say which: the `members` of
+a Cargo workspace, the `workspaces` of npm and Yarn, and `pnpm-workspace.yaml`. Without one of those they are the
+folders at the top that have a manifest of their own. A repository with fewer than two looks as it always did.
+
+- **Changes** has the files of each area below a heading, whose checkbox stages all of them. Paths begin inside the
+  area. One with a conflict comes first, and what is in no area last.
+- A button beside the count narrows the changes to one area. Its list has only the areas with changes. The button in
+  History does the same there, and offers all of them. The two do not follow each other.
+- **The history of one area is a list, without the graph**: two commits that follow each other in it have others
+  between them, and a line would hide that. It has the commits that changed something in the folder as it is called
+  now, and a merge only when it differs from all of its parents. Rows appear while the rest is read, and the line says
+  how far that is. Choosing a commit from somewhere else that is not in the list leaves the area.
+- What is about to be committed can touch more than one area. A line above the button names them, and nothing is
+  held up by it.
 
 ## Commit composer
 
@@ -577,11 +692,14 @@ its "still checking" answer would be a guess the user acts on.
 a path on disk has no pull requests to have, which is not the same as having none — and every remote
 in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins: in a fork
 configured with `origin` for your copy and `upstream` for the project, yours is the one you are
-working in.
+working in. A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
+`owner:branch`. If there is one between the two branches already, it is shown, and a note says that what was typed is
+not in it.
 
-**Four states that look alike as an absence, and mean opposite things**, so each gets its own
+**Five states that look alike as an absence, and mean opposite things**, so each gets its own
 words and its own next action: not signed in → Connect; signed in but the app is not installed on this
-repository → Install, with the URL; installed with nothing open → "no open pull requests"; the last
+repository → Install, with the URL; installed, but not allowed to read pull requests → its settings on GitHub, with GitHub's
+words; installed with nothing open → "no open pull requests"; the last
 poll failed → a stale marker *above the previous result*, which stays on screen. A network blip must
 not read as every pull request having been closed.
 
@@ -687,6 +805,7 @@ command palette, or from a control on screen.
 | `Cmd+O` | Open repository |
 | `Esc` | Close the device-code dialog — the sign-in continues in the background |
 | `Cmd+Shift+O` | Clone repository — checked before the unshifted `O`, or it would open a picker |
+| `Cmd+0` | The overview of the workspace, from any repository in it |
 | `Cmd+1` … `Cmd+9` | Go to an open repository. Past the last one does nothing rather than clamping to it |
 | `Cmd+,` | Settings |
 | `Cmd+Shift+E` | Open in the editor |
@@ -951,6 +1070,14 @@ removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
 A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
 cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
 one that is stopped half way leaves files of both sides behind.
+
+**Motion says that something is under way, or where something came from.** A ring turns while something is fetched,
+pulled, pushed or read. The mark of a row of choices and the knob of a switch glide to the new place. A menu, a
+dialog and a toast fade in over 180 ms and come the last 4 to 8 pixels. What appears can be used from its first
+frame, and what closes is gone at once. All of it is made in `hidegit-ui/src/motion.rs`, and nothing else moves by
+itself. With *Reduce motion* everything is where it ends up at once, and the ring stands still beside its words. That
+is a switch in the settings, `window.reduce_motion` in `config.toml`, off by default. On macOS the system's own setting
+of that name does the same. Windows and Linux are not asked for theirs.
 
 **Anything whose length nobody chose scrolls, and is capped before it does.** A commit message takes at most
 180px before it scrolls, so that a long one cannot push the diff out of the window. A toast's details take as

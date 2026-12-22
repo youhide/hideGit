@@ -25,18 +25,24 @@ use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::motion;
 use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 mod finders;
+mod gather;
 mod plan;
 mod reference;
 pub mod settings;
+mod task;
 
 use settings::Settings;
 
 const KEY_CONTEXT: &str = "Layer";
+
+/// How wide a question is.
+const DIALOG: f32 = 440.;
 
 actions!(
     layer,
@@ -65,6 +71,16 @@ enum Layer {
     DeviceCode,
     Confirmation,
     Prompt,
+    /// What is to be in a workspace.
+    Gather,
+    /// The addresses of what is about to be cloned.
+    CloneAll,
+    /// A task in several repositories.
+    BeginTask,
+    /// What a commit in each of them comes to.
+    CommitAll,
+    /// A pull request in each of them.
+    Propose,
     Sheet,
     Plan,
     Search,
@@ -82,6 +98,11 @@ impl Layer {
             (app.forge.connecting.is_some(), Self::DeviceCode),
             (app.confirming.is_some(), Self::Confirmation),
             (app.prompt.is_some(), Self::Prompt),
+            (app.gathering.is_some(), Self::Gather),
+            (app.cloning.is_some(), Self::CloneAll),
+            (app.starting.is_some(), Self::BeginTask),
+            (app.committing.is_some(), Self::CommitAll),
+            (app.proposing.is_some(), Self::Propose),
             (app.sheet.is_some(), Self::Sheet),
             (planning, Self::Plan),
             (searching, Self::Search),
@@ -114,6 +135,9 @@ pub struct Layers {
     /// answered with a button.
     answer: Option<(u64, Option<Field>)>,
     finder: Option<Field>,
+    gathering: Option<gather::Typed>,
+    beginning: Option<task::Beginning>,
+    proposing: Option<task::Proposing>,
     sheet: Option<(Entity<Menu>, Subscription)>,
     /// The message of the plan's selected commit, while that is a reword.
     reword: Option<plan::Reword>,
@@ -124,6 +148,8 @@ pub struct Layers {
     hits: UniformListScrollHandle,
     settings: Option<WindowHandle<Settings>>,
     theme: SharedString,
+    /// Whether the settings ask for less motion.
+    is_still: bool,
     _model: Subscription,
 }
 
@@ -141,6 +167,7 @@ impl Layers {
             this.refresh(window, cx);
         });
         let theme = model.read(cx).state().app.theme_name().to_owned().into();
+        let is_still = model.read(cx).state().app.reduce_motion;
         let mut this = Self {
             model,
             focus: cx.focus_handle(),
@@ -149,6 +176,9 @@ impl Layers {
             prompt: None,
             answer: None,
             finder: None,
+            gathering: None,
+            beginning: None,
+            proposing: None,
             sheet: None,
             reword: None,
             planned: None,
@@ -156,6 +186,7 @@ impl Layers {
             hits: UniformListScrollHandle::new(),
             settings: None,
             theme,
+            is_still,
             _model: changed,
         };
         this.refresh(window, cx);
@@ -193,6 +224,13 @@ impl Layers {
             cx.refresh_windows();
         }
 
+        let is_still = self.model.read(cx).state().app.reduce_motion;
+        if self.is_still != is_still {
+            self.is_still = is_still;
+            crate::motion::follow(is_still, cx);
+            cx.refresh_windows();
+        }
+
         let state = self.model.read(cx).state();
         if state.app.settings_open {
             self.open_settings(window, cx);
@@ -200,6 +238,9 @@ impl Layers {
 
         let top = Layer::top(self.model.read(cx).state());
         self.keep_prompt(window, cx);
+        self.keep_gathering(window, cx);
+        self.keep_beginning(window, cx);
+        self.keep_proposing(window, cx);
         let is_next = self.keep_answer(window, cx);
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
@@ -234,6 +275,13 @@ impl Layers {
             Layer::Question => self.answer.as_ref().and_then(|(_, field)| field.as_ref()),
             Layer::Prompt => self.prompt.as_ref().and_then(|(_, fields)| fields.first()),
             Layer::Search | Layer::Palette => self.finder.as_ref(),
+            Layer::CloneAll | Layer::CommitAll => None,
+            Layer::BeginTask => self.beginning.as_ref().map(|fields| &fields.name),
+            Layer::Propose => self.proposing.as_ref().map(|fields| &fields.title),
+            Layer::Gather => {
+                let fields = self.gathering.as_ref();
+                fields.map(|fields| fields.name.as_ref().unwrap_or(&fields.url))
+            }
             Layer::Sheet => {
                 let menu = self.sheet.as_ref();
                 return menu.map_or(self.focus.clone(), |(menu, _)| menu.focus_handle(cx));
@@ -596,12 +644,13 @@ impl Layers {
     /// A title, what it is about, and the buttons that end it.
     fn dialog(
         &self,
+        width: f32,
         title: &str,
         body: impl IntoElement,
         buttons: impl IntoElement,
         theme: &Theme,
     ) -> AnyElement {
-        Self::card(440., theme)
+        Self::card(width, theme)
             .p_4()
             .gap_3()
             .id("dialog")
@@ -635,7 +684,7 @@ impl Layers {
                     .danger()
                     .on_click(self.sends(Message::ConfirmationAccepted)),
             );
-        Some(self.dialog(&asked.title, body, buttons, &theme))
+        Some(self.dialog(DIALOG, &asked.title, body, buttons, &theme))
     }
 
     /// What Git or `ssh` wants to know. hideGit's words are above, and theirs in a box
@@ -744,7 +793,7 @@ impl Layers {
                     .on_click(self.sends(Message::AnswerRefused)),
             )
             .child(go);
-        Some(self.dialog(&asking.operation, body, buttons, &theme))
+        Some(self.dialog(DIALOG, &asking.operation, body, buttons, &theme))
     }
 
     fn asking(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -794,7 +843,7 @@ impl Layers {
                     .disabled(!prompt.is_ready())
                     .on_click(self.sends(Message::PromptAccepted)),
             );
-        Some(self.dialog(&prompt.title, body, buttons, &theme))
+        Some(self.dialog(DIALOG, &prompt.title, body, buttons, &theme))
     }
 
     /// The code to type, and the page to type it into. There is nothing to
@@ -856,7 +905,7 @@ impl Layers {
                     .primary()
                     .on_click(self.sends(Message::OpenUrl(code.verification_uri.clone()))),
             );
-        Some(self.dialog(&say("device.title"), body, buttons, &theme))
+        Some(self.dialog(DIALOG, &say("device.title"), body, buttons, &theme))
     }
 
     /// Registers the finder's box under the name `update` focuses it by.
@@ -905,6 +954,11 @@ impl Render for Layers {
             Layer::Question => (self.question(cx), None),
             Layer::Confirmation => (self.confirmation(cx), None),
             Layer::Prompt => (self.asking(window, cx), None),
+            Layer::Gather => (self.gather(window, cx), None),
+            Layer::CloneAll => (self.clone_all(cx), None),
+            Layer::BeginTask => (self.begin_task(window, cx), None),
+            Layer::CommitAll => (self.commit_all(cx), None),
+            Layer::Propose => (self.propose(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),
@@ -969,7 +1023,10 @@ impl Render for Layers {
                         element.items_center()
                     }
                 })
-                .children(card),
+                .children(card.map(|card| {
+                    let whole = div().max_w_full().max_h_full().flex().justify_center();
+                    motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
+                })),
         )
         .priority(2)
         .into_any_element()

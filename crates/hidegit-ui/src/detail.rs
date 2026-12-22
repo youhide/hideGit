@@ -10,6 +10,7 @@ use gpui::{
     IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
+use hidegit_app::areas::{self, Line, area_of};
 use hidegit_app::format::timestamp;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::Split;
@@ -17,10 +18,11 @@ use hidegit_app::message::{LayoutMessage, Message, RepoMessage, UiError};
 use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Selection};
 use hidegit_core::model::{ChangeStatus, CommitDetail};
 
+use crate::areas::heading;
 use crate::blame::Blame;
 use crate::changes::{mark, split, what_happened};
 use crate::components::{Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, spoken};
-use crate::diff::{DiffView, changes, said};
+use crate::diff::{DiffView, being_read, changes, said};
 use crate::icons::Icon;
 use crate::model::Model;
 use crate::pull_request::PullRequestView;
@@ -37,8 +39,8 @@ pub struct Detail {
     blame: Entity<Blame>,
     pull_request: Entity<PullRequestView>,
     filter: Entity<TextField>,
-    /// The files the filter leaves, as places in the commit's own list.
-    files: Vec<usize>,
+    /// The files the filter leaves, as places in the commit's own list, and headings.
+    files: Vec<Line>,
     scroll: UniformListScrollHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -104,17 +106,15 @@ impl Detail {
         };
         let words = repo.file_filter.clone();
         let needle = words.trim().to_lowercase();
-        let files: Vec<usize> = match &repo.detail {
-            DetailPane::Commit { detail, .. } => detail
-                .changes
-                .iter()
-                .enumerate()
-                .filter(|(_, change)| {
+        let files = match &repo.detail {
+            DetailPane::Commit { detail, .. } => {
+                let changes = detail.changes.iter().enumerate();
+                let shown = changes.filter(|(_, change)| {
                     let path = change.path.to_string_lossy().to_lowercase();
                     needle.split_whitespace().all(|word| path.contains(word))
-                })
-                .map(|(at, _)| at)
-                .collect(),
+                });
+                repo.sorted(shown.map(|(at, _)| at).collect(), detail)
+            }
             _ => Vec::new(),
         };
         if files != self.files {
@@ -273,24 +273,44 @@ impl Detail {
             .children(actions)
     }
 
-    fn file(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        match self.files.get(row) {
+            Some(Line::Area(area)) => {
+                let after = self.files[row + 1..].iter();
+                let own = after.take_while(|line| matches!(line, Line::File(_)));
+                let name = area.as_deref().map(areas::shown);
+                let name = name.unwrap_or_else(|| text.get("areas.none").to_owned());
+                heading(("commit-area", row), None, name, own.count(), theme).into_any_element()
+            }
+            Some(Line::File(at)) => self.file(row, *at, cx),
+            None => div().h(px(ROW)).into_any_element(),
+        }
+    }
+
+    fn file(&self, row: usize, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let found = self.repo(cx).and_then(|repo| match &repo.detail {
             DetailPane::Commit { detail, file, .. } => {
-                let at = *self.files.get(row)?;
-                Some((at, *file == at, detail.changes.get(at)?))
+                let change = detail.changes.get(at)?;
+                // The heading above says the rest.
+                let area = repo.below.as_ref();
+                let area = area.and_then(|_| area_of(&repo.areas, &change.path));
+                let inside = area.and_then(|area| change.path.strip_prefix(area).ok());
+                Some((*file == at, change, inside.unwrap_or(&change.path)))
             }
             _ => None,
         });
         // The list can be one frame behind the commit it was made for.
-        let Some((at, open, change)) = found else {
+        let Some((open, change, inside)) = found else {
             return div().h(px(ROW)).into_any_element();
         };
         let (letter, color) = mark(
             &hidegit_app::changes::What::Changed(change.status.clone()),
             theme,
         );
-        let (folder, name) = split(&change.path);
+        let (folder, name) = split(inside);
         let label = match &change.status {
             ChangeStatus::Renamed { from } | ChangeStatus::Copied { from } => {
                 format!("{} → {}", from.display(), change.path.display())
@@ -355,7 +375,10 @@ impl Detail {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &state.text;
-        let (shown, count) = (self.files.len(), detail.changes.len());
+        let lines = self.files.len();
+        let files = self.files.iter();
+        let shown = files.filter(|line| matches!(line, Line::File(_))).count();
+        let count = detail.changes.len();
         let counted = if shown < count {
             text.fill("detail.files.some", &[("shown", &shown), ("count", &count)])
         } else if count == 1 {
@@ -386,9 +409,9 @@ impl Detail {
             } else {
                 let rows = uniform_list(
                     "commit-files",
-                    shown,
+                    lines,
                     cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|row| this.file(row, cx)).collect()
+                        range.map(|row| this.line(row, cx)).collect()
                     }),
                 )
                 .track_scroll(&self.scroll)
@@ -486,7 +509,9 @@ impl Render for Detail {
                 )
             }
             DetailPane::WorkingDirectory { .. } => base.child(self.reading(repo)),
-            DetailPane::Loading => base.child(said(text.get("detail.loading").to_owned(), theme)),
+            DetailPane::Loading => {
+                base.child(being_read(text.get("detail.loading").to_owned(), theme))
+            }
             DetailPane::Failed(error) => base.child(failure(error, theme)),
             DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
             DetailPane::Empty => base,

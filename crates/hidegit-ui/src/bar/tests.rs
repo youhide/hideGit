@@ -290,6 +290,14 @@ fn every_reason_for_an_empty_list_has_its_own_way_out(cx: &mut TestAppContext) {
     let (sent, _) = act(cx, missing);
     assert!(matches!(sent, Some(Message::OpenUrl(url)) if url.ends_with("/install")));
 
+    let mut not_permitted = empty();
+    not_permitted.app.repos[0].prs.state = PrState::NotPermitted {
+        settings_url: "https://example.invalid/settings".to_owned(),
+        said: "Resource not accessible".to_owned(),
+    };
+    let (sent, _) = act(cx, not_permitted);
+    assert!(matches!(sent, Some(Message::OpenUrl(url)) if url.ends_with("/settings")));
+
     let (sent, _) = act(cx, empty());
     assert!(matches!(
         sent,

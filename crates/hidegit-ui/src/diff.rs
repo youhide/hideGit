@@ -17,6 +17,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::Content;
 use hidegit_app::state::{DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow};
+use hidegit_app::workspaces::tasks::{OpenFile, TaskMessage};
 use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
@@ -27,6 +28,7 @@ use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segment
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::motion;
 use crate::outside;
 use crate::pictures::{framed, image};
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
@@ -50,6 +52,9 @@ struct Drag {
 
 pub struct DiffView {
     model: Entity<Model>,
+    /// Whether it is a file of a task, in a repository that may not be open. It is
+    /// there to be read: staging a part of it is for the repository itself.
+    is_task: bool,
     list: ListState,
     file: Option<FileDiff>,
     section: Option<Section>,
@@ -79,11 +84,20 @@ impl std::fmt::Debug for DiffView {
 
 impl DiffView {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        Self::of(model, false, cx)
+    }
+
+    pub(crate) fn of_task(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        Self::of(model, true, cx)
+    }
+
+    fn of(model: Entity<Model>, is_task: bool, cx: &mut Context<Self>) -> Self {
         cx.background_spawn(async { hidegit_app::highlight::warm_up() })
             .detach();
         let subscription = cx.observe(&model, |this, _, cx| this.refresh(cx));
         let mut this = Self {
             model,
+            is_task,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             file: None,
             section: None,
@@ -105,6 +119,12 @@ impl DiffView {
 
     fn repo<'a>(&self, cx: &'a App) -> Option<&'a OpenRepo> {
         self.model.read(cx).state().app.active_repo()
+    }
+
+    /// The file of a task that is open, and what is read of it.
+    fn task_file<'a>(&self, cx: &'a App) -> Option<&'a OpenFile> {
+        let state = &self.model.read(cx).state().app;
+        state.overview_shown()?.doing.open.as_ref()
     }
 
     fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
@@ -130,9 +150,18 @@ impl DiffView {
             self.rebuild(cx);
             return;
         };
-        let (mode, hunk, section) = (repo.diff_mode, repo.hunk, section(&repo.detail));
-        let now = diff::shown(repo);
-        let pictures = pictures(repo);
+        let mode = repo.diff_mode;
+        let (now, hunk, section, pictures) = match self.is_task {
+            true => {
+                let open = self.task_file(cx).and_then(|open| open.diff.as_ref());
+                let file = open.and_then(|read| read.as_ref().ok()?.as_ref());
+                (file, 0, None, None)
+            }
+            false => {
+                let section = section(&repo.detail);
+                (diff::shown(repo), repo.hunk, section, pictures(repo))
+            }
+        };
         if pictures != self.pictures {
             self.pictures = pictures;
         }
@@ -709,6 +738,94 @@ impl DiffView {
             .child(more)
     }
 
+    /// Whose file it is and what it is called, and the way back to the table.
+    fn task_header(
+        &self,
+        open: &OpenFile,
+        text: &Catalogue,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let state = &self.model.read(cx).state().app;
+        let owner = state.overview_shown().map(|one| one.name_of(&open.member));
+        let owner = owner.unwrap_or_default();
+        let path = open.file.display().to_string();
+        let (added, removed) = self.file.as_ref().map(diff::counts).unwrap_or_default();
+        let side_by_side = self.mode == DiffMode::SideBySide;
+        let (glyph, key) = match side_by_side {
+            true => (Icon::Rows, "diff.unified"),
+            false => (Icon::Columns, "diff.side-by-side"),
+        };
+        let model = self.model.clone();
+        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
+            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        let model = self.model.clone();
+        let close = IconButton::new(
+            "task-file-close",
+            Icon::Close,
+            text.get("task.close").to_owned(),
+        )
+        .on_click(move |_, window, cx| {
+            model.update(cx, |model, cx| {
+                model.send(TaskMessage::FileClosed.into(), window, cx);
+            });
+        });
+        let heard = format!("{owner}, {path}");
+        div()
+            .debug_selector(|| "diff-header".into())
+            .flex_none()
+            .min_h(px(44.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .gap_2()
+                            .child(div().flex_none().text_color(theme.muted).child(owner))
+                            .child(div().min_w_0().truncate().child(path))
+                            .id("diff-path")
+                            .role(Role::Heading)
+                            .aria_label(heard),
+                    )
+                    .when(added + removed > 0, |line| {
+                        line.child(changes(added, removed, text, theme))
+                    }),
+            )
+            .when(!self.rows.is_empty(), |header| header.child(mode))
+            .child(close)
+    }
+
+    fn lines_of_it(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex_1()
+            .min_h_0()
+            .text_size(px(CODE))
+            .line_height(px(CODE_LINE))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.drag = None),
+            )
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|this, at, _, cx| this.row(at, cx)),
+                )
+                .size_full(),
+            )
+    }
+
     /// Stage, unstage and discard, for the lines picked or else for the file.
     fn file_actions(&self, path: &Path, repo: &OpenRepo, text: &Catalogue) -> Vec<Button> {
         let DetailPane::WorkingDirectory {
@@ -785,6 +902,34 @@ impl Render for DiffView {
             return base;
         };
 
+        if self.is_task {
+            let Some(open) = self.task_file(cx) else {
+                return base;
+            };
+            let instead = match (&open.diff, &self.file) {
+                (None, _) => {
+                    let reading = text.get("workspace.reading").to_owned();
+                    Err(being_read(reading, theme).into_any_element())
+                }
+                (Some(Err(error)), _) => Ok(Some(app.explain(error).0)),
+                (Some(Ok(_)), Some(file)) => Ok(diff::instead(file, text)),
+                (Some(Ok(_)), None) => {
+                    let key = match open.row.section {
+                        Section::Conflicted => "diff.conflict",
+                        Section::Untracked if is_folder(&open.file) => "diff.untracked.folder",
+                        _ => "diff.untracked",
+                    };
+                    Ok(Some(text.get(key).to_owned()))
+                }
+            };
+            let header = self.task_header(open, text, cx).into_any_element();
+            return base.child(header).child(match instead {
+                Err(reading) => reading,
+                Ok(Some(instead)) => said(instead, theme).into_any_element(),
+                Ok(None) => self.lines_of_it(cx).into_any_element(),
+            });
+        }
+
         // What the file is called, and what to say when it has no diff.
         let (path, status, instead) = match (&self.file, open_row(&repo.detail)) {
             (Some(file), _) => (
@@ -830,23 +975,7 @@ impl Render for DiffView {
             .child(match (&self.pictures, instead) {
                 (Some(both), _) => compared(both, text, theme).into_any_element(),
                 (None, Some(instead)) => said(instead, theme).into_any_element(),
-                (None, None) => div()
-                    .flex_1()
-                    .min_h_0()
-                    .text_size(px(CODE))
-                    .line_height(px(CODE_LINE))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.drag = None),
-                    )
-                    .child(
-                        list(
-                            self.list.clone(),
-                            cx.processor(|this, at, _, cx| this.row(at, cx)),
-                        )
-                        .size_full(),
-                    )
-                    .into_any_element(),
+                (None, None) => self.lines_of_it(cx).into_any_element(),
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
@@ -942,6 +1071,20 @@ pub fn said(what: String, theme: Theme) -> impl IntoElement {
         .text_center()
         .text_color(theme.muted)
         .child(div().max_w(px(420.)).reads("said", what))
+}
+
+/// The same for what is still being read.
+pub fn being_read(what: String, theme: Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .p_6()
+        .text_color(theme.muted)
+        .child(motion::spinner(px(14.), theme.accent))
+        .child(div().reads("said", what))
 }
 
 fn tick(picked: bool, theme: Theme) -> impl IntoElement {

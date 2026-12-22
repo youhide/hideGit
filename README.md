@@ -21,9 +21,9 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 </div>
 
 > [!NOTE]
-> hideGit is young, and already does ordinary work every day. 0.1.0 has a new interface, on
-> [GPUI](https://gpui.rs) and with the look it shares with its sibling
-> [hideTerm](https://github.com/youhide/hideTerm).
+> hideGit is young, and already does ordinary work every day. 0.2.0 is about
+> [several repositories](./docs/releases/0.2.0.md) that belong together: see them as one, and take a change through all
+> of them.
 >
 > **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
 > up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it
@@ -50,6 +50,12 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - Branches, tags, stashes, remotes, worktrees and submodules
 - Several repositories open at once
 
+**Several repositories, or several packages**
+- A workspace: a repository with others in its folders, found by itself, with an overview of them all
+- Fetch all, pull all where nothing of yours is in the way, and clone all from a list that you commit
+- One task in several repositories: a branch, a commit and a pull request in each, linked to one another
+- The changes and the history of a monorepo by package
+
 **History**
 - A commit graph with one colour per branch line, benchmarked on 100,000 commits
 - Search by message, author or hash, and blame any file at any revision
@@ -73,7 +79,10 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 ### What it does not do yet
 
-- **Pull requests are GitHub only.** Any other server works for fetching and pushing.
+- **Pull requests are GitHub only.** Any other server works for fetching and pushing. If `origin` is your fork, they are
+  those of the fork.
+- **Several repositories are never one step.** A commit that is refused in one leaves the others made. There is no push
+  for a whole workspace, and pull requests are not merged together.
 - **On Windows hideGit asks for no passphrase.** Git Credential Manager has a window of its own for passwords; an
   SSH key with a passphrase needs an agent there.
 - **What a screen reader gets is not complete.** A text field is read as a whole and not letter by letter, the
@@ -109,6 +118,13 @@ How to use it all is in [the guide](https://youhide.github.io/hideGit/docs/). Th
       <img src="./site/assets/palette.png"
            alt="The command palette, listing the commands in groups, each with its keyboard shortcut on the right.">
       <p><strong>The command palette</strong>, which shows each command's shortcut.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img src="./site/assets/workspace.png"
+           alt="The overview of a workspace: five repositories, each with its branch, its changes and what there is to push and pull, and on the left one task in three of them.">
+      <p><strong>A workspace</strong>: several repositories as one, with a task in three of them.</p>
     </td>
   </tr>
 </table>

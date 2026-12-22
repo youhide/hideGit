@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ask::Conversation;
-use crate::model::{Commit, Conflict, ObjectId};
+use crate::model::{Commit, Conflict, Divergence, ObjectId, RepoState, WorktreeStatus};
 
 /// How a commit differs from a plain one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -173,6 +173,84 @@ pub struct SubmoduleUpdate {
 pub struct FetchOutcome {
     pub updated: Vec<String>,
     pub pruned: Vec<String>,
+}
+
+/// What came of an action on one of several repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Done {
+    Fetched,
+    /// It was moved to its upstream, over so many commits.
+    Pulled(usize),
+    /// There was nothing to pull.
+    UpToDate,
+    /// It was not there, and is now.
+    Arrived,
+    /// The branch of a task is checked out. `is_new` when it was not there before.
+    Branched {
+        is_new: bool,
+    },
+    Committed(ObjectId),
+    Pushed,
+    /// It is as it was.
+    Left(LeftAlone),
+}
+
+/// Why nothing was done to one of several repositories. None of these is a failure: it
+/// takes somebody who looks at that one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftAlone {
+    NoRemote,
+    /// In the middle of a merge, a rebase or the like.
+    InProgress(RepoState),
+    /// Something is not committed.
+    Changed(usize),
+    /// No branch is checked out, or it has no commit yet.
+    NoBranch,
+    NoUpstream,
+    /// Its upstream was deleted.
+    UpstreamGone,
+    /// Both sides have commits of their own.
+    Diverged(Divergence),
+    /// Git would write over these, which it ignores, and not say so.
+    WouldOverwrite(Vec<PathBuf>),
+    NothingToCommit,
+    /// What would be committed is not what somebody looked at any more.
+    NotAsShown,
+    /// It is not on the branch of the task any more.
+    OtherBranch,
+}
+
+/// What a commit of a member would take: what is staged, or everything if nothing is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToCommit {
+    pub is_staged: bool,
+    /// In order, without repeating any.
+    pub paths: Vec<PathBuf>,
+}
+
+impl ToCommit {
+    /// `None` when there is nothing, or a conflict to settle first.
+    pub fn of(status: &WorktreeStatus) -> Option<Self> {
+        if !status.conflicted.is_empty() || status.state.is_in_progress() {
+            return None;
+        }
+        let is_staged = !status.staged.is_empty();
+        let mut paths: Vec<PathBuf> = match is_staged {
+            true => status.staged.iter().map(|file| file.path.clone()).collect(),
+            false => {
+                let changed = status.unstaged.iter().map(|file| &file.path);
+                let all = changed.chain(&status.untracked);
+                // Git would record a commit of a new repository and none of its files,
+                // which hardly anybody means.
+                let is_new =
+                    |path: &&PathBuf| status.is_nested(path) && status.untracked.contains(*path);
+                all.filter(|path| !is_new(path)).cloned().collect()
+            }
+        };
+        paths.sort();
+        paths.dedup();
+        (!paths.is_empty()).then_some(Self { is_staged, paths })
+    }
 }
 
 /// Which remote to pull from.

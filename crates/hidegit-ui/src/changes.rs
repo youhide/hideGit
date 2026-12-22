@@ -9,12 +9,14 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
+use hidegit_app::areas::{self, Line, area_of, by_area};
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
 use hidegit_core::model::ChangeStatus;
 
+use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
 use crate::branches;
 use crate::components::{Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _};
@@ -34,6 +36,9 @@ pub struct Changes {
     body: Entity<TextField>,
     /// The files the filter leaves.
     files: Vec<ChangedFile>,
+    /// Them as they are drawn, below headings where there are areas.
+    lines: Vec<Line>,
+    areas: Entity<Areas>,
     /// How many there are without it.
     count: usize,
     scroll: UniformListScrollHandle,
@@ -73,12 +78,15 @@ impl Changes {
                 this.on_field(*event, RepoMessage::BodyChanged(written), window, cx);
             }),
         ];
+        let areas = cx.new(|_| Areas::new(model.clone(), Of::Changes));
         let mut this = Self {
             model,
             filter,
             subject,
             body,
             files: Vec::new(),
+            lines: Vec::new(),
+            areas,
             count: 0,
             scroll: UniformListScrollHandle::new(),
             menu: None,
@@ -98,16 +106,22 @@ impl Changes {
         let words = self.filter.read(cx).text().to_lowercase();
         let Some(repo) = self.repo(cx) else {
             self.files.clear();
+            self.lines.clear();
             self.count = 0;
             return;
         };
         let (subject, body) = (repo.draft.subject.clone(), repo.draft.body.clone());
-        self.files = ChangedFile::all(&repo.status);
-        self.count = self.files.len();
-        self.files.retain(|file| {
+        let mut files = ChangedFile::all(&repo.status);
+        self.count = files.len();
+        let area = repo.narrowed();
+        files.retain(|file| {
             let path = file.path.to_string_lossy().to_lowercase();
-            words.split_whitespace().all(|word| path.contains(word))
+            let is_in = area.is_none_or(|area| area_of(&repo.areas, &file.path) == Some(area));
+            is_in && words.split_whitespace().all(|word| path.contains(word))
         });
+        // The button names the one that is left.
+        let headed = if area.is_some() { &[][..] } else { &repo.areas };
+        (self.files, self.lines) = by_area(files, headed);
         self.subject
             .update(cx, |field, cx| field.set_text(&subject, cx));
         self.body.update(cx, |field, cx| field.set_text(&body, cx));
@@ -149,10 +163,15 @@ impl Changes {
         }
     }
 
-    /// Ticks or unticks every file shown. With a filter on, only those.
-    fn toggle_all(&self, stage: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths: Vec<_> = self
-            .files
+    /// Ticks or unticks `files`, which are all those shown or those of one area.
+    fn toggle(
+        &self,
+        files: &[ChangedFile],
+        stage: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<_> = files
             .iter()
             .filter(|file| !file.is_conflicted())
             .filter(|file| {
@@ -183,7 +202,9 @@ impl Changes {
         let open = self.files.iter().position(|file| self.is_open(file, cx));
         let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
         if open != Some(to) {
-            self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+            let line = self.lines.iter().position(|line| *line == Line::File(to));
+            self.scroll
+                .scroll_to_item(line.unwrap_or(to), ScrollStrategy::Nearest);
             self.send(
                 RepoMessage::StagingRowSelected(self.files[to].row),
                 window,
@@ -288,12 +309,61 @@ impl Changes {
         cx.notify();
     }
 
+    fn line(&self, line: usize, cx: &mut Context<Self>) -> AnyElement {
+        match &self.lines[line] {
+            Line::File(at) => self.row(*at, cx),
+            Line::Area(area) => self.area(line, area.as_deref(), cx),
+        }
+    }
+
+    /// The files below the heading at `line`.
+    fn files_of(&self, line: usize) -> &[ChangedFile] {
+        let after = self.lines.get(line + 1..).unwrap_or_default();
+        let mut own = after.iter().map_while(|line| match line {
+            Line::File(at) => Some(*at),
+            Line::Area(_) => None,
+        });
+        let Some(first) = own.next() else {
+            return &[];
+        };
+        &self.files[first..=own.last().unwrap_or(first)]
+    }
+
+    fn area(&self, line: usize, area: Option<&Path>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let files = self.files_of(line);
+        let name = area.map_or_else(|| text.get("areas.none").to_owned(), areas::shown);
+        let count = files.len();
+        let tick = text.fill("areas.stage", &[("area", &name)]);
+        let staged = Checkbox::new(
+            ("area-staged", line),
+            tick,
+            checked(staged_of(files)),
+            cx.processor(move |this, stage: bool, window, cx| {
+                this.toggle(this.files_of(line), stage, window, cx);
+            }),
+        );
+        heading(
+            ("change-area", line),
+            Some(staged.into_any_element()),
+            name,
+            count,
+            theme,
+        )
+        .into_any_element()
+    }
+
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let file = &self.files[at];
         let open = self.is_open(file, cx);
         let (letter, color) = mark(&file.what, theme);
-        let (folder, name) = split(&file.path);
+        // The heading above it, or the button, says the rest.
+        let area = self.repo(cx);
+        let area = area.and_then(|repo| area_of(&repo.areas, &file.path));
+        let inside = area.and_then(|area| file.path.strip_prefix(area).ok());
+        let (folder, name) = split(inside.unwrap_or(&file.path));
         let shown = file.path.display().to_string();
         let row = file.row;
         let text = &self.model.read(cx).state().app.text;
@@ -377,8 +447,17 @@ impl Changes {
     }
 
     /// How many files there are, and how many of them the filter shows.
-    fn counted(&self, text: &Catalogue) -> String {
+    ///
+    /// Shorter with `has_areas`, for the button that is beside it then.
+    fn counted(&self, has_areas: bool, text: &Catalogue) -> String {
         let (shown, count) = (self.files.len(), self.count);
+        if has_areas {
+            let many = text.plural(count, "workspace.files.one", "workspace.files.other");
+            return match shown < count {
+                true => format!("{shown} / {count}"),
+                false => many.replace("{count}", &count.to_string()),
+            };
+        }
         if shown < count {
             return text.fill(
                 "changes.count.some",
@@ -405,7 +484,9 @@ impl Changes {
                 },
             ))
         });
-        let label = self.counted(text);
+        let repo = state.active_repo();
+        let has_areas = repo.is_some_and(|repo| !repo.areas.is_empty());
+        let label = self.counted(has_areas, text);
         div()
             .flex()
             .flex_col()
@@ -428,10 +509,17 @@ impl Changes {
                         text.get("changes.all").to_owned(),
                         checked(staged_of(&self.files)),
                         cx.processor(|this, stage: bool, window, cx| {
-                            this.toggle_all(stage, window, cx);
+                            this.toggle(&this.files, stage, window, cx);
                         }),
                     ))
-                    .child(div().flex_1().reads("changes-count", label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .reads("changes-count", label),
+                    )
+                    .children(has_areas.then(|| self.areas.clone()))
                     .children(stash),
             )
     }
@@ -474,6 +562,22 @@ impl Changes {
             None
         };
 
+        // Often meant, and often not. It is for the person to know.
+        let touched = repo.touched();
+        let touched = (touched.len() > 1).then(|| {
+            const NAMED: usize = 3;
+            let named = touched.iter().take(NAMED).map(|area| areas::shown(area));
+            let named = named.collect::<Vec<_>>().join(", ");
+            let count = touched.len();
+            let more = count.saturating_sub(NAMED);
+            let what: [(&str, &dyn std::fmt::Display); 3] =
+                [("count", &count), ("areas", &named), ("more", &more)];
+            match more {
+                0 => text.fill("commit.areas", &what),
+                _ => text.fill("commit.areas.more", &what),
+            }
+        });
+
         div()
             .debug_selector(|| "composer".into())
             .flex_none()
@@ -503,6 +607,13 @@ impl Changes {
                         RepoMessage::SignOffToggled,
                     )),
             )
+            .children(touched.map(|said| {
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .reads("commit-areas", said)
+            }))
             .children(blocked.map(|key| {
                 div()
                     .px_1()
@@ -647,6 +758,7 @@ impl Render for Changes {
         });
         let nothing = nothing.to_owned();
         let count = self.files.len();
+        let lines = self.lines.len();
         let listed = self
             .model
             .read(cx)
@@ -676,9 +788,9 @@ impl Render for Changes {
             } else {
                 let rows = uniform_list(
                     "changes-list",
-                    count,
+                    lines,
                     cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|at| this.row(at, cx)).collect()
+                        range.map(|line| this.line(line, cx)).collect()
                     }),
                 )
                 .track_scroll(&self.scroll)

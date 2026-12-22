@@ -14,7 +14,9 @@ pub mod backend;
 pub mod clone;
 pub mod conflict;
 pub mod error;
+pub mod gather;
 pub mod graph;
+pub mod listed;
 pub mod model;
 pub mod ops;
 pub mod patch;
@@ -27,7 +29,10 @@ pub mod watch;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 
-pub use backend::{GitBackend, HybridBackend, is_repository};
+pub use backend::{
+    GitBackend, HybridBackend, fetch_one, is_repository, look_over, members, pull_one, summary,
+    workspace_of,
+};
 pub use clone::clone_repository;
 pub use error::{AuthError, AuthProblem, GitError, SigningError, SigningProblem, Version};
 pub use model::*;

@@ -8,9 +8,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
-    Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, relative, uniform_list,
+    Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    MouseButton, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, anchored, deferred, div, point, prelude::*, px, relative,
+    uniform_list,
 };
 
 use crate::components::{
@@ -443,6 +444,8 @@ impl Picker {
             Line::Row(row) => &self.rows()[*row],
         };
         let has_menu = row.menu.is_some();
+        // What is at the end stays in one column when only some have one.
+        let is_apart = !has_menu && self.rows().iter().any(|row| row.menu.is_some());
         let group = SharedString::from(format!("row-{line}"));
 
         div()
@@ -529,6 +532,7 @@ impl Picker {
                     ))
                     .into_any_element()
             }))
+            .when(is_apart, |this| this.child(div().flex_none().w(px(20.))))
             .when(has_menu, |this| {
                 this.child(
                     div()
@@ -714,4 +718,29 @@ impl Render for Picker {
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
+}
+/// `picker` below what was drawn at `bounds`, over everything else.
+pub(crate) fn dropped(
+    picker: &Entity<Picker>,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+) -> impl IntoElement + use<> {
+    let dismissed = picker.clone();
+    let all = window.viewport_size();
+    let below = point(bounds.left(), bounds.bottom() + px(4.));
+    // A press beside it closes it, and does nothing else.
+    let ground = div().w(all.width).h(all.height).occlude().on_mouse_down(
+        MouseButton::Left,
+        move |_, _, cx| {
+            dismissed.update(cx, |_, cx| cx.emit(DismissEvent));
+        },
+    );
+    let panel = anchored().position(below);
+    let panel = panel.snap_to_window_with_margin(px(8.));
+    div()
+        .absolute()
+        .child(deferred(
+            anchored().position(point(px(0.), px(0.))).child(ground),
+        ))
+        .child(deferred(panel.child(picker.clone())).with_priority(1))
 }

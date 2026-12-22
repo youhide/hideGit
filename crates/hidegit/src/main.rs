@@ -227,6 +227,7 @@ fn application(
     // Set here rather than passed through `Hidegit::new`: the interface only
     // shows this one, and the shell is what acts on it.
     ui.app.remember_geometry = config.window.remember_geometry;
+    ui.app.reduce_motion = config.window.reduce_motion;
     ui.app.git = session.git.clone();
     ui.app.tools = hidegit_app::tools::Chosen {
         editor: config.tools.editor.clone(),
@@ -303,6 +304,7 @@ impl Keeper {
                 | Message::QuietHourChosen(..)
                 | Message::RepositoryMuteToggled(_)
                 | Message::RememberGeometryToggled
+                | Message::ReduceMotionToggled
                 | Message::PanicReportsToggled
                 | Message::UpdateCheckToggled
                 | Message::ToolChosen(..)
@@ -341,6 +343,7 @@ impl Keeper {
             self.config.theme.name = app.theme_name().to_owned();
             self.config.alerts = app.alerts.clone();
             self.config.window.remember_geometry = app.remember_geometry;
+            self.config.window.reduce_motion = app.reduce_motion;
             self.config.tools.editor = app.tools.editor.clone();
             self.config.tools.terminal = app.tools.terminal.clone();
             self.config.tools.git = hidegit_app::git::name(app.git.preference).to_owned();
@@ -356,6 +359,7 @@ impl Keeper {
                         theme: self.config.theme.name.clone(),
                         alerts: self.config.alerts.clone(),
                         remember_geometry: self.config.window.remember_geometry,
+                        reduce_motion: self.config.window.reduce_motion,
                         panic_reports: self.config.diagnostics.panic_reports,
                         check_for_updates: self.config.diagnostics.check_for_updates,
                         editor: self.config.tools.editor.clone(),

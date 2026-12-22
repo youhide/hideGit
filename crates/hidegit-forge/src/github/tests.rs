@@ -68,6 +68,8 @@ fn node(number: u64, author: &str) -> Value {
         "updatedAt": "2026-07-30T12:00:00Z",
         "author": { "login": author },
         "headRefName": "feat/graph",
+        "isCrossRepository": false,
+        "headRepository": { "nameWithOwner": "youhide/hideGit" },
         "baseRefName": "main",
         "mergeable": "MERGEABLE",
         "reviewDecision": "REVIEW_REQUIRED",
@@ -352,7 +354,10 @@ async fn every_web_target_builds_a_url_on_the_configured_host() {
             &repo,
             WebTarget::NewPullRequest {
                 head: "feat/graph".to_owned(),
+                fork: None,
                 base: Some("main".to_owned()),
+                title: String::new(),
+                body: String::new(),
             }
         ),
         "https://github.com/youhide/hideGit/compare/main...feat/graph?expand=1"
@@ -713,6 +718,7 @@ fn draft_pr() -> NewPullRequest {
         title: "Lane colours".to_owned(),
         body: "Fixes the stain on light backgrounds.".to_owned(),
         head: "feat/lanes".to_owned(),
+        fork: None,
         base: "main".to_owned(),
         draft: false,
     }
@@ -1079,4 +1085,319 @@ fn without_root_certificates_the_forge_is_out_of_reach_and_nothing_else() {
         }
         assert!(said.contains("certificates"), "{said}");
     });
+}
+
+/// What GitHub answers everything with, but for what needs only a good token.
+async fn refusing(status: u16, message: &str, is_token_good: bool) -> MockServer {
+    let server = MockServer::start().await;
+    let limit = if is_token_good { 200 } else { 401 };
+    let about = if is_token_good { "" } else { BAD_TOKEN };
+    Mock::given(method("GET"))
+        .and(path("/rate_limit"))
+        .respond_with(ResponseTemplate::new(limit).set_body_json(json!({ "message": about })))
+        .mount(&server)
+        .await;
+    for verb in ["POST", "PATCH"] {
+        Mock::given(method(verb))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(json!({ "message": message })),
+            )
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+fn may_not<T: std::fmt::Debug>(answer: Result<T, ForgeError>, wanted: Permission, words: &str) {
+    match answer {
+        Err(ForgeError::NotPermitted {
+            repo,
+            what,
+            settings_url,
+            said,
+        }) => {
+            assert_eq!((what, said.as_str()), (wanted, words));
+            assert_eq!(repo.to_string(), "youhide/hideGit");
+            assert!(settings_url.starts_with("https://github.com/apps/"));
+        }
+        other => panic!("expected NotPermitted, got {other:?}"),
+    }
+}
+
+/// GitHub says 401 for both. Being signed out would be said of every repository.
+#[tokio::test]
+async fn a_missing_permission_is_not_the_end_of_the_session() {
+    let words = "You are not allowed";
+    let server = refusing(401, words, true).await;
+    let github = client(&server).await;
+    let read = Permission::ReadPullRequests;
+    may_not(github.pull_requests(&repo(), None).await, read, words);
+    may_not(github.pull_request(&repo(), 47).await, read, words);
+
+    let server = refusing(401, words, false).await;
+    let github = client(&server).await;
+    assert!(matches!(
+        github.pull_requests(&repo(), None).await,
+        Err(ForgeError::NotAuthenticated(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_app_that_may_not_write_is_told_apart_from_other_refusals() {
+    let words = "Resource not accessible by integration";
+    let github = client(&refusing(403, words, true).await).await;
+    let write = Permission::WritePullRequests;
+    may_not(
+        github.create_pull_request(&repo(), draft_pr()).await,
+        write,
+        words,
+    );
+    may_not(
+        github.describe_pull_request(&repo(), 47, "text").await,
+        write,
+        words,
+    );
+
+    let slow = "You have exceeded a secondary rate limit";
+    let github = client(&refusing(403, slow, true).await).await;
+    let refused = github.create_pull_request(&repo(), draft_pr()).await;
+    assert!(matches!(refused, Err(ForgeError::Api { status: 403, .. })));
+}
+
+#[tokio::test]
+async fn a_repository_that_may_not_be_read_is_not_one_without_hidegit() {
+    let words = "Resource not accessible by integration";
+    let error = json!([{ "type": "FORBIDDEN", "path": ["repository"], "message": words }]);
+    let data = |repository: Value| {
+        json!({
+            "viewer": { "login": "youhide" },
+            "repository": repository,
+            "rateLimit": rate_limit(4_999),
+        })
+    };
+    for data in [
+        data(Value::Null),
+        data(json!({ "pullRequests": null })),
+        Value::Null,
+    ] {
+        let server = responding(json!({ "data": data, "errors": error })).await;
+        let github = client(&server).await;
+        let read = Permission::ReadPullRequests;
+        may_not(github.pull_requests(&repo(), None).await, read, words);
+    }
+}
+
+#[tokio::test]
+async fn checks_that_may_not_be_read_are_not_the_same_as_none() {
+    let mut hidden = node(47, "youhide");
+    hidden["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = Value::Null;
+    let mut body = poll_body(vec![hidden, node(48, "youhide")]);
+    let mut checks = Vec::new();
+    for errors in [
+        json!([]),
+        json!([{
+            "type": "FORBIDDEN",
+            "path": ["repository", "pullRequests", "nodes", 0, "commits", "nodes", 0,
+                     "commit", "statusCheckRollup"],
+            "message": "Resource not accessible by integration",
+        }]),
+    ] {
+        body["errors"] = errors;
+        let server = responding(body.clone()).await;
+        let polled = client(&server).await.pull_requests(&repo(), None).await;
+        let polled = polled.unwrap().data.unwrap();
+        checks.push((polled[0].checks, polled[1].checks));
+    }
+    let passing = CheckState::Passing;
+    let wanted = [
+        (CheckState::None, passing),
+        (CheckState::Unreadable, passing),
+    ];
+    assert_eq!(checks, wanted);
+}
+
+#[tokio::test]
+async fn the_text_of_a_pull_request_is_changed_and_nothing_else() {
+    let server = MockServer::start().await;
+    let made = json!({
+        "url": "https://api.github.com/repos/youhide/hideGit/pulls/48",
+        "id": 1,
+        "number": 48,
+        "head": { "ref": "a", "sha": "0" },
+        "base": { "ref": "b", "sha": "0" },
+    });
+    Mock::given(method("PATCH"))
+        .and(path("/repos/youhide/hideGit/pulls/48"))
+        .respond_with(move |request: &Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body, json!({ "body": "With youhide/other#3" }));
+            ResponseTemplate::new(200).set_body_json(&made)
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let github = client(&server).await;
+    let text = "With youhide/other#3";
+    let changed = github.describe_pull_request(&repo(), 48, text).await;
+    changed.unwrap();
+}
+
+#[tokio::test]
+async fn the_page_for_a_new_pull_request_has_all_of_it_and_opens() {
+    let github = client(&responding(json!({})).await).await;
+    let page = |body: &str| {
+        let target = WebTarget::NewPullRequest {
+            head: "feat/a&b".to_owned(),
+            fork: None,
+            base: Some("main".to_owned()),
+            title: "Ação: 1 + 1?".to_owned(),
+            body: body.to_owned(),
+        };
+        github.web_url(&repo(), target)
+    };
+    let start = "https://github.com/youhide/hideGit/compare/main...feat/a%26b?expand=1\
+                 &title=A%C3%A7%C3%A3o%3A%201%20%2B%201%3F";
+    assert_eq!(page("one\n#two"), format!("{start}&body=one%0A%23two"));
+    assert_eq!(page(&"x".repeat(9_000)), start, "a server refuses more");
+}
+
+fn fork() -> RepoRef {
+    RepoRef {
+        owner: "somebody".to_owned(),
+        ..repo()
+    }
+}
+
+/// `node`, from a branch in the repository called `head_repo`, or in one that is gone.
+fn node_from(number: u64, head_repo: Option<&str>) -> Value {
+    let mut node = node(number, "somebody");
+    node["isCrossRepository"] = json!(true);
+    node["headRepository"] = head_repo.map_or(Value::Null, |name| json!({ "nameWithOwner": name }));
+    node
+}
+
+#[tokio::test]
+async fn a_branch_of_the_same_name_in_a_fork_is_another_branch() {
+    let server = responding(poll_body(vec![
+        node_from(50, Some("somebody/hideGit")),
+        node_from(51, None),
+        node(47, "youhide"),
+    ]))
+    .await;
+    let github = client(&server).await;
+    let polled = github.pull_requests(&repo(), None).await.unwrap();
+    let polled = polled.data.unwrap();
+    let repos: Vec<_> = polled.iter().map(|pull| pull.head_repo.clone()).collect();
+    assert_eq!(repos, [Some(fork()), None, Some(repo())]);
+
+    let from = async |head: &RepoRef| {
+        let found = github.pull_requests_from(&repo(), head, "feat/graph").await;
+        let numbers = found.unwrap().into_iter().map(|pull| pull.number);
+        numbers.collect::<Vec<_>>()
+    };
+    assert_eq!(from(&repo()).await, [47]);
+    assert_eq!(from(&fork()).await, [50]);
+    let written = RepoRef {
+        name: "HIDEGIT".to_owned(),
+        ..fork()
+    };
+    assert_eq!(from(&written).await, [50], "GitHub takes either");
+    let sent = server.received_requests().await.unwrap();
+    let asked: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
+    assert_eq!(asked["variables"]["branch"], "feat/graph");
+    let document = asked["query"].as_str().unwrap();
+    assert!(document.contains("headRefName: $branch"), "{document}");
+}
+
+#[tokio::test]
+async fn a_pull_request_after_a_rename_is_still_from_the_repository() {
+    // The remote has the old address, and GitHub answers with the new name.
+    let mut renamed = node(47, "youhide");
+    renamed["headRepository"]["nameWithOwner"] = json!("youhide/new-name");
+    let github = client(&responding(poll_body(vec![renamed])).await).await;
+    let repo = repo();
+    let found = github.pull_requests_from(&repo, &repo, "feat/graph").await;
+    assert_eq!(found.unwrap().len(), 1);
+}
+
+/// What GitHub answers when it does not open one, with `why`.
+async fn not_opening(why: &str, open: Vec<Value>) -> MockServer {
+    let server = responding(poll_body(open)).await;
+    let refused = json!({
+        "message": "Validation Failed",
+        "errors": [{ "resource": "PullRequest", "code": "custom", "message": why }],
+    });
+    Mock::given(method("POST"))
+        .and(path("/repos/youhide/hideGit/pulls"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(refused))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn one_that_is_there_already_is_found_and_not_a_failure() {
+    let draft = || NewPullRequest {
+        head: "feat/graph".to_owned(),
+        ..draft_pr()
+    };
+    let why = "A pull request already exists for youhide:feat/graph.";
+    let theirs = node_from(50, Some("somebody/hideGit"));
+    let server = not_opening(why, vec![theirs.clone(), node(47, "youhide")]).await;
+    let refused = client(&server)
+        .await
+        .create_pull_request(&repo(), draft())
+        .await;
+    assert!(
+        matches!(&refused, Err(ForgeError::AlreadyOpen(pull)) if pull.number == 47),
+        "{refused:?}"
+    );
+
+    // Refused for something else, with a pull request of somebody else beside it.
+    let server = not_opening("No commits between main and feat/graph", vec![theirs]).await;
+    let refused = client(&server)
+        .await
+        .create_pull_request(&repo(), draft())
+        .await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "422: Validation Failed: No commits between main and feat/graph"
+    );
+}
+
+#[tokio::test]
+async fn a_branch_in_a_fork_is_named_with_its_owner() {
+    let server = MockServer::start().await;
+    let made = json!({
+        "url": "https://api.github.com/repos/youhide/hideGit/pulls/48",
+        "id": 1,
+        "number": 48,
+        "head": { "ref": "feat/lanes", "sha": "0" },
+        "base": { "ref": "main", "sha": "0" },
+    });
+    Mock::given(method("POST"))
+        .and(path("/repos/youhide/hideGit/pulls"))
+        .and(body_string_contains("\"head\":\"somebody:feat/lanes\""))
+        .respond_with(ResponseTemplate::new(201).set_body_json(made))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let github = client(&server).await;
+    let draft = NewPullRequest {
+        fork: Some(fork()),
+        ..draft_pr()
+    };
+    let made = github.create_pull_request(&repo(), draft).await.unwrap();
+    assert!(made.is_from(&fork(), "feat/lanes") && !made.is_from(&repo(), "feat/lanes"));
+    let page = WebTarget::NewPullRequest {
+        head: "feat/lanes".to_owned(),
+        fork: Some(fork()),
+        base: Some("main".to_owned()),
+        title: String::new(),
+        body: String::new(),
+    };
+    assert_eq!(
+        github.web_url(&repo(), page),
+        "https://github.com/youhide/hideGit/compare/main...somebody:feat/lanes?expand=1"
+    );
 }

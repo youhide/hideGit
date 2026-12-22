@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>hideGit: a Git client that gets out of the way</title>
-  <meta name="description" content="A native Git client for macOS, Windows and Linux, written in Rust. Commit, branch, push, rebase and resolve conflicts, with pull request alerts built in. Free and open source, no account needed.">
+  <meta name="description" content="A native Git client for macOS, Windows and Linux, written in Rust. Commit, branch, push, rebase and resolve conflicts, in one repository or in several at once, with pull request alerts built in. Free and open source, no account needed.">
   <meta name="theme-color" content="#16171f">
   <meta property="og:title" content="hideGit">
   <meta property="og:description" content="Commit, branch, push, rebase and resolve conflicts, with pull request alerts built in. Native, written in Rust, no account needed.">
@@ -59,7 +59,7 @@
         </div>
         <div class="glow" aria-hidden="true"></div>
       </div>
-      <p class="note">hideGit is young, and does ordinary work every day. The notifications on this page are a drawing; the other pictures are hideGit 0.1.0.</p>
+      <p class="note">hideGit is young, and does ordinary work every day. The notifications on this page are a drawing; the other pictures are hideGit 0.2.0.</p>
     </section>
 
     <section class="stats reveal">
@@ -132,13 +132,27 @@
         <li><b>Your editor and your terminal</b> one click away.</li>
         <li><b>Command palette,</b> and shortcuts you can remap.</li>
         <li><b>Syntax highlighting</b> in unified and side-by-side diffs.</li>
-        <li><b>Several repositories</b> open at once.</li>
+        <li><b>Several repositories</b> open at once, or seen as one.</li>
+        <li><b>Monorepos by package:</b> the changes and the history of only one.</li>
         <li><b>In English</b> and in Brazilian Portuguese.</li>
         <li><b>For a screen reader too:</b> every screen has names and text for one.</li>
         <li><b>Your token</b> stays in the system keychain.</li>
         <li><b>Updates itself,</b> when you press Install and not before.</li>
         <li><b>No telemetry.</b> It asks GitHub for a newer version, with a switch to turn that off.</li>
       </ul>
+    </section>
+
+    <section id="workspaces" class="section split reveal">
+      <div>
+        <p class="kicker">New in 0.2.0</p>
+        <h2>One product,<br>several repositories.</h2>
+        <p class="sub">Open the repository whose folder they are in, and hideGit shows them together: what is not committed, what to push and what to pull in each. Fetch them all, and pull where nothing of yours is in the way.</p>
+        <p class="sub">Start a task in the ones it touches. One message makes a commit in each, and each gets a pull request with links to the others. They stay separate: if one refuses, its line says why and the others are done.</p>
+        <a class="link" href="docs/workspaces.html">Several repositories together →</a>
+      </div>
+      <div class="window">
+        <img src="assets/workspace.png" width="1040" height="660" alt="The overview of a workspace: five repositories with their branch, changes and commits to push and pull, and a task in three of them on the left" loading="lazy">
+      </div>
     </section>
 
     <section id="themes" class="section themes">

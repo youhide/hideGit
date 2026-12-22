@@ -10,7 +10,9 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::areas::Below;
 use crate::asking::Asking;
+use crate::commands::Front;
 use crate::conflicts::Whole;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
@@ -33,6 +35,9 @@ use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
+use crate::workspaces::making::{Gathering, Pick, why_not};
+use crate::workspaces::pulls::Proposal;
+use crate::workspaces::tasks::{Plan, Starting};
 
 /// How many commits one background load fetches.
 ///
@@ -55,6 +60,8 @@ pub const ROW_HEIGHT: f32 = 24.0;
 /// What the detail pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
+    /// The repositories of the workspace that this one is around.
+    Overview,
     /// The staging view: what is staged, changed and untracked right now.
     WorkingDirectory,
     Commit(ObjectId),
@@ -227,6 +234,12 @@ pub enum PrState {
     /// Authenticated, but the app is not installed on this repository.
     NotInstalled {
         install_url: String,
+    },
+    /// The app is there, and was not given leave to read pull requests.
+    NotPermitted {
+        settings_url: String,
+        /// Why, in the words of the forge.
+        said: String,
     },
     /// The last poll failed. `items` still holds the previous result.
     Stale(String),
@@ -852,6 +865,12 @@ pub struct OpenRepo {
     /// What is being done on this machine, once it has taken long enough to say so.
     pub working: Option<String>,
     pub graph: GraphView,
+    /// The folders of its packages. Empty for a repository that is one thing.
+    pub areas: Vec<PathBuf>,
+    /// The area whose history is shown, instead of all of it.
+    pub below: Option<Below>,
+    /// The area whose changes are shown, instead of all of them.
+    pub changes_in: Option<PathBuf>,
     pub selection: Option<Selection>,
     pub detail: DetailPane,
     /// What the open file's diff has no lines for.
@@ -1328,13 +1347,7 @@ impl OpenRepo {
 
     /// The branch name to show in the toolbar.
     pub fn head_label(&self, text: &Catalogue) -> String {
-        match &self.head {
-            Head::Branch { name, .. } => name.short.clone(),
-            Head::Unborn { name } => text.fill("head.unborn", &[("branch", &name.short)]),
-            Head::Detached { target } => {
-                text.fill("head.detached", &[("commit", &target.short(7))])
-            }
-        }
+        head_label(&self.head, text)
     }
 
     /// The conflicted file to show, while the working directory is what is
@@ -1487,6 +1500,14 @@ impl OpenRepo {
         })
     }
 
+    /// The repository on the forge that the branch which is checked out is pushed to. It
+    /// can be a fork of the one whose pull requests are polled.
+    pub fn pushes_to(&self) -> Option<RepoRef> {
+        let to = self.push_target()?.remote;
+        let remote = self.remotes.iter().find(|remote| remote.name == to)?;
+        crate::forge::pushed_to(remote)
+    }
+
     /// Every remote, as a fetch goes to them.
     pub fn remote_names(&self) -> String {
         let names: Vec<&str> = self.remotes.iter().map(|r| r.name.as_str()).collect();
@@ -1549,6 +1570,15 @@ impl OpenRepo {
     }
 }
 
+/// What is checked out, in few words.
+pub fn head_label(head: &Head, text: &Catalogue) -> String {
+    match head {
+        Head::Branch { name, .. } => name.short.clone(),
+        Head::Unborn { name } => text.fill("head.unborn", &[("branch", &name.short)]),
+        Head::Detached { target } => text.fill("head.detached", &[("commit", &target.short(7))]),
+    }
+}
+
 /// The whole application.
 #[derive(Debug)]
 pub struct App {
@@ -1596,6 +1626,8 @@ pub struct App {
     /// survives them.
     pub unproven: Vec<(u64, PathBuf)>,
     next_opening: u64,
+    /// What the open repositories are part of, where they are part of something.
+    pub workspaces: Vec<crate::workspaces::Workspace>,
     /// A chord prefix waiting for the key that completes it.
     ///
     /// `G` on its own means nothing; `G` then `W` goes to the working
@@ -1604,6 +1636,16 @@ pub struct App {
     pub chord: Option<char>,
     /// The command palette, if it is up.
     pub palette: Option<CommandPalette>,
+    /// What is to be in a workspace, while the dialog about it is up.
+    pub gathering: Option<Gathering>,
+    /// What is cloned once somebody has seen from where.
+    pub cloning: Option<Vec<Pick>>,
+    /// What a task is begun with.
+    pub starting: Option<Starting>,
+    /// What a commit in several repositories comes to, until somebody agrees.
+    pub committing: Option<Plan>,
+    /// A pull request in several repositories.
+    pub proposing: Option<Proposal>,
     /// The keyboard shortcut reference is open.
     ///
     /// Its own flag rather than a mode of the settings panel: it is opened from
@@ -1658,6 +1700,8 @@ pub struct App {
     /// itself belongs to the shell — `hidegit-app` never reads it, and nothing
     /// in this crate behaves differently either way.
     pub remember_geometry: bool,
+    /// Nothing moves by itself, whatever the system asks for.
+    pub reduce_motion: bool,
     /// The editors and terminals found when hideGit started.
     pub installed: crate::tools::Installed,
     /// Which of them to use.
@@ -1679,10 +1723,16 @@ impl Default for App {
             follows_system: true,
             opening: Vec::new(),
             unproven: Vec::new(),
+            workspaces: Vec::new(),
             next_opening: 0,
             keymap: std::sync::Arc::default(),
             chord: None,
             palette: None,
+            gathering: None,
+            cloning: None,
+            starting: None,
+            committing: None,
+            proposing: None,
             shortcuts_open: false,
             settings_error: None,
             toasts: Vec::new(),
@@ -1699,6 +1749,7 @@ impl Default for App {
             alerts: AlertPrefs::default(),
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
+            reduce_motion: false,
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
             git: crate::git::Choice::default(),
@@ -1781,13 +1832,28 @@ impl App {
         }
     }
 
+    /// What is in front, for a command to act on.
+    pub fn front(&self) -> Front {
+        Front {
+            repo: self.active,
+            in_workspace: self.around().is_some(),
+        }
+    }
+
     /// Raises a toast carrying the error's details for copying.
     pub fn toast(&mut self, error: &UiError) {
         // It is what was asked for.
         if error.kind == (ErrorKind::Cancelled { left_a_lock: false }) {
             return;
         }
-        let (summary, advice) = match error.kind {
+        let (summary, advice) = self.explain(error);
+        let details = error.details.trim_end().to_owned();
+        self.add_toast(summary, advice, details);
+    }
+
+    /// What went wrong and what to do about it, in the language of the window.
+    pub fn explain(&self, error: &UiError) -> (String, String) {
+        match error.kind {
             ErrorKind::Auth(problem) => self.what_to_do(problem, error),
             ErrorKind::Signing(problem) => {
                 let say = |key: &str| self.text.get(key).to_owned();
@@ -1817,14 +1883,30 @@ impl App {
                 let title = self.text.fill("toast.not-a-repository.title", &what);
                 (title, String::new())
             }
+            ErrorKind::NotPermitted => {
+                let what = [("repository", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.not-permitted.title", &what);
+                (title, self.text.get("toast.not-permitted.body").to_owned())
+            }
+            ErrorKind::InTheWay => {
+                let what = [("path", &error.about as &dyn Display)];
+                (self.text.fill("toast.in-the-way", &what), String::new())
+            }
+            ErrorKind::BrokenList => {
+                let what = [("file", &hidegit_core::listed::NAME as &dyn Display)];
+                (self.text.fill("list.broken", &what), String::new())
+            }
+            ErrorKind::BadPlace => {
+                let what = [("name", &error.about as &dyn Display)];
+                (self.text.fill("toast.bad-place", &what), String::new())
+            }
+            ErrorKind::Unmovable(why) => (why_not(why, &self.text), String::new()),
             ErrorKind::Command => {
                 let what = [("command", &error.about as &dyn Display)];
                 (self.text.fill("toast.command.title", &what), String::new())
             }
             _ => (error.summary.clone(), String::new()),
-        };
-        let details = error.details.trim_end().to_owned();
-        self.add_toast(summary, advice, details);
+        }
     }
 
     fn add_toast(&mut self, summary: String, advice: String, details: String) -> &mut Toast {

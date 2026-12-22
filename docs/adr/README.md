@@ -24,6 +24,7 @@ and re-litigated every six months.
 | [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
 | [0014](./0014-mit-or-apache-license.md) | License under MIT or Apache-2.0, like the rest of the family | Accepted |
 | [0015](./0015-hidegit-replaces-itself.md) | hideGit replaces itself, when its user says so | Accepted |
+| [0016](./0016-workspaces-are-found.md) | A workspace is found, not declared, and its members are summed up | Accepted |
 
 ## Conventions
 
@@ -68,3 +69,5 @@ If you want to change a decision an ADR recorded, **open an issue proposing a su
 before writing code.** The decision may well be wrong — [ADR-0002](./0002-git-backend-hybrid.md)
 in particular is expected to be superseded — but it should be reversed deliberately, not in
 passing.
+| [0017](./0017-a-list-of-repositories-when-asked.md) | A list of a workspace's repositories, when somebody asks for one | Accepted |
+| [0018](./0018-one-task-in-several-repositories.md) | One task in several repositories is several commits | Accepted |

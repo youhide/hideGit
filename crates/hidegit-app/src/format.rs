@@ -34,6 +34,15 @@ pub fn relative_time(then: OffsetDateTime, text: &Catalogue) -> String {
     }
 }
 
+/// The same where it stands alone, and "3h" would be how long something took.
+pub fn time_ago(then: OffsetDateTime, text: &Catalogue) -> String {
+    let age = relative_time(then, text);
+    match age == text.get("time.now") {
+        true => age,
+        false => text.fill("time.ago", &[("time", &age)]),
+    }
+}
+
 const TIMESTAMP: &[BorrowedFormatItem<'static>] = format_description!(
     "[year]-[month]-[day] [hour]:[minute] [offset_hour sign:mandatory][offset_minute]"
 );

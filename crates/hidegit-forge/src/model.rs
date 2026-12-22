@@ -48,6 +48,16 @@ impl RepoRef {
     }
 }
 
+impl RepoRef {
+    /// Whether both are the same repository. GitHub does not tell `Team/App` from
+    /// `team/app`, and an address can be written either way.
+    pub fn is(&self, other: &Self) -> bool {
+        let parts = |one: &Self| [one.host.clone(), one.owner.clone(), one.name.clone()];
+        let pairs = parts(self).into_iter().zip(parts(other));
+        pairs.into_iter().all(|(a, b)| a.eq_ignore_ascii_case(&b))
+    }
+}
+
 impl fmt::Display for RepoRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)
@@ -108,6 +118,9 @@ pub enum CheckState {
     Pending,
     Passing,
     Failing,
+    /// There may be some, and hideGit was not allowed to read them. Said, because no
+    /// marker at all would mean that there are none.
+    Unreadable,
 }
 
 /// Whether the pull request would merge.
@@ -135,6 +148,9 @@ pub struct PullRequest {
     pub author: String,
     /// Branch names, head into base.
     pub head: String,
+    /// The repository that `head` is in, which is somebody's fork as often as not. None
+    /// if that was deleted, or may not be read.
+    pub head_repo: Option<RepoRef>,
     pub base: String,
     pub draft: bool,
     pub updated: OffsetDateTime,
@@ -155,6 +171,13 @@ impl PullRequest {
     /// you wrote is yours even when you are also assigned to it.
     pub fn primary_role(&self) -> Option<PrRole> {
         self.roles.iter().copied().next()
+    }
+
+    /// Whether it is the one from `branch` of `repo`. A name alone says nothing: anybody
+    /// can have a branch called the same in a fork.
+    pub fn is_from(&self, repo: &RepoRef, branch: &str) -> bool {
+        let head_repo = self.head_repo.as_ref();
+        self.head == branch && head_repo.is_some_and(|head| head.is(repo))
     }
 }
 
@@ -209,6 +232,8 @@ pub struct NewPullRequest {
     pub title: String,
     pub body: String,
     pub head: String,
+    /// The fork that `head` is in. None if it is in the repository itself.
+    pub fork: Option<RepoRef>,
     pub base: String,
     pub draft: bool,
 }
@@ -224,7 +249,11 @@ pub enum WebTarget {
     /// The compare page, prefilled to open a pull request from a branch.
     NewPullRequest {
         head: String,
+        /// The fork that `head` is in, if it is in one.
+        fork: Option<RepoRef>,
         base: Option<String>,
+        title: String,
+        body: String,
     },
     /// Where the user installs or grants access to the hideGit app.
     Install,

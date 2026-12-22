@@ -15,6 +15,7 @@ use hidegit_app::keymap::Keymap;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::{DetailPane, OpenRepo, Section, Selection, StagingRow};
 use hidegit_app::theme::Custom;
+use hidegit_app::workspaces::tasks::TaskMessage;
 use hidegit_app::{Hidegit, Message, RepoMessage, i18n::Catalogue};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::ops::RebaseAction;
@@ -125,6 +126,29 @@ impl Portrait {
             }
             if Instant::now() > give_up {
                 return Err(format!("never happened: {what}").into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits until each of the `count` repositories of the workspace was read.
+    fn whole_workspace(&mut self, count: usize) -> Result<(), Failure> {
+        let give_up = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.cx.run_until_parked();
+            let model = self.model.clone();
+            let read = self.cx.update(|cx| {
+                let around = model.read(cx).state().app.workspaces.first();
+                around.map_or(0, |one| {
+                    let members = one.members.iter();
+                    members.filter(|one| one.summary.is_some()).count()
+                })
+            });
+            if read == count {
+                return Ok(());
+            }
+            if Instant::now() > give_up {
+                return Err(format!("only {read} repositories were read").into());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -267,7 +291,12 @@ fn draw(from: &Path, to: &Path) -> Result<(), Failure> {
         &portrait.picture()?,
         (282, 62, 1_516),
         &to.join("rebase.png"),
-    )
+    )?;
+
+    let mut portrait = Portrait::open(from.join("product"), DARK, &Palette::DRACULA)?;
+    portrait.whole_workspace(5)?;
+    portrait.send(TaskMessage::SubjectChanged("Sign in with a passkey".to_owned()).into())?;
+    save(&portrait.picture()?, &to.join("workspace.png"))
 }
 
 fn main() {

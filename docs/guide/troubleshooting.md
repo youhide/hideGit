@@ -28,6 +28,8 @@ before you go on.
 
 - **"No remote of this repository is on GitHub":** the list is for repositories on GitHub.
 - **"The hideGit app is not installed on this repository":** press **Install hideGit on GitHub…** and allow it.
+- **"The hideGit app may not read pull requests here":** press **hideGit’s settings on GitHub…**, open the account that
+  has the repository, and accept the permissions that wait there. In an organization, an owner has to do it.
 - **"hideGit has nowhere safe to keep a token":** on Linux, install a keyring such as GNOME Keyring or KWallet.
 - **"GitHub could not be reached":** what you see is the last answer. hideGit goes on trying.
 

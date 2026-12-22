@@ -62,6 +62,52 @@ git merge --quiet lanes > /dev/null 2>&1 || true
 # Commits worth putting in order.
 clone rebase window 460c8aac62ebe4a2856aa7674f8367df080e5e58 d331de1379f8b61039c987d44311c1ec59a34e9e
 
+# A product that is several repositories, with a task in three of them. All of it is
+# made up here.
+git init --quiet --initial-branch main "$work/product"
+cd "$work/product"
+printf '/*\n!/.gitignore\n!/README.md\n' > .gitignore
+echo '# product' > README.md
+git add .
+git commit --quiet --message 'chore: the workspace'
+commits() { # <how many> <message>
+	left=$1
+	while [ "$left" -gt 0 ]; do
+		git commit --quiet --allow-empty --message "$2"
+		left=$((left - 1))
+	done
+}
+member() { # <name> <branch> <commits to push> <commits to pull> <files>...
+	git init --quiet --initial-branch main "$work/product/$1"
+	cd "$work/product/$1"
+	branch=$2 ahead=$3 behind=$4
+	git remote add origin "https://git.example/team/$1.git"
+	shift 4
+	for path in "$@"; do
+		mkdir -p "$(dirname "$path")"
+		echo 'before' > "$path"
+	done
+	echo 'read me' > README.md
+	git add .
+	git commit --quiet --message 'feat: start'
+	git update-ref refs/remotes/origin/main HEAD
+	git branch --quiet --set-upstream-to origin/main main
+	[ "$branch" = main ] || git switch --quiet --create "$branch"
+	commits "$behind" 'fix: theirs'
+	git update-ref "refs/remotes/origin/$branch" HEAD
+	git reset --quiet --hard "HEAD~$behind"
+	git branch --quiet --set-upstream-to "origin/$branch"
+	commits "$ahead" 'feat: ours'
+	for path in "$@"; do echo 'after' > "$path"; done
+	echo "$(git rev-parse HEAD)		branch" > .git/FETCH_HEAD
+}
+member api feature/passkey 2 0 src/session.rs src/token.rs
+echo new > src/passkey.rs
+member app feature/passkey 1 0 src/screens/login.tsx package.json
+member docs feature/passkey 0 0
+member infra main 0 3
+member site main 0 0 index.html
+
 cd "$work"
 mkdir home
 HOME="$work/home" HIDEGIT_NO_KEYCHAIN=1 "$target/debug/examples/portraits" "$work" "$out"

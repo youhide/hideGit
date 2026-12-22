@@ -10,6 +10,7 @@
 | `Cmd+O` | Open a repository |
 | `Cmd+Shift+O` | Clone a repository |
 | `Cmd+1` … `Cmd+9` | Go to an open repository |
+| `Cmd+0` | Go to the overview of the [workspace](./workspaces.md) |
 | `Cmd+Shift+E` | Open it in your editor |
 | `Cmd+Shift+T` | Open it in your terminal |
 | `Cmd+,` | Open the settings |
@@ -60,6 +61,7 @@ refresh-pull-requests = "Cmd+R"
 
 The names you can use are `open`, `clone`, `settings`, `updates`, `shortcuts`, `open-editor`, `open-terminal`,
 `show-files`, `fetch`, `pull`, `push`, `commit`, `commit-and-push`, `undo-commit`, `discard`, `search`, `diff-mode`,
-`continue`, `refresh-pull-requests` and `connect`.
+`continue`, `refresh-pull-requests`, `connect`, `workspace`, `new-workspace`, `add-repository`, `save-list`,
+`start-task`, `fetch-all` and `pull-all`.
 
 The new shortcut takes the place of the old one. The arrows, `Tab`, `Space`, `J` and `K` cannot be changed.

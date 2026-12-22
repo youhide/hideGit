@@ -65,6 +65,8 @@ pub fn opened(count: usize) -> OpenedRepository {
         submodules: Vec::new(),
         worktrees: Vec::new(),
         needs_lfs: false,
+        workspace: None,
+        areas: Vec::new(),
         total: count,
         first_page: history,
     }

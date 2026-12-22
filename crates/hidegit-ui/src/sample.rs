@@ -1,6 +1,7 @@
 //! A repository with something of everything in it, for tests and pictures.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use hidegit_app::Hidegit;
 use hidegit_app::conflicts::{self, OnDisk, Whole};
@@ -624,6 +625,122 @@ pub fn pull_requests() -> Hidegit {
     app
 }
 
+/// The repository around `api`, `app` and others, each in a state of its own.
+pub fn workspace() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::Workspace;
+    use hidegit_core::GitError;
+    use hidegit_core::model::MemberSummary;
+
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let target = repo.graph.commits[0].id;
+    repo.path = "/work/product".into();
+    repo.head = Head::Branch {
+        name: local("main"),
+        target,
+    };
+    repo.prs.items.clear();
+    drift(&mut app, "main", 0, 0);
+
+    let now = OffsetDateTime::now_utc();
+    let on = |branch: &str, changes, apart: Option<(usize, usize)>, hours| MemberSummary {
+        head: Head::Branch {
+            name: local(branch),
+            target,
+        },
+        state: RepoState::Clean,
+        changes,
+        has_remote: true,
+        upstream: apart.map(|_| format!("origin/{branch}")),
+        divergence: apart.map(|(ahead, behind)| Divergence { ahead, behind }),
+        fetched: Some(now - time::Duration::hours(hours)),
+        trunk: Some("main".to_owned()),
+    };
+    let rebasing = MemberSummary {
+        state: RepoState::Rebasing,
+        ..on("main", 1, Some((0, 0)), 30)
+    };
+    let gone = MemberSummary {
+        divergence: None,
+        fetched: None,
+        ..on("fix/old-links", 0, Some((0, 0)), 0)
+    };
+    let not_owned = GitError::NotOwned("/work/product/tools".into());
+    let read = [
+        ("api", Some(Ok(on("feature/login", 3, Some((2, 0)), 1)))),
+        ("app", Some(Ok(on("main", 0, Some((0, 4)), 1)))),
+        ("docs", Some(Ok(on("main", 0, Some((0, 0)), 1)))),
+        ("infra", Some(Ok(rebasing))),
+        ("site", Some(Ok(gone))),
+        ("site-search", Some(Ok(on("feature/facets", 12, None, 200)))),
+        ("tools", Some(Err(UiError::from(not_owned)))),
+        ("worker", None),
+    ];
+    let folder = |name: &str| PathBuf::from("/work/product").join(name);
+    let members = read.iter().map(|(name, _)| folder(name)).collect();
+    let mut found = Workspace::new("/work/product".into(), members);
+    for (member, (_, summary)) in found.members.iter_mut().zip(read) {
+        member.summary = summary;
+    }
+    found.root.summary = Some(Ok(on("main", 0, Some((0, 0)), 1)));
+    app.app.workspaces = vec![found];
+    app.app.repos[0].selection = Some(Selection::Overview);
+    app
+}
+
+/// The same while all of them are pulled, or once they were.
+pub fn workspace_round(is_over: bool) -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::rounds::{Action, Round, Step};
+    use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
+    use hidegit_core::{AuthError, AuthProblem, GitError};
+
+    let mut app = workspace();
+    let workspace = &mut app.app.workspaces[0];
+    workspace.round = Some(Round::new(1, Action::Pull));
+    let left = |why| Some(Step::Ended(Ok(Done::Left(why))));
+    let receiving = ProgressUpdate {
+        phase: "Receiving objects".to_owned(),
+        done: 420,
+        total: Some(1_000),
+    };
+    let refused = GitError::Auth(AuthError {
+        problem: AuthProblem::KeyRefused,
+        remote: "origin".to_owned(),
+        said: "git@example.invalid: Permission denied (publickey).\n\
+               fatal: Could not read from remote repository."
+            .to_owned(),
+    });
+    let steps = if is_over {
+        [
+            left(LeftAlone::Changed(3)),
+            Some(Step::Ended(Ok(Done::Pulled(4)))),
+            Some(Step::Ended(Ok(Done::UpToDate))),
+            left(LeftAlone::InProgress(RepoState::Rebasing)),
+            left(LeftAlone::UpstreamGone),
+            left(LeftAlone::Changed(12)),
+            None,
+            Some(Step::Ended(Err(UiError::from(refused)))),
+        ]
+    } else {
+        [
+            left(LeftAlone::Changed(3)),
+            Some(Step::UnderWay(Some(receiving))),
+            Some(Step::UnderWay(None)),
+            left(LeftAlone::InProgress(RepoState::Rebasing)),
+            Some(Step::Waiting),
+            Some(Step::Waiting),
+            None,
+            Some(Step::Waiting),
+        ]
+    };
+    for (member, step) in workspace.members.iter_mut().zip(steps) {
+        member.step = step;
+    }
+    app
+}
+
 /// Sets how far `branch` is from its upstream.
 pub fn drift(app: &mut Hidegit, branch: &str, ahead: usize, behind: usize) {
     app.app.repos[0]
@@ -638,6 +755,7 @@ fn pull_request(number: u64, title: &str, role: PrRole) -> PullRequest {
         url: format!("https://example.invalid/pull/{number}"),
         author: "someone".to_owned(),
         head: format!("change-{number}"),
+        head_repo: None,
         base: "main".to_owned(),
         draft: false,
         updated: OffsetDateTime::UNIX_EPOCH,
@@ -647,4 +765,355 @@ fn pull_request(number: u64, title: &str, role: PrRole) -> PullRequest {
         merge: MergeState::Mergeable,
         comments: 0,
     }
+}
+
+/// Several packages in one repository, with changes in three of them and beside them.
+pub fn monorepo() -> Hidegit {
+    let mut app = repository();
+    let repo = &mut app.app.repos[0];
+    let folders = ["apps/admin", "apps/web", "packages/api", "packages/ui"];
+    repo.areas = folders.map(PathBuf::from).to_vec();
+    let change = |path: &str| change(path, ChangeStatus::Modified);
+    repo.status.staged = vec![
+        change("apps/web/src/login.ts"),
+        change("packages/api/src/session.ts"),
+    ];
+    repo.status.unstaged = vec![
+        change("README.md"),
+        change("apps/web/src/nav.ts"),
+        change("packages/ui/src/button.ts"),
+    ];
+    repo.status.untracked = vec!["packages/api/src/token.ts".into()];
+    repo.selection = Some(Selection::WorkingDirectory);
+    app
+}
+
+/// The same in the history of one package.
+pub fn area_history(is_reading: bool) -> Hidegit {
+    let mut app = monorepo();
+    let commits = app.app.repos[0].graph.commits.clone();
+    let area = Some(PathBuf::from("packages/api"));
+    let _ = app.update(Message::Repo(0, RepoMessage::HistoryNarrowed(area)));
+    let below = app.app.repos[0].below.as_mut().expect("it was asked for");
+    below.view.commits = commits.into_iter().step_by(2).collect();
+    below.view.total = below.view.commits.len();
+    below.view.loading_more = is_reading;
+    (below.read, below.total) = (16_384, 100_003);
+    let first = below.view.commits[0].id;
+    app.app.repos[0].selection = Some(Selection::Commit(first));
+    app
+}
+
+/// The same dialog, before anything is in it.
+pub fn gathering_nothing() -> Hidegit {
+    let mut app = gathering();
+    if let Some(gathering) = &mut app.app.gathering {
+        gathering.members.clear();
+        gathering.url.clear();
+    }
+    app
+}
+
+/// The dialog for a new workspace, with one to clone and two from this machine.
+pub fn gathering() -> Hidegit {
+    use hidegit_app::workspaces::making::{From, Gathering, Wanted};
+    use hidegit_core::gather::{OnDisk, Place, Unmovable};
+
+    let mut app = workspace();
+    let summary = app.app.workspaces[0].members[0].summary.clone();
+    let summary = summary.and_then(Result::ok).expect("it was read");
+    app.app.repos[0].path = "/work/hidegit".into();
+    app.app.workspaces.clear();
+    app.app.repos[0].selection = Some(Selection::WorkingDirectory);
+    let disk = |name: &str, unmovable, is_moved| Wanted {
+        place: Place::new(name).expect("a plain name"),
+        from: From::Disk {
+            found: Box::new(OnDisk {
+                path: PathBuf::from("/work").join(name),
+                summary: summary.clone(),
+                url: Some(format!("git@example.invalid:team/{name}.git")),
+                unmovable,
+            }),
+            is_moved,
+        },
+    };
+    let url = "https://example.invalid/team/api.git";
+    app.app.gathering = Some(Gathering {
+        name: "product".to_owned(),
+        folder: Some("/work".into()),
+        members: vec![
+            Wanted {
+                place: Place::new("api").expect("a plain name"),
+                from: From::Url(url.to_owned()),
+            },
+            disk("app", None, false),
+            disk("docs", Some(Unmovable::HasWorktrees), false),
+            disk("infra", None, true),
+        ],
+        ..Gathering::default()
+    });
+    app
+}
+
+/// A workspace that was just made, with one that arrived, one that failed and two on
+/// their way.
+pub fn arriving() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::making::{Coming, Source};
+    use hidegit_app::workspaces::rounds::{Action, Round, Step};
+    use hidegit_core::gather::Place;
+    use hidegit_core::ops::{Done, ProgressUpdate};
+    use hidegit_core::{AuthError, AuthProblem, GitError};
+
+    let mut app = workspace();
+    let workspace = &mut app.app.workspaces[0];
+    workspace.members.truncate(1);
+    workspace.members[0].step = Some(Step::Ended(Ok(Done::Arrived)));
+    workspace.round = Some(Round::new(1, Action::Bring));
+    let refused = GitError::Auth(AuthError {
+        problem: AuthProblem::NoCredentials,
+        remote: "https://example.invalid/team/docs.git".to_owned(),
+        said: "fatal: could not read Username".to_owned(),
+    });
+    let receiving = ProgressUpdate {
+        phase: "Receiving objects".to_owned(),
+        done: 420,
+        total: Some(1_000),
+    };
+    let steps = [
+        ("app", Step::UnderWay(Some(receiving))),
+        ("docs", Step::Ended(Err(UiError::from(refused)))),
+        ("infra", Step::Waiting),
+    ];
+    workspace.coming = steps
+        .map(|(name, step)| Coming {
+            place: Place::new(name).expect("a plain name"),
+            source: Source::Clone {
+                url: format!("https://example.invalid/team/{name}.git"),
+            },
+            step: Some(step),
+        })
+        .to_vec();
+    app.app.repos[0].head = Head::Unborn {
+        name: local("main"),
+    };
+    app.app.repos[0].status.untracked = vec![".gitignore".into(), "README.md".into()];
+    app
+}
+
+/// What the list of a workspace says.
+fn listed(entries: &[(&str, &str, Option<&str>)]) -> hidegit_core::listed::List {
+    let mut said = String::new();
+    for (path, url, branch) in entries {
+        said += &format!("[[repository]]\npath = '{path}'\nurl = '{url}'\n");
+        if let Some(branch) = branch {
+            said += &format!("branch = '{branch}'\n");
+        }
+    }
+    hidegit_core::listed::List::parse(&said)
+}
+
+/// A workspace as it is right after it was cloned: a list, and none of what is in it.
+pub fn missing() -> Hidegit {
+    use hidegit_app::workspaces::WorkspaceMessage;
+
+    let mut app = workspace();
+    let root = PathBuf::from("/work/product");
+    app.app.workspaces.clear();
+    let found = hidegit_core::Workspace {
+        root: root.clone(),
+        members: Vec::new(),
+        list: listed(&[
+            ("api", "https://git.example.invalid/team/api.git", None),
+            ("app", "https://git.example.invalid/team/app.git", None),
+            (
+                "site/docs",
+                "git@git.example.invalid:team/docs.git",
+                Some("next"),
+            ),
+            (
+                "../infra",
+                "https://git.example.invalid/team/infra.git",
+                None,
+            ),
+            ("tools", "ext::sh -c tools", None),
+        ]),
+    };
+    let found = WorkspaceMessage::Found {
+        path: root,
+        workspace: Ok(Some(found)),
+    };
+    let _ = app.update(found.into());
+    app
+}
+
+/// The addresses, before all of them are cloned.
+pub fn cloning() -> Hidegit {
+    use hidegit_app::workspaces::making::MakingMessage;
+
+    let mut app = missing();
+    let _ = app.update(MakingMessage::AllAsked.into());
+    app
+}
+
+/// Three repositories of a product on the same branch, with something changed in each.
+pub fn task() -> Hidegit {
+    let mut app = workspace();
+    let target = app.app.repos[0].graph.commits[0].id;
+    let change = |path: &str, status| hidegit_core::model::FileChange {
+        path: path.into(),
+        status,
+    };
+    let edited = |path: &str| change(path, ChangeStatus::Modified);
+    let on_it = [
+        (
+            "api",
+            WorktreeStatus {
+                unstaged: vec![edited("src/session.rs"), edited("src/token.rs")],
+                untracked: vec!["tests/login.rs".into()],
+                ..WorktreeStatus::default()
+            },
+        ),
+        (
+            "app",
+            WorktreeStatus {
+                staged: vec![edited("src/screens/login.tsx")],
+                unstaged: vec![edited("package.json")],
+                ..WorktreeStatus::default()
+            },
+        ),
+        ("docs", WorktreeStatus::default()),
+    ];
+    let workspace = &mut app.app.workspaces[0];
+    for (name, status) in on_it {
+        let path = PathBuf::from("/work/product").join(name);
+        let member = workspace.members.iter_mut().find(|one| one.path == path);
+        let member = member.expect("it is one of them");
+        if let Some(Ok(summary)) = &mut member.summary {
+            summary.head = Head::Branch {
+                name: local("feature/login"),
+                target,
+            };
+            summary.changes = status.change_count();
+        }
+        member.status = Some(status);
+    }
+    let doing = &mut workspace.doing;
+    doing.draft.subject = "Sign in with a passkey".to_owned();
+    let mut pull = pull_requests().app.repos[0].prs.items[0].clone();
+    pull.head = "feature/login".to_owned();
+    pull.number = 31;
+    doing.pulls.insert("/work/product/docs".into(), pull);
+    app
+}
+
+/// What a commit in two of them comes to.
+pub fn task_commit() -> Hidegit {
+    use hidegit_app::workspaces::tasks::TaskMessage;
+
+    let mut app = task();
+    let _ = app.update(TaskMessage::CommitAsked.into());
+    app
+}
+
+/// The dialog that begins a task.
+pub fn task_start() -> Hidegit {
+    use hidegit_app::workspaces::tasks::TaskMessage;
+    use hidegit_core::backend::Bases;
+
+    let mut app = workspace();
+    let _ = app.update(TaskMessage::StartAsked.into());
+    let _ = app.update(TaskMessage::Named("feature/login".to_owned()).into());
+    for name in [
+        "api",
+        "app",
+        "docs",
+        "infra",
+        "site",
+        "site-search",
+        "worker",
+        "",
+    ] {
+        let path = PathBuf::from("/work/product").join(name);
+        let path = path.components().collect();
+        let mut remotes = vec!["origin/main".to_owned(), "origin/next".to_owned()];
+        if name == "api" {
+            remotes.push("origin/feature/login".to_owned());
+        }
+        let bases = Bases {
+            usual: Some("origin/main".to_owned()),
+            locals: vec!["main".to_owned()],
+            remotes,
+        };
+        let _ = app.update(TaskMessage::BasesRead(path, Ok(bases)).into());
+    }
+    for at in [0, 1] {
+        let _ = app.update(TaskMessage::Joined(at, true).into());
+    }
+    app
+}
+
+/// A file of one of them, in place of the table.
+pub fn task_file() -> Hidegit {
+    use hidegit_app::state::{Section, StagingRow};
+    use hidegit_app::workspaces::tasks::OpenFile;
+
+    let mut app = task();
+    let changed = changed();
+    let file = match &changed.app.repos[0].detail {
+        DetailPane::WorkingDirectory { unstaged, .. } => unstaged.files[0].clone(),
+        other => panic!("the sample has its changes open: {other:?}"),
+    };
+    app.app.workspaces[0].doing.open = Some(OpenFile {
+        member: "/work/product/api".into(),
+        file: "src/session.rs".into(),
+        row: StagingRow {
+            section: Section::Unstaged,
+            index: 0,
+        },
+        diff: Some(Ok(Some(file))),
+    });
+    app
+}
+
+/// Pull requests of a task: one there, one that can be opened, one that hideGit may not
+/// open, and one that failed.
+pub fn task_pulls() -> Hidegit {
+    use hidegit_app::message::UiError;
+    use hidegit_app::workspaces::pulls::{Proposal, Proposed, State};
+
+    let mut app = task();
+    app.app.forge.identity = pull_requests().app.forge.identity;
+    let there = app.app.workspaces[0].doing.pulls.values().next();
+    let there = there.expect("docs has one").clone();
+    let row = |name: &str, state, ahead| Proposed {
+        path: PathBuf::from("/work/product").join(name),
+        name: name.to_owned(),
+        is_chosen: true,
+        repo: Some(RepoRef {
+            host: "github.com".to_owned(),
+            owner: "team".to_owned(),
+            name: name.to_owned(),
+        }),
+        fork: None,
+        into: Some("main".to_owned()),
+        ahead,
+        state,
+        links: None,
+    };
+    let refused = "Resource not accessible by integration".to_owned();
+    let taken = UiError::new("422: Validation failed", String::new());
+    app.app.proposing = Some(Proposal {
+        branch: "feature/login".to_owned(),
+        title: "Sign in with a passkey".to_owned(),
+        body: String::new(),
+        is_linked: true,
+        rows: vec![
+            row("api", State::Ready, 1),
+            row("app", State::InBrowser(refused), 0),
+            row("docs", State::There(there), 0),
+            row("worker", State::Failed(taken), 0),
+        ],
+    });
+    app
 }

@@ -475,6 +475,59 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("pushing", pushing, |_, _, _| {}),
         ("changes", sample::changed(), |_, _, _| {}),
         ("next", sample::repository(), |_, _, _| {}),
+        ("workspace", sample::workspace(), |_, _, _| {}),
+        (
+            "workspace-pt",
+            in_portuguese(sample::workspace()),
+            |_, _, _| {},
+        ),
+        (
+            "workspace-pulling",
+            sample::workspace_round(false),
+            |_, _, _| {},
+        ),
+        (
+            "workspace-pulled",
+            sample::workspace_round(true),
+            |_, _, _| {},
+        ),
+        (
+            "workspace-pulled-pt",
+            in_portuguese(sample::workspace_round(true)),
+            |_, _, _| {},
+        ),
+        ("areas", sample::monorepo(), |_, _, _| {}),
+        ("areas-pt", in_portuguese(sample::monorepo()), |_, _, _| {}),
+        ("areas-history", sample::area_history(true), |_, _, _| {}),
+        ("gathering", sample::gathering(), |_, _, _| {}),
+        (
+            "gathering-nothing",
+            in_portuguese(sample::gathering_nothing()),
+            |_, _, _| {},
+        ),
+        (
+            "gathering-pt",
+            in_portuguese(sample::gathering()),
+            |_, _, _| {},
+        ),
+        ("arriving", sample::arriving(), |_, _, _| {}),
+        ("missing", sample::missing(), |_, _, _| {}),
+        ("missing-pt", in_portuguese(sample::missing()), |_, _, _| {}),
+        ("cloning", sample::cloning(), |_, _, _| {}),
+        ("task", sample::task(), |_, _, _| {}),
+        ("task-pt", in_portuguese(sample::task()), |_, _, _| {}),
+        ("task-start", sample::task_start(), |_, _, _| {}),
+        ("task-commit", sample::task_commit(), |_, _, _| {}),
+        ("task-file", sample::task_file(), |_, _, _| {}),
+        ("task-pulls", sample::task_pulls(), |_, _, _| {}),
+        (
+            "task-pulls-pt",
+            in_portuguese(sample::task_pulls()),
+            |_, _, _| {},
+        ),
+        ("workspace-list", sample::workspace(), |bar, window, cx| {
+            bar.open_repositories(window, cx);
+        }),
         ("committed", sample::committed(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
         ("history-wide", wide, |_, _, _| {}),
@@ -588,6 +641,7 @@ fn main() {
         .with_assets(Assets)
         .run(|cx: &mut App| {
             hidegit_ui::init(cx);
+            cx.set_reduce_motion(false);
             cx.set_global(Theme::new(&Palette::DRACULA));
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);

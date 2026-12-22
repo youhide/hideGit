@@ -129,6 +129,9 @@ fn why_none(repo: &OpenRepo, app: &App) -> String {
         PrState::Idle | PrState::Loading => "pr.none.loading",
         PrState::Loaded => "pr.none",
         PrState::NotInstalled { .. } => "pr.none.not-installed",
+        PrState::NotPermitted { said, .. } => {
+            return app.text.fill("pr.none.not-permitted", &[("said", said)]);
+        }
         PrState::Stale(_) => "pr.none.stale",
     };
     app.text.get(key).to_owned()
@@ -149,7 +152,13 @@ fn actions(repo: &OpenRepo, send: &Send, app: &App) -> Vec<Action> {
     if let PrState::NotInstalled { install_url } = &repo.prs.state {
         let install = send.app(Message::OpenUrl(install_url.clone()));
         actions.push(Action::new(Icon::External, say("pr.install"), install));
-    } else if let Some((head, base)) = pull_request_to_open(repo) {
+    } else if let PrState::NotPermitted { settings_url, .. } = &repo.prs.state {
+        let settings = send.app(Message::OpenUrl(settings_url.clone()));
+        actions.push(Action::new(Icon::External, say("pr.settings"), settings));
+    }
+    // Where hideGit may not read them it opens one in the browser.
+    let is_installed = !matches!(repo.prs.state, PrState::NotInstalled { .. });
+    if is_installed && let Some((head, base)) = pull_request_to_open(repo) {
         let new = send.prompt(new_pull_request(&head, &base, text));
         actions.push(Action::new(Icon::Plus, say("pr.new"), new));
     }

@@ -17,6 +17,14 @@ pub enum GitError {
     #[error("{} is not a Git repository", .0.display())]
     NotARepository(PathBuf),
 
+    /// Git refuses it too, unless `safe.directory` has it.
+    #[error("{} belongs to another user", .0.display())]
+    NotOwned(PathBuf),
+
+    /// `core.worktree` says so.
+    #[error("the files of {} are in another folder", .0.display())]
+    FilesElsewhere(PathBuf),
+
     /// No `git` on `PATH`. Checked once at startup so it surfaces as an
     /// actionable message rather than a mystery failure on the first push.
     #[error("no `git` binary was found on PATH")]
@@ -77,6 +85,18 @@ pub enum GitError {
     /// file where its folder was. Git would delete what is there without a word.
     #[error("{} is in the way, and would be deleted; nothing was changed", .0.display())]
     InTheWay(PathBuf),
+
+    /// The list of a workspace cannot be read, so nothing is added to it.
+    #[error("workspace.toml cannot be read")]
+    BrokenList(String),
+
+    /// Not a folder inside a workspace, or one that nobody would look into.
+    #[error("{0} is not a place for a repository of a workspace")]
+    BadPlace(String),
+
+    /// A repository that cannot be moved into a workspace.
+    #[error("{} cannot be moved; nothing was changed", .0.display())]
+    Unmovable(PathBuf, crate::gather::Unmovable),
 
     /// Several commits to pick or revert, and one is a merge. Which side of it is
     /// meant is a question for that one alone.

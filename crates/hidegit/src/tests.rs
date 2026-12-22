@@ -67,6 +67,14 @@ fn where_the_window_was_left_is_where_it_opens() {
 }
 
 #[test]
+fn less_motion_is_kept() {
+    let mut bench = bench();
+    assert!(!bench.config().window.reduce_motion);
+    bench.send(Message::ReduceMotionToggled);
+    assert!(bench.config().window.reduce_motion);
+}
+
+#[test]
 fn turning_the_geometry_switch_off_stops_the_window_being_recorded() {
     let mut bench = bench();
     bench.move_to(300.0, 200.0);

@@ -26,6 +26,9 @@ review, its checks and whether it conflicts. Choose one to read it, or open it o
 Publish your branch, then choose **New pull request…** under the list. Write a title and a description, and press
 **Open**. It goes into the main branch of the repository.
 
+hideGit looks at the repository that `origin` is. If you push to a fork of it under another name, the pull request comes
+from there. If `origin` is itself your fork, the pull requests are those of the fork: open one for the project on GitHub.
+
 ## Notifications
 
 ![Three desktop notifications: a review requested, a failed check and a new conflict](../../site/assets/alerts.png)

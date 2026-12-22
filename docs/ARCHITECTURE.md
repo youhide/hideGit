@@ -339,6 +339,76 @@ been revisited is authentication rather than speed. See
 [ADR-0005](./adr/0005-progress-and-cancellation.md), which records what the CLI side costs: one
 human-output parser, and no structured progress.
 
+### Repositories that are not open
+
+A repository with others in its folders is a [workspace](./adr/0016-workspaces-are-found.md). `backend::members` finds
+them and sums each up, as functions beside the trait: a `GitBackend` is a repository that somebody opened.
+
+- `workspace_of` looks two levels of folders down, and up from a member only to the repositories it is given.
+- `summary` opens two gitoxide handles. References and the upstream are read with the repository's own settings, which
+  runs nothing. The status is read with a handle that takes no program from them, because a status read runs the
+  filters of a file whose time changed. gitoxide has one switch for all that a repository may set, hence two.
+- A repository of another user is refused as `NotOwned`, and one whose `core.worktree` leads elsewhere as
+  `FilesElsewhere`.
+
+- `fetch_one` and `pull_one` are what somebody asked for, and go through a `HybridBackend` that is opened for it, with
+  the hooks and helpers that Git has there. What is left alone is an outcome with a reason, `Done::Left`, and no error.
+
+In `hidegit-app`, `workspaces::rounds` runs one of them in all, four at a time. A round has one id: it is that of the
+`Operation` in every member that is open, so that nothing else starts there and a late report finds nothing to change.
+
+Ten repositories beside 3,660 other folders are found in 5 ms, and all summed up in 10 ms one after the other.
+
+### Making a workspace
+
+`hidegit_core::gather` writes what the dialog asks for, and is functions too. A `Place` is where a repository goes in a
+workspace: one or two plain names of folders. It can only be made by checking them, with the rules gitoxide has for all
+systems at once, so that `..`, an absolute path, `.git` in any of its spellings and the names that Windows reserves are
+no places. Before anything is put there, every folder on the way is looked at, and a link or a file is refused. The
+line in `.gitignore` is written first, so that the outer repository never shows the new one as something to commit.
+
+In `hidegit-app` one that is not there yet is a `Coming`, with where it comes from and how far it is, and
+`workspaces::rounds` brings it as it fetches the others.
+
+`hidegit_core::listed` reads and writes `workspace.toml`. What it says comes from a stranger, so a `Listed` can only be
+made by checking the path, the address and the branch, and only a `Listed` can be cloned by it. The clone has
+`GIT_PROTOCOL_FROM_USER=0`. The rules are in [ADR-0017](./adr/0017-a-list-of-repositories-when-asked.md).
+
+### A task in several repositories
+
+`backend::tasks` does one repository at a time, and knows of no other: `begin_one`, `commit_one`, `push_one`. Each looks at
+the repository again before it does anything, and leaves it alone with a reason when it is not as it was shown.
+`workspaces::tasks` finds which members are on one branch, holds what somebody chose and wrote, and hands the work to
+`workspaces::rounds`, which already does something to a few repositories at a time and keeps what came of each. Nothing
+says that several were done together, because nothing can make that so
+([ADR-0018](./adr/0018-one-task-in-several-repositories.md)).
+
+`workspaces::pulls` opens a pull request in each. GitHub is asked once about every repository when the dialog opens, and
+nothing polls for the task. The links are written with a second request, because the numbers are only known after the
+last one was opened. They are between two comments in the text, so that they are replaced and never added twice, and what
+somebody wrote around them stays.
+
+A changed file of a member is read with `HybridBackend::open` when somebody presses it, which runs the filters that the
+member's configuration names. The summary of a member still runs none.
+
+### The areas of a repository
+
+`GitBackend::areas` reads the index and the manifests at the root as they are staged, and parses them. No package
+manager is asked, so nothing of the repository runs. For the pnpm list, which is YAML, it reads the one key it needs.
+
+`GitBackend::log_below` is the history of one folder. It compares the id that the folder has in a commit with the one it
+has in the parents, which takes the commit and one tree for each part of the path. It reads 16,384 commits at a time,
+from the newest on and on four threads, and `hidegit-app` asks for the next when one has arrived. On a repository made
+for this, with 100,000 commits and 40 packages, on four cores:
+
+| | First rows | All of history |
+|---|---|---|
+| The package with the most commits, 30,839 | 0.14 s | 0.83 s |
+| The one with the fewest, 875 | 0.07 s | 0.42 s |
+
+`git log -- <path>` takes 1.4 s and 0.55 s there. That is why there is no index of paths: it would have to be built, kept
+up to date and written somewhere, to save less than a second.
+
 ## Shelling out safely
 
 The subprocess boundary is the most security-sensitive part of hideGit, because branch names,
@@ -564,6 +634,9 @@ pub trait Forge: Send + Sync + Debug {
     /// `since` carries the cursor from the previous poll.
     async fn pull_requests(&self, repo: &RepoRef, since: Option<PollCursor>)
         -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
+    /// Those from one branch, which a poll of the newest can miss.
+    async fn pull_requests_from(&self, repo: &RepoRef, head: &RepoRef, branch: &str)
+        -> Result<Vec<PullRequest>, ForgeError>;
     async fn pull_request(&self, repo: &RepoRef, number: u64)
         -> Result<PullRequestDetail, ForgeError>;
     async fn create_pull_request(&self, repo: &RepoRef, draft: NewPullRequest)
@@ -582,6 +655,13 @@ pub struct PollResult<T> {
 `PollResult` is shaped this way because rate limits are not a detail a provider can hide — the poll
 scheduler widens its interval on the budget, so it rides on every result rather than being asked
 for separately.
+
+**A pull request is told by its repository and its branch, never by the branch alone.** Anybody can open one from a
+fork with a branch called the same as yours, and hideGit writes into the text of those that it takes for yours. So
+`PullRequest::is_from` compares both, with the remote that a push of the branch goes to, which can be your own fork.
+One whose fork was deleted, or may not be read, is nobody's. Whether there is one is asked for by branch, because a poll
+reads only the fifty that changed last, and GitHub's refusal to open a second is looked up as well
+(`ForgeError::AlreadyOpen`).
 
 **`PollCursor` is opaque rather than an `ETag` string.** The GitHub implementation polls over
 GraphQL, which has no conditional requests, and always returns an empty cursor; a REST-based forge
@@ -648,6 +728,23 @@ installed on, and GitHub reports that as a `null` repository rather than as a pe
 "connected, but not installed here" is its own state — `ForgeError::NotInstalled`, carrying the
 install URL — and the list names it. An empty pull request list would say the opposite of the
 truth.
+
+**What the App may do is given to it**, once by whoever registered it and again by whoever installed it. A permission
+that is added later waits for a yes on every installation. hideGit needs these:
+
+| Permission | Access | For |
+|---|---|---|
+| Metadata | Read | To find a repository. GitHub always gives it |
+| Pull requests | Read and write | The list, a pull request with its reviews, opening one, and links between those of one task |
+| Checks | Read | Whether the checks of GitHub Actions and other Apps passed |
+| Commit statuses | Read | The same, from services that report in the older way |
+
+Without one, `ForgeError::NotPermitted` says what for and carries GitHub's words. It is a state of the one repository, like
+not being installed, and its button leads to the App's settings on GitHub. GitHub answers a GraphQL query without
+permission with the same 401 as a token that is no good. The words tell them apart when they are `Bad credentials`, and
+otherwise hideGit asks for the rate limit, which needs a token and no permission. Where only the checks are refused the
+pull requests are listed, and the place of the checks says that hideGit may not read them. Where it may not open a pull
+request, it opens the page for that in the browser, with the branches, the title and the text filled in.
 
 **User tokens expire**, eight hours by default, and arrive with a refresh token. The keychain holds
 the access token, the refresh token and the expiry together, and a token within a minute of expiry

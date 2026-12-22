@@ -49,6 +49,7 @@ repository(owner: $owner, name: $name) {
       number title url isDraft updatedAt
       author { login }
       headRefName baseRefName
+      isCrossRepository headRepository { nameWithOwner }
       mergeable
       reviewDecision
       reviewRequests(first: 5)  { nodes { requestedReviewer { ... } } }

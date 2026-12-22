@@ -21,7 +21,7 @@ pub mod secret;
 pub mod token;
 pub mod update;
 
-pub use error::{DeviceFlowError, ForgeError};
+pub use error::{DeviceFlowError, ForgeError, Permission};
 pub use github::{Endpoint, GitHub};
 pub use model::*;
 pub use notify::{Desktop, Notifier};
@@ -80,8 +80,8 @@ impl fmt::Debug for AuthFlow {
 
 /// A hosting provider.
 ///
-/// Deliberately narrow: list pull requests, fetch one, create one, report poll
-/// state. Anything beyond that opens the browser through [`Forge::web_url`]
+/// Deliberately narrow: list pull requests, fetch one, create one and write its text,
+/// report poll state. Anything beyond that opens the browser through [`Forge::web_url`]
 /// rather than growing an API surface to maintain against four providers'
 /// churn.
 ///
@@ -110,17 +110,35 @@ pub trait Forge: Send + Sync + fmt::Debug {
         since: Option<PollCursor>,
     ) -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
 
+    /// The open pull requests from `branch` of `head`, which is `repo` itself or a fork
+    /// of it. Asked for by themselves, because a poll reads only the newest.
+    async fn pull_requests_from(
+        &self,
+        repo: &RepoRef,
+        head: &RepoRef,
+        branch: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError>;
+
     async fn pull_request(
         &self,
         repo: &RepoRef,
         number: u64,
     ) -> Result<PullRequestDetail, ForgeError>;
 
+    /// Opens one. [`ForgeError::AlreadyOpen`] if there is one between the two branches.
     async fn create_pull_request(
         &self,
         repo: &RepoRef,
         draft: NewPullRequest,
     ) -> Result<PullRequest, ForgeError>;
+
+    /// Changes the text of one, and nothing else of it.
+    async fn describe_pull_request(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        body: &str,
+    ) -> Result<(), ForgeError>;
 
     fn web_url(&self, repo: &RepoRef, target: WebTarget) -> String;
 }

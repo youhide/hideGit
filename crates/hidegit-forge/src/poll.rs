@@ -271,7 +271,8 @@ impl Watcher {
 
             // Transitions only. A pull request that was already failing when
             // hideGit started, and is still failing, is not an event.
-            if before.checks != now.checks {
+            // Nor is one that could not be read until now.
+            if before.checks != now.checks && before.checks != CheckState::Unreadable {
                 match now.checks {
                     CheckState::Failing => push(AlertEvent::ChecksFailed),
                     CheckState::Passing => push(AlertEvent::ChecksPassed),
@@ -350,6 +351,7 @@ mod tests {
             url: format!("https://github.com/youhide/hideGit/pull/{number}"),
             author: "youhide".to_owned(),
             head: "feat/x".to_owned(),
+            head_repo: None,
             base: "main".to_owned(),
             draft: false,
             updated: OffsetDateTime::UNIX_EPOCH,
@@ -661,6 +663,16 @@ mod tests {
         watcher.ending_unknown(47);
         assert_eq!(watcher.observe(&[]).vanished, [47]);
         assert!(watcher.observe(&[]).vanished.is_empty());
+    }
+
+    #[test]
+    fn checks_that_can_be_read_from_now_on_are_no_news() {
+        let mut watcher = Watcher::default();
+        let mut seen = pr(47, &[PrRole::Author]);
+        seen.checks = CheckState::Unreadable;
+        watcher.observe(std::slice::from_ref(&seen));
+        seen.checks = CheckState::Failing;
+        assert_eq!(watcher.observe(&[seen]).alerts, []);
     }
 
     #[test]

@@ -7,6 +7,9 @@
 hideGit follows your system between **Dark** and **Light**, or keeps the one you choose. Its language is your
 system's: English or Brazilian Portuguese.
 
+**Reduce motion** takes away the animations: menus and marks are where they end up at once. On macOS hideGit also does so
+when the system asks for it.
+
 ## Editor and terminal
 
 `Cmd+Shift+E` opens the repository in your editor, and `Cmd+Shift+T` in your terminal. hideGit finds the ones you
@@ -46,6 +49,7 @@ git = "installed"           # or "bundled"; without it, hideGit chooses
 
 [window]
 remember_geometry = true    # reopen where the window was
+reduce_motion = false       # no animations
 
 [alerts]
 enabled = true

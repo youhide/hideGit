@@ -72,6 +72,16 @@ a server. `git` and `ssh` start the `hidegit` binary for it, which reaches the o
 What it does not do is protect from another program that runs as the same user, or from a hook, which Git
 starts with the same environment and which could ask a question of its own.
 
+### A repository can say what else to clone
+
+`workspace.toml` lists repositories to clone into folders of the one it is in. Whoever can push to that one, or made the
+archive it came in, wrote it. [ADR-0017](./docs/adr/0017-a-list-of-repositories-when-asked.md) has the rules. What they promise:
+
+- Nothing in the list is connected to before somebody pressed *Clone* with the address on screen.
+- An entry cannot name a folder outside the repository or a `.git`, and no link on the way to one is followed.
+- An address is one of a server. Paths, `file:` and helpers such as `ext::`, which run a program, are refused.
+- hideGit writes no password or token into the list, and refuses an entry that has one.
+
 ### hideGit replaces itself
 
 After its user presses Install, and never before. [ADR-0015](./docs/adr/0015-hidegit-replaces-itself.md) has the

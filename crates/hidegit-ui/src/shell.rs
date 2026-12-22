@@ -1,12 +1,12 @@
-//! The window: the bar, the left column with its two views, whatever is selected
+//! The window: the bar, the left column with its views, whatever is selected
 //! to the right of it, and what floats over them.
 
 use std::fmt::Display;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, TextRun,
+    Window, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -14,10 +14,12 @@ use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
+use hidegit_app::workspaces::folder_name;
+use hidegit_app::workspaces::tasks::TaskMessage;
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::SequenceControl;
 
-use crate::bar::{Bar, branch_caption, folder_name, sends};
+use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
@@ -25,18 +27,56 @@ use crate::components::{
     Accessible as _, Button, IconButton, Reads as _, Segmented, prose, spoken,
 };
 use crate::detail::Detail;
+use crate::diff::DiffView;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
+use crate::motion;
 use crate::outside;
 use crate::resolver::{Resolver, WholeFile};
+use crate::task::TaskView;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+use crate::workspace;
 
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
 /// that covers the window it reports on.
 const TOAST_DETAILS: f32 = 180.;
+
+/// How wide the column has to be for these words side by side.
+fn room_for(words: &[String], window: &Window) -> f32 {
+    let style = window.text_style();
+    let mut font = style.font();
+    // The one that is chosen, which can be any of them.
+    font.weight = FontWeight::SEMIBOLD;
+    let size = window.rem_size() * 0.75;
+    let wide = |word: &String| {
+        let run = TextRun {
+            len: word.len(),
+            font: font.clone(),
+            color: style.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(word.clone().into(), size, &[run], None);
+        f32::from(line.width)
+    };
+    // The column's edges and the control's, and those of each word.
+    26. + words.iter().map(|word| wide(word) + 20.).sum::<f32>()
+}
+
+/// What the column shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// The repositories that this one is around.
+    Overview,
+    Changes,
+    History,
+}
 
 pub struct Shell {
     model: Entity<Model>,
@@ -44,12 +84,15 @@ pub struct Shell {
     changes: Entity<Changes>,
     history: Entity<History>,
     detail: Entity<Detail>,
+    /// Beside the overview, and a file of the task in place of it.
+    task: Entity<TaskView>,
+    task_diff: Entity<DiffView>,
     layers: Entity<Layers>,
     resolver: Entity<Resolver>,
     whole: Entity<WholeFile>,
     /// Which of the column's views is up. It follows the selection, and stays
-    /// where it is for a stash or a pull request, which belong to neither.
-    past: bool,
+    /// where it is for a stash or a pull request, which belong to none.
+    view: View,
     /// What has the keyboard when no field does.
     focus: FocusHandle,
     /// Has it when what is on the right does and none of its controls: from here
@@ -61,7 +104,7 @@ pub struct Shell {
 impl std::fmt::Debug for Shell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shell")
-            .field("past", &self.past)
+            .field("view", &self.view)
             .finish_non_exhaustive()
     }
 }
@@ -103,11 +146,13 @@ impl Shell {
             changes: cx.new(|cx| Changes::new(model.clone(), window, cx)),
             history: cx.new(|cx| History::new(model.clone(), cx)),
             detail: cx.new(|cx| Detail::new(model.clone(), window, cx)),
+            task: cx.new(|cx| TaskView::new(model.clone(), window, cx)),
+            task_diff: cx.new(|cx| DiffView::of_task(model.clone(), cx)),
             layers: cx.new(|cx| Layers::new(model.clone(), window, cx)),
             resolver: cx.new(|cx| Resolver::new(model.clone(), window, cx)),
             whole: cx.new(|cx| WholeFile::new(model.clone(), cx)),
             model,
-            past: false,
+            view: View::Changes,
             focus,
             side: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -123,8 +168,9 @@ impl Shell {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
         match state.active_repo().and_then(|repo| repo.selection.as_ref()) {
-            Some(Selection::Commit(_)) => self.past = true,
-            Some(Selection::WorkingDirectory) => self.past = false,
+            Some(Selection::Overview) => self.view = View::Overview,
+            Some(Selection::Commit(_)) => self.view = View::History,
+            Some(Selection::WorkingDirectory) => self.view = View::Changes,
             Some(Selection::Stash(_) | Selection::PullRequest(_)) | None => {}
         }
         cx.notify();
@@ -136,21 +182,28 @@ impl Shell {
 
     /// Switches the column's view by selecting something that belongs to it, so
     /// that the two sides of the window never show different things.
-    fn show(&mut self, past: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.past = past;
+    fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = view;
         cx.notify();
         self.model.update(cx, |model, cx| {
             let app = &model.state().app;
             let Some((index, repo)) = app.active.zip(app.active_repo()) else {
                 return;
             };
-            let selection = if past {
-                let commits = &repo.graph.commits;
-                let commit = commits.get(repo.graph.selected).or_else(|| commits.first());
-                commit.map(|commit| Selection::Commit(commit.id))
-            } else {
-                Some(Selection::WorkingDirectory)
+            let selection = match view {
+                View::Overview => Some(Selection::Overview),
+                View::Changes => Some(Selection::WorkingDirectory),
+                View::History => {
+                    let list = repo.listed();
+                    let commit = list.commits.get(list.selected);
+                    let commit = commit.or_else(|| list.commits.first());
+                    commit.map(|commit| Selection::Commit(commit.id))
+                }
             };
+            // Pressed again, it is for the table and not for a file of the task.
+            if view == View::Overview {
+                model.send(TaskMessage::FileClosed.into(), window, cx);
+            }
             if let Some(selection) = selection {
                 let select = RepoMessage::Selected(selection);
                 model.send(Message::Repo(index, select), window, cx);
@@ -175,7 +228,7 @@ impl Shell {
         let repo = self.model.read(cx).state().app.active_repo();
         let selection = repo.and_then(|repo| repo.selection.as_ref());
         if let Some(Selection::Stash(_) | Selection::PullRequest(_)) = selection {
-            self.show(self.past, window, cx);
+            self.show(self.view, window, cx);
         }
     }
 
@@ -183,10 +236,16 @@ impl Shell {
     /// that is selected: what is selected to the right of it would be hidden.
     fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
         let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
-        self.past && commit && state.layout.wide_history()
+        self.view == View::History && commit && state.layout.wide_history()
     }
 
-    fn column(&self, state: &State, repo: &OpenRepo, cx: &Context<Self>) -> AnyElement {
+    fn column(
+        &self,
+        state: &State,
+        repo: &OpenRepo,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let text = &state.text;
         let changed = ChangedFile::all(&repo.status).len();
@@ -196,10 +255,28 @@ impl Shell {
             text.fill("view.changes.count", &[("count", &changed)])
         };
         let this = cx.entity();
+        // Only what is around others has something to look over.
+        let mut views = vec![View::Changes, View::History];
+        let mut labels = vec![changes, text.get("view.history").to_owned()];
+        let mut icons = vec![Icon::File, Icon::History];
+        let has_overview = state.overview().is_some();
+        if has_overview {
+            views.insert(0, View::Overview);
+            labels.insert(0, text.get("view.overview").to_owned());
+            icons.insert(0, Icon::Rows);
+        }
+        let is_wide = self.wide(state, repo);
+        let width = match is_wide {
+            true => Layout::SIDEBAR,
+            // The control does not get wider than that.
+            false => state.layout.sidebar().min(Layout::SIDEBAR),
+        };
+        let is_narrow = has_overview && width < room_for(&labels, window);
+        let chosen = views.iter().position(|view| *view == self.view);
         div()
             .debug_selector(|| "column".into())
             .map(|column| {
-                if self.wide(state, repo) {
+                if is_wide {
                     column.flex_1().min_w_0()
                 } else {
                     column.flex_none().w(px(state.layout.sidebar()))
@@ -213,19 +290,22 @@ impl Shell {
                 div().flex_none().p_2().max_w(px(Layout::SIDEBAR)).child(
                     Segmented::new(
                         "view",
-                        [changes, text.get("view.history").to_owned()],
-                        usize::from(self.past),
+                        labels,
+                        chosen.unwrap_or_default(),
                         move |at, window, cx| {
-                            this.update(cx, |this, cx| this.show(at == 1, window, cx));
+                            let view = views[at];
+                            this.update(cx, |this, cx| this.show(view, window, cx));
                         },
                     )
+                    .when(has_overview, Segmented::by_content)
+                    .when(is_narrow, |segmented| segmented.icons(icons))
                     .full_width(),
                 ),
             )
-            .child(div().flex_1().min_h_0().child(if self.past {
-                self.history.clone().into_any_element()
-            } else {
-                self.changes.clone().into_any_element()
+            .child(div().flex_1().min_h_0().child(match self.view {
+                View::Overview => self.task.clone().into_any_element(),
+                View::Changes => self.changes.clone().into_any_element(),
+                View::History => self.history.clone().into_any_element(),
             }))
             .into_any_element()
     }
@@ -276,6 +356,12 @@ impl Shell {
 
     /// Whatever is selected.
     fn selected(&self, state: &State, index: usize, repo: &OpenRepo, cx: &App) -> AnyElement {
+        if let Some(around) = state.overview_shown() {
+            if around.doing.open.is_some() {
+                return self.task_diff.clone().into_any_element();
+            }
+            return workspace::overview(&self.model, around, state, cx).into_any_element();
+        }
         if repo.resolving().is_some() {
             return self.resolver.clone().into_any_element();
         }
@@ -631,7 +717,7 @@ impl Shell {
                 let retry = toast.offers.contains(&Offer::Retry);
                 buttons.insert(buttons.len() - usize::from(retry), button.quiet());
             }
-            div()
+            let card = div()
                 .id(("toast", id))
                 .debug_selector(|| format!("toast-{id}"))
                 .role(Role::Alert)
@@ -700,7 +786,8 @@ impl Shell {
                             .gap_2()
                             .children(buttons),
                     )
-                })
+                });
+            motion::arrives(("toast-shown", id), 8., card)
         };
         Some(
             div()
@@ -820,10 +907,12 @@ impl Render for Shell {
         let active = state.active.zip(state.active_repo());
 
         // The arrows move whichever list the column shows.
-        let changes = (!self.past).then(|| self.changes.clone());
+        let is_overview = self.view == View::Overview;
+        let changes = (self.view == View::Changes).then(|| self.changes.clone());
         let step = move |by, window: &mut Window, cx: &mut App| {
             let Some(changes) = &changes else {
-                return false;
+                // The overview has no list that the arrows move.
+                return is_overview;
             };
             changes.update(cx, |changes, cx| changes.step(by, window, cx));
             true
@@ -848,7 +937,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.column(state, repo, cx))
+                    .child(self.column(state, repo, window, cx))
                     .when(!self.wide(state, repo), |row| {
                         row.child(self.divider(state, cx)).child(
                             div()

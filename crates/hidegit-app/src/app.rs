@@ -32,6 +32,7 @@ use futures::channel::mpsc;
 use futures::{StreamExt as _, stream};
 use hidegit_forge::{NewPullRequest, WebTarget};
 
+use crate::areas::Below;
 use crate::asking::{self, AtTheWindow};
 use crate::i18n::Catalogue;
 use crate::keyboard;
@@ -48,6 +49,10 @@ use crate::state::{
     RebaseEditor, Section, Selection,
 };
 use crate::task::{Task, UiRequest};
+use crate::workspaces::WorkspaceMessage;
+use crate::workspaces::making::MakingMessage;
+use crate::workspaces::pulls::PullsMessage;
+use crate::workspaces::tasks::TaskMessage;
 use crate::{alerts, commands, conflicts, forge, tools, watcher};
 
 /// How many search hits to stop at.
@@ -71,7 +76,7 @@ pub struct Hidegit {
     pub app: App,
     /// Monotonic, so a cancelled operation's late messages can be told from the
     /// operation that replaced it.
-    next_operation_id: u64,
+    pub(crate) next_operation_id: u64,
     /// The clone in flight, if any.
     ///
     /// Held on the application rather than on a repository, because a clone happens
@@ -83,7 +88,7 @@ pub struct Hidegit {
 ///
 /// The whole concurrency model in one function: `update` returns this, work
 /// happens off the UI thread, completion arrives as a `Message`.
-fn blocking<T, F>(f: F) -> Task<Result<T, UiError>>
+pub(crate) fn blocking<T, F>(f: F) -> Task<Result<T, UiError>>
 where
     F: FnOnce() -> Result<T, GitError> + Send + 'static,
     T: Send + 'static,
@@ -309,7 +314,7 @@ fn cloning_into(
 }
 
 /// Asks for a folder with the platform's own picker.
-fn pick_folder(title: String) -> Task<Option<PathBuf>> {
+pub(crate) fn pick_folder(title: String) -> Task<Option<PathBuf>> {
     Task::ask(|reply| UiRequest::PickFolder { title, reply })
 }
 
@@ -319,14 +324,14 @@ fn pick_folder(title: String) -> Task<Option<PathBuf>> {
 /// yields many messages and ends when the work does, which is a stream rather
 /// than a long-lived subscription. The sender is moved into the blocking
 /// closure, so it is dropped exactly when the open returns.
-fn opening(id: u64, path: PathBuf) -> Task<Message> {
+fn opening(id: u64, path: PathBuf, known: Vec<PathBuf>) -> Task<Message> {
     /// Not started, or started and reporting.
     ///
     /// The work is spawned on the stream's first poll rather than when the
     /// `Task` is built: `spawn_blocking` needs a runtime, and a `Task` is
     /// constructed inside `update`, which is not one.
     enum Step {
-        Start(PathBuf),
+        Start(PathBuf, Vec<PathBuf>),
         Running(
             mpsc::UnboundedReceiver<crate::state::OpenPhase>,
             tokio::task::JoinHandle<Result<OpenedRepository, GitError>>,
@@ -347,12 +352,12 @@ fn opening(id: u64, path: PathBuf) -> Task<Message> {
         Message::RepositoryOpened(Box::new(result))
     }
 
-    let stream = stream::unfold(Some(Step::Start(path)), move |state| async move {
+    let stream = stream::unfold(Some(Step::Start(path, known)), move |state| async move {
         let (mut receiver, worker) = match state? {
-            Step::Start(path) => {
+            Step::Start(path, known) => {
                 let (sender, receiver) = mpsc::unbounded();
                 let worker = tokio::task::spawn_blocking(move || {
-                    open_repository(&path, &|phase| {
+                    open_repository(&path, &known, &|phase| {
                         // Nobody listening is not a failure: the window may
                         // have moved on.
                         let _ = sender.unbounded_send(phase);
@@ -538,9 +543,9 @@ impl Hidegit {
             }
 
             Message::PaletteStepped(by) => {
+                let front = self.app.front();
                 if let Some(palette) = &mut self.app.palette {
-                    let count =
-                        commands::matching(&palette.query, self.app.active, &self.app.text).len();
+                    let count = commands::matching(&palette.query, front, &self.app.text).len();
                     // Clamped rather than wrapped, like every other list here.
                     palette.selected = palette
                         .selected
@@ -554,9 +559,9 @@ impl Hidegit {
                 let Some(palette) = &self.app.palette else {
                     return Task::none();
                 };
-                let chosen = commands::matching(&palette.query, self.app.active, &self.app.text)
+                let chosen = commands::matching(&palette.query, self.app.front(), &self.app.text)
                     .get(palette.selected)
-                    .and_then(|command| (command.message)(self.app.active));
+                    .and_then(|command| (command.message)(self.app.front()));
 
                 // Closed first, and whatever it chose dispatched as an ordinary
                 // message: the palette runs the same command the keyboard does,
@@ -617,6 +622,11 @@ impl Hidegit {
             }
 
             Message::Layout(message) => self.update_layout(message),
+
+            Message::ReduceMotionToggled => {
+                self.app.reduce_motion = !self.app.reduce_motion;
+                Task::none()
+            }
 
             Message::RememberGeometryToggled => {
                 // Nothing in this crate acts on it; the shell reads it back out
@@ -702,7 +712,7 @@ impl Hidegit {
                     phase: crate::state::OpenPhase::Opening,
                 });
                 self.app.unproven.push((id, path.clone()));
-                opening(id, path)
+                opening(id, path, self.known_repositories())
             }
 
             Message::OpeningProgress(id, phase) => {
@@ -750,7 +760,8 @@ impl Hidegit {
                 if index >= self.app.repos.len() {
                     return Task::none();
                 }
-                self.app.repos.remove(index);
+                let closed = self.app.repos.remove(index).path;
+                self.leave_workspaces();
 
                 // The neighbour, not the last tab. Closing the first of three
                 // and landing on the third is the kind of jump that makes you
@@ -760,7 +771,7 @@ impl Hidegit {
                     len => Some(index.min(len - 1)),
                 };
                 self.app.remember_active();
-                Task::none()
+                self.sum_up_again(&closed)
             }
 
             Message::ToastDismissed(id) => {
@@ -935,9 +946,14 @@ impl Hidegit {
 
             Message::WindowFocused(focused) => {
                 self.app.focused = focused;
-                Task::none()
+                // Others may have worked there meanwhile, and nobody watches it.
+                match focused {
+                    true => self.look_around_again(),
+                    false => Task::none(),
+                }
             }
 
+            Message::Workspace(message) => self.update_workspace(*message),
             Message::Update(message) => self.update_updates(*message),
 
             Message::ConfirmationAccepted => match self.app.confirming.take() {
@@ -1118,7 +1134,12 @@ impl Hidegit {
                 // have been saved.
                 let again = matches!(message, RepoMessage::StatusLoaded(_));
                 let serial = self.app.repos.get(index).map(|repo| repo.serial);
+                let fetched = matches!(message, RepoMessage::OperationFinished(..));
                 let task = self.update_repo(index, message);
+                let task = match self.app.repos.get(index) {
+                    Some(repo) if fetched => Task::batch([task, self.sum_up_again(&repo.path)]),
+                    _ => task,
+                };
                 let task = match self.preview_task(index, again) {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
@@ -1263,7 +1284,15 @@ impl Hidegit {
         };
         graph.append(opened.first_page);
 
-        let selection = Selection::WorkingDirectory;
+        // One that is around others opens on what there is to say of them.
+        let around = |one: &hidegit_core::Workspace| one.root == opened.path;
+        // Also when they are only on their way.
+        let made = self.app.workspaces.iter();
+        let is_made = made.into_iter().any(|one| one.root.path == opened.path);
+        let selection = match is_made || opened.workspace.as_ref().is_some_and(around) {
+            true => Selection::Overview,
+            false => Selection::WorkingDirectory,
+        };
         // Read before the remotes move into the repository.
         let forge_repo = forge::detect(&opened.remotes);
 
@@ -1275,7 +1304,8 @@ impl Hidegit {
             self.app.note("toast.lfs.title", "toast.lfs.body", &[]);
         }
 
-        self.app.remember(opened.path.clone());
+        let path = opened.path.clone();
+        self.app.remember(path.clone());
         self.app.repos.push(OpenRepo {
             path: opened.path,
             backend: opened.backend,
@@ -1294,6 +1324,9 @@ impl Hidegit {
             pending: None,
             working: None,
             graph,
+            areas: opened.areas,
+            below: None,
+            changes_in: None,
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
             preview: None,
@@ -1321,7 +1354,12 @@ impl Hidegit {
             self.load_more_task(index),
             self.divergence_task(index),
             self.poll_task(index),
-            Task::done(RepoMessage::Selected(selection)).map(move |m| Message::Repo(index, m)),
+            self.found_around(&path, opened.workspace),
+            match selection {
+                // There is nothing to load for it.
+                Selection::Overview => Task::none(),
+                selection => Task::done(Message::Repo(index, RepoMessage::Selected(selection))),
+            },
         ]);
         Self::begun(Some(serial), tasks)
     }
@@ -1728,10 +1766,18 @@ impl Hidegit {
                 repo.file_filter.clear();
 
                 match selection {
+                    // Everything in it is read already.
+                    Selection::Overview => Task::none(),
                     Selection::Commit(id) => {
-                        if let Some(row) = repo.graph.commits.iter().position(|c| c.id == id) {
-                            repo.graph.selected = row;
-                            repo.graph.scroll_to_selection();
+                        // One that is not among those of the area is still to be seen.
+                        let is_in = |below: &Below| below.view.commits.iter().any(|c| c.id == id);
+                        repo.below = repo.below.take().filter(is_in);
+                        let below = below_of(&mut repo.below);
+                        for view in [Some(&mut repo.graph), below].into_iter().flatten() {
+                            if let Some(row) = view.commits.iter().position(|c| c.id == id) {
+                                view.selected = row;
+                                view.scroll_to_selection();
+                            }
                         }
                         repo.detail = DetailPane::Loading;
                         repo.hunk = 0;
@@ -1791,9 +1837,19 @@ impl Hidegit {
                 }
             }
 
+            RepoMessage::HistoryNarrowed(area) => self.narrow_history(index, area),
+
+            RepoMessage::AreaRead(id, read) => self.area_read(index, id, *read),
+
+            RepoMessage::ChangesNarrowed(area) => {
+                repo.changes_in = area;
+                Task::none()
+            }
+
             RepoMessage::GraphScrolled(rows) => {
-                repo.graph.scroll += rows;
-                repo.graph.clamp_scroll();
+                let view = repo.listed_mut();
+                view.scroll += rows;
+                view.clamp_scroll();
                 Task::none()
             }
 
@@ -1801,11 +1857,12 @@ impl Hidegit {
                 // The scrollable range is the history minus one screenful: the
                 // last row belongs at the bottom of the window, not at the top
                 // of an empty one.
-                let total = repo.graph.total.max(repo.graph.commits.len());
-                let last = total.saturating_sub(repo.graph.viewport_rows.max(1));
+                let view = repo.listed_mut();
+                let total = view.total.max(view.commits.len());
+                let last = total.saturating_sub(view.viewport_rows.max(1));
 
-                repo.graph.scroll = fraction.clamp(0.0, 1.0) * last as f32;
-                repo.graph.clamp_scroll();
+                view.scroll = fraction.clamp(0.0, 1.0) * last as f32;
+                view.clamp_scroll();
 
                 // Dragging to somewhere history has not been loaded yet is the
                 // whole point of a scrollbar on a hundred thousand commits.
@@ -1813,17 +1870,17 @@ impl Hidegit {
             }
 
             RepoMessage::SelectionMoved(delta) => {
-                if repo.graph.is_empty() {
+                let view = repo.listed_mut();
+                if view.is_empty() {
                     return Task::none();
                 }
-                let last = repo.graph.commits.len() - 1;
-                let next =
-                    (repo.graph.selected as i64 + delta as i64).clamp(0, last as i64) as usize;
+                let last = view.commits.len() - 1;
+                let next = (view.selected as i64 + delta as i64).clamp(0, last as i64) as usize;
 
-                repo.graph.selected = next;
-                repo.graph.scroll_to_selection();
+                view.selected = next;
+                view.scroll_to_selection();
 
-                let id = repo.graph.commits[next].id;
+                let id = view.commits[next].id;
                 Task::done(Message::Repo(
                     index,
                     RepoMessage::Selected(Selection::Commit(id)),
@@ -1869,8 +1926,11 @@ impl Hidegit {
             }
 
             RepoMessage::ViewportChanged(rows) => {
-                repo.graph.viewport_rows = rows;
-                repo.graph.clamp_scroll();
+                let below = below_of(&mut repo.below);
+                for view in [Some(&mut repo.graph), below].into_iter().flatten() {
+                    view.viewport_rows = rows;
+                    view.clamp_scroll();
+                }
                 Task::none()
             }
 
@@ -1939,9 +1999,9 @@ impl Hidegit {
                         };
                         if still_selected {
                             repo.detail = DetailPane::Commit {
+                                file: repo.first_file_of(&load.detail),
                                 detail: Box::new(load.detail),
                                 diff: Box::new(load.diff),
-                                file: 0,
                             };
                         }
                     }
@@ -3973,6 +4033,10 @@ impl Hidegit {
                     }
                 };
 
+                // History is only another one once a reference is elsewhere.
+                let is_moved = repo.head != refreshed.head || repo.refs != refreshed.refs;
+                let is_other = repo.areas != refreshed.areas;
+                repo.areas = refreshed.areas;
                 repo.head = refreshed.head;
                 repo.refs = refreshed.refs;
                 repo.state = refreshed.state;
@@ -4056,6 +4120,9 @@ impl Hidegit {
                     )));
                 }
                 tasks.extend(once_more);
+                if is_moved || is_other {
+                    tasks.push(self.read_area_again(index));
+                }
                 Task::batch(tasks)
             }
 
@@ -4114,6 +4181,10 @@ impl Hidegit {
                     Ok(PrsLoad::NotInstalled { install_url }) => {
                         repo.prs.items.clear();
                         repo.prs.state = PrState::NotInstalled { install_url };
+                    }
+                    Ok(PrsLoad::NotPermitted { settings_url, said }) => {
+                        repo.prs.items.clear();
+                        repo.prs.state = PrState::NotPermitted { settings_url, said };
                     }
                     // A failed poll updates an indicator; it never raises a
                     // dialog and never clears what was last known. `items` is
@@ -4217,6 +4288,7 @@ impl Hidegit {
                     return Task::none();
                 };
 
+                let fork = forge::fork_of(&forge_repo, repo.pushes_to());
                 forge::create(
                     client,
                     index,
@@ -4225,10 +4297,27 @@ impl Hidegit {
                         title,
                         body,
                         head,
+                        fork,
                         base,
                         draft: false,
                     },
                 )
+            }
+
+            RepoMessage::PrToBrowser(url) => {
+                let (title, body) = ("toast.pr-browser.title", "toast.pr-browser.body");
+                self.app.note(title, body, &[]);
+                Task::done(Message::OpenUrl(url))
+            }
+
+            // It is shown as one that was opened, and what was typed is not in it.
+            RepoMessage::PrFound(there) => {
+                let (title, body) = ("toast.pr-there.title", "toast.pr-there.body");
+                self.app.note(title, body, &[]);
+                Task::done(Message::Repo(
+                    index,
+                    RepoMessage::PrCreated(Box::new(Ok(*there))),
+                ))
             }
 
             RepoMessage::PrCreated(result) => match *result {
@@ -4262,7 +4351,10 @@ impl Hidegit {
     /// Whether Git is at work, on a repository or on a clone.
     pub(crate) fn is_at_work(&self) -> bool {
         let mut repos = self.app.repos.iter();
-        self.cloning.is_some() || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
+        self.cloning.is_some()
+            || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
+            // Also in one that is not open.
+            || self.app.workspaces.iter().any(crate::workspaces::Workspace::is_under_way)
     }
 
     /// What a key press means at this moment.
@@ -4350,6 +4442,16 @@ impl Hidegit {
             Some(Modal::Confirmation)
         } else if self.app.prompt.is_some() {
             Some(Modal::Prompt)
+        } else if self.app.gathering.is_some() {
+            Some(Modal::Gathering)
+        } else if self.app.cloning.is_some() {
+            Some(Modal::Cloning)
+        } else if self.app.starting.is_some() {
+            Some(Modal::Starting)
+        } else if self.app.committing.is_some() {
+            Some(Modal::Committing)
+        } else if self.app.proposing.is_some() {
+            Some(Modal::Proposing)
         } else if self.app.sheet.is_some() {
             Some(Modal::Sheet)
         } else {
@@ -4385,6 +4487,16 @@ impl Keys {
 /// Which modal layer is on top, for deciding what a key means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    /// What is to be in a workspace.
+    Gathering,
+    /// The addresses that are about to be cloned.
+    Cloning,
+    /// A branch for a task in several repositories.
+    Starting,
+    /// What a commit in several repositories comes to.
+    Committing,
+    /// A pull request in several repositories.
+    Proposing,
     /// Git or `ssh` waits for an answer.
     Question,
     Confirmation,
@@ -4639,6 +4751,10 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         Key::Character(c) if command && c.as_str() == "f" && !shift => {
             repo(RepoMessage::SearchRequested)
         }
+        Key::Character(c) if command && !shift && c.as_str() == "0" => match active {
+            Some(_) => WorkspaceMessage::Overview.into(),
+            None => nothing,
+        },
         // `Cmd+1` … `Cmd+9`. Checked before the other command characters so a
         // digit never falls through to something that treats it as a letter.
         Key::Character(c)
@@ -4741,6 +4857,11 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
     use keyboard::key::{Key, Named};
 
     match (key, modal) {
+        (Key::Named(Named::Escape), Modal::Gathering) => MakingMessage::Dismissed.into(),
+        (Key::Named(Named::Escape), Modal::Cloning) => MakingMessage::AllDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Starting) => TaskMessage::StartDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Committing) => TaskMessage::CommitDismissed.into(),
+        (Key::Named(Named::Escape), Modal::Proposing) => PullsMessage::Dismissed.into(),
         // Enter in its field answers. Without one it would trust a server that nobody
         // has looked at, so here it does nothing.
         (Key::Named(Named::Escape), Modal::Question) => Message::AnswerRefused,
@@ -4803,6 +4924,7 @@ fn read_conflict(index: usize, repo: &OpenRepo, path: PathBuf, whole: bool) -> T
 /// intermediate states nobody wants to see.
 fn open_repository(
     path: &std::path::Path,
+    known: &[PathBuf],
     say: &dyn Fn(crate::state::OpenPhase),
 ) -> Result<OpenedRepository, GitError> {
     use crate::state::OpenPhase;
@@ -4832,8 +4954,16 @@ fn open_repository(
     say(OpenPhase::History);
     let first_page = backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?;
 
+    let areas = backend.areas()?;
+    let path = backend.workdir().to_path_buf();
+    // It opens without it too.
+    let workspace = hidegit_core::workspace_of(&path, known).unwrap_or_else(|error| {
+        tracing::warn!(?path, ?error, "the folders could not be looked at");
+        None
+    });
+
     Ok(OpenedRepository {
-        path: backend.workdir().to_path_buf(),
+        path,
         backend: Arc::new(backend),
         head,
         refs,
@@ -4844,6 +4974,8 @@ fn open_repository(
         submodules,
         worktrees,
         needs_lfs,
+        workspace,
+        areas,
         total,
         first_page,
     })
@@ -5027,10 +5159,10 @@ fn picked_lines(repo: &OpenRepo) -> PatchSelection {
 /// The last path segment with any `.git` suffix removed, which is what `git clone`
 /// itself does. Falls back to `repository` for a URL with nothing usable in it,
 /// rather than cloning into a folder called `""`.
-fn repository_name(url: &str) -> String {
-    let trimmed = url.trim_end_matches('/');
-    let last = trimmed
-        .rsplit(['/', ':'])
+pub(crate) fn repository_name(url: &str) -> String {
+    // A folder on Windows can be one too.
+    let last = url
+        .rsplit(['/', ':', '\\'])
         .find(|segment| !segment.is_empty())
         .unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
@@ -5224,6 +5356,8 @@ fn reread(backend: &dyn GitBackend) -> Result<Refreshed, GitError> {
         // this one can no longer check out, and a stale list makes that
         // refusal look like a bug.
         worktrees: backend.worktrees()?,
+        // The index and the manifests at the root: a millisecond for forty packages.
+        areas: backend.areas()?,
         total: backend.commit_count(&RevSpec::All)?,
         first_page: backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?,
     })
@@ -5240,6 +5374,10 @@ fn load_status(backend: &dyn GitBackend) -> Result<StatusLoad, GitError> {
         staged: backend.diff(&DiffTarget::Staged)?,
         unstaged: backend.diff(&DiffTarget::Unstaged)?,
     })
+}
+
+fn below_of(below: &mut Option<Below>) -> Option<&mut GraphView> {
+    below.as_mut().map(|below| &mut below.view)
 }
 
 fn load_commit(backend: &dyn GitBackend, id: ObjectId) -> Result<CommitLoad, GitError> {
@@ -5607,6 +5745,7 @@ mod tests {
             remotes: Vec::new(),
             submodules: Vec::new(),
             worktrees: Vec::new(),
+            areas: Vec::new(),
             total: survivors.len(),
             first_page: survivors,
         };
@@ -5646,6 +5785,7 @@ mod tests {
             submodules: Vec::new(),
             worktrees: Vec::new(),
             // More history exists than arrived, so the graph is still loading.
+            areas: Vec::new(),
             total: 5_000,
             first_page: commits(2),
         };
@@ -9071,6 +9211,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 100,
                 first_page: commits(100),
             }))),
@@ -9119,6 +9260,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 101,
                 first_page: grown,
             }))),
@@ -10251,6 +10393,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
@@ -10325,6 +10468,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: Vec::new(),
                 worktrees: vec![added],
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
@@ -10368,6 +10512,7 @@ mod tests {
                 remotes: Vec::new(),
                 submodules: vec![moved],
                 worktrees: Vec::new(),
+                areas: Vec::new(),
                 total: 1,
                 first_page: commits(1),
             }))),
@@ -10528,6 +10673,7 @@ mod tests {
         // Better than cloning into a directory called "".
         assert_eq!(repository_name(""), "repository");
         assert_eq!(repository_name("/"), "repository");
+        assert_eq!(repository_name(r"C:\work\api"), "api");
     }
 
     #[test]
@@ -10887,6 +11033,7 @@ mod tests {
             url: format!("https://github.com/youhide/hideGit/pull/{number}"),
             author: "youhide".into(),
             head: "feat/x".into(),
+            head_repo: None,
             base: "main".into(),
             draft: false,
             updated: OffsetDateTime::UNIX_EPOCH,
@@ -11047,6 +11194,31 @@ mod tests {
             other => panic!("expected NotInstalled, got {other:?}"),
         }
         assert!(app.app.toasts.is_empty(), "it is not a failure to report");
+    }
+
+    #[test]
+    fn what_hidegit_may_not_do_in_one_repository_ends_no_session() {
+        let mut app = app_with_forge_repo();
+        app.app.forge.identity = Some(hidegit_forge::Identity {
+            login: "youhide".into(),
+            name: None,
+            avatar_url: None,
+        });
+        let _ = polled(
+            &mut app,
+            Ok(PrsLoad::NotPermitted {
+                settings_url: "https://github.com/apps/hidegit/installations/new".into(),
+                said: "Resource not accessible by integration".into(),
+            }),
+        );
+        assert!(app.app.forge.identity.is_some() && app.app.toasts.is_empty());
+        let state = &app.app.repos[0].prs.state;
+        assert!(matches!(state, PrState::NotPermitted { .. }));
+
+        // One can still be opened, by whoever is signed in in the browser.
+        let page = "https://github.com/youhide/hideGit/compare/main...a?expand=1";
+        let _ = app.update(Message::Repo(0, RepoMessage::PrToBrowser(page.into())));
+        assert!(app.app.toasts[0].is_note, "and why it is there");
     }
 
     #[test]

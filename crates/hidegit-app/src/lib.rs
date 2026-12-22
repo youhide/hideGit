@@ -10,6 +10,7 @@
 
 pub mod alerts;
 pub mod app;
+pub mod areas;
 pub mod asking;
 pub mod changes;
 pub mod colour;
@@ -39,6 +40,7 @@ pub mod theme;
 pub mod tools;
 pub mod updates;
 pub mod watcher;
+pub mod workspaces;
 
 pub use app::Hidegit;
 pub use message::{Message, RepoMessage};

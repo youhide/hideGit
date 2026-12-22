@@ -12,10 +12,11 @@ use std::sync::Arc;
 use crate::conflicts::Whole;
 use hidegit_core::ask::Secret;
 use hidegit_core::conflict::{ConflictFile, Resolution};
+use hidegit_core::gather::Unmovable;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
-    Submodule, Worktree, WorktreeStatus,
+    Stretch, Submodule, Worktree, WorktreeStatus,
 };
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
@@ -67,8 +68,22 @@ pub enum ErrorKind {
     FileChanged,
     /// The folder, or what it is in, is not a repository.
     NotARepository,
+    /// It belongs to another user.
+    NotOwned,
+    /// Its own configuration has its files in another folder.
+    FilesElsewhere,
+    /// Something is where a repository was to be put.
+    InTheWay,
+    /// A name that no folder of a workspace can have.
+    BadPlace,
+    /// The list of a workspace is not written as one.
+    BrokenList,
+    /// A repository that stays where it is.
+    Unmovable(Unmovable),
     /// The forge does not accept the token.
     SignedOut,
+    /// The forge knows hideGit there, and does not let it do this.
+    NotPermitted,
     /// A commit or a tag had to be signed, and could not be.
     Signing(SigningProblem),
     /// A forced push would have thrown away commits of somebody else.
@@ -101,6 +116,12 @@ impl From<GitError> for UiError {
             },
             GitError::FileChanged(_) => ErrorKind::FileChanged,
             GitError::NotARepository(_) => ErrorKind::NotARepository,
+            GitError::NotOwned(_) => ErrorKind::NotOwned,
+            GitError::FilesElsewhere(_) => ErrorKind::FilesElsewhere,
+            GitError::InTheWay(_) => ErrorKind::InTheWay,
+            GitError::BadPlace(_) => ErrorKind::BadPlace,
+            GitError::BrokenList(_) => ErrorKind::BrokenList,
+            GitError::Unmovable(_, why) => ErrorKind::Unmovable(*why),
             GitError::Auth(auth) => ErrorKind::Auth(auth.problem),
             GitError::LeaseRefused { .. } => ErrorKind::LeaseRefused,
             GitError::Signing(signing) => ErrorKind::Signing(signing.problem),
@@ -118,6 +139,7 @@ impl From<GitError> for UiError {
                 status.map_or_else(|| "killed by a signal".to_owned(), |s| s.to_string()),
             ),
             GitError::Auth(auth) => auth.said.clone(),
+            GitError::BrokenList(said) => said.clone(),
             GitError::LeaseRefused { said } => said.clone(),
             GitError::Signing(signing) => signing.said.trim().to_owned(),
             GitError::Cancelled {
@@ -127,7 +149,8 @@ impl From<GitError> for UiError {
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
-            GitError::NotARepository(path) => path.display().to_string(),
+            GitError::NotARepository(path) | GitError::InTheWay(path) => path.display().to_string(),
+            GitError::BadPlace(name) => name.clone(),
             GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
         };
@@ -177,6 +200,7 @@ impl From<ForgeError> for UiError {
         let kind = match &error {
             ForgeError::NoKeychain => ErrorKind::NoKeychain,
             ForgeError::NotAuthenticated(_) => ErrorKind::SignedOut,
+            ForgeError::NotPermitted { .. } => ErrorKind::NotPermitted,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -190,14 +214,19 @@ impl From<ForgeError> for UiError {
             ForgeError::NotInstalled { repo, install_url } => {
                 format!("{repo}\n{install_url}")
             }
+            ForgeError::NotPermitted { said, .. } => said.clone(),
             other => what_is_under(other),
+        };
+        let about = match &error {
+            ForgeError::NotPermitted { repo, .. } => repo.to_string(),
+            _ => String::new(),
         };
 
         Self {
             kind,
             summary: error.to_string(),
             details,
-            about: String::new(),
+            about,
         }
     }
 }
@@ -322,6 +351,10 @@ pub struct OpenedRepository {
     /// is on screen, and a toast that reappeared on every file save would be
     /// worse than the problem it reports.
     pub needs_lfs: bool,
+    /// What it is part of. Looked for on the way in, because what is shown first
+    /// depends on it.
+    pub workspace: Option<hidegit_core::Workspace>,
+    pub areas: Vec<PathBuf>,
     pub total: usize,
     pub first_page: Vec<Commit>,
 }
@@ -477,6 +510,7 @@ pub enum Message {
     UpdateCheckToggled,
     /// The window should — or should no longer — reopen where it was left.
     RememberGeometryToggled,
+    ReduceMotionToggled,
     /// The editors and terminals that are installed here.
     ToolsFound(crate::tools::Installed),
     /// Which one to open things with, by its name in `config.toml`.
@@ -531,6 +565,8 @@ pub enum Message {
     /// hideGit polls. A minimised window asking every minute is exactly what
     /// the interval table exists to prevent.
     WindowFocused(bool),
+    /// The repositories around the ones that are open.
+    Workspace(Box<crate::workspaces::WorkspaceMessage>),
     /// Hearing of a newer hideGit, and getting it.
     Update(Box<crate::updates::UpdateMessage>),
 }
@@ -979,6 +1015,12 @@ pub enum RepoMessage {
     },
 
     // ---- async results ----
+    /// Show the history of one area only, or all of it again.
+    HistoryNarrowed(Option<PathBuf>),
+    /// One more stretch of history was read for the area.
+    AreaRead(u64, Box<Result<Stretch, UiError>>),
+    /// The same for the changes.
+    ChangesNarrowed(Option<PathBuf>),
     CommitsLoaded(Box<Result<Page, UiError>>),
     /// The O(n) pass that makes scrolling to an arbitrary row cheap.
     CheckpointsBuilt(Checkpoints),
@@ -1032,6 +1074,10 @@ pub enum RepoMessage {
     /// its state, and the browser is *not* opened on the user's behalf — that
     /// is an action, and it belongs to the row's own control.
     PrCreated(Box<Result<PullRequest, UiError>>),
+    /// There was one between the two branches already.
+    PrFound(Box<PullRequest>),
+    /// hideGit may not open one here. The page to do it on is filled in.
+    PrToBrowser(String),
 }
 
 /// How a network operation ended.
@@ -1081,6 +1127,7 @@ pub struct Refreshed {
     pub remotes: Vec<Remote>,
     pub submodules: Vec<Submodule>,
     pub worktrees: Vec<Worktree>,
+    pub areas: Vec<PathBuf>,
     pub total: usize,
     pub first_page: Vec<Commit>,
 }
@@ -1103,6 +1150,11 @@ pub enum PrsLoad {
     },
     NotInstalled {
         install_url: String,
+    },
+    /// It is known there, and may not read pull requests.
+    NotPermitted {
+        settings_url: String,
+        said: String,
     },
 }
 

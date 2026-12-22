@@ -21,12 +21,14 @@ macro_rules! secondary {
 }
 
 pub mod about;
+mod areas;
 pub mod bar;
 pub mod blame;
 pub mod branches;
 #[cfg(test)]
 mod bridge_tests;
 pub mod changes;
+mod choice;
 pub mod chrome;
 pub mod code;
 pub mod components;
@@ -45,6 +47,7 @@ mod letters;
 pub mod menu;
 mod menus;
 pub mod model;
+mod motion;
 mod outside;
 pub mod picker;
 mod pictures;
@@ -54,9 +57,11 @@ pub mod resolver;
 pub mod sample;
 mod scroll;
 pub mod shell;
+mod task;
 pub mod text_field;
 pub mod theme;
 pub mod window;
+mod workspace;
 
 pub use icons::{Assets, Icon, icon};
 pub use model::Model;
@@ -69,6 +74,8 @@ pub fn init(cx: &mut gpui::App) {
     menu::bind_keys(cx);
     layers::bind_keys(cx);
     about::bind_keys(cx);
+    // `run` asks the system. A test and a picture want everything where it ends up.
+    cx.set_reduce_motion(true);
 }
 
 /// Presses keys as a person does: a button acts when its key is let go, which

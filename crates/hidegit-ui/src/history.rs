@@ -20,7 +20,8 @@ use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::state::{OpenRepo, ROW_HEIGHT, Selection};
 use hidegit_core::model::{Commit, Head, ObjectId, RefKind, RefName};
 
-use crate::components::{IconButton, Tooltip, caption};
+use crate::areas::{Areas, Of};
+use crate::components::{IconButton, Reads as _, Tooltip, caption};
 use crate::graph::{self, Band, Columns};
 use crate::icons::{Icon, icon};
 use crate::letters::{Letters, Style};
@@ -62,6 +63,7 @@ pub struct History {
     letters: Rc<RefCell<[Letters; 2]>>,
     /// Where the scrollbar's thumb is held, from its top.
     held: Option<f32>,
+    areas: Entity<Areas>,
     _model: Subscription,
 }
 
@@ -76,11 +78,13 @@ impl std::fmt::Debug for History {
 impl History {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&model, |_, _, cx| cx.notify());
+        let areas = cx.new(|_| Areas::new(model.clone(), Of::History));
         Self {
             model,
             list: Rc::default(),
             letters: Rc::default(),
             held: None,
+            areas,
             _model: changed,
         }
     }
@@ -121,8 +125,8 @@ impl History {
         let y = f32::from(y - list.top());
         let app = &self.model.read(cx).state().app;
         let thumb = app.active_repo().and_then(|repo| {
-            let rows = repo.graph.viewport_rows;
-            repo.graph.thumb(rows, f32::from(list.size.height))
+            let view = repo.listed();
+            view.thumb(view.viewport_rows, f32::from(list.size.height))
         });
         let Some(thumb) = thumb else {
             return;
@@ -188,6 +192,32 @@ impl History {
             )
     }
 
+    /// Which area is shown, and how far history was read for it.
+    fn narrower(&self, repo: &OpenRepo, text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
+        let said = repo.below.as_ref().map(|below| {
+            if below.view.loading_more {
+                let what: [(&str, &dyn std::fmt::Display); 2] =
+                    [("read", &below.read), ("total", &below.total)];
+                return text.fill("areas.reading", &what);
+            }
+            let count = below.view.commits.len();
+            let many = text.plural(count, "areas.commits.one", "areas.commits.other");
+            many.replace("{count}", &count.to_string())
+        });
+        div()
+            .flex_none()
+            .px_2()
+            .pb_2()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .text_xs()
+            .text_color(cx.theme().muted)
+            .child(self.areas.clone())
+            .children(said.map(|said| div().flex_none().reads("history-read", said)))
+    }
+
     fn row(
         &self,
         at: usize,
@@ -198,7 +228,7 @@ impl History {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let commit = &repo.graph.commits[at];
+        let commit = &repo.listed().commits[at];
         let id = commit.id;
         let open = selected(repo) == Some(id);
         // Only who listens needs it in one piece.
@@ -331,17 +361,17 @@ impl History {
     fn columns(
         &self,
         from: usize,
-        bands: &[Band],
+        tops: &[f32],
         repo: &OpenRepo,
         row: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let commits = repo.graph.commits[from..].iter().zip(bands);
+        let commits = repo.listed().commits[from..].iter().zip(tops);
         let rows: Vec<_> = commits
-            .map(|(commit, band)| {
+            .map(|(commit, top)| {
                 let name = commit.author.name.clone();
                 let (hash, date) = (commit.id.short(7), timestamp(commit.time));
-                (px(band.top + row / 2.), name, hash, date)
+                (px(top + row / 2.), name, hash, date)
             })
             .collect();
         let letters = Rc::clone(&self.letters);
@@ -523,7 +553,8 @@ impl History {
     fn scrollbar(&self, repo: &OpenRepo, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let theme = cx.theme();
         let height = f32::from(self.list.get().size.height);
-        let thumb = repo.graph.thumb(repo.graph.viewport_rows, height)?;
+        let view = repo.listed();
+        let thumb = view.thumb(view.viewport_rows, height)?;
         let color: Hsla = theme.muted;
         Some(
             div()
@@ -680,8 +711,12 @@ impl Render for History {
             );
         };
 
-        let view = &repo.graph;
-        let (from, layout) = view.layout_visible();
+        let view = repo.listed();
+        // Those of one area are a list: see `hidegit_app::areas`.
+        let (from, layout) = match repo.below {
+            Some(_) => Default::default(),
+            None => view.layout_visible(),
+        };
         // What the lanes may take of the width before the text needs it more.
         let room = if form.wide {
             220.
@@ -705,15 +740,21 @@ impl Render for History {
                 top: (at as f32 - view.scroll) * form.row,
             })
             .collect();
-        let rows: Vec<_> = bands
+        let indent = match repo.below {
+            Some(_) => 12.,
+            None => indent,
+        };
+        let tops = (first..end).map(|at| (at as f32 - view.scroll) * form.row);
+        let tops: Vec<_> = tops.collect();
+        let rows: Vec<_> = tops
             .iter()
             .enumerate()
-            .map(|(nth, band)| self.row(first + nth, repo, form, band.top, indent, cx))
+            .map(|(nth, top)| self.row(first + nth, repo, form, *top, indent, cx))
             .collect();
 
         let written = form
             .wide
-            .then(|| self.columns(first, &bands, repo, form.row, cx));
+            .then(|| self.columns(first, &tops, repo, form.row, cx));
 
         let captions = form.wide.then(|| {
             let say = |key: &str| caption(text.get(key).to_owned(), cx);
@@ -737,15 +778,27 @@ impl Render for History {
                 )
         });
 
+        let none = repo.below.as_ref().filter(|below| below.view.is_empty());
+        let none = none.filter(|below| !below.view.loading_more).map(|_| {
+            let none = text.get("history.none-in-area").to_owned();
+            let none = div()
+                .p_4()
+                .text_center()
+                .text_color(theme.muted)
+                .child(none);
+            none.debug_selector(|| "history-none".into())
+        });
         frame
             .child(self.head(form, text, cx))
+            .children((!repo.areas.is_empty()).then(|| self.narrower(repo, text, cx)))
             .children(captions)
+            .children(none)
             .child(
                 div()
                     .id("history-list")
                     .debug_selector(|| "history-list".into())
                     .role(Role::ListBox)
-                    .aria_size_of_set(repo.graph.commits.len())
+                    .aria_size_of_set(view.commits.len())
                     .aria_label(text.get("view.history").to_owned())
                     .relative()
                     .flex_1()

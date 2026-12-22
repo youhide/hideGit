@@ -103,12 +103,16 @@ pub struct ToolsConfig {
 pub struct WindowConfig {
     /// Reopen at the size and position the window was last closed at.
     pub remember_geometry: bool,
+    /// Nothing in the window moves by itself. Also so where the system asks for it,
+    /// which only macOS is asked about.
+    pub reduce_motion: bool,
 }
 
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             remember_geometry: true,
+            reduce_motion: false,
         }
     }
 }
@@ -585,6 +589,7 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
 
     let window = doc["window"].or_insert(Item::Table(toml_edit::Table::new()));
     window["remember_geometry"] = value(settings.remember_geometry);
+    window["reduce_motion"] = value(settings.reduce_motion);
 
     let diagnostics = doc["diagnostics"].or_insert(Item::Table(toml_edit::Table::new()));
     diagnostics["panic_reports"] = value(settings.panic_reports);
@@ -672,6 +677,7 @@ pub struct Settings {
     pub alerts: hidegit_forge::AlertPrefs,
     /// Reopen at the size and position the window was last closed at.
     pub remember_geometry: bool,
+    pub reduce_motion: bool,
     /// Write a report to disk when hideGit panics.
     pub panic_reports: bool,
     /// Ask GitHub, at the start and every hour, whether there is a newer hideGit.
@@ -691,6 +697,7 @@ mod settings_tests {
             theme: theme.to_owned(),
             alerts: hidegit_forge::AlertPrefs::default(),
             remember_geometry: true,
+            reduce_motion: false,
             panic_reports: false,
             check_for_updates: true,
             editor: String::new(),
@@ -829,6 +836,7 @@ mod settings_tests {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
                 remember_geometry: true,
+                reduce_motion: false,
                 panic_reports: false,
                 check_for_updates: true,
                 editor: String::new(),
@@ -872,6 +880,7 @@ mod settings_tests {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
                 remember_geometry: true,
+                reduce_motion: false,
                 panic_reports: false,
                 check_for_updates: true,
                 editor: String::new(),
@@ -949,6 +958,7 @@ mod settings_tests {
             &path,
             &Settings {
                 remember_geometry: false,
+                reduce_motion: false,
                 ..settings("hidegit-dark")
             },
         )
@@ -978,6 +988,7 @@ mod settings_tests {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
                 remember_geometry: true,
+                reduce_motion: false,
                 panic_reports: false,
                 check_for_updates: true,
                 editor: String::new(),
@@ -1009,6 +1020,7 @@ mod settings_tests {
                 theme: "hidegit-dark".to_owned(),
                 alerts: hidegit_forge::AlertPrefs::default(),
                 remember_geometry: true,
+                reduce_motion: false,
                 panic_reports: false,
                 check_for_updates: true,
                 editor: String::new(),

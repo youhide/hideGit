@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::components::{Accessible as _, caption};
 use crate::icons::{Icon, icon};
+use crate::motion;
 use crate::theme::ActiveTheme;
 
 const KEY_CONTEXT: &str = "Menu";
@@ -470,7 +471,7 @@ impl Render for Menu {
                 .anchor(Anchor::TopLeft)
                 .when_some(self.position, |anchored, at| anchored.position(at))
                 .snap_to_window_with_margin(px(8.))
-                .child(panel),
+                .child(motion::arrives("menu-shown", -4., panel)),
         )
         .priority(1)
     }

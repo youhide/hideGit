@@ -14,16 +14,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use octocrab::service::middleware::retry::RetryConfig;
 use octocrab::{
-    DefaultOctocrabBuilderConfig, GraphqlResponse, NoAuth, NoSvc, NotLayerReady, Octocrab,
-    OctocrabBuilder,
+    DefaultOctocrabBuilderConfig, NoAuth, NoSvc, NotLayerReady, Octocrab, OctocrabBuilder,
 };
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::error::ForgeError;
+use crate::error::{ForgeError, Permission};
 use crate::model::{
     ForgeId, Identity, NewPullRequest, PollCursor, PollResult, PullRequest, PullRequestDetail,
-    RepoRef, WebTarget,
+    RateBudget, RepoRef, WebTarget,
 };
 use crate::token::{self, StoredToken, TokenStore};
 use crate::{AuthFlow, Forge, auth, detect};
@@ -275,57 +274,126 @@ impl GitHub {
         &self,
         document: &str,
         variables: serde_json::Value,
-    ) -> Result<T, ForgeError> {
+    ) -> Result<(T, Refusals), ForgeError> {
         let payload = json!({ "query": document, "variables": variables });
 
-        let response: GraphqlResponse<T> = self
+        let answer: query::Answer<T> = self
             .current()
             .await?
             .post("/graphql", Some(&payload))
             .await
             .map_err(|error| self.transport(error))?;
 
-        match response {
-            GraphqlResponse::Ok(ok) => Ok(ok.data),
-            GraphqlResponse::Err(partial) => {
-                let messages: Vec<&str> =
-                    partial.errors.iter().map(|e| e.message.as_str()).collect();
-
-                match partial.data {
-                    // A partial success. GitHub's own message is kept in the
-                    // log rather than shown, because the caller can still see
-                    // what did arrive and deciding whether it is enough is its
-                    // job, not this function's.
-                    Some(data) => {
-                        tracing::warn!(errors = ?messages, "GraphQL returned a partial result");
-                        Ok(data)
-                    }
-                    None => Err(ForgeError::Api {
-                        status: 200,
-                        message: messages.join("; "),
-                    }),
+        let refusals = Refusals(answer.errors);
+        match answer.data {
+            // A partial success. GitHub's own message is kept in the log rather than
+            // shown, because the caller can still see what did arrive, and deciding
+            // whether it is enough is its job.
+            Some(data) => {
+                if !refusals.0.is_empty() {
+                    tracing::warn!(errors = %refusals.said(), "GraphQL returned a partial result");
                 }
+                Ok((data, refusals))
             }
+            None if refusals.is_of("") => Err(ForgeError::Forbidden(refusals.said())),
+            None => Err(ForgeError::Api {
+                status: 200,
+                message: refusals.said(),
+            }),
         }
     }
 
-    /// Posts to `path`, and once more to where GitHub says that it is now.
+    /// What a request about `repo` failed with, once it is known whether the session is
+    /// over or hideGit may only not do this.
+    ///
+    /// GitHub answers both with a 401 over GraphQL. Being signed out is about every
+    /// repository and the other about one, so where its words do not say which it is,
+    /// GitHub is asked for something that needs a token and no permission.
+    async fn about(&self, repo: &RepoRef, what: Permission, error: ForgeError) -> ForgeError {
+        match error {
+            ForgeError::Unauthorized(said) => {
+                match said == BAD_TOKEN || !self.knows_the_token().await {
+                    true => ForgeError::NotAuthenticated(ForgeId::GitHub),
+                    false => self.not_permitted(repo, what, said),
+                }
+            }
+            ForgeError::Forbidden(said) => self.not_permitted(repo, what, said),
+            error => error,
+        }
+    }
+
+    /// Whether GitHub accepts the token at all. It costs nothing of the budget. Without
+    /// an answer it is taken to: the next poll asks again, and signing in cannot be
+    /// undone.
+    async fn knows_the_token(&self) -> bool {
+        let Ok(crab) = self.current().await else {
+            return false;
+        };
+        let asked: Result<serde_json::Value, _> = crab.get("/rate_limit", None::<&()>).await;
+        !matches!(
+            asked.map_err(|error| self.transport(error)),
+            Err(ForgeError::Unauthorized(_))
+        )
+    }
+
+    /// The open pull requests on `repo` that `document` asks for, and what is left of the
+    /// budget.
+    async fn open_ones(
+        &self,
+        repo: &RepoRef,
+        document: &str,
+        mut variables: serde_json::Value,
+    ) -> Result<(Vec<PullRequest>, RateBudget), ForgeError> {
+        variables["owner"] = json!(repo.owner);
+        variables["name"] = json!(repo.name);
+        variables["page"] = json!(query::PAGE);
+        variables["nested"] = json!(query::NESTED);
+        let (data, refusals): (query::PollData, _) = match self.run(document, variables).await {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.about(repo, Permission::ReadPullRequests, error).await),
+        };
+
+        let budget = translate::budget(data.rate_limit.as_ref());
+        let repository = data
+            .repository
+            .ok_or_else(|| self.no_repository(repo, &refusals))?;
+        // It is there, and what is asked of it is not.
+        let Some(listed) = repository.pull_requests else {
+            return Err(self.not_permitted(repo, Permission::ReadPullRequests, refusals.said()));
+        };
+        let are_checks_hidden = refusals.is_of(CHECKS);
+        let pull_requests = listed
+            .nodes
+            .iter()
+            .flatten()
+            .map(|node| translate::pull_request(node, repo, &data.viewer.login))
+            .map(|pr| hiding(pr, are_checks_hidden))
+            .collect();
+        Ok((pull_requests, budget))
+    }
+
+    /// Sends to `path`, and once more to where GitHub says that it is now.
     ///
     /// It says so for a repository that was renamed or moved. The HTTP client follows
     /// that by itself for a request with nothing in it, and not for this. The token
     /// goes along, so nothing is sent to another server.
-    async fn post_following(
+    async fn send_following(
         &self,
+        method: http::Method,
         path: String,
         body: &serde_json::Value,
     ) -> Result<octocrab::models::pulls::PullRequest, ForgeError> {
         let crab = self.current().await?;
         let failed = |error| self.transport(error);
-        let mut answer = crab._post(path, Some(body)).await.map_err(failed)?;
+        let send = async |to: String| match method {
+            http::Method::PATCH => crab._patch(to, Some(body)).await,
+            _ => crab._post(to, Some(body)).await,
+        };
+        let mut answer = send(path).await.map_err(failed)?;
         if answer.status().is_redirection()
             && let Some(there) = self.on_this_server(answer.headers())
         {
-            answer = crab._post(there, Some(body)).await.map_err(failed)?;
+            answer = send(there).await.map_err(failed)?;
         }
         let answer = octocrab::map_github_error(answer).await.map_err(failed)?;
         let text = crab.body_to_string(answer).await.map_err(failed)?;
@@ -353,11 +421,18 @@ impl GitHub {
             octocrab::Error::GitHub { source, .. } => {
                 let status = source.status_code.as_u16();
                 if status == 401 {
-                    return ForgeError::NotAuthenticated(ForgeId::GitHub);
+                    return ForgeError::Unauthorized(source.message.clone());
                 }
+                if status == 403 && source.message.starts_with(REFUSED) {
+                    return ForgeError::Forbidden(source.message.clone());
+                }
+                // "Validation Failed" alone helps nobody. What failed is beside it.
+                let details = source.errors.iter().flatten();
+                let details = details.filter_map(|one| one.get("message")?.as_str());
+                let said = std::iter::once(source.message.as_str()).chain(details);
                 ForgeError::Api {
                     status,
-                    message: source.message.clone(),
+                    message: said.collect::<Vec<_>>().join(": "),
                 }
             }
             other => ForgeError::Network {
@@ -376,6 +451,53 @@ impl GitHub {
             install_url: self.web_url(repo, WebTarget::Install),
             repo: Box::new(repo.clone()),
         }
+    }
+
+    /// The error for a repository that the token knows, and where it may not do `what`.
+    ///
+    /// The page is the same as for installing: it leads to the settings of each account
+    /// that has hideGit, where a new permission waits for a yes.
+    fn not_permitted(&self, repo: &RepoRef, what: Permission, said: String) -> ForgeError {
+        ForgeError::NotPermitted {
+            settings_url: self.web_url(repo, WebTarget::Install),
+            repo: Box::new(repo.clone()),
+            what,
+            said,
+        }
+    }
+
+    /// Why there is no repository in an answer.
+    fn no_repository(&self, repo: &RepoRef, refusals: &Refusals) -> ForgeError {
+        match refusals.is_of("") {
+            true => self.not_permitted(repo, Permission::ReadPullRequests, refusals.said()),
+            false => self.not_installed(repo),
+        }
+    }
+}
+
+/// What GitHub says of a token that it does not accept.
+const BAD_TOKEN: &str = "Bad credentials";
+
+/// How GitHub begins when an App, or a token, may not do something: "by integration",
+/// "by personal access token".
+const REFUSED: &str = "Resource not accessible by";
+
+/// What of an answer GitHub kept back.
+struct Refusals(Vec<query::Trouble>);
+
+impl Refusals {
+    /// Whether a permission was missing for `field`, or for anything with an empty one.
+    fn is_of(&self, field: &str) -> bool {
+        self.0.iter().any(|one| {
+            let is_refused =
+                one.kind.as_deref() == Some("FORBIDDEN") || one.message.starts_with(REFUSED);
+            is_refused && (field.is_empty() || one.path.iter().any(|part| part == field))
+        })
+    }
+
+    fn said(&self) -> String {
+        let all: Vec<&str> = self.0.iter().map(|one| one.message.as_str()).collect();
+        all.join("; ")
     }
 }
 
@@ -449,7 +571,12 @@ impl Forge for GitHub {
     }
 
     async fn current_user(&self) -> Result<Identity, ForgeError> {
-        let data: query::ViewerData = self.run(query::VIEWER, json!({})).await?;
+        // It needs no permission, so no is no.
+        let asked = self.run(query::VIEWER, json!({})).await;
+        let (data, _): (query::ViewerData, _) = asked.map_err(|error| match error {
+            ForgeError::Unauthorized(_) => ForgeError::NotAuthenticated(ForgeId::GitHub),
+            error => error,
+        })?;
         Ok(translate::identity(&data.viewer))
     }
 
@@ -458,29 +585,7 @@ impl Forge for GitHub {
         repo: &RepoRef,
         _since: Option<PollCursor>,
     ) -> Result<PollResult<Vec<PullRequest>>, ForgeError> {
-        let data: query::PollData = self
-            .run(
-                query::POLL,
-                json!({
-                    "owner": repo.owner,
-                    "name": repo.name,
-                    "page": query::PAGE,
-                    "nested": query::NESTED,
-                }),
-            )
-            .await?;
-
-        let budget = translate::budget(data.rate_limit.as_ref());
-        let repository = data.repository.ok_or_else(|| self.not_installed(repo))?;
-
-        let pull_requests = repository
-            .pull_requests
-            .nodes
-            .iter()
-            .flatten()
-            .map(|node| translate::pull_request(node, &data.viewer.login))
-            .collect();
-
+        let (pull_requests, budget) = self.open_ones(repo, query::POLL, json!({})).await?;
         Ok(PollResult {
             data: Some(pull_requests),
             // GraphQL has no conditional requests, so there is nothing to carry
@@ -490,12 +595,24 @@ impl Forge for GitHub {
         })
     }
 
+    async fn pull_requests_from(
+        &self,
+        repo: &RepoRef,
+        head: &RepoRef,
+        branch: &str,
+    ) -> Result<Vec<PullRequest>, ForgeError> {
+        let only = json!({ "branch": branch });
+        let (mut found, _) = self.open_ones(repo, query::FROM, only).await?;
+        found.retain(|pull| pull.is_from(head, branch));
+        Ok(found)
+    }
+
     async fn pull_request(
         &self,
         repo: &RepoRef,
         number: u64,
     ) -> Result<PullRequestDetail, ForgeError> {
-        let data: query::DetailData = self
+        let asked = self
             .run(
                 query::DETAIL,
                 json!({
@@ -505,18 +622,27 @@ impl Forge for GitHub {
                     "nested": query::NESTED,
                 }),
             )
-            .await?;
+            .await;
+        let (data, refusals): (query::DetailData, _) = match asked {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.about(repo, Permission::ReadPullRequests, error).await),
+        };
 
         let node = data
             .repository
-            .ok_or_else(|| self.not_installed(repo))?
+            .ok_or_else(|| self.no_repository(repo, &refusals))?
             .pull_request
-            .ok_or_else(|| ForgeError::Api {
-                status: 404,
-                message: format!("{repo} has no pull request #{number}"),
+            .ok_or_else(|| match refusals.is_of("") {
+                true => self.not_permitted(repo, Permission::ReadPullRequests, refusals.said()),
+                false => ForgeError::Api {
+                    status: 404,
+                    message: format!("{repo} has no pull request #{number}"),
+                },
             })?;
 
-        Ok(translate::detail(&node, &data.viewer.login))
+        let mut detail = translate::detail(&node, repo, &data.viewer.login);
+        detail.pr = hiding(detail.pr, refusals.is_of(CHECKS));
+        Ok(detail)
     }
 
     async fn create_pull_request(
@@ -527,17 +653,33 @@ impl Forge for GitHub {
         // REST rather than the GraphQL mutation, which needs the repository's
         // node id and therefore a round trip to look it up first.
         let created = self
-            .post_following(
+            .send_following(
+                http::Method::POST,
                 format!("/repos/{}/{}/pulls", repo.owner, repo.name),
                 &json!({
                     "title": draft.title,
-                    "head": draft.head,
+                    "head": qualified(&draft.head, draft.fork.as_ref()),
                     "base": draft.base,
                     "body": draft.body,
                     "draft": draft.draft,
                 }),
             )
-            .await?;
+            .await;
+        let created = match created {
+            Ok(created) => created,
+            // It says so in words only. That there is one is looked up, and is news if
+            // it was opened since, or is older than what a poll reads.
+            Err(error @ ForgeError::Api { status: 422, .. }) => {
+                let head = draft.fork.as_ref().unwrap_or(repo);
+                let there = self.pull_requests_from(repo, head, &draft.head).await;
+                let mut there = there.unwrap_or_default().into_iter();
+                return Err(match there.find(|pull| pull.base == draft.base) {
+                    Some(pull) => ForgeError::AlreadyOpen(Box::new(pull)),
+                    None => error,
+                });
+            }
+            Err(error) => return Err(self.about(repo, Permission::WritePullRequests, error).await),
+        };
 
         // Review and check state are deliberately not invented here. A pull
         // request one second old has no review decision and no checks that have
@@ -554,6 +696,7 @@ impl Forge for GitHub {
                 .as_ref()
                 .map_or_else(|| "ghost".to_owned(), |user| user.login.clone()),
             head: draft.head,
+            head_repo: Some(draft.fork.unwrap_or_else(|| repo.clone())),
             base: draft.base,
             draft: created.draft.unwrap_or(draft.draft),
             updated: time::OffsetDateTime::now_utc(),
@@ -565,6 +708,22 @@ impl Forge for GitHub {
         })
     }
 
+    async fn describe_pull_request(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let path = format!("/repos/{}/{}/pulls/{number}", repo.owner, repo.name);
+        let sent = self
+            .send_following(http::Method::PATCH, path, &json!({ "body": body }))
+            .await;
+        match sent {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.about(repo, Permission::WritePullRequests, error).await),
+        }
+    }
+
     fn web_url(&self, repo: &RepoRef, target: WebTarget) -> String {
         let root = self.web_root();
         let RepoRef { owner, name, .. } = repo;
@@ -572,10 +731,30 @@ impl Forge for GitHub {
         match target {
             WebTarget::Repository => format!("{root}/{owner}/{name}"),
             WebTarget::PullRequest(number) => format!("{root}/{owner}/{name}/pull/{number}"),
-            WebTarget::NewPullRequest { head, base } => match base {
-                Some(base) => format!("{root}/{owner}/{name}/compare/{base}...{head}?expand=1"),
-                None => format!("{root}/{owner}/{name}/compare/{head}?expand=1"),
-            },
+            WebTarget::NewPullRequest {
+                head,
+                fork,
+                base,
+                title,
+                body,
+            } => {
+                let base = base.map(|base| segment(&base) + "...").unwrap_or_default();
+                let mut url = format!(
+                    "{root}/{owner}/{name}/compare/{base}{}?expand=1",
+                    qualified(&segment(&head), fork.as_ref())
+                );
+                for (key, value) in [("title", title), ("body", body)] {
+                    if !value.is_empty() {
+                        url += &format!("&{key}={}", encoded(&value));
+                    }
+                }
+                // A server refuses an address that is too long, and then nothing opens.
+                // The text can be written there again.
+                match url.len() > LONGEST {
+                    true => url[..url.find("&body=").unwrap_or(url.len())].to_owned(),
+                    false => url,
+                }
+            }
             // Where the App is installed or granted access to more
             // repositories. Not a deep link to this repository: GitHub's
             // installation settings live under the account that owns the App,
@@ -589,6 +768,52 @@ impl Forge for GitHub {
             }
         }
     }
+}
+
+/// A branch as GitHub wants it said: with the owner before it if it is in a fork.
+fn qualified(branch: &str, fork: Option<&RepoRef>) -> String {
+    match fork {
+        Some(fork) => format!("{}:{branch}", fork.owner),
+        None => branch.to_owned(),
+    }
+}
+
+/// The field whose refusal means that checks cannot be read.
+const CHECKS: &str = "statusCheckRollup";
+
+fn hiding(pr: PullRequest, are_checks_hidden: bool) -> PullRequest {
+    use crate::model::CheckState;
+
+    match pr.checks {
+        CheckState::None if are_checks_hidden => PullRequest {
+            checks: CheckState::Unreadable,
+            ..pr
+        },
+        _ => pr,
+    }
+}
+
+/// The longest address that GitHub still opens, with some room.
+const LONGEST: usize = 7_000;
+
+/// `text` as a value in the query of an address.
+fn encoded(text: &str) -> String {
+    escaped(text, b"-._~")
+}
+
+/// The name of a branch in the path of an address, where its slashes stay.
+fn segment(text: &str) -> String {
+    escaped(text, b"-._~/")
+}
+
+fn escaped(text: &str, kept: &[u8]) -> String {
+    text.bytes().fold(String::new(), |mut out, byte| {
+        match byte.is_ascii_alphanumeric() || kept.contains(&byte) {
+            true => out.push(byte.into()),
+            false => out += &format!("%{byte:02X}"),
+        }
+        out
+    })
 }
 
 /// What every client starts from: one that gives up on a server that says nothing,

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use gix::bstr::ByteSlice;
 use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader};
 use gix::diff::blob::{Algorithm, InternedInput, UnifiedDiff, sources::byte_lines};
+use gix::dir::walk::EmissionMode;
 
 use crate::error::GitError;
 use crate::model::{
@@ -274,21 +275,28 @@ pub(crate) fn divergence(repo: &gix::Repository) -> Result<HashMap<String, Diver
             continue;
         };
 
-        if target == branch.target {
-            out.insert(branch.name.full.clone(), Divergence::default());
-            continue;
-        }
-
         out.insert(
             branch.name.full.clone(),
-            Divergence {
-                ahead: count_excluding(repo, branch.target, target)?,
-                behind: count_excluding(repo, target, branch.target)?,
-            },
+            apart(repo, branch.target, target)?,
         );
     }
 
     Ok(out)
+}
+
+/// How far a branch at `here` is from an upstream at `there`.
+pub(crate) fn apart(
+    repo: &gix::Repository,
+    here: ObjectId,
+    there: ObjectId,
+) -> Result<Divergence, GitError> {
+    if here == there {
+        return Ok(Divergence::default());
+    }
+    Ok(Divergence {
+        ahead: count_excluding(repo, here, there)?,
+        behind: count_excluding(repo, there, here)?,
+    })
 }
 
 /// Every named remote, with its URLs.
@@ -1778,14 +1786,15 @@ pub(crate) fn raw_message(repo: &gix::Repository, id: ObjectId) -> Result<String
 /// The remote that a pull into the branch checked out comes from.
 pub(crate) fn upstream_remote(repo: &gix::Repository) -> String {
     let branch = repo.head_name().ok().flatten();
-    let set = branch.and_then(|branch| {
-        let key = format!("branch.{}.remote", branch.shorten());
-        repo.config_snapshot().string(key.as_str())
-    });
-    set.map_or_else(
-        || "origin".to_owned(),
-        |name| name.to_str_lossy().into_owned(),
-    )
+    let set = branch.and_then(|branch| followed_remote(repo, &branch.shorten().to_string()));
+    set.unwrap_or_else(|| "origin".to_owned())
+}
+
+/// The remote whose branch the local `branch` follows.
+pub(crate) fn followed_remote(repo: &gix::Repository, branch: &str) -> Option<String> {
+    let key = format!("branch.{branch}.remote");
+    let set = repo.config_snapshot().string(key.as_str())?;
+    Some(set.to_str_lossy().into_owned())
 }
 
 /// Whether the index has only the name of `path`, as `--intent-to-add` leaves it.
@@ -2236,6 +2245,10 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         // `git status` reports them, rather than listing every file beneath an
         // unopened `target/`.
         .untracked_files(gix::status::UntrackedFiles::Collapsed)
+        // Ignored folders have to collapse too, though nothing here lists them. A folder
+        // that does not, because all that is in it is ignored, keeps every folder around
+        // it from collapsing, and each file beside it becomes a row of its own.
+        .dirwalk_options(|walk| walk.emit_ignored(Some(EmissionMode::CollapseDirectory)))
         .index(index_of(repo)?)
         // Rename detection on both halves. Without it a rename reads as a
         // delete plus an unrelated addition, and the diff for it is the whole
@@ -2415,6 +2428,7 @@ fn worktree_item(item: gix::status::index_worktree::Item, status: &mut WorktreeS
             // A cache hint, not a change at all.
             EntryStatus::NeedsUpdate(_) => {}
         },
+        // Those that are ignored are only there for the others to collapse.
         I::DirectoryContents { entry, .. } => {
             if entry.status == gix::dir::entry::Status::Untracked {
                 let path = path_from(entry.rela_path.as_ref());
