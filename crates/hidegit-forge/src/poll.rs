@@ -172,6 +172,8 @@ struct Snapshot {
     requested: bool,
     title: String,
     url: String,
+    /// Whether the last poll had it.
+    listed: bool,
 }
 
 impl Snapshot {
@@ -185,6 +187,7 @@ impl Snapshot {
             requested: pr.roles.contains(&PrRole::Reviewer),
             title: pr.title.clone(),
             url: pr.url.clone(),
+            listed: true,
         }
     }
 }
@@ -192,6 +195,8 @@ impl Snapshot {
 /// Turns a sequence of polls into a sequence of events.
 #[derive(Debug, Default)]
 pub struct Watcher {
+    /// Also those that are gone. A poll reads one page, and one that leaves it and
+    /// comes back is not new.
     seen: HashMap<u64, Snapshot>,
     /// Whether a baseline has been established.
     ///
@@ -284,15 +289,26 @@ impl Watcher {
         }
 
         // Yours, gone from a list of open pull requests.
-        for (number, before) in &self.seen {
-            if before.mine && !fresh.contains_key(number) {
-                observed.vanished.push(*number);
+        for (number, before) in &mut self.seen {
+            if before.listed && !fresh.contains_key(number) {
+                before.listed = false;
+                if before.mine {
+                    observed.vanished.push(*number);
+                }
             }
         }
         observed.vanished.sort_unstable();
 
-        self.seen = fresh;
+        self.seen.extend(fresh);
         observed
+    }
+
+    /// Nobody could say how a vanished pull request ended, so the next poll that does
+    /// not have it reports it again.
+    pub fn ending_unknown(&mut self, number: u64) {
+        if let Some(gone) = self.seen.get_mut(&number) {
+            gone.listed = true;
+        }
     }
 
     /// Forgets everything, so the next poll re-establishes a baseline silently.
@@ -615,6 +631,36 @@ mod tests {
         approved.review = ReviewState::Approved;
 
         assert_eq!(watcher.observe(&[approved]), Observed::default());
+    }
+
+    /// The poll reads the fifty that changed last, so one of many comes and goes.
+    #[test]
+    fn a_review_is_asked_for_once_however_often_the_pull_request_leaves_the_page() {
+        let mut watcher = Watcher::default();
+        watcher.observe(&[]);
+        let asked = [pr(47, &[PrRole::Reviewer])];
+        assert_eq!(watcher.observe(&asked).alerts.len(), 1);
+        watcher.observe(&[]);
+        assert_eq!(watcher.observe(&asked), Observed::default());
+
+        // And what happened to it meanwhile is still news.
+        watcher.observe(&[]);
+        let mut talked = asked.clone();
+        talked[0].comments += 1;
+        assert_eq!(
+            watcher.observe(&talked).alerts[0].event,
+            AlertEvent::PrCommented
+        );
+    }
+
+    #[test]
+    fn how_yours_ended_is_asked_until_it_is_known_and_then_no_more() {
+        let mut watcher = Watcher::default();
+        watcher.observe(&[pr(47, &[PrRole::Author])]);
+        assert_eq!(watcher.observe(&[]).vanished, [47]);
+        watcher.ending_unknown(47);
+        assert_eq!(watcher.observe(&[]).vanished, [47]);
+        assert!(watcher.observe(&[]).vanished.is_empty());
     }
 
     #[test]

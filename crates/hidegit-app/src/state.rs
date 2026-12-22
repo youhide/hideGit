@@ -135,6 +135,8 @@ pub struct ForgeSession {
     /// has to say which of the two it is: "sign in" and "hideGit cannot store a
     /// token on this machine" call for entirely different next actions.
     pub no_keychain: bool,
+    /// How many polls there have been, which numbers them.
+    pub polls: u64,
 }
 
 impl ForgeSession {
@@ -160,9 +162,29 @@ pub struct PrPanel {
     /// What was seen last time, so a poll produces *transitions* rather than
     /// state. Per repository, because the numbers are.
     pub watcher: Watcher,
+    /// The polls that have not been answered.
+    pub asked: BTreeSet<u64>,
 }
 
 impl PrPanel {
+    /// Whether the answer to a poll still counts. One that comes after the answer to
+    /// a later poll is older than what is known: compared with it, everything would
+    /// have changed back, and be news again next time.
+    pub fn takes(&mut self, answer: u64) -> bool {
+        let counts = self.asked.contains(&answer);
+        if counts {
+            self.asked = self.asked.split_off(&(answer + 1));
+        }
+        counts
+    }
+
+    /// Starts again for somebody else, who has other roles. That difference is not
+    /// news, and neither is what was asked for the one before.
+    pub fn forget(&mut self) {
+        self.watcher.reset();
+        self.asked.clear();
+    }
+
     pub fn find(&self, number: u64) -> Option<&PullRequest> {
         self.items.iter().find(|pr| pr.number == number)
     }

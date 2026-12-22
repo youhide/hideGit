@@ -81,7 +81,7 @@ pub fn sign_out(client: Arc<GitHub>) -> Task<Message> {
 }
 
 /// One poll for one repository.
-pub fn poll(client: Arc<GitHub>, index: usize, repo: RepoRef) -> Task<Message> {
+pub fn poll(client: Arc<GitHub>, index: usize, repo: RepoRef, number: u64) -> Task<Message> {
     Task::perform(
         async move {
             match client.pull_requests(&repo, None).await {
@@ -100,7 +100,7 @@ pub fn poll(client: Arc<GitHub>, index: usize, repo: RepoRef) -> Task<Message> {
                 Err(error) => Err(UiError::from(error)),
             }
         },
-        move |result| Message::Repo(index, RepoMessage::PrsLoaded(Box::new(result))),
+        move |result| Message::Repo(index, RepoMessage::PrsLoaded(number, Box::new(result))),
     )
 }
 
@@ -127,7 +127,7 @@ pub fn ending(client: Arc<GitHub>, index: usize, repo: RepoRef, number: u64) -> 
         move |result: Result<PullRequestDetail, _>| {
             Message::Repo(
                 index,
-                RepoMessage::PrEndingLoaded(Box::new(result.map_err(UiError::from))),
+                RepoMessage::PrEndingLoaded(number, Box::new(result.map_err(UiError::from))),
             )
         },
     )

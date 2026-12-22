@@ -760,7 +760,7 @@ impl Hidegit {
                             !forge::same_identity(self.app.forge.identity.as_ref(), &identity);
                         if changed {
                             for repo in &mut self.app.repos {
-                                repo.prs.watcher.reset();
+                                repo.prs.forget();
                             }
                         }
                         self.app.forge.identity = Some(identity);
@@ -809,7 +809,7 @@ impl Hidegit {
                     repo.prs.state = PrState::Idle;
                     // Signing in as somebody else makes every role different,
                     // and that difference is not news about the pull requests.
-                    repo.prs.watcher.reset();
+                    repo.prs.forget();
                 }
                 // A pull request in the detail pane came from a session that no
                 // longer exists, so it goes with it.
@@ -1390,18 +1390,23 @@ impl Hidegit {
     /// Silent when there is nothing to ask: no client yet, not signed in, or a
     /// repository whose remotes name no forge. None of those is an error, and
     /// all three are ordinary.
-    fn poll_task(&self, index: usize) -> Task<Message> {
+    fn poll_task(&mut self, index: usize) -> Task<Message> {
         let Some(client) = self.app.forge.client.clone() else {
             return Task::none();
         };
         if !self.app.forge.is_connected() {
             return Task::none();
         }
-        let Some(repo) = self.app.repos.get(index).and_then(|r| r.prs.repo.clone()) else {
+        let Some(panel) = self.app.repos.get_mut(index).map(|repo| &mut repo.prs) else {
             return Task::none();
         };
+        let Some(repo) = panel.repo.clone() else {
+            return Task::none();
+        };
+        self.app.forge.polls += 1;
+        panel.asked.insert(self.app.forge.polls);
 
-        forge::poll(client, index, repo)
+        forge::poll(client, index, repo, self.app.forge.polls)
     }
 
     /// Polls every open repository, and marks each as loading.
@@ -1420,7 +1425,8 @@ impl Hidegit {
             }
         }
 
-        Task::batch(indices.into_iter().map(|index| self.poll_task(index)))
+        let polls: Vec<_> = indices.into_iter().map(|i| self.poll_task(i)).collect();
+        Task::batch(polls)
     }
 
     /// A drag on a pane divider, wherever it was raised from.
@@ -3756,7 +3762,10 @@ impl Hidegit {
                 self.poll_task(index)
             }
 
-            RepoMessage::PrsLoaded(result) => {
+            RepoMessage::PrsLoaded(number, result) => {
+                if !repo.prs.takes(number) {
+                    return Task::none();
+                }
                 match *result {
                     Ok(PrsLoad::Loaded { items, budget }) => {
                         repo.prs.schedule.succeeded(budget);
@@ -3809,15 +3818,28 @@ impl Hidegit {
                         repo.prs.schedule.failed();
                         tracing::debug!(error = %error.summary, "a poll failed");
                         repo.prs.state = PrState::Stale(error.summary);
+                        // It stays that way until somebody signs in, and so do the
+                        // alerts. Said once: every other repository hears the same.
+                        if error.kind == ErrorKind::SignedOut
+                            && self.app.forge.identity.take().is_some()
+                        {
+                            let text = &self.app.text;
+                            let over = UiError::new(
+                                text.get("toast.signed-out.title"),
+                                text.get("toast.signed-out.body"),
+                            );
+                            self.app.toast(&over);
+                        }
                     }
                 }
                 Task::none()
             }
 
-            RepoMessage::PrEndingLoaded(result) => {
-                // A lookup that fails costs one notification, never the poll:
-                // the pull request is gone from the list either way.
+            RepoMessage::PrEndingLoaded(number, result) => {
+                // Never the poll's trouble: the pull request is gone from the list
+                // either way. How it ended is asked again with the next one.
                 let Ok(detail) = *result else {
+                    repo.prs.watcher.ending_unknown(number);
                     return Task::none();
                 };
 
@@ -10480,10 +10502,7 @@ mod tests {
         let _ = app.update(answered(7));
         let mut now = pull_request(7);
         now.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![now])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![now])));
         let DetailPane::PullRequest(open) = &app.app.repos[0].detail else {
             panic!("it is still open");
         };
@@ -10506,6 +10525,22 @@ mod tests {
             remaining: 5_000,
             reset: OffsetDateTime::UNIX_EPOCH,
         }
+    }
+
+    /// The answer to a poll of the first repository.
+    fn polled(app: &mut Hidegit, answer: Result<PrsLoad, UiError>) -> Task<Message> {
+        let number = asked(app);
+        app.update(Message::Repo(
+            0,
+            RepoMessage::PrsLoaded(number, Box::new(answer)),
+        ))
+    }
+
+    /// As if one had been sent.
+    fn asked(app: &mut Hidegit) -> u64 {
+        app.app.forge.polls += 1;
+        app.app.repos[0].prs.asked.insert(app.app.forge.polls);
+        app.app.forge.polls
     }
 
     fn loaded(items: Vec<hidegit_forge::PullRequest>) -> PrsLoad {
@@ -10532,19 +10567,13 @@ mod tests {
         // like every pull request having been closed.
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         assert_eq!(app.app.repos[0].prs.items.len(), 1);
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
-                "could not reach github.com",
-                "",
-            )))),
-        ));
+        let _ = polled(
+            &mut app,
+            Err(UiError::new("could not reach github.com", "")),
+        );
 
         assert_eq!(
             app.app.repos[0].prs.items.len(),
@@ -10562,12 +10591,12 @@ mod tests {
     fn not_installed_is_a_state_with_an_action_rather_than_an_empty_list() {
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(PrsLoad::NotInstalled {
+        let _ = polled(
+            &mut app,
+            Ok(PrsLoad::NotInstalled {
                 install_url: "https://github.com/apps/hidegit/installations/new".into(),
-            }))),
-        ));
+            }),
+        );
 
         match &app.app.repos[0].prs.state {
             PrState::NotInstalled { install_url } => {
@@ -10590,10 +10619,7 @@ mod tests {
             avatar_url: None,
         });
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         app.app.repos[0].selection = Some(Selection::PullRequest(47));
 
         let _ = app.update(Message::ForgeSignedOut(Box::new(Ok(()))));
@@ -10650,10 +10676,7 @@ mod tests {
     fn a_pull_request_that_a_poll_also_brought_is_not_listed_twice() {
         let mut app = app_with_forge_repo();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(48)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(48)])));
         let _ = app.update(Message::Repo(
             0,
             RepoMessage::PrCreated(Box::new(Ok(pull_request(48)))),
@@ -10737,10 +10760,7 @@ mod tests {
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         assert!(recorder.shown().is_empty());
     }
@@ -10751,17 +10771,11 @@ mod tests {
         let mut app = app_with_forge_repo();
         app.app.notifier = recorder.clone();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
 
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         let shown = recorder.shown();
         assert_eq!(shown.len(), 1);
@@ -10779,15 +10793,9 @@ mod tests {
 
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
 
         assert!(
             recorder.shown().is_empty(),
@@ -10802,16 +10810,10 @@ mod tests {
         app.app.notifier = recorder.clone();
         app.app.alerts.muted = vec!["youhide/hideGit".to_owned()];
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
         let mut failing = pull_request(47);
         failing.checks = hidegit_forge::CheckState::Failing;
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![failing])))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
 
         assert!(recorder.shown().is_empty());
         assert_eq!(
@@ -10827,17 +10829,11 @@ mod tests {
         let mut app = app_with_forge_repo();
         app.app.notifier = recorder.clone();
 
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Ok(loaded(vec![pull_request(47)])))),
-        ));
-        let _ = app.update(Message::Repo(
-            0,
-            RepoMessage::PrsLoaded(Box::new(Err(UiError::new(
-                "could not reach github.com",
-                "",
-            )))),
-        ));
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
+        let _ = polled(
+            &mut app,
+            Err(UiError::new("could not reach github.com", "")),
+        );
 
         assert!(recorder.shown().is_empty());
     }
@@ -10852,16 +10848,19 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrEndingLoaded(Box::new(Ok(hidegit_forge::PullRequestDetail {
-                pr: pull_request(47),
-                lifecycle: hidegit_forge::Lifecycle::Merged,
-                body: String::new(),
-                reviews: Vec::new(),
-                commits: 1,
-                changed_files: 1,
-                additions: 1,
-                deletions: 0,
-            }))),
+            RepoMessage::PrEndingLoaded(
+                47,
+                Box::new(Ok(hidegit_forge::PullRequestDetail {
+                    pr: pull_request(47),
+                    lifecycle: hidegit_forge::Lifecycle::Merged,
+                    body: String::new(),
+                    reviews: Vec::new(),
+                    commits: 1,
+                    changed_files: 1,
+                    additions: 1,
+                    deletions: 0,
+                })),
+            ),
         ));
 
         let shown = recorder.shown();
@@ -10879,19 +10878,58 @@ mod tests {
 
         let _ = app.update(Message::Repo(
             0,
-            RepoMessage::PrEndingLoaded(Box::new(Ok(hidegit_forge::PullRequestDetail {
-                pr: pull_request(47),
-                lifecycle: hidegit_forge::Lifecycle::Open,
-                body: String::new(),
-                reviews: Vec::new(),
-                commits: 1,
-                changed_files: 1,
-                additions: 1,
-                deletions: 0,
-            }))),
+            RepoMessage::PrEndingLoaded(
+                47,
+                Box::new(Ok(hidegit_forge::PullRequestDetail {
+                    pr: pull_request(47),
+                    lifecycle: hidegit_forge::Lifecycle::Open,
+                    body: String::new(),
+                    reviews: Vec::new(),
+                    commits: 1,
+                    changed_files: 1,
+                    additions: 1,
+                    deletions: 0,
+                })),
+            ),
         ));
 
         assert!(recorder.shown().is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_was_overtaken_says_nothing_twice() {
+        let recorder = Arc::new(hidegit_forge::Recorder::default());
+        let mut app = app_with_forge_repo();
+        app.app.notifier = recorder.clone();
+        let mut failing = pull_request(47);
+        failing.checks = hidegit_forge::CheckState::Failing;
+        let _ = polled(&mut app, Ok(loaded(vec![pull_request(47)])));
+
+        let (slow, quick) = (asked(&mut app), asked(&mut app));
+        let answer = |number, pr| {
+            let load = Box::new(Ok(loaded(vec![pr])));
+            Message::Repo(0, RepoMessage::PrsLoaded(number, load))
+        };
+        let _ = app.update(answer(quick, failing.clone()));
+        let _ = app.update(answer(slow, pull_request(47)));
+        let _ = polled(&mut app, Ok(loaded(vec![failing])));
+        assert_eq!(recorder.shown().len(), 1);
+    }
+
+    #[test]
+    fn a_token_that_is_not_accepted_any_more_is_said_once_and_nothing_is_asked_with_it() {
+        let mut app = app_with_forge_repo();
+        app.app.forge.identity = Some(hidegit_forge::Identity {
+            login: "youhide".to_owned(),
+            name: None,
+            avatar_url: None,
+        });
+        for _ in 0..2 {
+            let over = hidegit_forge::ForgeError::NotAuthenticated(hidegit_forge::ForgeId::GitHub);
+            let _ = polled(&mut app, Err(UiError::from(over)));
+        }
+        assert_eq!(app.app.toasts.len(), 1);
+        assert!(!app.app.forge.is_connected());
     }
 
     #[test]

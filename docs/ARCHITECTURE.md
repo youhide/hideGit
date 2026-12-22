@@ -673,10 +673,9 @@ nested page sizes are a rate-limit decision rather than a display one.
 | Window focused, PR panel open | 60 seconds |
 | Application in background | 15 minutes |
 
-The budget is read from the `rateLimit` block inside each response, and from
-`x-ratelimit-remaining` / `x-ratelimit-reset` alongside it: below 20% remaining the interval
-widens, below 5% polling stops until reset and says so in the UI. `Retry-After` is honoured
-exactly. Network failures back off exponentially from 30s to a 30-minute ceiling with jitter, and
+The budget is read from the `rateLimit` block inside each response: below 20% remaining the interval
+widens, below 5% polling stops until reset and says so in the UI. A refusal says nothing hideGit
+reads about when to come back, `Retry-After` included, so it is treated like a network failure. Those back off exponentially from 30s to a 30-minute ceiling with jitter, and
 never produce a notification — a failed poll updates a status indicator.
 
 **The scheduler lives in `hidegit-forge`; the timer that drives it is `hidegit-app`'s to ask for.**
@@ -689,14 +688,20 @@ tick.
 Notifications fire on *transitions*, not on state, and the first poll after startup establishes a
 baseline silently so launching the app never produces a burst of alerts for things already known.
 Signing in as a different account resets that baseline for the same reason: every role changes, and
-the change is not news about the pull requests. Events and their defaults are listed in
+the change is not news about the pull requests. What happened while hideGit was closed is therefore
+not told: nothing about the pull requests is kept from one start to the next. Events and their defaults are listed in
 [UI_SPEC.md](./UI_SPEC.md#pull-requests).
 
 **An ending arrives as an absence.** The poll asks only for open pull requests, so a merge and a
 close both look like a row disappearing — and `PrMerged` and `PrClosed` are different events. Each
 disappearance of a pull request *you wrote* therefore costs one extra request to read its state.
 That is a handful a day rather than one per poll, and it is the alternative to reporting both as
-the same thing.
+the same thing. If that request fails it is made again after the next poll.
+
+**An alert is given once.** A poll reads the fifty pull requests that changed last, so one of many
+leaves the page and comes back; what was known about it is kept, and it is not new. An answer that
+arrives after the answer to a later poll is dropped. When GitHub no longer accepts the token, polling
+stops and that is said once, because alerts that have stopped look like no news.
 
 **Delivery is behind a `Notifier` trait.** Nothing in CI can receive a notification — a Linux runner
 has no notification daemon and a macOS runner has no bundle to send from — so everything that

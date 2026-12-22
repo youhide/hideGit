@@ -210,6 +210,8 @@
 "toast.theme-unknown.body" = "`theme.name` in config.toml is set to “{theme}”, which is not a theme hideGit knows. Using {used} instead.\n\nThe themes available are {known}."
 "toast.lfs.title" = "This repository uses Git LFS, and git-lfs is not installed"
 "toast.lfs.body" = "Large files are checked out as pointer text rather than as their contents. Installing git-lfs and running `git lfs pull` replaces them."
+"toast.signed-out.title" = "GitHub does not accept your sign-in any more"
+"toast.signed-out.body" = "Pull requests are not checked, and there are no alerts, until you sign in again. The list of pull requests has the button for it."
 "toast.push-refused.title" = "The remote refused {refused}"
 "toast.push-refused.body" = "Updated: {updated}\nRefused: {refused}"
 "toast.discard-nested.title" = "There is nothing to discard here"

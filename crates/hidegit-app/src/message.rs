@@ -61,6 +61,8 @@ pub enum ErrorKind {
     NoKeychain,
     /// A file changed on disk since it was read, and was not written over.
     FileChanged,
+    /// The forge does not accept the token.
+    SignedOut,
     /// A remote did not let anybody in. What to do about it is said in the language
     /// of the interface, over what Git said.
     Auth(AuthProblem),
@@ -125,6 +127,7 @@ impl From<ForgeError> for UiError {
     fn from(error: ForgeError) -> Self {
         let kind = match &error {
             ForgeError::NoKeychain => ErrorKind::NoKeychain,
+            ForgeError::NotAuthenticated(_) => ErrorKind::SignedOut,
             _ => ErrorKind::Other,
         };
         let details = match &error {
@@ -925,7 +928,8 @@ pub enum RepoMessage {
     // ---- pull requests ----
     /// Ask the forge for this repository's open pull requests.
     PrsRefreshRequested,
-    PrsLoaded(Box<Result<PrsLoad, UiError>>),
+    /// The answer to the poll of that number.
+    PrsLoaded(u64, Box<Result<PrsLoad, UiError>>),
     /// A pull request of yours that is no longer open, loaded to find out
     /// *how* it ended.
     ///
@@ -933,7 +937,7 @@ pub enum RepoMessage {
     /// an absence cannot say whether it was merged or closed. Those are
     /// different events, so each disappearance costs one more request — a
     /// handful a day, not one per poll.
-    PrEndingLoaded(Box<Result<PullRequestDetail, UiError>>),
+    PrEndingLoaded(u64, Box<Result<PullRequestDetail, UiError>>),
     /// A pull request row. Loads its detail into the detail pane.
     PrDetailLoaded(Box<Result<PullRequestDetail, UiError>>),
     /// Open one in the browser — the trait is narrow, and everything past
