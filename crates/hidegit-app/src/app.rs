@@ -17,10 +17,10 @@ use hidegit_core::model::{
     both_names,
 };
 use hidegit_core::ops::{
-    CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts, Patch,
-    ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushSpec, RebaseAction, RebasePlan,
-    ResetMode, SearchQuery, SequenceControl, SequenceOutcome, StartPoint, StashOp, SubmoduleUpdate,
-    TagSpec, WorktreeSpec,
+    CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
+    MergeOutcome, Patch, ProgressSink, ProgressUpdate, PullOpts, PullOutcome, PushSpec,
+    RebaseAction, RebasePlan, ResetMode, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
+    StashOp, StashOutcome, SubmoduleUpdate, TagSpec, WorktreeSpec,
 };
 use hidegit_core::patch::{self, Selection as PatchSelection};
 use hidegit_core::reword;
@@ -2214,6 +2214,10 @@ impl Hidegit {
                                 ),
                             ));
                         }
+                        if let OperationOutcome::Pulled(PullOutcome::StashKept(_)) = &outcome {
+                            self.app
+                                .note("toast.autostash.title", "toast.autostash.body");
+                        }
                         if let OperationOutcome::Pulled(PullOutcome::WouldOverwrite(files)) =
                             &outcome
                         {
@@ -2271,11 +2275,23 @@ impl Hidegit {
             // ---- the stash ----
             RepoMessage::StashRequested(op) => {
                 let backend = Arc::clone(&repo.backend);
-                // The outcome is discarded on purpose: `Created`, `Applied` and
-                // `Dropped` are all "it worked", and the refresh that follows says
-                // more than a toast could. A conflict shows up as `RepoState`,
-                // which the banner already renders.
-                write_task(index, move || backend.stash(&op).map(|_| ()))
+                let asked = op.clone();
+                blocking(move || backend.stash(&op)).map(move |result| {
+                    let done = RepoMessage::StashFinished(asked.clone(), Box::new(result));
+                    Message::Repo(index, done)
+                })
+            }
+
+            RepoMessage::StashFinished(op, result) => {
+                // The refresh says that it worked, and shows the conflicts. That a
+                // pop kept the stash because of them is seen nowhere.
+                if let (StashOp::Pop(_), Ok(StashOutcome::Conflicted(_))) = (&op, &*result) {
+                    self.app.note("toast.pop-kept.title", "toast.pop-kept.body");
+                }
+                Task::done(Message::Repo(
+                    index,
+                    RepoMessage::WriteFinished(Box::new(result.map(|_| ()))),
+                ))
             }
 
             RepoMessage::StashDropRequested(at) => {
@@ -2594,7 +2610,11 @@ impl Hidegit {
             }
 
             RepoMessage::MergeFinished(result) => match *result {
-                Ok(_) => {
+                Ok(outcome) => {
+                    if let MergeOutcome::StashKept(_) = outcome {
+                        self.app
+                            .note("toast.autostash.title", "toast.autostash.body");
+                    }
                     // A conflict is reported by the refreshed state — the banner
                     // and the conflicted list — rather than by a toast, because
                     // the next thing to do is on screen, not in a message.
@@ -3117,6 +3137,10 @@ impl Hidegit {
                             }
                             SequenceOutcome::Completed(remarks) => {
                                 repo.rewords.clear();
+                                if remarks.stash_kept {
+                                    self.app
+                                        .note("toast.autostash.title", "toast.autostash.body");
+                                }
                                 if remarks.dropped > 0 {
                                     let count = [("count", &remarks.dropped as &dyn Display)];
                                     let title = if remarks.dropped == 1 {

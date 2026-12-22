@@ -8,8 +8,9 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
-    MergeOpts, MergeOutcome, Patch, RebaseAction, RebasePlan, RebaseStep, Remarks, SequenceControl,
-    SequenceOutcome, StartPoint, StashOp, StashOutcome, TagSpec,
+    CancelToken, MergeOpts, MergeOutcome, NoProgress, Patch, PullOpts, PullOutcome, RebaseAction,
+    RebasePlan, RebaseStep, Remarks, SequenceControl, SequenceOutcome, StartPoint, StashOp,
+    StashOutcome, TagSpec,
 };
 use hidegit_core::patch::{self, Selection};
 
@@ -797,11 +798,72 @@ fn a_commit_that_comes_to_nothing_is_left_out_of_a_rebase_and_counted() {
             repo.sh("echo both > g && git add g");
             outcome = backend.control_sequence(SequenceControl::Continue).unwrap();
         }
-        let left_out = SequenceOutcome::Completed(Remarks { dropped: 1 });
+        let left_out = SequenceOutcome::Completed(Remarks {
+            dropped: 1,
+            ..Remarks::default()
+        });
         assert_eq!(
             outcome, left_out,
             "ordinary: {ordinary}, conflict: {conflict}"
         );
         assert_eq!(repo.sh("git log --format=%s main..side"), "n\ng");
+    }
+}
+
+/// With `rebase.autoStash`, a rebase that ends with conflicts in the working
+/// directory is done all the same, and Git keeps what it stashed.
+#[test]
+fn a_rebase_says_when_putting_the_changes_back_left_conflicts() {
+    let repo = |edit: &str| {
+        let repo = Repo::holding("echo 0 > f && echo 0 > g");
+        repo.sh(
+            "git config rebase.autoStash true && git config merge.autoStash true
+             git switch -q -c side && echo 1 > n && git add n && git commit -qm n
+             git switch -q main && echo main > f && git commit -qam f && git switch -q side",
+        );
+        repo.sh(edit);
+        repo
+    };
+    let conflicting = repo("echo mine > f");
+    let backend = conflicting.backend();
+    let outcome = backend.rebase("main", &RebasePlan::Ordinary).unwrap();
+    let kept = SequenceOutcome::Completed(Remarks {
+        stash_kept: true,
+        ..Remarks::default()
+    });
+    assert_eq!(outcome, kept);
+    assert_eq!(backend.status().unwrap().conflicted.len(), 1);
+    assert_eq!(
+        conflicting.sh("git stash list --format=%s"),
+        "On side: autostash"
+    );
+
+    let clean = repo("echo mine > g");
+    let outcome = clean
+        .backend()
+        .rebase("main", &RebasePlan::Ordinary)
+        .unwrap();
+    assert_eq!(outcome, SequenceOutcome::DONE);
+    assert_eq!(clean.sh("git stash list; cat g"), "mine");
+
+    // The same of a merge, and of a pull that is either.
+    let merging = repo("git switch -q main && git switch -q -c other HEAD~1 && echo mine > f");
+    let outcome = merging.backend().merge("main", &MergeOpts::default());
+    assert!(
+        matches!(outcome, Ok(MergeOutcome::StashKept(_))),
+        "{outcome:?}"
+    );
+    for rebase in ["true", "false"] {
+        let pulling = repo(&format!(
+            "git init -q --bare .git/far.git && git remote add origin .git/far.git
+             git push -q origin main && git fetch -q && git branch -q -u origin/main
+             git config pull.rebase {rebase} && echo mine > f",
+        ));
+        let backend = pulling.backend();
+        let outcome = backend.pull(&PullOpts::default(), &NoProgress, &CancelToken::new());
+        assert!(
+            matches!(outcome, Ok(PullOutcome::StashKept(_))),
+            "{outcome:?}"
+        );
     }
 }

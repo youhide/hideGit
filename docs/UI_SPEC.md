@@ -228,6 +228,10 @@ empty, and then Git writes its own. Neither is there in a repository without a c
 conflict: Git refuses both. Choosing a stash shows it like a commit, and its menu applies it and keeps it,
 applies and removes it, or drops it, which asks first.
 
+**A stash that stays is said.** Popping one that conflicts keeps it, and so does a rebase, a merge or a pull
+whose autostash conflicts when it is put back. Git calls the last three done, and so they are: the message
+says that, that there are conflicts, and that the stash is still there to be dropped.
+
 **Every configured remote is in the list of remotes**, fetched or not, with its URL at the end of the row. One
 that no branch has come from says *never fetched*, and one that pushes somewhere else says where first.
 Choosing it asks for a new URL, with the present one filled in. Its menu fetches, which is always every remote,

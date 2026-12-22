@@ -353,6 +353,30 @@ impl HybridBackend {
         Ok(true)
     }
 
+    fn newest_stash(&self) -> Result<Option<ObjectId>, GitError> {
+        let stashes = gix_read::stashes(&self.repo())?;
+        Ok(stashes.first().map(|entry| entry.id))
+    }
+
+    /// The changes Git put away for an operation and could not put back without
+    /// conflicts. It makes an ordinary stash of them only then.
+    fn stash_kept(&self, before: Option<ObjectId>) -> Result<Option<ObjectId>, GitError> {
+        Ok(self.newest_stash()?.filter(|now| Some(*now) != before))
+    }
+
+    /// The outcome of a rebase, and what was left of the changes it put away.
+    fn with_stash(
+        &self,
+        outcome: SequenceOutcome,
+        before: Option<ObjectId>,
+    ) -> Result<SequenceOutcome, GitError> {
+        let SequenceOutcome::Completed(mut remarks) = outcome else {
+            return Ok(outcome);
+        };
+        remarks.stash_kept = self.stash_kept(before)?.is_some();
+        Ok(SequenceOutcome::Completed(remarks))
+    }
+
     /// Counts the commits that Git says it left out. It has no other way to tell
     /// them from those that were in the plan to be dropped, and one that says it in
     /// other words only means that nothing is said about it here.
@@ -377,7 +401,10 @@ impl HybridBackend {
     fn sequence_state(&self) -> Result<SequenceOutcome, GitError> {
         if !self.repo_state()?.is_in_progress() {
             let dropped = self.dropped.swap(0, Ordering::Relaxed);
-            return Ok(SequenceOutcome::Completed(Remarks { dropped }));
+            return Ok(SequenceOutcome::Completed(Remarks {
+                dropped,
+                ..Remarks::default()
+            }));
         }
         Ok(SequenceOutcome::Stopped {
             at: self.stopped_at()?.unwrap_or(self.head_id()?),
@@ -1060,6 +1087,8 @@ impl GitBackend for HybridBackend {
             }
         }
 
+        let stash = self.newest_stash()?;
+
         // No strategy flag. `pull.rebase`, `pull.ff` and `rebase.autoStash` are
         // the user's own configuration, and carrying it is half the reason writes
         // shell out — a pull that behaved differently here than in the same
@@ -1089,6 +1118,9 @@ impl GitBackend for HybridBackend {
             ));
         }
 
+        if let Some(kept) = self.stash_kept(stash)? {
+            return Ok(PullOutcome::StashKept(kept));
+        }
         let after = self.head()?.target();
         match (before, after) {
             (Some(before), Some(after)) if before == after => Ok(PullOutcome::UpToDate),
@@ -1219,11 +1251,7 @@ impl GitBackend for HybridBackend {
                 message,
                 include_untracked,
             } => {
-                let newest = || -> Result<Option<ObjectId>, GitError> {
-                    let stashes = gix_read::stashes(&self.repo())?;
-                    Ok(stashes.first().map(|entry| entry.id))
-                };
-                let before = newest()?;
+                let before = self.newest_stash()?;
 
                 let mut command = GitCommand::new("stash").arg("push");
                 if *include_untracked {
@@ -1245,7 +1273,7 @@ impl GitBackend for HybridBackend {
                 // Read back rather than assumed: `git stash push` with nothing to
                 // stash succeeds and creates nothing, and claiming an entry that
                 // does not exist would leave the sidebar pointing at nothing.
-                Ok(match newest()? {
+                Ok(match self.newest_stash()? {
                     Some(id) if Some(id) != before => StashOutcome::Created(id),
                     _ => StashOutcome::Nothing,
                 })
@@ -1297,6 +1325,7 @@ impl GitBackend for HybridBackend {
 
         // On a branch with no commit yet, Git takes the other one as it is.
         let before = gix_read::head(&self.repo())?.target();
+        let stash = self.newest_stash()?;
 
         let mut command = GitCommand::new("merge");
         match opts.fast_forward {
@@ -1334,6 +1363,9 @@ impl GitBackend for HybridBackend {
         // repository rather than parsed out of `git merge`'s human summary,
         // whose wording is localised and has changed between versions.
         let after = self.head_id()?;
+        if let Some(kept) = self.stash_kept(stash)? {
+            return Ok(MergeOutcome::StashKept(kept));
+        }
         if before == Some(after) {
             return Ok(MergeOutcome::UpToDate);
         }
@@ -1399,6 +1431,7 @@ impl GitBackend for HybridBackend {
         };
 
         self.dropped.store(0, Ordering::Relaxed);
+        let stash = self.newest_stash()?;
         let result = command.cwd(&self.workdir).takes_locks().run();
         self.invalidate();
         self.count_dropped(&result);
@@ -1416,7 +1449,7 @@ impl GitBackend for HybridBackend {
 
         // A rebase that stops on an `edit` step exits zero, so finished and
         // stopped look identical from here and the repository is asked instead.
-        self.sequence_state()
+        self.with_stash(self.sequence_state()?, stash)
     }
 
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
@@ -1500,6 +1533,7 @@ impl GitBackend for HybridBackend {
             }
         }
 
+        let stash = self.newest_stash()?;
         let marked = self.squashing()?;
         let result = self
             .marking_comments(&marked, subcommand)?
@@ -1534,9 +1568,9 @@ impl GitBackend for HybridBackend {
         // An abort finishes by definition; anything else may have stopped again
         // on the next commit in the sequence.
         if control == SequenceControl::Abort {
-            return Ok(SequenceOutcome::DONE);
+            return self.with_stash(SequenceOutcome::DONE, stash);
         }
-        self.sequence_state()
+        self.with_stash(self.sequence_state()?, stash)
     }
 
     fn conflict_stages(&self, path: &Path) -> Result<Stages, GitError> {

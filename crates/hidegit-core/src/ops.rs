@@ -217,6 +217,8 @@ pub enum PullOutcome {
     /// Fetched, and stopped there: Git would write over these, which it ignores,
     /// and not say so.
     WouldOverwrite(Vec<PathBuf>),
+    /// As [`MergeOutcome::StashKept`], for a merge or a rebase.
+    StashKept(ObjectId),
 }
 
 /// What a push did, per ref.
@@ -258,6 +260,9 @@ pub enum MergeOutcome {
     FastForwarded(ObjectId),
     Merged(ObjectId),
     Conflicted(Vec<Conflict>),
+    /// Done, but the changes that `merge.autoStash` put away before left conflicts
+    /// when they were put back. This is the stash, which Git keeps then.
+    StashKept(ObjectId),
 }
 
 /// What to do with one commit during a rebase.
@@ -356,7 +361,10 @@ pub enum SequenceOutcome {
 
 impl SequenceOutcome {
     /// Completed, with nothing to add.
-    pub const DONE: Self = Self::Completed(Remarks { dropped: 0 });
+    pub const DONE: Self = Self::Completed(Remarks {
+        dropped: 0,
+        stash_kept: false,
+    });
 }
 
 /// What there is to say about an operation that went well.
@@ -365,6 +373,9 @@ pub struct Remarks {
     /// How many commits a rebase left out, because what they change is there
     /// already and they would have been empty.
     pub dropped: usize,
+    /// `rebase.autoStash` put the changes away before, and putting them back left
+    /// conflicts. Git keeps the stash then.
+    pub stash_kept: bool,
 }
 
 /// How far a reset moves, and what it does to the index and working tree.

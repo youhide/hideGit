@@ -19,7 +19,7 @@ use hidegit_core::model::{
 use hidegit_core::ops::{
     BlameLine, CheckoutTarget, FetchOutcome, ForceMode, MergeOutcome, Patch, ProgressUpdate,
     PullOutcome, PushOutcome, RebaseAction, ResetMode, SearchResults, SequenceControl,
-    SequenceOutcome, StartPoint, StashOp,
+    SequenceOutcome, StartPoint, StashOp, StashOutcome,
 };
 use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{GitBackend, GitError};
@@ -664,6 +664,8 @@ pub enum RepoMessage {
     /// Stash, apply, pop. Dropping goes through a confirmation first.
     StashRequested(StashOp),
     /// Asks to drop, which confirms rather than acting.
+    /// Applying or popping one came to an end. Which of the two is in the first.
+    StashFinished(StashOp, Box<Result<StashOutcome, UiError>>),
     StashDropRequested(usize),
     /// The confirmation was accepted. Only ever sent by the dialog.
     StashDropConfirmed(ObjectId),

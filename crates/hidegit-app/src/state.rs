@@ -1616,6 +1616,12 @@ impl App {
         });
     }
 
+    /// Something worth saying about an operation that went well.
+    pub fn note(&mut self, title: &str, body: &str) {
+        let note = UiError::new(self.text.get(title), self.text.get(body));
+        self.toast(&note);
+    }
+
     pub fn dismiss_toast(&mut self, id: u64) {
         self.toasts.retain(|t| t.id != id);
     }

@@ -12,7 +12,7 @@ use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
 use hidegit_core::model::{Head, ObjectId, RepoState};
-use hidegit_core::ops::{CheckoutTarget, ResetMode};
+use hidegit_core::ops::{CheckoutTarget, ResetMode, StashOp};
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -319,4 +319,39 @@ fn reverting_a_merge_says_what_that_takes_back_and_from_where() {
     assert!(asked.body.contains(&named), "{}", asked.body);
     app.confirm();
     app.until("it is reverted", |_| repo.sh("git ls-files") == "f\nours");
+}
+
+/// Both leave conflicts and a stash, and the list of stashes is not where anybody
+/// looks after a rebase.
+#[test]
+fn a_stash_that_was_kept_is_said() {
+    let repo = Repo::holding("echo 0 > f");
+    repo.sh("echo stashed > f && git stash push -q && echo 1 > f && git commit -qam 1");
+    let said = |app: &Driver| {
+        let toasts = app.app.app.toasts.iter();
+        toasts
+            .map(|toast| toast.summary.clone())
+            .collect::<Vec<_>>()
+    };
+    let stash = ObjectId::from_hex(&repo.sh("git rev-parse stash")).unwrap();
+    let mut app = repo.opened();
+    app.send(RepoMessage::StashRequested(StashOp::Pop(stash)));
+    app.until("the conflict is there", |app| {
+        !app.app.repos[0].status.conflicted.is_empty()
+    });
+    assert_eq!(said(&app), ["The stash was kept"]);
+
+    repo.sh("git reset -q --hard && git stash drop -q && git config rebase.autoStash true");
+    repo.sh("git switch -q -c side HEAD~1 && echo n > n && git add n && git commit -qm n");
+    repo.sh("echo mine > f");
+    let mut app = repo.opened();
+    app.send(RepoMessage::RebaseConfirmed {
+        onto: "main".to_owned(),
+        autosquash: false,
+    });
+    app.until("the conflict is there", |app| {
+        !app.app.repos[0].status.conflicted.is_empty()
+    });
+    assert_eq!(said(&app).len(), 1);
+    assert!(said(&app)[0].contains("left conflicts"), "{:?}", said(&app));
 }
