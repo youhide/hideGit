@@ -69,6 +69,7 @@ fn is_push(message: Option<&Message>) -> bool {
 
 /// The first is the application's own, and the repository's the fifth.
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "its menus have no button")]
 fn an_entry_is_chosen_with_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     press_keys(bench.cx, "tab enter down down down down down right");
@@ -79,6 +80,7 @@ fn an_entry_is_chosen_with_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "its menus have no button")]
 fn left_goes_back_one_menu_and_escape_closes_it(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     let before = bench.sent().len();
@@ -90,6 +92,7 @@ fn left_goes_back_one_menu_and_escape_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "its menus have no button")]
 fn the_pointer_opens_what_it_is_over_and_chooses_in_it(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.click("bar-menus");
@@ -128,6 +131,7 @@ fn the_pointer_opens_what_it_is_over_and_chooses_in_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "its menus have no button")]
 fn copy_and_paste_are_for_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     let composer = bench.cx.debug_bounds("composer").expect("it is drawn");
@@ -153,6 +157,7 @@ fn nothing_runs_behind_what_has_to_be_answered(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "the system asks there")]
 fn about_says_the_version_and_escape_closes_it(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.run(&About);
@@ -187,8 +192,8 @@ fn macos_is_given_shortcuts_and_what_is_off(cx: &mut TestAppContext) {
         // No field has the keyboard.
         assert!(!window.is_action_available(of("Copy").as_ref(), cx));
         let keys = |wanted: &str| keys_of(of(wanted).as_ref(), cx);
-        assert_eq!(keys("Push").as_deref(), Some("Ctrl+Shift+U"));
-        assert_eq!(keys("Settings").as_deref(), Some("Ctrl+,"));
+        assert_eq!(keys("Push").as_deref(), Some(&*chord_label("Cmd+Shift+U")));
+        assert_eq!(keys("Settings").as_deref(), Some(&*chord_label("Cmd+,")));
         assert_eq!(keys("Undo the last commit"), None);
     });
 
@@ -207,6 +212,7 @@ fn macos_is_given_shortcuts_and_what_is_off(cx: &mut TestAppContext) {
 
 /// It is hideGit's to do, whatever has the keyboard, and nothing may have it.
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "its menus have no button")]
 fn what_needs_no_field_is_there_whatever_has_the_keyboard(cx: &mut TestAppContext) {
     for blurred in [false, true] {
         let mut bench = bench(cx, sample::changed());
