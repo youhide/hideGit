@@ -79,7 +79,10 @@ gh release create "$tag" "dist/hideGit-$version-macos-universal.dmg" \
 rm -f "$notes"
 
 git tag "$tag"
-git push origin "refs/tags/$tag"
+# Signed in as `gh` is, which made the draft. Git's own helper asks the login keychain,
+# and that can be locked by now.
+git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+    push origin "refs/tags/$tag"
 echo
 echo "Pushed $tag. The Release workflow adds the Linux and Windows packages and"
 echo "publishes the release: gh run watch \$(gh run list -w release.yml -L 1 --json databaseId -q '.[0].databaseId')"
