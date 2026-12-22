@@ -2,9 +2,11 @@
 //!
 //! GPUI takes Vulkan over OpenGL whenever both are there. On a machine with no GPU,
 //! which is most virtual ones, both are Mesa's and run on the processor, and the
-//! Vulkan of Mesa 22 and 23 leaves the window black where OpenGL draws it. GPUI has
-//! no setting for this, so the choice goes to the loader, through the environment
-//! it reads: hideGit starts itself again with no Vulkan driver to find.
+//! Vulkan of Mesa 22 and 23 leaves an X11 window black where OpenGL draws it. It is
+//! the last step that fails: the same driver draws the same window into a picture
+//! without a fault. GPUI has no setting for this, so the choice goes to the loader,
+//! through the environment it reads: hideGit starts itself again with no Vulkan
+//! driver to find.
 //!
 //! Only once GPUI says that it took a software one, so a real GPU costs nothing.
 
