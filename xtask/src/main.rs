@@ -286,6 +286,9 @@ fn bundle_macos(root: &Path) -> Result<()> {
         root.join("assets/generated/hidegit.icns"),
         contents.join("Resources/hidegit.icns"),
     )?;
+    for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        fs::copy(root.join(licence), contents.join("Resources").join(licence))?;
+    }
 
     sign_adhoc(&app)?;
 

@@ -64,6 +64,7 @@ Git security fix.
   credential manager advisory means a hideGit release.
 - **Two Gits to support on macOS and Windows.** The settings say which one is in use, and its version.
 - **Its licences travel with it.** Git is GPL-2.0, which permits shipping it beside a GPL-3.0
-  application that runs it as a separate program.
+  application that runs it as a separate program. The Windows package brings them; the macOS one does
+  not, so they come from [`packaging/git`](../../packaging/git/README.txt).
 - The macOS one says where its parts are through `GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR` and
   `GIT_CONFIG_SYSTEM`. The last one still includes the machine's `/etc/gitconfig`.

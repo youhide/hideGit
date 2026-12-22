@@ -69,7 +69,7 @@ release, and the API endpoint behind it answers 404. That is why the README poin
 Some decisions in there are not obvious:
 
 - **The Git in reserve has to be kept current.** A Git, Git LFS or Git Credential Manager security fix
-  means a new version in `scripts/fetch-git.sh` and a hideGit release
+  means a new version in `scripts/fetch-git.sh` and in `packaging/git`, and a hideGit release
   ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)).
 - **Universal on macOS**, built by compiling both targets and fusing them with `lipo`, rather than
   publishing two files someone has to choose between while not knowing which Mac they have.
