@@ -596,6 +596,30 @@ impl WorktreeStatus {
     }
 }
 
+/// A repository, and those in its folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    /// The one around the others.
+    pub root: PathBuf,
+    /// By path. It does not have the one around them.
+    pub members: Vec<PathBuf>,
+}
+
+/// What there is to know at a glance of a repository that is not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberSummary {
+    pub head: Head,
+    pub state: RepoState,
+    /// How many files the staging view would list.
+    pub changes: usize,
+    /// What the branch follows, such as `origin/main`.
+    pub upstream: Option<String>,
+    /// `None` without an upstream, and for one that is gone.
+    pub divergence: Option<Divergence>,
+    /// When it was last fetched. `None` when nothing tells.
+    pub fetched: Option<time::OffsetDateTime>,
+}
+
 /// `paths`, and for each that is a renamed file in `changes`, the name it had.
 ///
 /// A rename is one entry and two paths to Git. Given the new one alone, it takes

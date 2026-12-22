@@ -18,6 +18,7 @@
 
 mod gix_read;
 mod hybrid;
+mod members;
 mod overwrites;
 
 #[cfg(any(test, feature = "fake"))]
@@ -25,6 +26,7 @@ mod fake;
 
 pub use gix_read::is_repository;
 pub use hybrid::HybridBackend;
+pub use members::{members, summary, workspace_of};
 
 #[cfg(any(test, feature = "fake"))]
 pub use fake::{Failure, FakeBackend, WriteCall};

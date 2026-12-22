@@ -339,6 +339,20 @@ been revisited is authentication rather than speed. See
 [ADR-0005](./adr/0005-progress-and-cancellation.md), which records what the CLI side costs: one
 human-output parser, and no structured progress.
 
+### Repositories that are not open
+
+A repository with others in its folders is a [workspace](./adr/0016-workspaces-are-found.md). `backend::members` finds
+them and sums each up, as functions beside the trait: a `GitBackend` is a repository that somebody opened.
+
+- `workspace_of` looks two levels of folders down, and up from a member only to the repositories it is given.
+- `summary` opens two gitoxide handles. References and the upstream are read with the repository's own settings, which
+  runs nothing. The status is read with a handle that takes no program from them, because a status read runs the
+  filters of a file whose time changed. gitoxide has one switch for all that a repository may set, hence two.
+- A repository of another user is refused as `NotOwned`, and one whose `core.worktree` leads elsewhere as
+  `FilesElsewhere`.
+
+Ten repositories beside 3,660 other folders are found in 5 ms, and all summed up in 10 ms one after the other.
+
 ## Shelling out safely
 
 The subprocess boundary is the most security-sensitive part of hideGit, because branch names,

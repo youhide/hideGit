@@ -421,6 +421,26 @@ impl Fixture {
         self.record(&message)
     }
 
+    /// Makes another repository in a folder of this one, with a commit in it. Nothing
+    /// here is told of it, as when somebody clones one there.
+    pub fn with_member(self, path: &str) -> Self {
+        let at = self.dir.path().join(path);
+        std::fs::create_dir_all(&at).expect("creating a fixture directory");
+        Repo::git_in(&at, ["init", "-b", "main"]);
+        for (key, value) in [
+            ("user.name", "hideGit Fixture"),
+            ("user.email", "fixture@hidegit.invalid"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
+            Repo::git_in(&at, ["config", key, value]);
+        }
+        std::fs::write(at.join("member.txt"), "member\n").expect("writing a fixture file");
+        Repo::git_in(&at, ["add", "--all"]);
+        Repo::git_in(&at, ["commit", "--message", "A member"]);
+        self
+    }
+
     /// Commits inside a submodule's own checkout, moving its `HEAD` away from
     /// the commit the superproject records.
     ///

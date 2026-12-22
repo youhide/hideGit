@@ -274,21 +274,28 @@ pub(crate) fn divergence(repo: &gix::Repository) -> Result<HashMap<String, Diver
             continue;
         };
 
-        if target == branch.target {
-            out.insert(branch.name.full.clone(), Divergence::default());
-            continue;
-        }
-
         out.insert(
             branch.name.full.clone(),
-            Divergence {
-                ahead: count_excluding(repo, branch.target, target)?,
-                behind: count_excluding(repo, target, branch.target)?,
-            },
+            apart(repo, branch.target, target)?,
         );
     }
 
     Ok(out)
+}
+
+/// How far a branch at `here` is from an upstream at `there`.
+pub(crate) fn apart(
+    repo: &gix::Repository,
+    here: ObjectId,
+    there: ObjectId,
+) -> Result<Divergence, GitError> {
+    if here == there {
+        return Ok(Divergence::default());
+    }
+    Ok(Divergence {
+        ahead: count_excluding(repo, here, there)?,
+        behind: count_excluding(repo, there, here)?,
+    })
 }
 
 /// Every named remote, with its URLs.

@@ -17,6 +17,14 @@ pub enum GitError {
     #[error("{} is not a Git repository", .0.display())]
     NotARepository(PathBuf),
 
+    /// Git refuses it too, unless `safe.directory` has it.
+    #[error("{} belongs to another user", .0.display())]
+    NotOwned(PathBuf),
+
+    /// `core.worktree` says so.
+    #[error("the files of {} are in another folder", .0.display())]
+    FilesElsewhere(PathBuf),
+
     /// No `git` on `PATH`. Checked once at startup so it surfaces as an
     /// actionable message rather than a mystery failure on the first push.
     #[error("no `git` binary was found on PATH")]
