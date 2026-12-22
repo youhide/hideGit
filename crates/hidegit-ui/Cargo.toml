@@ -1,5 +1,5 @@
 [package]
-name = "hidegit-gpui"
+name = "hidegit-ui"
 description = "The GPUI interface of hideGit: design tokens, icons, components and the runtime bridge."
 version.workspace = true
 edition.workspace = true

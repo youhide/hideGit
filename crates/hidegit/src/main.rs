@@ -1,6 +1,6 @@
 //! hideGit: argument parsing, configuration, logging and window bootstrap.
 //!
-//! What hideGit does lives in `hidegit-app`, and the window in `hidegit-gpui`.
+//! What hideGit does lives in `hidegit-app`, and the window in `hidegit-ui`.
 //! This crate is the wiring between them and the operating system.
 
 mod config;
@@ -12,7 +12,7 @@ use hidegit_app::message::{LayoutMessage, RepoMessage};
 use hidegit_app::state::App;
 use hidegit_app::{Hidegit, Message, Task, update_check};
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, choose_git, program};
-use hidegit_gpui::model::Placement;
+use hidegit_ui::model::Placement;
 
 use crate::config::{Config, Geometry, Paths, RecentRepository, State};
 
@@ -117,7 +117,7 @@ fn main() {
 
     let (app, task) = application(initial, paths.as_ref(), &config, &session);
     let keeper = Keeper::new(paths, config, session);
-    hidegit_gpui::run(app, task, place, Box::new(keeper));
+    hidegit_ui::run(app, task, place, Box::new(keeper));
 }
 
 /// The wall clock in seconds, for the once-a-day rule.
@@ -388,7 +388,7 @@ impl Keeper {
     }
 }
 
-impl hidegit_gpui::model::Keeper for Keeper {
+impl hidegit_ui::model::Keeper for Keeper {
     fn notice(&mut self, message: &Message) {
         Self::notice(self, message);
     }

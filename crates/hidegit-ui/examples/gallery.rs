@@ -1,6 +1,6 @@
 //! Every token, icon and control in one window, in both built-in themes.
 //!
-//! `cargo run -p hidegit-gpui --example gallery` opens it. Adding
+//! `cargo run -p hidegit-ui --example gallery` opens it. Adding
 //! `-- --shot <folder>` writes a picture of it in each theme instead, without
 //! opening a window, for reviewing a change to a control.
 
@@ -12,14 +12,14 @@ use gpui::{
     SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
     point, prelude::*, px, size,
 };
-use hidegit_gpui::components::{
+use hidegit_ui::components::{
     Badge, Button, Checkbox, Checked, IconButton, KeyChip, Notice, Segmented, Stepper, Toggle,
     Tone, caption,
 };
-use hidegit_gpui::icons::{Assets, Icon, icon};
-use hidegit_gpui::menu::{Menu, MenuItem};
-use hidegit_gpui::text_field::TextField;
-use hidegit_gpui::theme::{ActiveTheme, Palette, Theme};
+use hidegit_ui::icons::{Assets, Icon, icon};
+use hidegit_ui::menu::{Menu, MenuItem};
+use hidegit_ui::text_field::TextField;
+use hidegit_ui::theme::{ActiveTheme, Palette, Theme};
 
 actions!(gallery, [Quit, NextControl, PreviousControl]);
 
@@ -320,7 +320,7 @@ fn shoot(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {
-            hidegit_gpui::init(cx);
+            hidegit_ui::init(cx);
             cx.set_global(Theme::new(palette));
         });
         let window = cx.open_window(size(px(900.), px(1010.)), |window, cx| {
@@ -363,9 +363,9 @@ fn main() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(|cx: &mut App| {
-            hidegit_gpui::init(cx);
+            hidegit_ui::init(cx);
             cx.bind_keys([
-                KeyBinding::new(hidegit_gpui::secondary!("q"), Quit, None),
+                KeyBinding::new(hidegit_ui::secondary!("q"), Quit, None),
                 KeyBinding::new("tab", NextControl, None),
                 KeyBinding::new("shift-tab", PreviousControl, None),
             ]);

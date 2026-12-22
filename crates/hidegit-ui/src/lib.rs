@@ -1,7 +1,7 @@
 //! hideGit drawn with [GPUI](https://gpui.rs): design tokens, icons and the
 //! controls the screens are built from.
 //!
-//! `cargo run -p hidegit-gpui --example gallery` shows all of it in one window.
+//! `cargo run -p hidegit-ui --example gallery` shows all of it in one window.
 //! See `docs/GPUI_MIGRATION.md` for how the rest of the interface gets here.
 
 /// A keystroke with the platform's own command key: Command on macOS, Control

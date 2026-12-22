@@ -16,7 +16,7 @@ path = "src/main.rs"
 hidegit-app.workspace = true
 hidegit-core.workspace = true
 hidegit-forge.workspace = true
-hidegit-gpui.workspace = true
+hidegit-ui.workspace = true
 directories = "6"
 # Says that there is no usable git, before there is a window to say it in.
 rfd = "0.15"

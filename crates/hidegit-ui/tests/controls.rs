@@ -6,11 +6,11 @@ use gpui::{
     Modifiers, Render, SharedString, Subscription, TestAppContext, VisualTestContext, Window,
     actions, div, point, prelude::*, px,
 };
-use hidegit_gpui::components::{Button, Checkbox, Checked, IconButton, Segmented, Stepper, Toggle};
-use hidegit_gpui::icons::Icon;
-use hidegit_gpui::menu::{Menu, MenuItem};
-use hidegit_gpui::secondary;
-use hidegit_gpui::text_field::{TextField, TextFieldEvent};
+use hidegit_ui::components::{Button, Checkbox, Checked, IconButton, Segmented, Stepper, Toggle};
+use hidegit_ui::icons::Icon;
+use hidegit_ui::menu::{Menu, MenuItem};
+use hidegit_ui::secondary;
+use hidegit_ui::text_field::{TextField, TextFieldEvent};
 
 actions!(controls, [NextControl]);
 
@@ -41,7 +41,7 @@ fn bench(
     draw: fn(&mut Bench, &mut Context<Bench>) -> gpui::AnyElement,
 ) -> (Entity<Bench>, &mut VisualTestContext) {
     cx.update(|cx| {
-        hidegit_gpui::init(cx);
+        hidegit_ui::init(cx);
         cx.bind_keys([KeyBinding::new("tab", NextControl, None)]);
     });
     cx.add_window_view(|_, _| Bench {
@@ -191,7 +191,7 @@ impl Render for MenuBench {
 }
 
 fn menu_bench(cx: &mut TestAppContext) -> (Entity<MenuBench>, &mut VisualTestContext) {
-    cx.update(hidegit_gpui::init);
+    cx.update(hidegit_ui::init);
     cx.add_window_view(|window, cx| {
         let this: Entity<MenuBench> = cx.entity();
         let choose = |what: &'static str| {
@@ -282,7 +282,7 @@ fn field_bench(
     cx: &mut TestAppContext,
     multiline: bool,
 ) -> (Entity<FieldBench>, &mut VisualTestContext) {
-    cx.update(hidegit_gpui::init);
+    cx.update(hidegit_ui::init);
     cx.add_window_view(|window, cx| {
         let field = cx.new(|cx| {
             let field = TextField::new("Summary", window, cx);

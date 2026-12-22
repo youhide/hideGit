@@ -1,6 +1,6 @@
 //! How long a frame takes while a long history scrolls.
 //!
-//! `cargo run --release -p hidegit-gpui --features fixtures --example scroll`
+//! `cargo run --release -p hidegit-ui --features fixtures --example scroll`
 //! opens the window over 100,000 commits, scrolls each form of the history from
 //! end to end, prints the numbers and closes. Another count can follow `--`, and
 //! after it `distinct`, for a history in which no two summaries are the same: the
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Bounds, Entity, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
-use hidegit_gpui::icons::Assets;
-use hidegit_gpui::model::Model;
-use hidegit_gpui::sample;
-use hidegit_gpui::shell::Shell;
-use hidegit_gpui::theme::{Palette, Theme};
+use hidegit_ui::icons::Assets;
+use hidegit_ui::model::Model;
+use hidegit_ui::sample;
+use hidegit_ui::shell::Shell;
+use hidegit_ui::theme::{Palette, Theme};
 
 const FRAMES: usize = 600;
 /// Drawn before counting starts, while the window opens and shaders compile.
@@ -136,7 +136,7 @@ fn main() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
-            hidegit_gpui::init(cx);
+            hidegit_ui::init(cx);
             cx.set_global(Theme::new(&Palette::DRACULA));
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);

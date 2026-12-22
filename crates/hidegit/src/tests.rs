@@ -1,7 +1,7 @@
 //! What reaches the two files hideGit writes, and what it starts with.
 
 use hidegit_forge::update::Update;
-use hidegit_gpui::model::Keeper as _;
+use hidegit_ui::model::Keeper as _;
 
 use super::*;
 

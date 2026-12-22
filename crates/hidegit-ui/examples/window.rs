@@ -1,6 +1,6 @@
 //! The window over a made-up repository, for looking at a screen without Git.
 //!
-//! `cargo run -p hidegit-gpui --features fixtures --example window` opens it.
+//! `cargo run -p hidegit-ui --features fixtures --example window` opens it.
 //! Adding `-- --shot <folder>` writes a picture of each state in each theme
 //! instead.
 
@@ -24,13 +24,13 @@ use hidegit_core::ops::ProgressUpdate;
 use hidegit_core::ops::RebaseAction;
 use hidegit_core::ops::{SearchField, SearchHit};
 use hidegit_forge::DeviceCode;
-use hidegit_gpui::bar::Bar;
-use hidegit_gpui::icons::Assets;
-use hidegit_gpui::layers::settings::Settings;
-use hidegit_gpui::model::Model;
-use hidegit_gpui::sample;
-use hidegit_gpui::shell::Shell;
-use hidegit_gpui::theme::{Palette, Theme};
+use hidegit_ui::bar::Bar;
+use hidegit_ui::icons::Assets;
+use hidegit_ui::layers::settings::Settings;
+use hidegit_ui::model::Model;
+use hidegit_ui::sample;
+use hidegit_ui::shell::Shell;
+use hidegit_ui::theme::{Palette, Theme};
 
 fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let model = cx.new(|cx| Model::fixed(state, cx));
@@ -354,7 +354,7 @@ fn headless(palette: &Palette) -> HeadlessAppContext {
         gpui_platform::current_headless_renderer,
     );
     cx.update(|cx| {
-        hidegit_gpui::init(cx);
+        hidegit_ui::init(cx);
         cx.set_global(Theme::new(palette));
     });
     cx
@@ -415,7 +415,7 @@ fn main() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(|cx: &mut App| {
-            hidegit_gpui::init(cx);
+            hidegit_ui::init(cx);
             cx.set_global(Theme::new(&Palette::DRACULA));
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
