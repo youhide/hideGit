@@ -133,6 +133,7 @@ impl WholeFile {
         let what = match version {
             None => say("whole.nothing"),
             Some(Version::File { bytes, .. }) => format::bytes(*bytes),
+            Some(Version::Marked) if whole.disk == OnDisk::Parts => say("whole.marked.parts"),
             Some(Version::Marked) => say("whole.marked"),
             Some(Version::Link(to)) => text.fill("whole.link", &[("to", to)]),
             Some(Version::Submodule(id)) => {

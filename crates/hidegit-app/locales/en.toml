@@ -652,6 +652,7 @@
 "whole.broken" = "The conflict markers in the file do not add up: {why}. Fix them in an editor and select the file again, or take one side."
 "whole.nothing" = "There is no such file on this side."
 "whole.marked" = "Git put the conflict markers into this side too, so there is no clean version of it."
+"whole.marked.parts" = "Git put the conflict markers into this side too, so there is no clean version of it. To keep the file, choose by conflict."
 "whole.link" = "A link to {to}"
 "whole.submodule" = "Submodule at {commit}"
 "whole.parts" = "Choose by conflict"

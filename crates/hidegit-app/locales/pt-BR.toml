@@ -629,6 +629,7 @@
 "whole.broken" = "Os marcadores de conflito do arquivo não batem: {why}. Corrija em um editor e selecione o arquivo de novo, ou escolha um lado."
 "whole.nothing" = "O arquivo não existe deste lado."
 "whole.marked" = "O Git também pôs marcadores de conflito neste lado, então não há uma versão limpa dele."
+"whole.marked.parts" = "O Git pôs as marcas de conflito neste lado também, então não há uma versão limpa dele. Para manter o arquivo, escolha por conflito."
 "whole.link" = "Um link para {to}"
 "whole.submodule" = "Submódulo em {commit}"
 "whole.parts" = "Escolher por conflito"
