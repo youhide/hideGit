@@ -24,6 +24,7 @@ use crate::layers;
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
+use crate::motion;
 use crate::picker::{Action, List, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
 use crate::workspace;
@@ -376,8 +377,12 @@ impl Bar {
                     ),
                 ))
                 .child(
-                    deferred(anchored().snap_to_window_with_margin(px(8.)).child(panel))
-                        .priority(1),
+                    deferred(
+                        anchored()
+                            .snap_to_window_with_margin(px(8.))
+                            .child(motion::arrives("panel-shown", -4., div().child(panel))),
+                    )
+                    .priority(1),
                 )
                 .into_any_element(),
         )
@@ -439,7 +444,8 @@ fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
         .px_3()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_2p5()
+        .child(motion::spinner(px(16.), theme.accent))
         .child(
             div()
                 .flex_1()
@@ -645,7 +651,11 @@ impl Bar {
     /// Something that is done here, takes a while, and is not stopped half way.
     fn working(what: &str, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
         let above = text.get("operation.working").to_owned();
-        under_way(above, what.to_owned(), theme)
+        under_way(above, what.to_owned(), theme).child(motion::progress(
+            "bar-progress",
+            None,
+            theme.accent,
+        ))
     }
 
     /// The one thing to do next, and a menu with the others.
@@ -743,15 +753,11 @@ impl Bar {
                         .on_click(move |_, window, cx| cancel(window, cx)),
                     ),
             )
-            .children(operation.fraction().map(|done| {
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .h(px(2.))
-                    .w(gpui::relative(done.clamp(0., 1.)))
-                    .bg(theme.accent)
-            }))
+            .child(motion::progress(
+                "bar-progress",
+                operation.fraction(),
+                theme.accent,
+            ))
     }
 
     fn right_side(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {

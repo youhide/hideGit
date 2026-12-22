@@ -612,6 +612,7 @@ fn main() {
         .with_assets(Assets)
         .run(|cx: &mut App| {
             hidegit_ui::init(cx);
+            cx.set_reduce_motion(false);
             cx.set_global(Theme::new(&Palette::DRACULA));
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);

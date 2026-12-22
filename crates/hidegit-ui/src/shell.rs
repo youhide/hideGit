@@ -31,6 +31,7 @@ use crate::icons::{Icon, icon};
 use crate::keys;
 use crate::layers::Layers;
 use crate::model::Model;
+use crate::motion;
 use crate::outside;
 use crate::resolver::{Resolver, WholeFile};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
@@ -700,7 +701,7 @@ impl Shell {
                 let retry = toast.offers.contains(&Offer::Retry);
                 buttons.insert(buttons.len() - usize::from(retry), button.quiet());
             }
-            div()
+            let card = div()
                 .id(("toast", id))
                 .debug_selector(|| format!("toast-{id}"))
                 .role(Role::Alert)
@@ -769,7 +770,8 @@ impl Shell {
                             .gap_2()
                             .children(buttons),
                     )
-                })
+                });
+            motion::arrives(("toast-shown", id), 8., card)
         };
         Some(
             div()

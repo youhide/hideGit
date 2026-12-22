@@ -31,10 +31,11 @@ tracing.workspace = true
 zeroize.workspace = true
 unicode-segmentation.workspace = true
 
-# The one thing GPUI does not say about a menu: see `menus::name_return`.
+# What GPUI does not say about a menu, see `menus::name_return`, and whether the system
+# asks for less motion.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
 
 [dev-dependencies]

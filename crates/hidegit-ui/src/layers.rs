@@ -25,6 +25,7 @@ use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
+use crate::motion;
 use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
@@ -969,7 +970,10 @@ impl Render for Layers {
                         element.items_center()
                     }
                 })
-                .children(card),
+                .children(card.map(|card| {
+                    let whole = div().max_w_full().max_h_full().flex().justify_center();
+                    motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
+                })),
         )
         .priority(2)
         .into_any_element()

@@ -45,6 +45,7 @@ mod letters;
 pub mod menu;
 mod menus;
 pub mod model;
+mod motion;
 mod outside;
 pub mod picker;
 mod pictures;
@@ -70,6 +71,8 @@ pub fn init(cx: &mut gpui::App) {
     menu::bind_keys(cx);
     layers::bind_keys(cx);
     about::bind_keys(cx);
+    // `run` asks the system. A test and a picture want everything where it ends up.
+    cx.set_reduce_motion(true);
 }
 
 /// Presses keys as a person does: a button acts when its key is let go, which

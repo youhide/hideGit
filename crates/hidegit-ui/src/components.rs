@@ -14,11 +14,12 @@ use std::rc::Rc;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Role,
-    SharedString, Stateful, StyledText, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, Pixels,
+    RenderOnce, Role, SharedString, Stateful, StyledText, Toggled, Window, div, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
+use crate::motion;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -323,18 +324,21 @@ impl RenderOnce for Toggle {
             .border_color(gpui::transparent_black())
             .cursor_pointer()
             .bg(if on { theme.accent } else { theme.divider })
-            .when(on, |track| track.justify_end())
             .tab_index(0)
             .focus_visible(move |style| style.border_color(theme.text));
         track
             .on_click(move |_, window, cx| (self.on_change)(!on, window, cx))
-            .child(
+            .child(motion::glides(
+                "knob",
+                on,
                 div()
                     .size(px(18.))
                     .rounded_full()
                     .bg(gpui::white())
                     .shadow_sm(),
-            )
+                // What the track leaves inside its border and padding.
+                |knob, at| knob.ml(px(18. * at)),
+            ))
     }
 }
 
@@ -474,12 +478,32 @@ impl Segmented {
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (selected, full_width) = (self.selected, self.full_width);
         let (by_content, icons) = (self.by_content, self.icons);
+        let count = self.labels.len();
+        // Where each choice was drawn last, for the mark to glide between them.
+        let key = SharedString::from(format!("{}-places", self.id));
+        let places = window.use_keyed_state(key, cx, |_, _| Vec::<Bounds<Pixels>>::new());
+        let known = places.read(cx).clone();
+        let glides = known.len() == count && selected < count;
         div()
+            .on_children_prepainted(move |now, _, cx| {
+                // The mark is drawn first, and is none of them.
+                let now = now[now.len().saturating_sub(count)..].to_vec();
+                if *places.read(cx) != now {
+                    let places = places.clone();
+                    cx.defer(move |cx| {
+                        places.update(cx, |places, cx| {
+                            *places = now;
+                            cx.notify();
+                        });
+                    });
+                }
+            })
             .id(self.id.clone())
+            .relative()
             .role(Role::TabList)
             .flex()
             .when(!full_width, |row| row.flex_none())
@@ -490,6 +514,20 @@ impl RenderOnce for Segmented {
             .bg(theme.card)
             .border_1()
             .border_color(theme.border)
+            .when(glides, |row| {
+                let name = format!("{}-chosen", self.id);
+                let mark = div().debug_selector(|| name);
+                let mark = mark.absolute().top(px(3.)).h(px(26.));
+                row.child(motion::moves(
+                    "chosen",
+                    selected,
+                    mark.rounded_md().bg(theme.accent),
+                    move |mark, at| {
+                        let (left, width) = between(&known, at);
+                        mark.left(px(3.) + left).w(width)
+                    },
+                ))
+            })
             .children(self.labels.into_iter().enumerate().map(|(i, label)| {
                 let chosen = i == selected;
                 let on_change = self.on_change.clone();
@@ -522,7 +560,7 @@ impl RenderOnce for Segmented {
                     })
                     .when(chosen, |segment| {
                         segment
-                            .bg(theme.accent)
+                            .when(!glides, |segment| segment.bg(theme.accent))
                             .text_color(theme.on_accent)
                             .font_weight(FontWeight::SEMIBOLD)
                     })
@@ -545,6 +583,25 @@ impl RenderOnce for Segmented {
                     })
             }))
     }
+}
+
+/// How far from the first of `places` the mark is, and how wide, `at` being the number
+/// of a place or on the way from one to the next.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+fn between(places: &[Bounds<Pixels>], at: f32) -> (Pixels, Pixels) {
+    let Some(last) = places.len().checked_sub(1) else {
+        return (px(0.), px(0.));
+    };
+    let at = at.clamp(0., last as f32);
+    let (from, to) = (places[at.floor() as usize], places[at.ceil() as usize]);
+    let part = at.fract();
+    let mix = |from: Pixels, to: Pixels| from + (to - from) * part;
+    let left = mix(from.origin.x, to.origin.x) - places[0].origin.x;
+    (left, mix(from.size.width, to.size.width))
 }
 
 /// `−  value  +`.

@@ -17,6 +17,7 @@ use crate::bar::{branch_caption, sends};
 use crate::components::{Accessible as _, Button, IconButton, Reads as _, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
+use crate::motion;
 use crate::picker::Mark;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -492,6 +493,7 @@ fn row(
 ) -> impl IntoElement + use<> {
     let text = &state.text;
     let summary = state.summary_of(member);
+    let is_unread = summary.is_none();
     let open = state.repos.iter().position(|repo| repo.path == member.path);
     let go = sends(
         model,
@@ -562,7 +564,10 @@ fn row(
         .items_center()
         .gap_3()
         .h(px(38.))
-        .child(icon(Icon::Folder, px(16.), theme.muted))
+        .child(match (&member.step, is_unread) {
+            (Some(Step::UnderWay(_)), _) | (None, true) => motion::spinner(px(16.), theme.accent),
+            _ => icon(Icon::Folder, px(16.), theme.muted),
+        })
         .child(column(None).font_weight(FontWeight::MEDIUM).child(name))
         .children(cells);
     div()
