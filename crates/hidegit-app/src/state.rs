@@ -1969,10 +1969,7 @@ impl App {
 
     /// What is in front, for a command to act on.
     pub fn front(&self) -> Front {
-        Front {
-            repo: self.active,
-            in_workspace: self.around().is_some(),
-        }
+        Front::of(self)
     }
 
     /// Raises a toast carrying the error's details for copying.

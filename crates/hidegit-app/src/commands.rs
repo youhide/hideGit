@@ -5,8 +5,13 @@
 //! which chord runs it. Commands are the same messages the rest of the interface
 //! dispatches, not a second implementation of them.
 
+use hidegit_core::model::RepoState;
+
+use crate::app::selected_path;
+use crate::changes::Commit;
 use crate::i18n::Catalogue;
 use crate::message::{Message, RepoMessage};
+use crate::state::{App, Section};
 use crate::tools::{FILES_KEY, Kind};
 use crate::updates::UpdateMessage;
 use crate::workspaces::WorkspaceMessage;
@@ -40,13 +45,53 @@ pub struct Front {
     pub repo: Option<usize>,
     /// The repository is in a workspace, or around one.
     pub in_workspace: bool,
+    /// What the Commit button would do, if it is on.
+    pub commit: Option<Commit>,
+    /// The last commit can be taken back.
+    pub can_undo: bool,
+    /// The open file has changes that can be thrown away.
+    pub can_discard: bool,
+    pub can_push: bool,
+    /// Something is in progress, with nothing left in conflict.
+    pub can_continue: bool,
 }
 
+impl Front {
+    pub fn of(app: &App) -> Self {
+        let Some(repo) = app.active_repo() else {
+            return Self {
+                repo: app.active,
+                ..Self::default()
+            };
+        };
+        let commit = Commit::of(repo);
+        let goes_on = repo.state.is_in_progress() && repo.state != RepoState::Bisecting;
+        let open = selected_path(repo).map(|(section, _)| section);
+        Self {
+            repo: app.active,
+            in_workspace: app.around().is_some(),
+            commit: commit.message(&repo.draft).map(|_| commit),
+            can_undo: repo.undoable().is_some(),
+            can_discard: matches!(open, Some(Section::Unstaged | Section::Untracked)),
+            can_push: repo.push_target().is_some(),
+            can_continue: goes_on && repo.status.conflicted.is_empty(),
+        }
+    }
+}
+
+/// For who knows only which repository it is, such as the keyboard: all that there can
+/// be to do. Whether there is, is asked once it is done.
 impl From<Option<usize>> for Front {
     fn from(repo: Option<usize>) -> Self {
+        let is_there = repo.is_some();
         Self {
             repo,
             in_workspace: false,
+            commit: repo.map(|_| Commit::Staged(1)),
+            can_undo: is_there,
+            can_discard: is_there,
+            can_push: is_there,
+            can_continue: is_there,
         }
     }
 }
@@ -67,6 +112,11 @@ pub fn clone_prompt(text: &Catalogue) -> crate::state::Prompt {
 /// Turns a repository-scoped message into one, given somewhere to send it.
 fn repo(front: Front, message: RepoMessage) -> Option<Message> {
     front.repo.map(|index| Message::Repo(index, message))
+}
+
+/// The same, for what there is something to do for only at times.
+fn repo_if(can: bool, front: Front, message: RepoMessage) -> Option<Message> {
+    can.then(|| repo(front, message)).flatten()
 }
 
 fn workspace(front: Front, message: WorkspaceMessage) -> Option<Message> {
@@ -157,12 +207,8 @@ pub const COMMANDS: &[Command] = &[
         section: "section.remotes",
         chord: Some("Cmd+Shift+U"),
         message: |front| {
-            repo(
-                front,
-                RepoMessage::PushRequested {
-                    force: hidegit_core::ops::ForceMode::None,
-                },
-            )
+            let force = hidegit_core::ops::ForceMode::None;
+            repo_if(front.can_push, front, RepoMessage::PushRequested { force })
         },
     },
     Command {
@@ -215,28 +261,42 @@ pub const COMMANDS: &[Command] = &[
         title: "command.commit",
         section: "section.working-directory",
         chord: Some("Cmd+Enter"),
-        message: |front| repo(front, RepoMessage::CommitRequested),
+        // What the button would, which takes every file when none is staged.
+        message: |front| match front.commit? {
+            Commit::All(_) => repo(front, RepoMessage::CommitAllRequested),
+            _ => repo(front, RepoMessage::CommitRequested),
+        },
     },
     Command {
         id: "commit-and-push",
         title: "command.commit-and-push",
         section: "section.working-directory",
         chord: Some("Cmd+Shift+Enter"),
-        message: |front| repo(front, RepoMessage::CommitAndPushRequested),
+        // Of what is staged, and it does not stage anything itself.
+        message: |front| {
+            let is_staged = matches!(front.commit, Some(Commit::Staged(_) | Commit::Amend));
+            repo_if(is_staged, front, RepoMessage::CommitAndPushRequested)
+        },
     },
     Command {
         id: "undo-commit",
         title: "command.undo-commit",
         section: "section.working-directory",
         chord: None,
-        message: |front| repo(front, RepoMessage::UndoCommitRequested),
+        message: |front| repo_if(front.can_undo, front, RepoMessage::UndoCommitRequested),
     },
     Command {
         id: "discard",
         title: "command.discard",
         section: "section.working-directory",
         chord: Some("Cmd+Backspace"),
-        message: |front| repo(front, RepoMessage::DiscardSelectedRequested),
+        message: |front| {
+            repo_if(
+                front.can_discard,
+                front,
+                RepoMessage::DiscardSelectedRequested,
+            )
+        },
     },
     Command {
         id: "search",
@@ -258,10 +318,9 @@ pub const COMMANDS: &[Command] = &[
         section: "section.history",
         chord: Some("Cmd+Shift+."),
         message: |front| {
-            repo(
-                front,
-                RepoMessage::SequenceControlRequested(hidegit_core::ops::SequenceControl::Continue),
-            )
+            let go = hidegit_core::ops::SequenceControl::Continue;
+            let go = RepoMessage::SequenceControlRequested(go);
+            repo_if(front.can_continue, front, go)
         },
     },
     Command {
@@ -297,4 +356,66 @@ pub fn matching(query: &str, front: impl Into<Front>, text: &Catalogue) -> Vec<&
             needle.is_empty() || text.get(command.title).to_lowercase().contains(&needle)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::fixtures::app_with;
+    use crate::state::{DetailPane, StagingRow};
+
+    fn ids(app: &App) -> Vec<&'static str> {
+        let shown = matching("", app.front(), &app.text);
+        shown.into_iter().map(|command| command.id).collect()
+    }
+
+    #[test]
+    fn only_what_there_is_something_to_do_for_is_offered() {
+        let mut app = app_with(1).app;
+        let offered = ids(&app);
+        for id in [
+            "commit",
+            "commit-and-push",
+            "undo-commit",
+            "discard",
+            "continue",
+        ] {
+            assert!(!offered.contains(&id), "{id} has nothing to do");
+        }
+        assert!(offered.contains(&"fetch"));
+
+        let repo = &mut app.repos[0];
+        repo.status.untracked = vec![PathBuf::from("notes.txt")];
+        assert!(!ids(&app).contains(&"commit"), "it has no message");
+
+        let repo = &mut app.repos[0];
+        "Take notes".clone_into(&mut repo.draft.subject);
+        repo.detail = DetailPane::WorkingDirectory {
+            staged: Box::default(),
+            unstaged: Box::default(),
+            selected: Some(StagingRow {
+                section: Section::Untracked,
+                index: 0,
+            }),
+            lines: Default::default(),
+        };
+        let offered = ids(&app);
+        assert!(offered.contains(&"commit") && offered.contains(&"discard"));
+        assert!(!offered.contains(&"commit-and-push"), "nothing is staged");
+        assert!(
+            matches!(
+                crate::menus::message("commit", app.front()),
+                Some(Message::Repo(0, RepoMessage::CommitAllRequested))
+            ),
+            "it takes every file, as the button does"
+        );
+
+        app.repos[0].state = RepoState::Merging;
+        let offered = ids(&app);
+        assert!(offered.contains(&"continue") && !offered.contains(&"commit"));
+        app.repos[0].state = RepoState::Bisecting;
+        assert!(!ids(&app).contains(&"continue"));
+    }
 }

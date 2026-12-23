@@ -5136,7 +5136,7 @@ where
 ///
 /// Reads the path out of `status` rather than the diff, because an untracked
 /// file has no diff to read it from.
-fn selected_path(repo: &OpenRepo) -> Option<(Section, PathBuf)> {
+pub(crate) fn selected_path(repo: &OpenRepo) -> Option<(Section, PathBuf)> {
     let DetailPane::WorkingDirectory {
         selected: Some(row),
         ..
@@ -7829,7 +7829,8 @@ mod tests {
         for _ in 0..50 {
             let _ = app.update(Message::PaletteStepped(1));
         }
-        let last = crate::commands::matching("", Some(0), &Catalogue::default()).len() - 1;
+        let front = app.app.front();
+        let last = crate::commands::matching("", front, &Catalogue::default()).len() - 1;
         assert_eq!(app.app.palette.as_ref().unwrap().selected, last);
 
         // The old index pointed into a list that no longer exists; keeping it

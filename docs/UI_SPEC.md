@@ -830,8 +830,8 @@ accelerator is taken by the operating system before the window ever sees the key
 the default chord of a moved command would resurrect the binding they replaced, not merely describe
 it wrongly.
 
-**An entry is greyed out exactly when its command has nothing to do.** Push with no repository open
-is the case that matters, and it is the same rule that decides whether the palette's own entry does
+**An entry is greyed out exactly when its command has nothing to do.** Push with no repository open is one case,
+and Commit without a message another. It is the same rule that decides whether the palette's own entry does
 anything: the item cannot be enabled and inert. Every command is off while a question or a panel is up,
 because nothing runs behind one.
 
@@ -954,7 +954,9 @@ none, because it is believed.
 Each palette row carries the chord that also runs it, and a second test asserts every chord the
 palette prints is one the reference lists — so the palette teaches shortcuts rather than competing
 with them. A command with nothing to act on is absent from the list rather than present and inert:
-a row that does nothing when pressed reads as the application being broken.
+a row that does nothing when pressed reads as the application being broken. So *Continue* is there only while
+something is in progress and nothing is in conflict, *Push* with somewhere to push to, *Undo the last commit* and
+*Discard* with something to take back, and *Commit* when the button is on. It does what the button would.
 
 That test found three bindings nobody chose. `↑`, `↓`, `PageUp`, `PageDown` and `Tab` were matched
 on the key alone, so `Cmd+↑` moved the selection and `Cmd+Tab` cycled panes — on macOS both mean

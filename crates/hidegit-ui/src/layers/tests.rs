@@ -244,9 +244,9 @@ fn the_keyboard_goes_back_to_where_it_was(cx: &mut TestAppContext) {
 fn the_palette_filters_moves_and_runs(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.keys("secondary-p");
-    assert!(bench.drawn("command-open"));
-    bench.cx.simulate_input("commit");
-    assert!(!bench.drawn("command-open"));
+    assert!(bench.drawn("command-fetch"));
+    bench.cx.simulate_input("open");
+    assert!(!bench.drawn("command-fetch"));
     bench.keys("down down up");
     assert_eq!(bench.app(|app| app.palette.as_ref().unwrap().selected), 1);
     bench.keys("enter");
