@@ -173,6 +173,53 @@ fn pressing_the_cell_again_or_escape_closes_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_clears_the_search_before_it_closes_the_panel(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.cx.simulate_input("windows");
+    assert!(!bench.drawn("picker-row-4"));
+    bench.cx.simulate_keystrokes("escape");
+    assert!(bench.is_open() && bench.drawn("picker-row-4"));
+    bench.cx.simulate_keystrokes("escape");
+    assert!(!bench.is_open());
+}
+
+#[gpui::test]
+fn tab_stays_in_a_panel_and_the_keyboard_goes_back_to_its_button(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    for button in ["bar-repository", "bar-branch"] {
+        bench.click(button);
+        // More often than a panel has controls.
+        for key in ["tab"; 12].into_iter().chain(["shift-tab"; 12]) {
+            crate::press_keys(bench.cx, key);
+            let bar = bench.bar.clone();
+            let inside = bench.cx.update(|window, cx| match &bar.read(cx).open {
+                Some((Open::Repositories(picker) | Open::Branches(picker), _)) => {
+                    picker.read(cx).has_keyboard(window, cx)
+                }
+                _ => false,
+            });
+            assert!(inside, "{button}: {key}");
+        }
+        crate::press_keys(bench.cx, "escape");
+        assert!(!bench.is_open(), "{button}");
+        // It opens again, so the button has the keyboard.
+        crate::press_keys(bench.cx, "enter");
+        assert!(bench.is_open(), "{button}");
+        crate::press_keys(bench.cx, "escape");
+    }
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn the_keyboard_goes_back_to_the_button_of_a_menu(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync-more");
+    crate::press_keys(bench.cx, "escape enter");
+    assert!(bench.drawn("menu"));
+}
+
+#[gpui::test]
 fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");

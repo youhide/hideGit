@@ -45,7 +45,7 @@ const LEAST: f32 = 140.;
 /// What of the bar is left empty at the least.
 const GRIP: f32 = 48.;
 
-type Dismiss = Box<dyn Fn(&mut App)>;
+type Dismiss = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// Which of the bar's panels is open.
 enum Open {
@@ -239,10 +239,7 @@ impl Bar {
                 .separator()
                 .item(add)
         });
-        menu.focus_handle(cx).focus(window, cx);
-        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
-        self.open = Some((Open::Sync(menu), closed));
-        cx.notify();
+        self.show_menu(menu, Open::Sync, window, cx);
     }
 
     /// Opens the menus macOS has at the top of the screen.
@@ -251,9 +248,29 @@ impl Bar {
             let menu = Menu::new(cx);
             menus::popup(&self.model, menu, window, cx)
         });
+        self.show_menu(menu, Open::Menus, window, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        menu: Entity<Menu>,
+        what: fn(Entity<Menu>) -> Open,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = window.focused(cx).map(|focus| focus.downgrade());
         menu.focus_handle(cx).focus(window, cx);
-        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
-        self.open = Some((Open::Menus(menu), closed));
+        let closed = cx.subscribe_in(
+            &menu,
+            window,
+            move |this, _, _: &DismissEvent, window, cx| {
+                if let Some(before) = before.as_ref().and_then(|focus| focus.upgrade()) {
+                    before.focus(window, cx);
+                }
+                this.close(cx);
+            },
+        );
+        self.open = Some((what(menu), closed));
         cx.notify();
     }
 
@@ -364,12 +381,14 @@ impl Bar {
                 let this = picker.clone();
                 (
                     picker.clone().into_any_element(),
-                    Box::new(move |cx| this.update(cx, |_, cx| cx.emit(DismissEvent))),
+                    Box::new(move |window, cx| {
+                        this.update(cx, |picker, cx| picker.close(window, cx));
+                    }),
                 )
             }
             // A menu closes itself.
             Open::Sync(menu) | Open::Menus(menu) => {
-                (menu.clone().into_any_element(), Box::new(|_| {}))
+                (menu.clone().into_any_element(), Box::new(|_, _| {}))
             }
         };
         let all = window.viewport_size();
@@ -384,7 +403,9 @@ impl Bar {
                             .w(all.width)
                             .h(all.height)
                             .occlude()
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| dismiss(cx)),
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                dismiss(window, cx)
+                            }),
                     ),
                 ))
                 .child(
@@ -466,6 +487,15 @@ fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
         )
 }
 
+/// Where a cell of the bar is. A press there is not one on the title bar, and the cell
+/// has had it by then: what it opens gives the keyboard back to it.
+fn place() -> Div {
+    div()
+        .relative()
+        .h_full()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// Two lines beside an icon, the whole height of the bar.
 fn cell(
     id: impl Into<ElementId>,
@@ -493,8 +523,6 @@ fn cell(
         .focus_visible(move |style| style.border_color(theme.accent))
         .cursor_pointer()
         .hover(move |style| style.bg(theme.hover))
-        // A press on a cell is not a press on the title bar.
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon(glyph, px(16.), theme.muted))
         .child(
             div()
@@ -579,10 +607,8 @@ impl Bar {
         } else {
             0.
         };
-        div()
-            .relative()
+        place()
             .flex_none()
-            .h_full()
             .w(px(REPOSITORY_END - before))
             .child(
                 cell(
@@ -611,10 +637,8 @@ impl Bar {
             Head::Unborn { name } => ("bar.branch.unborn", name.short.clone()),
             _ => (branch_caption(repo.state), repo.head_label(text)),
         };
-        div()
-            .relative()
+        place()
             .flex_shrink(1.)
-            .h_full()
             .w(px(BRANCH_WIDTH))
             .min_w(px(LEAST))
             .border_l_1()
@@ -654,10 +678,8 @@ impl Bar {
                 .next_step(index, repo, text, theme, cx)
                 .into_any_element(),
         };
-        div()
-            .relative()
+        place()
             .flex_shrink(1.)
-            .h_full()
             .w(px(SYNC_WIDTH))
             .min_w(px(LEAST))
             .border_x_1()
@@ -723,6 +745,8 @@ impl Bar {
                     theme,
                 )
                 .flex_1()
+                // It opens nothing, so the keyboard stays where it is.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| act(window, cx)),
             )
             .child(
@@ -743,7 +767,6 @@ impl Bar {
                     .focus_visible(move |style| style.border_color(theme.accent))
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.hover))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, window, cx| this.open_sync(window, cx)))
                     .child(icon(Icon::ChevronDown, px(12.), theme.muted)),
             )

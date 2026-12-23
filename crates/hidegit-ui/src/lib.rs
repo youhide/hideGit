@@ -74,6 +74,7 @@ pub use window::run;
 pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
     menu::bind_keys(cx);
+    picker::bind_keys(cx);
     layers::bind_keys(cx);
     about::bind_keys(cx);
     // `run` asks the system. A test and a picture want everything where it ends up.

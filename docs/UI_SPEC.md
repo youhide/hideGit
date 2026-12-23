@@ -292,7 +292,7 @@ it. Without one it offers to start one.
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
 worktrees and submodules of a repository that has any. The keyboard stays in the field: `↑` and `↓` move
-through the rows, `Enter` takes one, `Esc` closes. The right button, or the `⋯` of a row, opens what else can
+through the rows, `Enter` takes one, `Esc` clears the field and then closes. The right button, or the `⋯` of a row, opens what else can
 be done to it. Under a list is the way to make what it holds.
 
 | List | Choosing one | Its menu | Under it |
