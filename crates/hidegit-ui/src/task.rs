@@ -27,7 +27,7 @@ use crate::model::Model;
 use crate::pull_request::{checks, review};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
-use crate::workspace::beside;
+use crate::workspace::{beside, one_line};
 
 const ROW: f32 = 28.;
 
@@ -367,10 +367,9 @@ impl TaskView {
                     .min_w_0()
                     .child(div().truncate().reads("task-branch", branch))
                     .child(
-                        div()
+                        one_line("task-count", many)
                             .text_xs()
-                            .text_color(theme.muted)
-                            .reads("task-count", many),
+                            .text_color(theme.muted),
                     ),
             )
             .child(
@@ -438,11 +437,13 @@ impl TaskView {
                     .on_click(press(TaskMessage::CommitAsked)),
             )
             .child(
+                // One below the other where the column is narrow.
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
-                        div().flex_1().child(
+                        div().flex_auto().max_w_full().child(
                             Button::new("task-push", say("task.push"))
                                 .icon(Icon::ArrowUp)
                                 .full_width()
@@ -451,7 +452,7 @@ impl TaskView {
                         ),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_auto().max_w_full().child(
                             Button::new("task-pulls", say("pulls.ask"))
                                 .icon(Icon::PullRequest)
                                 .full_width()

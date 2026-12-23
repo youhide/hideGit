@@ -498,3 +498,25 @@ fn a_column_leaves_before_the_name_does() {
         assert!(columns.has_remote || !columns.has_fetched, "{room}");
     }
 }
+
+#[gpui::test]
+fn the_buttons_of_a_task_stay_in_the_narrowest_column(cx: &mut TestAppContext) {
+    use hidegit_app::i18n::Catalogue;
+    use hidegit_app::layout::Layout;
+
+    for language in ["en", "pt-BR"] {
+        for width in [160., 200., 235., 300.] {
+            let mut state = sample::task();
+            state.app.text = Catalogue::for_locale(language);
+            state.app.layout = Layout::restore(width, 300.);
+            let bench = bench(cx, state);
+            for button in ["task-commit", "task-push", "task-pulls"] {
+                let button = bench.cx.debug_bounds(button).unwrap();
+                assert!(
+                    button.right() < px(width),
+                    "{language}, {width}: {button:?}"
+                );
+            }
+        }
+    }
+}

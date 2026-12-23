@@ -2,8 +2,8 @@
 //! in all of them.
 
 use gpui::{
-    App, Div, Entity, FontWeight, IntoElement, RenderOnce, Role, SharedString, Window, div,
-    prelude::*, px,
+    App, Div, ElementId, Entity, FontWeight, IntoElement, RenderOnce, Role, SharedString, Window,
+    div, prelude::*, px,
 };
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
@@ -19,7 +19,7 @@ use hidegit_core::model::{Head, MemberSummary};
 use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
 
 use crate::bar::{branch_caption, sends};
-use crate::components::{Accessible as _, Button, IconButton, Notice, Reads as _, Tone};
+use crate::components::{Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
@@ -339,6 +339,16 @@ fn outcome(
                 .on_click(move |_, window, cx| dismiss(window, cx)),
             ),
     )
+}
+
+/// Words in one line that a screen reader reads too, whole where they are cut.
+pub(crate) fn one_line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
+    let text = text.into();
+    let line = div().min_w_0().id(id).role(Role::Label);
+    line.aria_value(text.clone()).child(Cut::new("line", text))
 }
 
 /// How wide the page gets.
