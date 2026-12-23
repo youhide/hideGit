@@ -319,3 +319,31 @@ fn a_filter_that_matches_nothing_has_no_checkbox_that_does_nothing(cx: &mut Test
     bench.type_in(|view| &view.filter, "nothing is called that");
     assert!(bench.cx.debug_bounds("changes-all").is_none());
 }
+
+/// It opened at the pointer and lay over the button and what is beside it.
+#[gpui::test]
+fn the_menu_of_a_button_opens_below_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let button = bench.cx.debug_bounds("changes-stash").unwrap();
+    bench.click("changes-stash");
+    let menu = bench.cx.debug_bounds("menu").expect("it is open");
+    assert!(menu.top() >= button.bottom(), "{menu:?} {button:?}");
+}
+
+/// "Delete…" is in that menu, and the row that was lit was another one.
+#[gpui::test]
+fn the_file_that_a_menu_is_about_is_known_until_it_closes(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let about = |bench: &mut Bench<'_>| {
+        bench
+            .view
+            .read_with(bench.cx, |view, _| view.menu_of.clone())
+    };
+    bench.press("change-1", MouseButton::Right);
+    assert_eq!(about(&mut bench), Some("notes.txt".into()));
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.run_until_parked();
+    assert_eq!(about(&mut bench), None);
+    bench.click("changes-stash");
+    assert_eq!(about(&mut bench), None);
+}

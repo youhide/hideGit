@@ -414,8 +414,10 @@ checkbox above them all does the same for every file shown, which with a filter 
   them.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
+- Everything that scrolls here, the files, a diff and a blame, has a thin bar over its edge while the pointer is over it.
 - The right button opens the file's menu: stage, unstage, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
+  The row it was opened for stays lit.
   What is staged survives a discard, so a file that is staged whole has nothing to discard.
 - Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
   deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
@@ -1000,8 +1002,8 @@ formula serves a dark theme and a light one, and purple is the accent.
 
 - **Every promise about contrast is tested, for both themes.** Text meets WCAG AA (4.5:1) on every surface it is
   written on, code on the background of an added, removed or selected line, and ink on a filled button. A colour
-  that falls short is moved toward white or black only as far as it takes. Placeholders and section captions
-  are below that on purpose, and nothing the reader needs is written in them.
+  that falls short is moved toward white or black only as far as it takes. The words in an
+  empty field are text like any other, because some fields have no other name.
 - **Graph lanes stay apart** under deuteranopia and protanopia, and stand out from the window and from the
   selected row. Their order was chosen by measuring. A graph that is unreadable for 8% of men is a broken graph.
 - **Colour is never the only carrier of meaning.** Added and removed lines, checks and conflicts all have a sign

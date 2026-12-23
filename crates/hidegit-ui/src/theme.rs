@@ -199,9 +199,6 @@ pub struct Theme {
     pub text: Hsla,
     /// Secondary text and icons.
     pub muted: Hsla,
-    /// Placeholders and section captions. Below AA by design: nothing the
-    /// reader needs may be written in it.
-    pub faint: Hsla,
     /// The edge of what is nothing but an edge: an empty checkbox, a switch that is off.
     pub control: Hsla,
     /// The primary action, focus and "on".
@@ -373,7 +370,6 @@ struct Tokens {
     divider: Rgb,
     text: Rgb,
     muted: Rgb,
-    faint: Rgb,
     control: Rgb,
     accent: Rgb,
     accent_text: Rgb,
@@ -414,7 +410,6 @@ impl Tokens {
             divider: neutral(0.25),
             text: fg,
             muted: on_surface(neutral(0.62)),
-            faint: neutral(0.38),
             control: neutral(0.38).readable_on(&surfaces, GRAPHIC_CONTRAST),
             accent,
             accent_text: on_surface(accent),
@@ -446,7 +441,6 @@ impl From<Tokens> for Theme {
             divider: tokens.divider.into(),
             text: tokens.text.into(),
             muted: tokens.muted.into(),
-            faint: tokens.faint.into(),
             control: tokens.control.into(),
             accent: tokens.accent.into(),
             accent_text: tokens.accent_text.into(),

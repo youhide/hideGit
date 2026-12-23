@@ -151,7 +151,9 @@ impl Render for Areas {
                     .gap_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(if is_on { theme.accent } else { theme.border })
+                    .border_color(theme.border)
+                    // Not with its edge, which says where the keyboard is.
+                    .when(is_on, |button| button.bg(theme.selection))
                     .text_xs()
                     .text_color(if is_on { theme.text } else { theme.muted })
                     .cursor_pointer()

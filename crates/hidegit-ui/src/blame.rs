@@ -20,6 +20,7 @@ use crate::changes::one_line;
 use crate::code::{self, Line};
 use crate::components::{Button, Reads as _};
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::{ActiveTheme, CODE_LINE, MONOSPACE, Theme};
 
 /// Room for a short hash, a name and how long ago.
@@ -110,7 +111,8 @@ impl Blame {
         self.blocks = blocks;
         self.theme = theme;
         if of != self.of {
-            self.list.reset(self.lines.len());
+            self.list
+                .reset_with_uniform_height(self.lines.len(), px(CODE_LINE));
             self.of = of;
         }
     }
@@ -207,11 +209,12 @@ impl Blame {
 }
 
 impl Render for Blame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         if self.theme != theme {
             self.refresh(cx);
         }
+        let bar = scroll::bar("blame-bar", self.list.clone(), theme, window, cx);
         let text = &self.model.read(cx).state().app.text;
         let base = div()
             .debug_selector(|| "blame".into())
@@ -256,6 +259,7 @@ impl Render for Blame {
             div()
                 .flex_1()
                 .min_h_0()
+                .relative()
                 .text_size(px(12.))
                 .line_height(px(CODE_LINE))
                 .child(
@@ -264,7 +268,8 @@ impl Render for Blame {
                         cx.processor(|this, at, _, cx| this.row(at, cx)),
                     )
                     .size_full(),
-                ),
+                )
+                .child(bar),
         )
     }
 }

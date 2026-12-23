@@ -2,7 +2,7 @@
 //! is Git's index, and the commit composer always underneath.
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, Hsla,
@@ -27,10 +27,13 @@ use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::outside;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
 
 const ROW: f32 = 28.;
+/// Three whole lines of 23 with what is around them, or it would cut one in half.
+const DESCRIPTION: f32 = 80.;
 
 pub struct Changes {
     model: Entity<Model>,
@@ -46,6 +49,8 @@ pub struct Changes {
     count: usize,
     scroll: UniformListScrollHandle,
     menu: Option<(Entity<Menu>, Subscription)>,
+    /// The file that menu is about.
+    menu_of: Option<PathBuf>,
     _subscriptions: [Subscription; 4],
 }
 
@@ -103,6 +108,7 @@ impl Changes {
             count: 0,
             scroll: UniformListScrollHandle::new(),
             menu: None,
+            menu_of: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -298,9 +304,10 @@ impl Changes {
             }
         });
         self.show_menu(menu, window, cx);
+        self.menu_of = Some(file.path.clone());
     }
 
-    /// Opens the ways to stash what is listed, under the button at `at`.
+    /// Opens the ways to stash what is listed, below the button at `at`.
     fn open_stashes(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
         let Some(repo) = state.active_repo() else {
@@ -323,9 +330,11 @@ impl Changes {
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
+            this.menu_of = None;
             cx.notify();
         });
         self.menu = Some((menu, closed));
+        self.menu_of = None;
         cx.notify();
     }
 
@@ -423,6 +432,8 @@ impl Changes {
             .map(|this| {
                 if open {
                     this.bg(theme.selection)
+                } else if self.menu_of.as_ref() == Some(&file.path) {
+                    this.bg(theme.hover)
                 } else {
                     this.hover(move |style| style.bg(theme.hover))
                 }
@@ -495,11 +506,11 @@ impl Changes {
         let stash = stashes.then(|| {
             let label = text.get("changes.stash").to_owned();
             let button = IconButton::new("changes-stash", Icon::Stash, label);
-            button.open(self.menu.is_some()).on_click(cx.listener(
-                |this, event: &gpui::ClickEvent, window, cx| {
-                    this.open_stashes(event.position(), window, cx);
-                },
-            ))
+            let is_open = self.menu.is_some() && self.menu_of.is_none();
+            let this = cx.entity();
+            button.open(is_open).opens(move |at, window, cx| {
+                this.update(cx, |this, cx| this.open_stashes(at, window, cx));
+            })
         });
         let repo = state.active_repo();
         let has_areas = repo.is_some_and(|repo| !repo.areas.is_empty());
@@ -607,7 +618,7 @@ impl Changes {
             .border_t_1()
             .border_color(theme.border)
             .child(self.subject.clone())
-            .child(div().h(px(72.)).child(self.body.clone()))
+            .child(div().h(px(DESCRIPTION)).child(self.body.clone()))
             .child(
                 div()
                     .flex()
@@ -853,7 +864,15 @@ impl Render for Changes {
                     .aria_size_of_set(count)
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .child(rows)
+                    .child(scroll::bar(
+                        "changes-bar",
+                        self.scroll.clone(),
+                        theme,
+                        window,
+                        cx,
+                    ))
                     .into_any_element()
             })
             .child(composer)

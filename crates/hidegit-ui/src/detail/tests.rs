@@ -218,7 +218,7 @@ fn the_view_goes_from_one_column_to_two(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_clears_the_filter_and_then_leaves_it(cx: &mut TestAppContext) {
-    let mut bench = bench(cx, sample::commit());
+    let bench = bench(cx, sample::commit());
     bench.view.update_in(bench.cx, |view, window, cx| {
         view.filter.focus_handle(cx).focus(window, cx);
     });

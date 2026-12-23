@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AccessibleAction, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity,
-    Focusable as _, FontWeight, Hsla, Image, IntoElement, ListAlignment, ListOffset, ListState,
+    Focusable as _, FontWeight, Image, IntoElement, ListAlignment, ListOffset, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful,
     Subscription, Task, Window, div, list, prelude::*, px,
 };
@@ -31,6 +31,7 @@ use crate::model::Model;
 use crate::motion;
 use crate::outside;
 use crate::pictures::{framed, image};
+use crate::scroll;
 use crate::shell::wide;
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 
@@ -195,7 +196,8 @@ impl DiffView {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.rows = diff::rows(self.hunks(), self.mode);
-        self.list.reset(self.rows.len());
+        self.list
+            .reset_with_uniform_height(self.rows.len(), px(CODE_LINE));
         let last = self
             .hunks()
             .iter()
@@ -453,6 +455,7 @@ impl DiffView {
         };
         let gutter = div()
             .id((name, at))
+            .group(name)
             .debug_selector(|| format!("{name}-{at}"))
             .flex()
             .flex_none()
@@ -466,7 +469,7 @@ impl DiffView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(changed, |cell| cell.child(tick(picked, theme))),
+                        .when(changed, |cell| cell.child(tick(picked, name, theme))),
                 )
             })
             .children(numbers)
@@ -588,8 +591,7 @@ impl DiffView {
             .relative()
             .w_full()
             .h(px(32.))
-            .pl_3()
-            .pr_2()
+            .px_3()
             .flex()
             .items_center()
             .gap_2()
@@ -710,8 +712,7 @@ impl DiffView {
         let whole = path.to_path_buf();
         let more = IconButton::new("diff-more", Icon::More, text.get("diff.more").to_owned())
             .open(self.menu.is_some())
-            .on_click(move |event, window, cx| {
-                let at = event.position();
+            .opens(move |at, window, cx| {
                 this.update(cx, |this, cx| {
                     this.open_file_menu(whole.clone(), blamed_at, at, window, cx);
                 });
@@ -834,10 +835,12 @@ impl DiffView {
             .child(close)
     }
 
-    fn lines_of_it(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn lines_of_it(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let bar = scroll::bar("diff-bar", self.list.clone(), cx.theme(), window, cx);
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .text_size(px(CODE))
             .line_height(px(CODE_LINE))
             .on_mouse_up(
@@ -851,6 +854,7 @@ impl DiffView {
                 )
                 .size_full(),
             )
+            .child(bar)
     }
 
     /// How wide it is. Worked out and not measured, so that it is right at once when
@@ -968,7 +972,7 @@ impl Render for DiffView {
             return base.child(header).child(match instead {
                 Err(reading) => reading,
                 Ok(Some(instead)) => said(instead, theme).into_any_element(),
-                Ok(None) => self.lines_of_it(cx).into_any_element(),
+                Ok(None) => self.lines_of_it(window, cx).into_any_element(),
             });
         }
 
@@ -1017,7 +1021,7 @@ impl Render for DiffView {
             .child(match (&self.pictures, instead) {
                 (Some(both), _) => compared(both, text, theme).into_any_element(),
                 (None, Some(instead)) => said(instead, theme).into_any_element(),
-                (None, None) => self.lines_of_it(cx).into_any_element(),
+                (None, None) => self.lines_of_it(window, cx).into_any_element(),
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
@@ -1129,19 +1133,23 @@ pub fn being_read(what: String, theme: Theme) -> impl IntoElement {
         .child(div().reads("said", what))
 }
 
-fn tick(picked: bool, theme: Theme) -> impl IntoElement {
-    let edge: Hsla = if picked { theme.accent } else { theme.muted };
+/// The box in the margin of a changed line. All of the margin in `group` can be pressed.
+fn tick(picked: bool, group: &'static str, theme: Theme) -> impl IntoElement {
+    let edge = if picked { theme.accent } else { theme.muted };
     div()
-        .size(px(13.))
+        .size(px(14.))
         .rounded_sm()
         .border_1()
         .border_color(edge)
+        .when(!picked, |tick| {
+            tick.group_hover(group, move |tick| tick.border_color(theme.accent))
+        })
         .flex()
         .items_center()
         .justify_center()
         .when(picked, |tick| {
             tick.bg(theme.accent)
-                .child(icon(Icon::Check, px(9.), theme.on_accent))
+                .child(icon(Icon::Check, px(10.), theme.on_accent))
         })
 }
 
