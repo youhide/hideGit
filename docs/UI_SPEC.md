@@ -215,6 +215,10 @@ no row, because it is in the bar, and its own changes are one view further. The 
 overview, where it would be taken for one that commits to all of them. In a column that is too narrow for the three
 words they are icons, which a tooltip names.
 
+Where the table is narrow, the name of the repository keeps its room: the column that says when it was fetched is left
+out first, then the branch is cut, and then what there is to push and to pull is left out. A heading is there when its
+column is.
+
 The line above the table counts repositories, not commits: how many have changes, how many have something to push and
 how many something to pull. A branch the remote does not know counts as something to push. Each part narrows the table
 to those it counts, and again shows all of them.

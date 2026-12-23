@@ -1,7 +1,10 @@
 //! A workspace at a glance: a row for each repository in it, and what there is to do
 //! in all of them.
 
-use gpui::{App, Div, Entity, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    App, Div, Entity, FontWeight, IntoElement, RenderOnce, Role, SharedString, Window, div,
+    prelude::*, px,
+};
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{ErrorKind, Message, RepoMessage, UiError};
@@ -28,6 +31,51 @@ const BRANCH: f32 = 168.;
 const CHANGES: f32 = 84.;
 const REMOTE: f32 = 112.;
 const FETCHED: f32 = 80.;
+/// What the name has at the least, and the branch.
+const NAME_LEAST: f32 = 112.;
+const BRANCH_LEAST: f32 = 80.;
+/// Between two columns, and what a row has beside them: its edges and the icon.
+const GAP: f32 = 12.;
+const AROUND: f32 = 24. + 16.;
+
+/// The columns that there is room for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Columns {
+    branch: f32,
+    has_remote: bool,
+    has_fetched: bool,
+}
+
+impl Columns {
+    /// Without a name the rest says nothing, so the others give way to it: first when it
+    /// was fetched, then a part of the branch, and then what there is to push and to pull.
+    fn within(room: f32) -> Self {
+        let left = |remote: f32, fetched: f32| {
+            let others = CHANGES + GAP + remote + fetched;
+            room - AROUND - 2. * GAP - NAME_LEAST - others
+        };
+        let (remote, fetched) = (REMOTE + GAP, FETCHED + GAP);
+        let has_fetched = left(remote, fetched) >= BRANCH;
+        let has_remote = has_fetched || left(remote, 0.) >= BRANCH_LEAST;
+        let branch = match (has_remote, has_fetched) {
+            (_, true) => BRANCH,
+            (true, false) => left(remote, 0.),
+            (false, false) => left(0., 0.),
+        };
+        Self {
+            branch: branch.clamp(BRANCH_LEAST, BRANCH),
+            has_remote,
+            has_fetched,
+        }
+    }
+
+    /// All of them but the name, for what is said in place of them.
+    fn together(self) -> f32 {
+        let remote = if self.has_remote { REMOTE + GAP } else { 0. };
+        let fetched = if self.has_fetched { FETCHED + GAP } else { 0. };
+        self.branch + GAP + CHANGES + remote + fetched
+    }
+}
 
 /// The branch, or the operation that is not finished.
 fn at(summary: &MemberSummary, text: &Catalogue) -> String {
@@ -293,6 +341,9 @@ fn outcome(
     )
 }
 
+/// How wide the page gets.
+const PAGE: f32 = 860.;
+
 /// What the column says beside the overview, where the changes of the outer repository
 /// would be taken for those of all.
 pub(crate) fn beside(text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
@@ -304,14 +355,42 @@ pub(crate) fn beside(text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
         .reads("workspace-beside", text.get("workspace.choose").to_owned())
 }
 
-pub(crate) fn overview(
+/// The page of the workspace on screen.
+#[derive(IntoElement)]
+pub(crate) struct Overview {
+    model: Entity<Model>,
+}
+
+impl Overview {
+    pub(crate) fn new(model: Entity<Model>) -> Self {
+        Self { model }
+    }
+}
+
+impl RenderOnce for Overview {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = &self.model.read(cx).state().app;
+        let beside = state.layout.sidebar() + 1.;
+        let width = f32::from(window.viewport_size().width) - beside;
+        let page = state.overview_shown();
+        page.map(|workspace| overview(&self.model, workspace, state, width, cx))
+            .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+    }
+}
+
+/// `width` is what is beside the column.
+fn overview(
     model: &Entity<Model>,
     workspace: &Workspace,
     state: &State,
+    width: f32,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let text = &state.text;
+    // Where there is little room it is for the table.
+    let edge = if width < 480. { 12. } else { 24. };
+    let columns = Columns::within((width - 2. * edge).min(PAGE));
     let head = |width: Option<f32>, key: &str| {
         column(width).child(SharedString::from(text.get(key).to_owned()))
     };
@@ -321,7 +400,7 @@ pub(crate) fn overview(
         let name = workspace.name_of(&member.path);
         div()
             .when(line > 0, |row| row.border_t_1().border_color(theme.border))
-            .child(row(model, index, member, name, state, theme))
+            .child(row(model, index, member, name, columns, state, theme))
     });
     // What is not there needs nothing that the table can be narrowed to.
     let is_all = state.need(workspace).is_none();
@@ -346,20 +425,23 @@ pub(crate) fn overview(
     let page = div()
         .debug_selector(|| "workspace".into())
         .w_full()
-        .max_w(px(860.))
+        .max_w(px(PAGE))
         .flex()
         .flex_col()
         .text_sm()
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_4()
+                .gap_x_4()
+                .gap_y_2()
                 .child(
                     div()
-                        .flex_1()
+                        .flex_auto()
                         .min_w_0()
+                        .max_w_full()
                         .truncate()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -387,10 +469,14 @@ pub(crate) fn overview(
                 // Where the icon of a row is.
                 .child(div().flex_none().w(px(16.)))
                 .child(head(None, "workspace.column.repository"))
-                .child(head(Some(BRANCH), "workspace.column.branch"))
+                .child(head(Some(columns.branch), "workspace.column.branch"))
                 .child(head(Some(CHANGES), "workspace.column.changes"))
-                .child(head(Some(REMOTE), "workspace.column.remote"))
-                .child(head(Some(FETCHED), "workspace.column.fetched")),
+                .when(columns.has_remote, |heads| {
+                    heads.child(head(Some(REMOTE), "workspace.column.remote"))
+                })
+                .when(columns.has_fetched, |heads| {
+                    heads.child(head(Some(FETCHED), "workspace.column.fetched"))
+                }),
         )
         .child(
             div()
@@ -412,7 +498,8 @@ pub(crate) fn overview(
         .flex()
         .flex_col()
         .items_center()
-        .p_6()
+        .py_6()
+        .px(px(edge))
         .child(page)
 }
 
@@ -711,6 +798,7 @@ fn row(
     index: usize,
     member: &Member,
     name: String,
+    columns: Columns,
     state: &State,
     theme: Theme,
 ) -> impl IntoElement + use<> {
@@ -729,14 +817,14 @@ fn row(
     let (cells, heard): (Vec<Div>, String) = match summary {
         None => {
             let reading = say("workspace.reading");
-            let cell = column(Some(BRANCH + CHANGES + REMOTE + FETCHED + 36.));
+            let cell = column(Some(columns.together()));
             (
                 vec![cell.text_color(theme.muted).child(reading.clone())],
                 reading,
             )
         }
         Some(Err(error)) => {
-            let cell = column(Some(BRANCH + CHANGES + REMOTE + FETCHED + 36.));
+            let cell = column(Some(columns.together()));
             let why = trouble(&error, text);
             (vec![cell.text_color(theme.danger).child(why.clone())], why)
         }
@@ -763,18 +851,19 @@ fn row(
                 Some(Drift::Apart { ahead, behind }) => remote.child(arrows(ahead, behind, theme)),
                 _ => remote.children(drifted),
             };
-            let cells = vec![
-                quiet(column(Some(BRANCH)), false)
-                    .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning))
-                    .child(at),
-                quiet(column(Some(CHANGES)), summary.changes == 0)
-                    .when(summary.changes > 0, |cell| cell.text_color(theme.warning))
-                    .child(changed),
-                quiet(remote, !is_apart),
+            let branch = column(Some(columns.branch))
+                .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning))
+                .child(at);
+            let changed = quiet(column(Some(CHANGES)), summary.changes == 0)
+                .when(summary.changes > 0, |cell| cell.text_color(theme.warning))
+                .child(changed);
+            let remote = columns.has_remote.then(|| quiet(remote, !is_apart));
+            let fetched = columns.has_fetched.then(|| {
                 quiet(column(Some(FETCHED)), true)
-                    .child(fetched.unwrap_or_else(|| say("workspace.not-known"))),
-            ];
-            (cells, heard)
+                    .child(fetched.unwrap_or_else(|| say("workspace.not-known")))
+            });
+            let cells = [branch, changed].into_iter().chain(remote).chain(fetched);
+            (cells.collect(), heard)
         }
     };
     let note = member.step.as_ref().and_then(|step| Note::of(step, state));
@@ -791,7 +880,12 @@ fn row(
             (Some(Step::UnderWay(_)), _) | (None, true) => motion::spinner(px(16.), theme.accent),
             _ => icon(Icon::Folder, px(16.), theme.muted),
         })
-        .child(column(None).font_weight(FontWeight::MEDIUM).child(name))
+        .child(
+            column(None)
+                .debug_selector(|| format!("workspace-name-{index}"))
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+        )
         .children(cells);
     div()
         .id(("workspace-member", index))

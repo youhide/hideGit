@@ -372,7 +372,7 @@ impl Shell {
             if around.doing.open.is_some() {
                 return self.task_diff.clone().into_any_element();
             }
-            return workspace::overview(&self.model, around, state, cx).into_any_element();
+            return workspace::Overview::new(self.model.clone()).into_any_element();
         }
         if repo.resolving().is_some() {
             return self.resolver.clone().into_any_element();

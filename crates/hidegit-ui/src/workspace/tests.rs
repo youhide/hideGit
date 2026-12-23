@@ -456,3 +456,45 @@ fn the_view_that_is_chosen_is_the_way_back_from_what_is_over_it(cx: &mut TestApp
     let last = format!("{:?}", bench.last());
     assert!(last.contains("Selected(WorkingDirectory)"), "{last}");
 }
+
+#[gpui::test]
+fn a_row_says_which_repository_it_is_in_the_smallest_window(cx: &mut TestAppContext) {
+    use hidegit_app::i18n::Catalogue;
+    use hidegit_app::layout::Layout;
+
+    for language in ["en", "pt-BR"] {
+        for (width, column) in [(900., 300.), (900., 520.), (1040., 300.), (1040., 520.)] {
+            let mut state = sample::workspace();
+            state.app.text = Catalogue::for_locale(language);
+            state.app.layout = Layout::restore(column, 300.);
+            let bench = bench(cx, state);
+            bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+            bench.cx.run_until_parked();
+            let case = format!("{language}, {width} with {column}");
+            let row = bench.cx.debug_bounds("workspace-member-1").unwrap();
+            assert!(row.right() <= px(width), "{case}: {row:?}");
+            let name = bench.cx.debug_bounds("workspace-name-1").unwrap();
+            assert!(name.size.width >= px(100.), "{case}: {name:?}");
+        }
+    }
+}
+
+#[test]
+fn a_column_leaves_before_the_name_does() {
+    let all = Columns::within(PAGE);
+    assert_eq!(
+        (all.branch, all.has_remote, all.has_fetched),
+        (BRANCH, true, true)
+    );
+    for room in 300..860 {
+        #[allow(clippy::cast_precision_loss)]
+        let room = room as f32;
+        let columns = Columns::within(room);
+        let name = room - AROUND - 2. * GAP - columns.together();
+        assert!(
+            name >= NAME_LEAST || columns.branch <= BRANCH_LEAST,
+            "{room}"
+        );
+        assert!(columns.has_remote || !columns.has_fetched, "{room}");
+    }
+}
