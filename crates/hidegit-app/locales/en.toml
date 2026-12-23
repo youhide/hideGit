@@ -731,6 +731,7 @@
 "diff.pick-line" = "Pick this line"
 "diff.unified" = "Show one column"
 "diff.side-by-side" = "Show side by side"
+"diff.no-room" = "One column, because two do not fit here"
 "diff.no-newline" = "No newline at the end of the file"
 "diff.more" = "Actions for this file"
 "diff.copy-line" = "Copy line"

@@ -166,3 +166,46 @@ fn a_diff_no_grammar_survives_is_shown_plain_whichever_thread_finds_out(cx: &mut
         });
     }
 }
+
+/// Each half had a word or two to a line beside the files of a commit.
+#[gpui::test]
+fn two_columns_that_do_not_fit_are_one_and_come_back(cx: &mut TestAppContext) {
+    let mut state = with(long("x"));
+    state.app.repos[0].diff_mode = DiffMode::SideBySide;
+    let (model, view, cx) = bench(cx, state);
+    let column = model.read_with(cx, |model, _| model.state().app.layout.sidebar());
+    let drawn = |cx: &mut VisualTestContext, room: f32| {
+        cx.simulate_resize(gpui::size(px(column + 1. + room), px(400.)));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            let top = view.rows[view.list.logical_scroll_top().item_ix];
+            (view.mode, top)
+        })
+    };
+    assert_eq!(drawn(cx, 800.).0, DiffMode::SideBySide);
+    step(&model, 2, cx);
+    let hunk = Row::Hunk(2);
+    assert_eq!(drawn(cx, 800.), (DiffMode::SideBySide, hunk));
+    assert_eq!(drawn(cx, 699.), (DiffMode::Unified, hunk));
+    // Held at the limit, it does not go back and forth.
+    assert_eq!(drawn(cx, 701.), (DiffMode::Unified, hunk));
+    assert_eq!(drawn(cx, 724.), (DiffMode::SideBySide, hunk));
+    assert_eq!(drawn(cx, 701.), (DiffMode::SideBySide, hunk));
+    let chosen = model.read_with(cx, |model, _| model.state().app.repos[0].diff_mode);
+    assert_eq!(chosen, DiffMode::SideBySide);
+}
+
+/// In the middle of a hunk too, where the rows of the two are not the same ones.
+#[test]
+fn a_line_is_found_again_in_the_other_way_to_draw_it() {
+    let hunks = long("x");
+    let FileDiffContent::Text { hunks } = &hunks.content else {
+        panic!("it has lines");
+    };
+    let [one, two] = [DiffMode::Unified, DiffMode::SideBySide].map(|mode| diff::rows(hunks, mode));
+    for (from, to) in [(&one, &two), (&two, &one)] {
+        for row in from {
+            assert!(to.iter().any(|other| meet(*row, *other)), "{row:?}");
+        }
+    }
+}

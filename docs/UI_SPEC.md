@@ -562,6 +562,10 @@ A question that names files puts each on a line of its own, five at most and the
 
 Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 
+Side by side needs 700px for the diff, whatever the window has: less, and each half has under forty letters to a line.
+Below that it is drawn in one column, the button for it is off and its tooltip says why, and the choice stays as it is.
+At 724px the two columns are back. The line at the top, the hunk and the lines that are picked stay the same.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ crates/hidegit-core/src/patch.rs          +91 −0     [⇄] [⊞]    │

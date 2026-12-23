@@ -40,6 +40,13 @@ use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
 /// How much room the name of the file has at least beside what can be done with it.
 const NAME: f32 = 170.;
 
+/// Side by side needs this much, or each half has fewer than forty letters to a line and
+/// words are broken in two.
+const TWO_COLUMNS: f32 = 700.;
+/// How much more it takes to get them back. A divider held at the limit would switch with
+/// every pixel.
+const AND_BACK: f32 = 24.;
+
 /// The line numbers and the text of one side of a side-by-side diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
@@ -67,7 +74,10 @@ pub struct DiffView {
     section: Option<Section>,
     /// The two versions of a picture, ready to draw.
     pictures: Option<[Option<Arc<Image>>; 2]>,
+    /// How somebody wants it, and how it is drawn: in one column where two do not fit.
+    chosen: DiffMode,
     mode: DiffMode,
+    is_narrow: bool,
     rows: Vec<Row>,
     lines: Vec<Vec<Line>>,
     /// The widest line number, in digits.
@@ -109,7 +119,9 @@ impl DiffView {
             file: None,
             section: None,
             pictures: None,
+            chosen: DiffMode::Unified,
             mode: DiffMode::Unified,
+            is_narrow: false,
             rows: Vec::new(),
             lines: Vec::new(),
             digits: 1,
@@ -157,7 +169,7 @@ impl DiffView {
             self.rebuild(cx);
             return;
         };
-        let mode = repo.diff_mode;
+        let chosen = repo.diff_mode;
         let (now, hunk, section, pictures) = match self.is_task {
             true => {
                 let open = self.task_file(cx).and_then(|open| open.diff.as_ref());
@@ -172,8 +184,11 @@ impl DiffView {
         if pictures != self.pictures {
             self.pictures = pictures;
         }
-        if now == self.file.as_ref() && mode == self.mode && section == self.section {
-            if hunk != self.hunk {
+        if now == self.file.as_ref() && section == self.section {
+            let goes_to = (hunk != self.hunk).then_some(hunk);
+            self.chosen = chosen;
+            self.arrange();
+            if let Some(hunk) = goes_to {
                 self.hunk = hunk;
                 self.reveal_hunk();
             }
@@ -183,17 +198,70 @@ impl DiffView {
         // The same file read again keeps its place. Staging a hunk must not
         // send the reader back to the top.
         let path = |file: Option<&FileDiff>| file.map(|file| file.path.clone());
-        let same = path(now) == path(self.file.as_ref()) && mode == self.mode;
+        let same = path(now) == path(self.file.as_ref());
+        let file = now.cloned();
+        self.chosen = chosen;
+        self.arrange();
         let top = same.then(|| self.list.logical_scroll_top());
-        self.file = now.cloned();
+        self.file = file;
         self.section = section;
-        self.mode = mode;
         self.hunk = hunk;
         self.drag = None;
         self.rebuild(cx);
         if let Some(top) = top {
             self.list.scroll_to(top);
         }
+    }
+
+    /// Goes from one column to two or back, if it has to, with the same line at the top.
+    fn arrange(&mut self) {
+        let mode = match self.is_narrow {
+            true => DiffMode::Unified,
+            false => self.chosen,
+        };
+        if mode == self.mode {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        let was = self.rows.get(top.item_ix).copied();
+        self.mode = mode;
+        self.rows = diff::rows(self.hunks(), mode);
+        self.list
+            .reset_with_uniform_height(self.rows.len(), px(CODE_LINE));
+        // It is a place in the rows that are gone.
+        self.drag = None;
+        let now = was.and_then(|was| self.rows.iter().position(|now| meet(was, *now)));
+        if let Some(item_ix) = now {
+            // The line may be a shorter one now.
+            let offset_in_item = top.offset_in_item.min(px(CODE_LINE - 1.));
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+        }
+    }
+
+    /// Whether two columns fit, for a diff that is `room` wide.
+    fn fit(&mut self, room: f32) {
+        let needed = match self.is_narrow {
+            true => TWO_COLUMNS + AND_BACK,
+            false => TWO_COLUMNS,
+        };
+        self.is_narrow = room < needed;
+        self.arrange();
+    }
+
+    /// The button that goes from one column to two and back.
+    fn mode_button(&self, text: &Catalogue) -> IconButton {
+        let (glyph, key) = match (self.is_narrow, self.mode) {
+            (true, _) => (Icon::Columns, "diff.no-room"),
+            (false, DiffMode::SideBySide) => (Icon::Rows, "diff.unified"),
+            (false, DiffMode::Unified) => (Icon::Columns, "diff.side-by-side"),
+        };
+        let model = self.model.clone();
+        IconButton::new("diff-mode", glyph, text.get(key).to_owned())
+            .disabled(self.is_narrow)
+            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx))
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -694,15 +762,7 @@ impl DiffView {
             )
         });
 
-        let side_by_side = self.mode == DiffMode::SideBySide;
-        let (glyph, key) = if side_by_side {
-            (Icon::Rows, "diff.unified")
-        } else {
-            (Icon::Columns, "diff.side-by-side")
-        };
-        let model = self.model.clone();
-        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
-            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        let mode = self.mode_button(text);
         // A file that is new here has no history to blame.
         let blamed_at = match (&repo.detail, status) {
             (_, Some(ChangeStatus::Added | ChangeStatus::Deleted) | None) => None,
@@ -782,14 +842,7 @@ impl DiffView {
         let path = open.file.display().to_string();
         let (folder, name) = split(&open.file);
         let (added, removed) = self.file.as_ref().map(diff::counts).unwrap_or_default();
-        let side_by_side = self.mode == DiffMode::SideBySide;
-        let (glyph, key) = match side_by_side {
-            true => (Icon::Rows, "diff.unified"),
-            false => (Icon::Columns, "diff.side-by-side"),
-        };
-        let model = self.model.clone();
-        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
-            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        let mode = self.mode_button(text);
         let model = self.model.clone();
         let close = IconButton::new(
             "task-file-close",
@@ -895,6 +948,17 @@ impl DiffView {
     }
 }
 
+/// Whether two rows, one of each way to draw a diff, have a line in common.
+fn meet(one: Row, other: Row) -> bool {
+    match (one, other) {
+        (Row::Hunk(one), Row::Hunk(other)) => one == other,
+        (Row::Line(line), Row::Pair(old, new)) | (Row::Pair(old, new), Row::Line(line)) => {
+            old == Some(line) || new == Some(line)
+        }
+        _ => false,
+    }
+}
+
 /// How wide what is read of a file is. Worked out and not measured, so that it is right at
 /// once when the window or a divider changes it.
 pub(crate) fn room(state: &State, repo: &OpenRepo, window: &Window) -> f32 {
@@ -937,6 +1001,10 @@ impl Render for DiffView {
         let theme = cx.theme();
         if theme != self.theme {
             self.colour(cx);
+        }
+        let state = &self.model.read(cx).state().app;
+        if let Some(room) = state.active_repo().map(|repo| room(state, repo, window)) {
+            self.fit(room);
         }
         let app = &self.model.read(cx).state().app;
         let text = &app.text;

@@ -712,6 +712,7 @@
 "diff.pick-line" = "Selecionar esta linha"
 "diff.unified" = "Mostrar em uma coluna"
 "diff.side-by-side" = "Mostrar lado a lado"
+"diff.no-room" = "Uma coluna, porque duas não cabem aqui"
 "diff.no-newline" = "Sem quebra de linha no fim do arquivo"
 "diff.more" = "Ações para este arquivo"
 "diff.copy-line" = "Copiar linha"
