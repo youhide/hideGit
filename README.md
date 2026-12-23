@@ -24,6 +24,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > hideGit is young, and already does ordinary work every day. 0.2.0 is about
 > [several repositories](./docs/releases/0.2.0.md) that belong together: see them as one, and take a change through all
 > of them.
+> [0.2.1](./docs/releases/0.2.1.md) goes over every screen, and repairs what was wrong with the keyboard, in small
+> windows and in the questions that hideGit asks.
 >
 > **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
 > up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it
