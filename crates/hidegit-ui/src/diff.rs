@@ -22,9 +22,9 @@ use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
-use crate::changes::split;
+use crate::changes::{path, split};
 use crate::code::{self, Line};
-use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented};
+use crate::components::{Accessible as _, Button, Cut, IconButton, Reads as _, Segmented};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -726,16 +726,11 @@ impl DiffView {
             .child(
                 div()
                     .min_w_0()
-                    .flex()
-                    .child(
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .child(before),
-                    )
-                    .child(div().flex_none().max_w_full().truncate().child(name))
+                    .child(Cut::new("path", whole_path.clone()).drawn(self::path(
+                        Some(before),
+                        name,
+                        theme,
+                    )))
                     .debug_selector(|| "diff-path".into())
                     .id("diff-path")
                     .role(Role::Heading)
@@ -826,7 +821,7 @@ impl DiffView {
                             .flex()
                             .gap_2()
                             .child(div().flex_none().text_color(theme.muted).child(owner))
-                            .child(div().min_w_0().truncate().child(path))
+                            .child(Cut::new("path", path).min_w_0())
                             .id("diff-path")
                             .role(Role::Heading)
                             .aria_label(heard),

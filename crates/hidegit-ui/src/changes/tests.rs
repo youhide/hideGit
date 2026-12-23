@@ -311,3 +311,11 @@ fn the_words_beside_a_checkbox_tick_it_too(cx: &mut TestAppContext) {
         ]
     ));
 }
+
+#[gpui::test]
+fn a_filter_that_matches_nothing_has_no_checkbox_that_does_nothing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    assert!(bench.cx.debug_bounds("changes-all").is_some());
+    bench.type_in(|view| &view.filter, "nothing is called that");
+    assert!(bench.cx.debug_bounds("changes-all").is_none());
+}

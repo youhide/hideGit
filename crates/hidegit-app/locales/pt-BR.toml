@@ -603,6 +603,7 @@
 "commit.amend" = "Fazer amend do último commit"
 "changes.filter" = "Filtrar arquivos"
 "changes.all" = "Pôr no stage todos os arquivos exibidos"
+"changes.all.unstage" = "Tirar do stage todos os arquivos mostrados"
 "changes.count.one" = "{count} arquivo alterado"
 "changes.count.other" = "{count} arquivos alterados"
 "changes.count.some" = "{shown} de {count} arquivos alterados"

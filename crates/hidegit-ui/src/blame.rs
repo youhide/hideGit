@@ -16,6 +16,7 @@ use hidegit_app::state::{BlameView, Selection};
 use hidegit_core::model::ObjectId;
 use hidegit_core::ops::BlameLine;
 
+use crate::changes::one_line;
 use crate::code::{self, Line};
 use crate::components::{Button, Reads as _};
 use crate::model::Model;
@@ -237,12 +238,7 @@ impl Render for Blame {
                 .gap_2()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .reads("blame-path", blame.path.display().to_string()),
-                )
+                .child(one_line("blame-path", blame.path.display().to_string()))
                 .child(
                     div()
                         .flex_1()

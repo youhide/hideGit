@@ -622,6 +622,7 @@
 "commit.amend" = "Amend the last commit"
 "changes.filter" = "Filter files"
 "changes.all" = "Stage every file shown"
+"changes.all.unstage" = "Unstage every file shown"
 "changes.count.one" = "{count} changed file"
 "changes.count.other" = "{count} changed files"
 "changes.count.some" = "{shown} of {count} changed files"

@@ -408,6 +408,8 @@ checkbox above them all does the same for every file shown, which with a filter 
   the same.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
+- Where a path does not fit, the folder is cut at its start, because long ones begin alike. Resting on the row shows
+  all of it and what the letter means, and resting on a checkbox says what pressing it does.
 - A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of
   them.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a

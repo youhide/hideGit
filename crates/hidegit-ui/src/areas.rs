@@ -11,7 +11,8 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::OpenRepo;
 
 use crate::bar::sends;
-use crate::components::Reads as _;
+use crate::changes::one_line;
+use crate::components::Cut;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::picker::{List, Picker, Row, dropped};
@@ -160,7 +161,7 @@ impl Render for Areas {
                         this.toggle(window, cx);
                     }))
                     .child(measured.absolute().top_0().left_0().size_full())
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(Cut::new("label", label).min_w_0())
                     .child(icon(Icon::ChevronDown, px(10.), theme.muted)),
             )
             .children(list)
@@ -190,12 +191,9 @@ pub(crate) fn heading(
         .bg(theme.card)
         .children(before)
         .child(
-            div()
+            one_line(("area-name", id.1), name)
                 .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .reads(("area-name", id.1), name),
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .child(count.to_string())
 }

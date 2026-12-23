@@ -21,7 +21,7 @@ use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
-use crate::changes::Changes;
+use crate::changes::{Changes, one_line};
 use crate::chrome;
 use crate::components::{
     Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, prose, spoken,
@@ -447,11 +447,11 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                line(("suggestion-title", at), card.title)
+                                one_line(("suggestion-title", at), card.title)
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                line(("suggestion-why", at), card.why)
+                                one_line(("suggestion-why", at), card.why)
                                     .text_xs()
                                     .text_color(theme.muted),
                             ),
@@ -577,9 +577,8 @@ impl Shell {
                         .announced(),
                 )
                 .child(
-                    line("banner-detail", detail)
+                    one_line("banner-detail", detail)
                         .flex_1()
-                        .min_w_0()
                         .text_color(theme.muted)
                         .announced(),
                 )
@@ -926,16 +925,6 @@ impl Card {
             },
         }
     }
-}
-
-/// Words in one line that a screen reader reads whole, and a tooltip has when they are cut.
-fn line(id: impl Into<ElementId>, words: String) -> Stateful<Div> {
-    let words = SharedString::from(words);
-    div()
-        .id(id)
-        .role(Role::Label)
-        .aria_value(words.clone())
-        .child(Cut::new("words", words))
 }
 
 /// A line across the window, under the bar.

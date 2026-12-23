@@ -5,9 +5,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, Hsla,
+    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy,
+    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of, by_area};
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_of};
@@ -20,7 +21,7 @@ use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
 use crate::branches;
 use crate::components::{
-    Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _, worded,
+    Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _, Tooltip, worded,
 };
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
@@ -386,7 +387,9 @@ impl Changes {
         let shown = file.path.display().to_string();
         let row = file.row;
         let text = &self.model.read(cx).state().app.text;
-        let mut heard = format!("{shown}, {}", what_happened(&file.what, text));
+        // What is cut off, and what the letter at the end means.
+        let whole = format!("{shown}, {}", what_happened(&file.what, text));
+        let mut heard = whole.clone();
         if !file.is_conflicted() {
             heard += ", ";
             heard += text.get(match file.staged {
@@ -395,6 +398,12 @@ impl Changes {
                 Staged::Everything => "heard.staged",
             });
         }
+
+        let ticks = text.get(match file.staged {
+            Staged::Everything => "changes.unstage",
+            Staged::Nothing | Staged::Partly => "changes.stage",
+        });
+        let ticks = ticks.to_owned();
 
         div()
             .id(("change", at))
@@ -421,6 +430,10 @@ impl Changes {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.send(RepoMessage::StagingRowSelected(row), window, cx);
             }))
+            // It would be drawn over the menu.
+            .when(self.menu.is_none(), |row| {
+                row.tooltip(move |_, cx| cx.new(|_| Tooltip::new(whole.clone())).into())
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -433,7 +446,7 @@ impl Changes {
                 // Nothing to tick until it is resolved.
                 div().size(px(16.)).flex_none().into_any_element()
             } else {
-                Checkbox::new(
+                let tick = Checkbox::new(
                     ("change-staged", at),
                     shown,
                     checked(file.staged),
@@ -442,25 +455,10 @@ impl Changes {
                             this.send(message, window, cx);
                         }
                     }),
-                )
-                .into_any_element()
+                );
+                hinted(("change-hint", at), ticks, tick).into_any_element()
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .children(folder.map(|folder| {
-                        // The folder gives way first: the name is what is read.
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .child(folder)
-                    }))
-                    .child(div().flex_none().max_w_full().truncate().child(name)),
-            )
+            .child(path(folder, name, theme).flex_1())
             .child(div().flex_none().text_xs().text_color(color).child(letter))
             .into_any_element()
     }
@@ -506,6 +504,24 @@ impl Changes {
         let repo = state.active_repo();
         let has_areas = repo.is_some_and(|repo| !repo.areas.is_empty());
         let label = self.counted(has_areas, text);
+        // With none shown there is nothing to tick.
+        let all = (!self.files.is_empty()).then(|| {
+            let staged = staged_of(&self.files);
+            let name = text.get("changes.all").to_owned();
+            let hint = match staged {
+                Staged::Everything => text.get("changes.all.unstage").to_owned(),
+                Staged::Nothing | Staged::Partly => name.clone(),
+            };
+            let tick = Checkbox::new(
+                "changes-all",
+                name,
+                checked(staged),
+                cx.processor(|this, stage: bool, window, cx| {
+                    this.toggle(&this.files, stage, window, cx);
+                }),
+            );
+            hinted("changes-all-hint", hint, tick)
+        });
         div()
             .flex()
             .flex_col()
@@ -523,21 +539,8 @@ impl Changes {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(Checkbox::new(
-                        "changes-all",
-                        text.get("changes.all").to_owned(),
-                        checked(staged_of(&self.files)),
-                        cx.processor(|this, stage: bool, window, cx| {
-                            this.toggle(&this.files, stage, window, cx);
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads("changes-count", label),
-                    )
+                    .children(all)
+                    .child(one_line("changes-count", label).flex_1())
                     .children(has_areas.then(|| self.areas.clone()))
                     .children(stash),
             )
@@ -660,15 +663,12 @@ impl Changes {
                     .text_xs()
                     .text_color(theme.muted)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads(
-                                "last-commit",
-                                text.fill("commit.last", &[("subject", &subject)]),
-                            )
-                            .announced(),
+                        one_line(
+                            "last-commit",
+                            text.fill("commit.last", &[("subject", &subject)]),
+                        )
+                        .flex_1()
+                        .announced(),
                     )
                     .child(
                         Button::new("undo-commit", text.get("commit.undo").to_owned())
@@ -693,6 +693,44 @@ fn checked(staged: Staged) -> Checked {
         Staged::Partly => Checked::Partly,
         Staged::Everything => Checked::Yes,
     }
+}
+
+/// A folder and a name in one line. The folder gives way first, because the name is what
+/// is read, and at its start: long ones begin alike.
+pub(crate) fn path(folder: Option<String>, name: String, theme: Theme) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .children(folder.map(|folder| {
+            div()
+                .flex_shrink(1e6)
+                // The three dots. Half of them would read as a part of the name.
+                .min_w(px(14.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_right()
+                .text_color(theme.muted)
+                .child(folder)
+        }))
+        .child(div().flex_shrink(1.).min_w_0().truncate().child(name))
+}
+
+/// Text that is read out and is one line, with all of it in a tooltip where it is cut.
+pub(crate) fn one_line(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let line = div().id(id).min_w_0().role(Role::Label);
+    line.aria_value(text.clone()).child(Cut::new("cut", text))
+}
+
+/// A checkbox that says what pressing it does, where no words beside it do.
+fn hinted(id: impl Into<ElementId>, hint: String, tick: Checkbox) -> impl IntoElement {
+    let hint = SharedString::from(hint);
+    div()
+        .id(id)
+        .flex_none()
+        .tooltip(move |_, cx| cx.new(|_| Tooltip::new(hint.clone())).into())
+        .child(tick)
 }
 
 /// Git's own letter for what happened to a file, and its colour. The letter says
