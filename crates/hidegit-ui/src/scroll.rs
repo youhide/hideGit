@@ -4,9 +4,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Canvas, Div, ElementId, Entity, Hitbox, HitboxBehavior, KeyDownEvent, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Stateful,
-    UniformListScrollHandle, Window, canvas, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Canvas, Div, Element, ElementId, Entity, FocusHandle, GlobalElementId,
+    Hitbox, HitboxBehavior, InspectorElementId, KeyDownEvent, LayoutId, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Stateful,
+    UniformListScrollHandle, WeakFocusHandle, Window, canvas, fill, point, prelude::*, px, size,
 };
 use hidegit_app::keyboard::key::{Key, Named};
 use hidegit_app::shortcuts;
@@ -74,6 +75,126 @@ pub(crate) fn by(handle: &impl Scrolls, key: Named) -> bool {
     };
     handle.go(to.clamp(px(0.), most.max(px(0.))));
     true
+}
+
+/// A handle that is kept for as long as what is drawn here is there.
+pub(crate) fn handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    let kept = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new());
+    kept.read(cx).clone()
+}
+
+/// A part of what a [`ScrollHandle`] scrolls, at any depth in it, that comes into view when
+/// Tab goes to it or to something in it. It is laid out as if it were not around `child`.
+///
+/// Tab goes on to what is out of sight, and nothing else would scroll there.
+pub(crate) fn follows(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    child: impl IntoElement,
+) -> Follows {
+    Follows {
+        id: id.into(),
+        handle: handle.clone(),
+        child: child.into_any_element(),
+    }
+}
+
+pub(crate) struct Follows {
+    id: ElementId,
+    handle: ScrollHandle,
+    child: AnyElement,
+}
+
+/// What of it had the keyboard when it was drawn last.
+struct Followed {
+    around: FocusHandle,
+    last: Option<WeakFocusHandle>,
+}
+
+/// What is left free beyond a part that was scrolled to.
+const MARGIN: f32 = 4.;
+
+impl Element for Follows {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let is_new = id.is_some_and(|id| {
+            window.with_element_state(id, |followed: Option<Followed>, window| {
+                let mut followed = followed.unwrap_or_else(|| Followed {
+                    around: cx.focus_handle(),
+                    last: None,
+                });
+                // Nothing gives it the keyboard. It only tells what is inside it.
+                window.set_focus_handle(&followed.around, cx);
+                let focused = window.focused(cx);
+                let focused = focused.filter(|_| followed.around.contains_focused(window, cx));
+                let focused = focused.map(|focused| focused.downgrade());
+                let is_new = focused.is_some() && focused != followed.last;
+                followed.last = focused;
+                (is_new, followed)
+            })
+        });
+        // A press is where somebody looks already, and what it is on must not move away.
+        if is_new && window.last_input_was_keyboard() {
+            let view = self.handle.bounds();
+            let above = view.top() + px(MARGIN) - bounds.top();
+            let below = bounds.bottom() + px(MARGIN) - view.bottom();
+            // Of one that is higher than the view, its beginning.
+            let by = if above > px(0.) || bounds.size.height > view.size.height {
+                above
+            } else {
+                -below.max(px(0.))
+            };
+            let at = self.handle.offset();
+            let to = (at.y + by).clamp(-self.handle.max_offset().y, px(0.));
+            if to != at.y {
+                self.handle.set_offset(point(at.x, to));
+                let drawn = window.current_view();
+                cx.defer(move |cx| cx.notify(drawn));
+            }
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// What the keys and a scrollbar scroll.
@@ -315,3 +436,6 @@ fn paint<S: Scrolls>(
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -542,3 +542,18 @@ fn the_arrows_go_through_the_files_of_a_task_and_escape_leaves_them(cx: &mut Tes
     press_keys(bench.cx, "escape");
     assert!(bench.draws("workspace"));
 }
+
+#[gpui::test]
+fn a_row_that_tab_goes_to_comes_into_view(cx: &mut TestAppContext) {
+    let bench = bench(cx, sample::workspace());
+    bench.cx.simulate_resize(gpui::size(px(900.), px(360.)));
+    bench.cx.run_until_parked();
+    let end = |cx: &mut VisualTestContext| cx.debug_bounds("workspace-member-8").unwrap().bottom();
+    assert!(end(bench.cx) > px(360.));
+    let mut is_in_view = false;
+    for _ in 0..40 {
+        press_keys(bench.cx, "tab");
+        is_in_view |= end(bench.cx) <= px(360.);
+    }
+    assert!(is_in_view);
+}

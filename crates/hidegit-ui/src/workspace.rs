@@ -2,8 +2,8 @@
 //! in all of them.
 
 use gpui::{
-    App, Div, ElementId, Entity, FontWeight, IntoElement, RenderOnce, Role, SharedString, Window,
-    div, prelude::*, px,
+    App, Div, ElementId, Entity, FontWeight, IntoElement, RenderOnce, Role, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
@@ -24,6 +24,7 @@ use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
 use crate::picker::Mark;
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// How wide each column is, but for the name, which takes the rest.
@@ -379,12 +380,16 @@ impl Overview {
 
 impl RenderOnce for Overview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = scroll::handle("workspace-scroll", window, cx);
+        let theme = cx.theme();
+        let bar = scroll::bar("workspace-bar", scroll.clone(), theme, window, cx);
         let state = &self.model.read(cx).state().app;
         let beside = state.layout.sidebar() + 1.;
         let width = f32::from(window.viewport_size().width) - beside;
         let page = state.overview_shown();
-        page.map(|workspace| overview(&self.model, workspace, state, width, cx))
-            .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+        let page =
+            page.map(|workspace| overview(&self.model, workspace, state, width, &scroll, cx));
+        div().relative().size_full().children(page).child(bar)
     }
 }
 
@@ -394,6 +399,7 @@ fn overview(
     workspace: &Workspace,
     state: &State,
     width: f32,
+    scroll: &ScrollHandle,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -410,7 +416,11 @@ fn overview(
         let name = workspace.name_of(&member.path);
         div()
             .when(line > 0, |row| row.border_t_1().border_color(theme.border))
-            .child(row(model, index, member, name, columns, state, theme))
+            .child(scroll::follows(
+                ("workspace-row", index),
+                scroll,
+                row(model, index, member, name, columns, state, theme),
+            ))
     });
     // What is not there needs nothing that the table can be narrowed to.
     let is_all = state.need(workspace).is_none();
@@ -422,15 +432,19 @@ fn overview(
             .when(index > 0 || !is_first, |row| {
                 row.border_t_1().border_color(theme.border)
             })
-            .child(self::coming(model, index, one, is_idle, state, theme))
+            .child(scroll::follows(
+                ("coming-row", index),
+                scroll,
+                self::coming(model, index, one, is_idle, state, theme),
+            ))
     });
     let save = (!is_first && !workspace.is_listed()).then(|| {
         let save = sends(model, MakingMessage::ListAsked.into());
-        div().pt_3().flex().justify_end().child(
-            Button::new("list-save", text.get("command.save-list").to_owned())
-                .compact()
-                .on_click(move |_, window, cx| save(window, cx)),
-        )
+        let save = Button::new("list-save", text.get("command.save-list").to_owned())
+            .compact()
+            .on_click(move |_, window, cx| save(window, cx));
+        let line = div().pt_3().flex().justify_end().child(save);
+        scroll::follows("workspace-save", scroll, line)
     });
     let page = div()
         .debug_selector(|| "workspace".into())
@@ -439,7 +453,9 @@ fn overview(
         .flex()
         .flex_col()
         .text_sm()
-        .child(
+        .child(scroll::follows(
+            "workspace-head",
+            scroll,
             div()
                 .flex()
                 .flex_wrap()
@@ -458,15 +474,24 @@ fn overview(
                         .reads("workspace-name", workspace.name()),
                 )
                 .child(actions(model, workspace, state, theme)),
-        )
+        ))
         // Of none there is nothing to add up.
-        .child(match is_first {
-            true => div().pb_3(),
-            false => line(model, workspace, state, theme).pt_1().pb_3(),
-        })
-        .children(outcome(model, workspace, state, theme))
-        .children(first_commit(model, state))
-        .child(of_the_list(model, workspace, state))
+        .child(scroll::follows(
+            "workspace-line",
+            scroll,
+            match is_first {
+                true => div().pb_3(),
+                false => line(model, workspace, state, theme).pt_1().pb_3(),
+            },
+        ))
+        .child(scroll::follows(
+            "workspace-notes",
+            scroll,
+            div()
+                .children(outcome(model, workspace, state, theme))
+                .children(first_commit(model, state))
+                .child(of_the_list(model, workspace, state)),
+        ))
         .child(
             div()
                 .flex()
@@ -504,6 +529,7 @@ fn overview(
     div()
         .id("workspace")
         .size_full()
+        .track_scroll(scroll)
         .overflow_y_scroll()
         .flex()
         .flex_col()

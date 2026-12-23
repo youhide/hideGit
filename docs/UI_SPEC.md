@@ -894,8 +894,8 @@ written, and a text field keeps every bare key for itself. They are matched case
 Shift held the character is the shifted one on most layouts.
 
 **Focus.** `Tab` and `Shift+Tab` go through the controls, and the one with the keyboard has an accent edge. The
-edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. A setting
-that gets the keyboard is scrolled into view. `↑` and
+edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. In the overview and in the
+settings what `Tab` goes to is scrolled into view. `↑` and
 `↓` move whichever list the column shows. `Space` does nothing on a file in conflict, because staging it tells
 Git it is resolved.
 
