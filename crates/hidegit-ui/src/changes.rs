@@ -19,7 +19,9 @@ use hidegit_core::model::{ChangeStatus, Discarded};
 use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
 use crate::branches;
-use crate::components::{Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _, worded,
+};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -549,25 +551,22 @@ impl Changes {
         let switch = |id: &'static str, key: &str, on: bool, message: fn(bool) -> RepoMessage| {
             let label = SharedString::from(text.get(key).to_owned());
             let model = self.model.clone();
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
+            let turn = move |window: &mut Window, cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    if let Some(index) = model.state().app.active {
+                        model.send(Message::Repo(index, message(!on)), window, cx);
+                    }
+                });
+            };
+            let checked = if on { Checked::Yes } else { Checked::No };
+            let ticks = turn.clone();
+            let tick = Checkbox::new(id, label.clone(), checked, move |_, window, cx| {
+                ticks(window, cx);
+            });
+            worded((id, 0_usize), tick, label, turn)
+                .debug_selector(|| format!("{id}-worded"))
                 .text_xs()
                 .text_color(theme.muted)
-                .child(Checkbox::new(
-                    id,
-                    label.clone(),
-                    if on { Checked::Yes } else { Checked::No },
-                    move |on, window, cx| {
-                        model.update(cx, |model, cx| {
-                            if let Some(index) = model.state().app.active {
-                                model.send(Message::Repo(index, message(on)), window, cx);
-                            }
-                        });
-                    },
-                ))
-                .child(label)
         };
         let this = cx.entity();
         // Why the button is off, when it is not for want of a message.

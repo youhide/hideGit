@@ -292,3 +292,22 @@ fn files_in_conflict_cannot_be_stashed(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("changes-all").is_some());
     assert!(bench.cx.debug_bounds("changes-stash").is_none());
 }
+
+/// Only the box did it, which is sixteen pixels wide.
+#[gpui::test]
+fn the_words_beside_a_checkbox_tick_it_too(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let words = bench.cx.debug_bounds("commit-sign-off-worded").unwrap();
+    let on_them = gpui::point(words.right() - px(4.), words.center().y);
+    bench.cx.simulate_click(on_them, Modifiers::default());
+    bench.cx.run_until_parked();
+    // And the box once, not twice.
+    bench.click("commit-sign-off");
+    assert!(matches!(
+        bench.sent()[..],
+        [
+            RepoMessage::SignOffToggled(true),
+            RepoMessage::SignOffToggled(false)
+        ]
+    ));
+}
