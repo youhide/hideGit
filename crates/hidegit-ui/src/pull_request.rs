@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, Role, ScrollHandle, Window,
     div, prelude::*, px,
 };
-use hidegit_app::format::relative_time;
+use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::DetailPane;
@@ -130,7 +130,7 @@ impl PullRequestView {
             Lifecycle::Closed => ("pr.closed", Tone::Danger),
         };
         let branches = text.fill("pr.into", &[("head", &pr.head), ("base", &pr.base)]);
-        let when = relative_time(pr.updated, text);
+        let when = time_ago(pr.updated, text);
         let updated = text.fill("pr.updated", &[("when", &when)]);
         let standing_in_words = text.get(standing);
         let about = format!(
@@ -262,7 +262,7 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
     }
     let rows = reviews.iter().enumerate().map(|(at, review)| {
         let (glyph, tone, key) = verdict(review.verdict);
-        let when = relative_time(review.submitted, text);
+        let when = time_ago(review.submitted, text);
         div()
             .id(("review", at))
             .role(Role::Label)
@@ -330,7 +330,8 @@ impl Render for PullRequestView {
                     .child(body)
                     .children(reviews(&detail.reviews, text, cx)),
             );
-        let whole = div().relative().size_full();
+        // The ring of the keyboard keeps off the edge of the window and its corner.
+        let whole = div().relative().size_full().p(px(2.));
         whole.child(page).child(bar).into_any_element()
     }
 }

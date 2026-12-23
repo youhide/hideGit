@@ -251,6 +251,15 @@ fn pressing_a_filtered_file_opens_that_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn nothing_matching_is_said_right_below_the_filter(cx: &mut TestAppContext) {
+    let mut state = sample::commit();
+    state.app.repos[0].file_filter = "nothing like it".to_owned();
+    let mut bench = bench(cx, state);
+    let files = bench.at("commit-files");
+    assert!(bench.at("commit-files-none").y < files.y - px(100.));
+}
+
+#[gpui::test]
 fn the_hash_is_copied_whole(cx: &mut TestAppContext) {
     let state = sample::commit();
     let id = state.app.repos[0].graph.commits[0].id.to_string();

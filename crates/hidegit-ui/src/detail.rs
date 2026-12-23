@@ -456,7 +456,14 @@ impl Detail {
                     .reads("commit-files-count", counted.clone()),
             )
             .child(if shown == 0 {
-                said(text.get("empty.no-file-matches").to_owned(), theme).into_any_element()
+                // Below the filter it is about.
+                div()
+                    .debug_selector(|| "commit-files-none".into())
+                    .p_4()
+                    .text_center()
+                    .text_color(theme.muted)
+                    .reads("said", text.get("empty.no-file-matches").to_owned())
+                    .into_any_element()
             } else {
                 let rows = uniform_list(
                     "commit-files",
@@ -613,7 +620,9 @@ fn hash(
         .relative()
         .px_1()
         .rounded_sm()
-        // The edge is there for the keyboard, and makes the line no higher.
+        // The edge is there for the keyboard and the padding for the pointer. Neither
+        // takes room in the line.
+        .mx(px(-5.))
         .my(px(-1.))
         .border_1()
         .border_color(gpui::transparent_black())
