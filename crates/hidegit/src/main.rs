@@ -3,6 +3,10 @@
 //! What hideGit does lives in `hidegit-app`, and the window in `hidegit-ui`.
 //! This crate is the wiring between them and the operating system.
 
+// Or Windows opens a terminal behind the window, and closing it ends hideGit. A build for
+// development keeps it, for the log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod config;
 mod crash;
 mod opening;

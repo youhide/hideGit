@@ -325,6 +325,7 @@ impl GitCommand {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        without_a_terminal(&mut command);
 
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
@@ -445,6 +446,7 @@ impl GitCommand {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        without_a_terminal(&mut command);
 
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
@@ -650,7 +652,7 @@ fn signal_all(child: &Child, at_once: bool) {
 /// asked through. So the first time already takes them all.
 #[cfg(not(unix))]
 fn signal_all(child: &Child, _at_once: bool) {
-    let stopped = Command::new("taskkill")
+    let stopped = without_a_terminal(&mut Command::new("taskkill"))
         .args(["/T", "/F", "/PID", &child.id().to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -659,6 +661,18 @@ fn signal_all(child: &Child, _at_once: bool) {
     if let Err(error) = stopped {
         tracing::warn!(%error, "could not stop what git had started");
     }
+}
+
+/// For a program that writes to a terminal and is not to have one. On Windows hideGit has
+/// none that it could share, so the system would open one, on top of everything, for as
+/// long as the program runs. What the program starts has none either.
+pub fn without_a_terminal(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    command
 }
 
 /// What is left of Git's stderr when it stops counting. Every step of every

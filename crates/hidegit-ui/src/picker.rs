@@ -874,6 +874,17 @@ impl Picker {
                     this.open_menu(line, event.position(), window, cx);
                 }),
             )
+            // From a screen reader. The press that GPUI makes of it reaches the line as well,
+            // which folds, or opens what it is for.
+            .on_a11y_action(gpui::AccessibleAction::Click, {
+                let this = cx.entity();
+                move |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.selected = Some(line);
+                        this.open_below(window, cx);
+                    });
+                }
+            })
             .child(icon(Icon::More, px(14.), theme.muted))
     }
 

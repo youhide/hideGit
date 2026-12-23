@@ -241,3 +241,12 @@ fn a_workspace_taken_off_the_list_stays_off_it() {
     let recents = bench.state().recents.into_iter().map(|recent| recent.path);
     assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
 }
+
+/// Without it Windows opens a terminal behind the window. A build of the tests is not one
+/// that has it, so what is written is what can be asked.
+#[test]
+fn it_is_a_program_with_windows_on_windows() {
+    let windowed =
+        r#"#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]"#;
+    assert!(include_str!("main.rs").contains(windowed));
+}

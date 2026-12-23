@@ -912,3 +912,40 @@ fn a_submodule_offers_the_one_thing_it_needs(cx: &mut TestAppContext) {
         assert_eq!(asked, expected);
     }
 }
+
+#[gpui::test]
+fn the_button_of_a_heading_opens_its_menu_and_leaves_it_folded(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    let listed = bench.listed();
+    let games = listed
+        .iter()
+        .position(|line| line.ends_with("games"))
+        .unwrap();
+    let row: &'static str = format!("picker-row-{games}").leak();
+    let more: &'static str = format!("picker-more-{games}").leak();
+    let over = bench.cx.debug_bounds(row).unwrap().center();
+    bench
+        .cx
+        .simulate_mouse_move(over, None, Modifiers::default());
+    bench.cx.run_until_parked();
+    let at = bench.cx.debug_bounds(more).unwrap().center();
+    bench.cx.update(|window, cx| {
+        let down = gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            click_count: 1,
+            ..Default::default()
+        };
+        let up = gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+    assert_eq!(bench.listed(), listed);
+    assert!(bench.drawn("menu-item-0"));
+}

@@ -128,6 +128,7 @@ impl Program {
 
         let mut command = Command::new(&self.path);
         command.arg("--version").stdin(Stdio::null());
+        crate::process::without_a_terminal(&mut command);
         command.env_clear().envs(crate::process::inherited());
         let output = match command.envs(environment).output() {
             Ok(output) => output,

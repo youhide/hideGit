@@ -86,6 +86,9 @@ Some decisions in there are not obvious:
   ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)).
 - **Universal on macOS**, built by compiling both targets and fusing them with `lipo`, rather than
   publishing two files someone has to choose between while not knowing which Mac they have.
+- **`hidegit.exe` is a program with windows** and not one for a terminal, or Windows opens one behind it. So it writes
+  nothing in the terminal that it is started from, `--version` and the log included, unless that goes to a file or a pipe.
+  Every command that it runs and that writes to a terminal goes through `without_a_terminal`, or it would open one of its own.
 - **`+crt-static` on Windows.** Without it the executable needs a Visual C++ redistributable that a
   clean Windows install does not have, and the first thing a new user meets is a missing-DLL dialog.
 - **Linux builds on `ubuntu-22.04`, not `ubuntu-latest`.** A binary linked against a newer glibc will
