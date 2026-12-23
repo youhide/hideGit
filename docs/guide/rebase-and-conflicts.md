@@ -32,11 +32,12 @@ first under **Changes**, with a `!`. Open one:
 
 1. Compare the two sides, and press **Take ours**, **Take theirs** or **Take both**. Or type in **Result** what
    belongs there.
-2. `Cmd+]` goes to the next conflict in the file.
+2. Taking a side goes on to the next conflict. `Cmd+]` and `Cmd+[` go to the next and the previous one, and `Cmd+Z`
+   takes the last decision back.
 3. When all are decided, press **Mark resolved**.
 4. When no file is left, press **Continue** at the top of the window.
 
-**Start over** takes back what you decided in a file. For a picture, a lock file or a deleted file, there is no line
+**Start over** takes back what you decided about the conflict on screen. For a picture, a lock file or a deleted file, there is no line
 to choose: **Whole file…** takes one side as it is.
 
 ### Which side is ours

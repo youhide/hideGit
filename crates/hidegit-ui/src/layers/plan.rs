@@ -274,7 +274,9 @@ impl Layers {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .px_2()
+                    .pl_2()
+                    // Clear of the scrollbar.
+                    .pr(px(10.))
                     .child(list)
                     .child(bar),
             )
@@ -310,7 +312,8 @@ impl Layers {
                 // Or only the words in it could be pressed.
                 .w_full()
                 .h(px(ROW))
-                .px_2()
+                .pl_2()
+                .pr(px(6.))
                 .flex()
                 .items_center()
                 .gap_3()
