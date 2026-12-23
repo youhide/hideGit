@@ -286,7 +286,7 @@ it. Without one it offers to start one.
   dialog stays, and says what came of each.
 - **Their checks and reviews** are a line under the repository's name, which opens the pull request in the browser. A
   repository that is open has them from its own polling. The others have what was read when the dialog was opened, or
-  with *Read the pull requests again* in the menu beside the branch.
+  with *Refresh pull requests* in the menu beside the branch.
 
 ### Branch selector
 
@@ -817,7 +817,7 @@ command palette, or from a control on screen.
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
 | `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is short |
-| `G` then `W` | Go to the working directory |
+| `G` then `W` | Go to Changes |
 | **Working directory** | |
 | `Space` | Stage / unstage the open file |
 | `Cmd+Enter` | Commit |

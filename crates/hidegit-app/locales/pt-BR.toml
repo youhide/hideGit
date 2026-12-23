@@ -7,20 +7,20 @@
 # Veja docs/adr/0008-translations-as-toml-catalogues.md.
 #
 # **O vocabulário do Git fica em inglês.** `commit`, `stash`, `rebase`, `pull
-# request`, `remote` — quem aprende uma palavra aqui precisa conseguir usá-la no
+# request` — quem aprende uma palavra aqui precisa conseguir usá-la no
 # terminal e na documentação do próprio Git, e traduzi-las ensinaria um
 # vocabulário que não serve em lugar nenhum. Nomes de arquivos que o usuário vê
 # — `config.toml` — também ficam, porque são o nome real do arquivo em disco.
 #
 # **As mesmas escolhas em toda parte**, para que duas telas não digam a mesma
-# coisa de dois jeitos: o hideGit; a branch, a tag e a worktree; o stash, e pôr
+# coisa de dois jeitos: o hideGit; a branch, a tag e a worktree; o remoto; o stash, e pôr
 # no stage e tirar do stage; alterações, e não mudanças; apagar, e não excluir.
 # Um botão ou menu leva a palavra do Git sozinha: `Push`, e não `Fazer push`. Em
 # uma frase ela precisa do verbo: `Fazer merge de {branch} em {head}`.
 #
 # O que nunca entra aqui: a saída do próprio Git, que chega ao usuário
 # literalmente de propósito, e qualquer coisa que veio de um repositório —
-# nomes de branch, caminhos, URLs de remote, mensagens de commit.
+# nomes de branch, caminhos, URLs de remotos, mensagens de commit.
 
 # ---- O painel de configurações --------------------------------------------
 
@@ -65,7 +65,7 @@
 "settings.quiet.later" = "Uma hora depois"
 "settings.quiet.empty" = "Um intervalo que começa e termina na mesma hora não silencia nada."
 
-"settings.muted.none" = "Os repositórios aparecem aqui quando um com remote no GitHub estiver aberto, ou quando estiverem silenciados no config.toml."
+"settings.muted.none" = "Os repositórios aparecem aqui quando um com remoto no GitHub estiver aberto, ou quando estiverem silenciados no config.toml."
 
 # ---- Temas -----------------------------------------------------------------
 
@@ -80,18 +80,18 @@
 # ---- O seletor de pastas do sistema ----
 
 "picker.open" = "Abrir um repositório"
-"picker.clone" = "Clonar em…"
-"picker.worktree" = "Fazer checkout em…"
+"picker.clone" = "Clonar em"
+"picker.worktree" = "Fazer checkout em"
 "picker.none.title" = "O seletor de pastas não abriu"
 "picker.none.body" = "Instale o xdg-desktop-portal com um backend para o seu desktop, como o xdg-desktop-portal-gtk. Enquanto isso, dá para abrir um repositório pelo terminal: hidegit /caminho/dele."
 
 # ---- Conexão com o GitHub ----
 
-"connect.title" = "Conectar ao GitHub"
+"connect.title" = "Entrar no GitHub"
 "connect.browser" = "Entrar pelo navegador…"
 "connect.paste" = "Colar um personal access token…"
 "connect.token.title" = "Personal access token"
-"connect.token.confirm" = "Conectar"
+"connect.token.confirm" = "Entrar"
 "connect.token.label" = "Um token com acesso de leitura aos seus repositórios e pull requests"
 "connect.token.placeholder" = "github_pat_… ou ghp_…"
 
@@ -120,28 +120,28 @@
 "dialog.remove-worktree.body" = "A pasta e o registro da worktree são apagados."
 "dialog.remove-worktree.confirm" = "Remover"
 "dialog.force-push.title" = "Fazer force push de {branch} para {remote}?"
-"dialog.force-push.with-lease" = "Isso substitui {remote}/{branch} pela sua versão. O push é recusado se houver lá commits que o seu branch nunca teve."
+"dialog.force-push.with-lease" = "Isso substitui {remote}/{branch} pela sua versão. O push é recusado se houver lá commits que a sua branch nunca teve."
 "dialog.force-push.body" = "Isso substitui {remote}/{branch} pela sua versão, mesmo que alguém tenha feito push depois do seu último fetch. Os commits dessa pessoa ficariam inacessíveis."
 "dialog.force-push.confirm-with-lease" = "Force push"
-"dialog.force-push.confirm" = "Forçar"
+"dialog.force-push.confirm" = "Force push"
 "dialog.drop-stash.title" = "Descartar este stash?"
 "dialog.drop-stash.body" = "“{message}” será perdido. Isso não pode ser desfeito."
 "dialog.drop-stash.confirm" = "Descartar"
 "dialog.rebase.title-autosquash" = "Fazer rebase sobre {onto}, com squash dos fixups?"
 "dialog.rebase.title" = "Fazer rebase sobre {onto}?"
-"dialog.rebase.body" = "Os commits desta branch que ainda não estão em {onto} são reescritos, com novos ids. Se ela já está no remote, o próximo push terá de ser forçado."
+"dialog.rebase.body" = "Os commits desta branch que ainda não estão em {onto} são reescritos, com novos ids. Se ela já está no remoto, o próximo push terá de ser forçado."
 "dialog.rebase.body-autosquash" = "{rewritten} Commits cuja mensagem começa com “fixup!” ou “squash!” entram no commit que citam."
 "dialog.rebase.confirm" = "Rebase"
 "dialog.pick-merge.title" = "Fazer cherry-pick do merge {commit}?"
 "dialog.pick-merge.body" = "Este commit é um merge. Tudo o que ele trouxe para o primeiro pai, {parent}, é aplicado aqui em um commit só."
-"dialog.pick-merge.confirm" = "Fazer cherry-pick"
+"dialog.pick-merge.confirm" = "Cherry-pick"
 "dialog.revert-merge.title" = "Reverter o merge {commit}?"
-"dialog.revert-merge.body" = "Este commit é um merge. Tudo o que ele trouxe para o primeiro pai, {parent}, é desfeito em um commit só. Fazer o merge do mesmo branch de novo não traz isso de volta: para ter de novo, reverta a reversão."
+"dialog.revert-merge.body" = "Este commit é um merge. Tudo o que ele trouxe para o primeiro pai, {parent}, é desfeito em um commit só. Fazer o merge da mesma branch de novo não traz isso de volta: para ter de novo, reverta a reversão."
 "dialog.revert-merge.confirm" = "Reverter"
 "dialog.discard.nested" = "Fica como está, porque o Git não mexe dentro de outro repositório:\n\n{files}"
-"dialog.stage-nested.title" = "Preparar um repositório dentro deste?"
+"dialog.stage-nested.title" = "Pôr no stage um repositório dentro deste?"
 "dialog.stage-nested.body" = "{files}\n\nEste é um repositório à parte. O Git registra só qual commit está aberto nele, e nenhum dos arquivos, e quem clonar este não os recebe. Para tê-los aqui, apague a pasta “.git” de dentro. Para mantê-los à parte, adicione como submódulo."
-"dialog.stage-nested.confirm" = "Preparar a referência"
+"dialog.stage-nested.confirm" = "Pôr a referência no stage"
 "dialog.overwrite.title" = "Substituir arquivos que o Git ignora?"
 "dialog.overwrite.body" = "Isto traz outra versão de arquivos que o Git ignora. O que está lá agora não está em nenhum commit e não dá para recuperar:\n\n{files}\n\nPara manter, cancele e mova antes."
 "dialog.overwrite.confirm" = "Substituir"
@@ -156,10 +156,10 @@
 "dialog.abort.body" = "O repositório volta exatamente ao que era antes do {operation}. Os conflitos já resolvidos se perdem."
 "dialog.abort.confirm" = "Abortar o {operation}"
 "dialog.remove-remote.title" = "Remover {name}?"
-"dialog.remove-remote.body" = "As branches remotas dele também somem, e as branches locais que seguem {name} ficam sem upstream. Nada muda no próprio remote."
+"dialog.remove-remote.body" = "As branches remotas dele também somem, e as branches locais que seguem {name} ficam sem upstream. Nada muda no próprio remoto."
 "dialog.remove-remote.confirm" = "Remover"
 "dialog.delete-tag.title" = "Apagar {name}?"
-"dialog.delete-tag.body" = "{name} é removida só aqui. Um remote que já tem a tag continua com ela até você enviar a remoção."
+"dialog.delete-tag.body" = "{name} é removida só aqui. Um remoto que já tem a tag continua com ela até você enviar a remoção."
 "dialog.delete-tag.confirm" = "Apagar"
 
 # ---- O que está em andamento, na faixa sobre o repositório ----
@@ -218,8 +218,8 @@
 "toast.command.title" = "{command} falhou"
 "toast.not-a-repository.title" = "{path} não é um repositório Git"
 "toast.signed-out.title" = "O GitHub não aceita mais o seu acesso"
-"toast.signed-out.body" = "Os pull requests não são verificados, e não há alertas, até você entrar de novo. O botão está na lista de pull requests."
-"toast.push-refused.title" = "O remote recusou {refused}"
+"toast.signed-out.body" = "Os pull requests não são verificados, e não há avisos, até você entrar de novo. O botão está na lista de pull requests."
+"toast.push-refused.title" = "O remoto recusou {refused}"
 "toast.push-refused.body" = "Atualizados: {updated}\nRecusados: {refused}"
 "toast.discard-nested.title" = "Não há o que descartar aqui"
 "toast.discard-nested.body" = "É um repositório à parte, e o Git não mexe dentro dele. Abra-o para mudar o que está lá."
@@ -265,9 +265,9 @@
 # ---- Os grupos da paleta de comandos e da lista de atalhos ----
 
 "section.repositories" = "Repositórios"
-"section.remotes" = "Remotes"
+"section.remotes" = "Remotos"
 "section.workspace" = "Workspace"
-"section.working-directory" = "Diretório de trabalho"
+"section.working-directory" = "Alterações"
 "section.history" = "Histórico"
 "section.pull-requests" = "Pull requests"
 "section.navigation" = "Navegação"
@@ -286,7 +286,7 @@
 "command.settings" = "Configurações"
 "command.updates" = "Procurar atualizações"
 "command.shortcuts" = "Atalhos de teclado"
-"command.fetch" = "Fetch de todos os remotes"
+"command.fetch" = "Fetch de todos os remotos"
 "command.pull" = "Pull"
 "command.workspace" = "Visão geral do workspace"
 "command.fetch-all" = "Fetch em todos os repositórios"
@@ -302,10 +302,10 @@
 "command.show-files.other" = "Mostrar no gerenciador de arquivos"
 "command.discard" = "Descartar as alterações selecionadas"
 "command.search" = "Buscar commits"
-"command.diff-mode" = "Alternar entre diff unificado e lado a lado"
+"command.diff-mode" = "Mostrar o diff em uma ou em duas colunas"
 "command.continue" = "Continuar a operação em andamento"
 "command.refresh-pull-requests" = "Atualizar os pull requests"
-"command.connect" = "Conectar ao GitHub"
+"command.connect" = "Entrar no GitHub"
 
 # ---- O diálogo de clonar ----
 
@@ -320,22 +320,22 @@
 "shortcut.workspace" = "Visão geral do workspace"
 "shortcut.settings" = "Configurações"
 "shortcut.list" = "Esta lista"
-"shortcut.palette" = "Paleta de comandos"
+"shortcut.palette" = "Buscar comandos"
 "shortcut.move" = "Mover a seleção"
 "shortcut.page" = "Mover 20 linhas"
 "shortcut.controls" = "Próximo controle / controle anterior"
 "shortcut.search" = "Buscar commits"
 "shortcut.chord" = "Começar uma sequência: a próxima tecla a completa"
-"shortcut.working-directory" = "Ir para o diretório de trabalho"
+"shortcut.working-directory" = "Ir para Alterações"
 "shortcut.stage" = "Pôr o arquivo selecionado no stage, ou tirar"
 "shortcut.commit" = "Commit"
 "shortcut.commit-and-push" = "Commit e push"
 "shortcut.discard" = "Descartar — sempre pergunta"
-"shortcut.fetch" = "Fetch de todos os remotes, com prune"
+"shortcut.fetch" = "Fetch de todos os remotos, com prune"
 "shortcut.pull" = "Pull"
 "shortcut.push" = "Push"
 "shortcut.hunk" = "Próximo hunk / hunk anterior"
-"shortcut.diff-mode" = "Unificado ⇄ lado a lado"
+"shortcut.diff-mode" = "Diff em uma ou em duas colunas"
 "shortcut.conflict" = "Próximo conflito / conflito anterior"
 "shortcut.continue" = "Continuar a operação"
 "shortcut.plan.select" = "Mover a seleção"
@@ -420,15 +420,15 @@
 "sync.push.one" = "Push de {count} commit"
 "sync.push.other" = "Push de {count} commits"
 "sync.publish" = "Publicar branch"
-"sync.no-remote" = "Sem remote"
+"sync.no-remote" = "Sem remoto"
 "sync.pull" = "Pull"
 "sync.push" = "Push"
 "sync.push.lease" = "Force push with lease…"
 "sync.more" = "Outras formas de sincronizar"
 "sync.cancel" = "Cancelar"
 "sync.only-here" = "Só nesta máquina"
-"sync.then-push.one" = "Depois, push de {count}"
-"sync.then-push.other" = "Depois, push de {count}"
+"sync.then-push.one" = "Depois, push de {count} commit"
+"sync.then-push.other" = "Depois, push de {count} commits"
 "bar.repository" = "Repositório"
 "bar.repository.none" = "Abrir um repositório"
 "bar.branch" = "Branch atual"
@@ -472,8 +472,8 @@
 "selector.tags.empty" = "Nenhuma tag."
 "selector.stashes" = "Stashes"
 "selector.stashes.empty" = "Nenhum stash."
-"selector.remotes" = "Remotes"
-"selector.remotes.empty" = "Nenhum remote."
+"selector.remotes" = "Remotos"
+"selector.remotes.empty" = "Nenhum remoto."
 "selector.worktrees" = "Worktrees"
 "selector.worktrees.empty" = "Nenhuma worktree."
 "selector.submodules" = "Submódulos"
@@ -521,10 +521,10 @@
 "pr.to-review" = "Aguardando sua revisão"
 "pr.assigned" = "Atribuídos a você"
 "pr.none" = "Nenhum pull request aberto envolve você."
-"pr.none.no-forge" = "Nenhum remote deste repositório está no GitHub."
+"pr.none.no-forge" = "Nenhum remoto deste repositório está no GitHub."
 "pr.none.signed-out" = "Entre no GitHub para ver pull requests."
 "pr.none.loading" = "Consultando o GitHub…"
-"pr.none.not-installed" = "O app hideGit não está instalado neste repositório."
+"pr.none.not-installed" = "O app do hideGit não está instalado neste repositório."
 "pr.none.not-permitted" = "O app do hideGit não pode ler pull requests aqui. Pode haver uma permissão a aceitar nas configurações dele no GitHub. O GitHub diz: {said}"
 "pr.none.stale" = "Não foi possível acessar o GitHub."
 "pr.none.no-keychain" = "O hideGit não tem onde guardar um token com segurança nesta máquina, então os pull requests ficam desativados. No Linux, ele precisa do Secret Service."
@@ -533,8 +533,8 @@
 "pr.refresh" = "Atualizar"
 "pr.sign-in" = "Entrar no GitHub…"
 "pr.sign-out" = "Conectado como {login}. Sair…"
-"pr.install" = "Instalar o hideGit no GitHub…"
-"pr.settings" = "Configurações do hideGit no GitHub…"
+"pr.install" = "Instalar o hideGit no GitHub"
+"pr.settings" = "Configurações do hideGit no GitHub"
 "pr.open" = "Abrir no GitHub"
 "pr.copy-link" = "Copiar link"
 "pr.draft" = "Rascunho"
@@ -565,11 +565,11 @@
 "pr.verdict.changes" = "Pediu alterações"
 "pr.verdict.commented" = "Comentou"
 "pr.verdict.dismissed" = "Revisão descartada"
-"remote.add" = "Adicionar um remote…"
-"remote.add.title" = "Adicionar um remote"
+"remote.add" = "Adicionar um remoto…"
+"remote.add.title" = "Adicionar um remoto"
 "remote.add.confirm" = "Adicionar"
 "remote.name" = "Nome"
-"remote.fetch" = "Fazer fetch de todos os remotes"
+"remote.fetch" = "Fazer fetch de todos os remotos"
 "remote.edit" = "Mudar a URL…"
 "remote.edit.title" = "URL de {name}"
 "remote.edit.confirm" = "Salvar"
@@ -696,7 +696,7 @@
 "diff.unified" = "Mostrar em uma coluna"
 "diff.side-by-side" = "Mostrar lado a lado"
 "diff.no-newline" = "Sem quebra de linha no fim do arquivo"
-"diff.more" = "Mais"
+"diff.more" = "Ações para este arquivo"
 "diff.copy-line" = "Copiar linha"
 "diff.copy-lines" = "Copiar as linhas selecionadas"
 "diff.copy-path" = "Copiar caminho"
@@ -708,7 +708,7 @@
 "detail.no-files" = "Este commit não altera nenhum arquivo."
 "detail.committed-by" = "Commit feito por {name}, {date}"
 "detail.stashed-on" = "Stash feito em {branch}"
-"detail.actions" = "Ações para este commit…"
+"detail.actions" = "Ações para este commit"
 "detail.copy-hash" = "Copiar o hash completo"
 "detail.merge" = "Merge de {parents}"
 "blame.at" = "Blame em {commit}"
@@ -855,11 +855,11 @@
 # ---- Um commit ou uma tag que não pôde ser assinado ----------------------
 
 "sign.title" = "Não deu para assinar"
-"sign.locked" = "A chave tem uma senha, e nada aqui consegue pedi-la. Para uma chave SSH, carregue-a com `ssh-add`. Para o GnuPG, configure um programa pinentry que abra uma janela. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
-"sign.wrong-passphrase" = "Essa não era a senha da chave. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
-"sign.no-key" = "O Git está configurado para assinar, e a chave não está lá. Veja qual é com `git config user.signingKey`. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
-"sign.no-program" = "O Git está configurado para assinar, e não foi possível iniciar o programa para isso. Instale-o, ou diga onde ele está com `git config --global gpg.program`, ou `gpg.ssh.program` para chaves SSH. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
-"sign.other" = "O Git está configurado para assinar, e isso falhou. O que ele diz está abaixo. Nada se perdeu: o que você escreveu e preparou continua lá, e o que parou pode continuar."
+"sign.locked" = "A chave tem uma senha, e nada aqui consegue pedi-la. Para uma chave SSH, carregue-a com `ssh-add`. Para o GnuPG, configure um programa pinentry que abra uma janela. Nada se perdeu: o que você escreveu e o que está no stage continuam lá, e o que parou pode continuar."
+"sign.wrong-passphrase" = "Essa não era a senha da chave. Nada se perdeu: o que você escreveu e o que está no stage continuam lá, e o que parou pode continuar."
+"sign.no-key" = "O Git está configurado para assinar, e a chave não está lá. Veja qual é com `git config user.signingKey`. Nada se perdeu: o que você escreveu e o que está no stage continuam lá, e o que parou pode continuar."
+"sign.no-program" = "O Git está configurado para assinar, e não foi possível iniciar o programa para isso. Instale-o, ou diga onde ele está com `git config --global gpg.program`, ou `gpg.ssh.program` para chaves SSH. Nada se perdeu: o que você escreveu e o que está no stage continuam lá, e o que parou pode continuar."
+"sign.other" = "O Git está configurado para assinar, e isso falhou. O que ele diz está abaixo. Nada se perdeu: o que você escreveu e o que está no stage continuam lá, e o que parou pode continuar."
 
 # Dito por um leitor de tela, para o que só está desenhado.
 "heard.conflicted" = "em conflito"
@@ -887,7 +887,7 @@
 "menu.why.no-branch" = "fora de uma branch"
 "menu.why.not-published" = "ainda não publicada"
 "menu.why.in-progress" = "há uma operação em andamento"
-"menu.why.deleted" = "excluído"
+"menu.why.deleted" = "apagado"
 "menu.why.new" = "sem versão anterior"
 "selector.busy" = "Conclua ou aborte a operação em andamento para trocar de branch."
 
@@ -934,7 +934,7 @@
 "workspace.fetch-all" = "Fetch em todos"
 "workspace.pull-all" = "Pull em todos"
 "workspace.cancel" = "Cancelar"
-"workspace.dismiss" = "Dispensar"
+"workspace.dismiss" = "Fechar"
 "workspace.fetching" = "Fetch: {over} de {count}"
 "workspace.pulling" = "Pull: {over} de {count}"
 "workspace.fetched" = "{count} com fetch feito"
@@ -944,19 +944,19 @@
 "workspace.failed" = "{count} com erro"
 "workspace.cancelled-count" = "{count} cancelados"
 "workspace.nothing-to-pull" = "Nada para receber"
-"workspace.nothing-to-fetch" = "Nenhum remote para buscar"
+"workspace.nothing-to-fetch" = "Nenhum remoto para buscar"
 "workspace.waiting" = "Na fila"
 "workspace.starting" = "Começando…"
 "workspace.cancelled" = "Cancelado"
 "workspace.pulled-one.one" = "Pull de {count} commit feito"
 "workspace.pulled-one.other" = "Pull de {count} commits feito"
-"workspace.left.no-remote" = "Ficou como estava: não tem remote"
+"workspace.left.no-remote" = "Ficou como estava: não tem remoto"
 "workspace.left.in-progress" = "Ficou como estava: há uma operação não terminada"
 "workspace.left.changed.one" = "Ficou como estava: {count} arquivo sem commit"
 "workspace.left.changed.other" = "Ficou como estava: {count} arquivos sem commit"
 "workspace.left.no-branch" = "Ficou como estava: não está em uma branch com commits"
-"workspace.left.no-upstream" = "Ficou como estava: a branch não segue nenhuma no remote"
-"workspace.left.gone" = "Ficou como estava: a branch no remote foi apagada"
+"workspace.left.no-upstream" = "Ficou como estava: a branch não segue nenhuma no remoto"
+"workspace.left.gone" = "Ficou como estava: a branch no remoto foi apagada"
 "workspace.left.diverged" = "Ficou como estava: é preciso juntar {ahead} para enviar e {behind} para receber"
 "workspace.left.would-overwrite" = "Ficou como estava: o pull escreveria por cima de {files}, que o Git ignora"
 "workspace.left.busy" = "Ficou como estava: outra operação está em andamento nele"
@@ -1085,7 +1085,7 @@
 "task.left.other-branch" = "Ficou como estava: está em outro branch agora"
 
 "pulls.ask" = "Pull requests…"
-"pulls.again" = "Ler os pull requests de novo"
+"pulls.again" = "Atualizar os pull requests"
 "pulls.title" = "Abrir um pull request em cada um"
 "pulls.links" = "Ligar uns aos outros"
 "pulls.links.note" = "O texto de cada um recebe os nomes dos outros. Deixe desligado se um deles for privado e outro não."
