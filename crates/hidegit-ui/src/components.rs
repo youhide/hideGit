@@ -11,17 +11,21 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla,
-    IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement,
-    StyledText, Toggled, Window, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
+    Hsla, IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement,
+    StyledText, Task, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+/// How long a button says that it copied something.
+pub(crate) const COPIED: Duration = Duration::from_secs(2);
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -70,6 +74,7 @@ pub struct Button {
     disabled: bool,
     full_width: bool,
     compact: bool,
+    copied: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -83,6 +88,7 @@ impl Button {
             disabled: false,
             full_width: false,
             compact: false,
+            copied: None,
             on_click: None,
         }
     }
@@ -120,6 +126,13 @@ impl Button {
         self
     }
 
+    /// For a button that copies something, which nothing else would show. Once pressed it
+    /// says `copied` for a moment, in the room its own words have.
+    pub fn copies(mut self, copied: impl Into<SharedString>) -> Self {
+        self.copied = Some(copied.into());
+        self
+    }
+
     /// Fills the width it is given, with the label centred.
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
@@ -136,8 +149,18 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let copies = self.copied.is_some();
+        // What takes the word away again, while it is there.
+        let waits = copies.then(|| {
+            let key = ElementId::from((self.id.clone(), "copied"));
+            window.use_keyed_state(key, cx, |_, _| None::<Task<()>>)
+        });
+        let is_copied = waits.as_ref().is_some_and(|waits| waits.read(cx).is_some());
+        let copied = self.copied.filter(|_| is_copied);
+        let name = self.id.to_string();
+        let said = copied.clone().unwrap_or_else(|| self.label.clone());
         let clear = gpui::transparent_black();
         let filled_with = |fill: Hsla, ink| (fill, fill.opacity(0.88), fill.opacity(0.76), ink);
         let (fill, hover, pressed, ink): (Hsla, Hsla, Hsla, Hsla) = match self.kind {
@@ -151,13 +174,15 @@ impl RenderOnce for Button {
             _ => clear,
         };
         let filled = matches!(self.kind, Kind::Primary | Kind::Danger);
-        let selector = self.id.to_string();
+        let selector = name.clone();
 
         div()
             .id(self.id)
             .debug_selector(|| selector)
             .role(Role::Button)
-            .aria_label(self.label.clone())
+            .aria_label(said)
+            .when(copies, Accessible::announced)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -175,7 +200,6 @@ impl RenderOnce for Button {
             .border_color(border)
             .bg(fill)
             .text_xs()
-            .text_color(ink)
             .whitespace_nowrap()
             .when(filled, |button| button.font_weight(FontWeight::SEMIBOLD))
             .when(self.full_width, |button| button.w_full().min_w_0())
@@ -190,15 +214,51 @@ impl RenderOnce for Button {
                     .hover(move |style| style.bg(hover))
                     .active(move |style| style.bg(pressed))
                     .when_some(self.on_click, |button, on_click| {
-                        button.on_click(move |event, window, cx| on_click(event, window, cx))
+                        button.on_click(move |event, window, cx| {
+                            on_click(event, window, cx);
+                            if let Some(waits) = &waits {
+                                waits.update(cx, say_copied);
+                            }
+                        })
                     })
             })
-            .children(self.icon.map(|glyph| icon(glyph, px(14.), ink).flex_none()))
+            // Its own words go on taking their room, so that nothing beside it moves.
+            .text_color(if copied.is_some() { clear } else { ink })
+            .children(self.icon.map(|glyph| {
+                let ink = if copied.is_some() { clear } else { ink };
+                icon(glyph, px(14.), ink).flex_none()
+            }))
             .map(|button| match self.full_width {
                 true => button.child(Cut::new("label", self.label).min_w_0()),
                 false => button.child(self.label),
             })
+            .children(copied.map(|copied| {
+                div()
+                    .debug_selector(|| format!("{name}-copied"))
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
+                    .text_color(ink)
+                    .child(icon(Icon::Check, px(14.), ink).flex_none())
+                    .child(copied)
+            }))
     }
+}
+
+/// Notes that something was copied, and forgets it after a moment.
+fn say_copied(waits: &mut Option<Task<()>>, cx: &mut Context<Option<Task<()>>>) {
+    *waits = Some(cx.spawn(async move |waits, cx| {
+        cx.background_executor().timer(COPIED).await;
+        // Nothing to do when the button has gone.
+        let _ = waits.update(cx, |waits, cx| {
+            *waits = None;
+            cx.notify();
+        });
+    }));
+    cx.notify();
 }
 
 /// A square button that shows only an icon. Its label is its tooltip and what a

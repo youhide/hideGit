@@ -923,7 +923,7 @@
 
 "about.version" = "Version {version}"
 "about.copies" = "Copies the version"
-"about.copied" = "Copied"
+"copied" = "Copied"
 "about.what" = "A Git client for macOS, Windows and Linux."
 "about.made-by" = "Made with care by"
 "about.docs" = "Docs"

@@ -904,7 +904,7 @@
 
 "about.version" = "Versão {version}"
 "about.copies" = "Copia a versão"
-"about.copied" = "Copiado"
+"copied" = "Copiado"
 "about.what" = "Um cliente Git para macOS, Windows e Linux."
 "about.made-by" = "Feito com carinho por"
 "about.docs" = "Docs"

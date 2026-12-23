@@ -2,7 +2,6 @@
 //! it. After hideTerm's.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Image,
@@ -14,7 +13,7 @@ use hidegit_app::message::Message;
 use hidegit_app::updates::CURRENT;
 
 use crate::chrome;
-use crate::components::{Accessible as _, Button, Reads as _};
+use crate::components::{Accessible as _, Button, COPIED, Reads as _};
 use crate::icons::Icon;
 use crate::keys::step_with_tab;
 use crate::model::Model;
@@ -30,9 +29,6 @@ const DOCS: &str = "https://youhide.github.io/hideGit/docs/";
 /// How large the window is. GPUI keeps it so on macOS and Windows, and on Linux it can be
 /// made larger.
 pub const SIZE: (f32, f32) = (380., 480.);
-
-/// How long the version says that it was copied.
-const COPIED: Duration = Duration::from_secs(2);
 
 const KEY_CONTEXT: &str = "About";
 
@@ -172,7 +168,7 @@ impl Render for About {
         let say = |key: &str| SharedString::from(text.get(key).to_owned());
 
         let version = match &self.copied {
-            Some(_) => say("about.copied"),
+            Some(_) => say("copied"),
             None => text.fill("about.version", &[("version", &CURRENT)]).into(),
         };
         let button = |id: &'static str, label: SharedString, address: &'static str| {
