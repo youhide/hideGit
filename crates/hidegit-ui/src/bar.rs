@@ -54,6 +54,8 @@ type Dismiss = Box<dyn Fn(&mut Window, &mut App)>;
 enum Open {
     Repositories(Entity<Picker>),
     Branches(Entity<Picker>),
+    /// The same lists, opened from the button of the pull requests and below it.
+    PullRequests(Entity<Picker>),
     Sync(Entity<Menu>),
     Menus(Entity<Menu>),
 }
@@ -93,7 +95,9 @@ impl Bar {
         }
         let (picker, lists) = match open {
             Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
-            Open::Branches(picker) => (picker.clone(), self.branches(cx)),
+            Open::Branches(picker) | Open::PullRequests(picker) => {
+                (picker.clone(), self.branches(cx))
+            }
             Open::Sync(_) | Open::Menus(_) => return,
         };
         if lists.is_empty() {
@@ -148,7 +152,7 @@ impl Bar {
         self.show(picker, Open::Repositories, window, cx);
     }
 
-    /// Opens the branch selector on one of its lists.
+    /// Opens the branch selector on one of its lists, below what stands for it in the bar.
     pub fn open_branches(&mut self, list: usize, window: &mut Window, cx: &mut Context<Self>) {
         let lists = self.branches(cx);
         if lists.is_empty() {
@@ -169,7 +173,11 @@ impl Bar {
             picker.show_list(list, cx);
             picker
         });
-        self.show(picker, Open::Branches, window, cx);
+        let what = match list {
+            branches::PULL_REQUESTS => Open::PullRequests,
+            _ => Open::Branches,
+        };
+        self.show(picker, what, window, cx);
     }
 
     fn show(
@@ -380,7 +388,7 @@ impl Bar {
     fn panel(&self, which: fn(&Open) -> bool, window: &Window) -> Option<AnyElement> {
         let (open, _) = self.open.as_ref().filter(|(open, _)| which(open))?;
         let (panel, dismiss): (AnyElement, Dismiss) = match open {
-            Open::Repositories(picker) | Open::Branches(picker) => {
+            Open::Repositories(picker) | Open::Branches(picker) | Open::PullRequests(picker) => {
                 let this = picker.clone();
                 (
                     picker.clone().into_any_element(),
@@ -805,7 +813,12 @@ impl Bar {
             ))
     }
 
-    fn right_side(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn right_side(
+        &self,
+        state: &State,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let text = &state.text;
         let button = |id, glyph, key: &str, message| {
             let act = self.sends(message);
@@ -819,13 +832,13 @@ impl Bar {
                 .filter(|pr| pr.primary_role() == Some(PrRole::Reviewer))
                 .count()
         });
-        div()
+        let is_open = matches!(self.open, Some((Open::PullRequests(_), _)));
+        place()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .px_2()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(button(
                 "bar-search",
                 Icon::Search,
@@ -833,15 +846,22 @@ impl Bar {
                 Message::PaletteRequested,
             ))
             .when(active(state).is_some(), |row| {
-                row.child(
-                    IconButton::new(
-                        "bar-pull-requests",
-                        Icon::PullRequest,
-                        text.get("selector.pull-requests").to_owned(),
-                    )
+                let button = IconButton::new(
+                    "bar-pull-requests",
+                    Icon::PullRequest,
+                    text.get("selector.pull-requests").to_owned(),
+                );
+                let button = button
+                    .open(is_open)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_branches(branches::PULL_REQUESTS, window, cx);
-                    })),
+                    }));
+                row.child(
+                    place()
+                        .flex()
+                        .items_center()
+                        .child(button)
+                        .children(self.panel(|open| matches!(open, Open::PullRequests(_)), window)),
                 )
             })
             .when(waiting > 0, |row| {
@@ -858,7 +878,11 @@ impl Bar {
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((Open::Repositories(picker) | Open::Branches(picker), _)) = &self.open {
+        if let Some((
+            Open::Repositories(picker) | Open::Branches(picker) | Open::PullRequests(picker),
+            _,
+        )) = &self.open
+        {
             let handle = picker.focus_handle(cx);
             self.model.update(cx, |model, cx| {
                 model.field("hidegit-picker-field", &handle, window, cx);
@@ -892,7 +916,7 @@ impl Render for Bar {
             )
             // However narrow the window is, there is something to move it by.
             .child(div().flex_1().min_w(px(GRIP)))
-            .child(self.right_side(state, cx))
+            .child(self.right_side(state, window, cx))
             .children(chrome::captions(window, theme, &state.text))
     }
 }

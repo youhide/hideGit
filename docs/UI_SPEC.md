@@ -667,8 +667,8 @@ reverse of the graph's. Nothing has run while it is open, so closing it asks not
 
 ## Pull requests
 
-A list of the branch selector, and the button at the end of the bar opens it there. The transport is described
-in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration).
+A list of the branch selector. The button at the end of the bar opens the selector on it, below that button and with
+the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration).
 
 - Open PRs where you are author, reviewer or assignee, grouped by role
 - Per PR: number, title, review state, CI state, conflict state

@@ -189,16 +189,19 @@ fn escape_clears_the_search_before_it_closes_the_panel(cx: &mut TestAppContext) 
 #[gpui::test]
 fn tab_stays_in_a_panel_and_the_keyboard_goes_back_to_its_button(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
-    for button in ["bar-repository", "bar-branch"] {
+    for button in ["bar-repository", "bar-branch", "bar-pull-requests"] {
         bench.click(button);
         // More often than a panel has controls.
         for key in ["tab"; 12].into_iter().chain(["shift-tab"; 12]) {
             crate::press_keys(bench.cx, key);
             let bar = bench.bar.clone();
             let inside = bench.cx.update(|window, cx| match &bar.read(cx).open {
-                Some((Open::Repositories(picker) | Open::Branches(picker), _)) => {
-                    picker.read(cx).has_keyboard(window, cx)
-                }
+                Some((
+                    Open::Repositories(picker)
+                    | Open::Branches(picker)
+                    | Open::PullRequests(picker),
+                    _,
+                )) => picker.read(cx).has_keyboard(window, cx),
                 _ => false,
             });
             assert!(inside, "{button}: {key}");
@@ -300,6 +303,26 @@ fn the_pull_request_button_opens_the_selector_on_them(cx: &mut TestAppContext) {
             RepoMessage::Selected(Selection::PullRequest(41))
         )]
     ));
+}
+
+#[gpui::test]
+fn the_pull_requests_open_below_their_button_and_inside_the_window(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    for width in [900., 1040., 1600.] {
+        bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        bench.click("bar-pull-requests");
+        let button = bench.cx.debug_bounds("bar-pull-requests").unwrap();
+        let panel = bench.cx.debug_bounds("picker").unwrap();
+        assert!(panel.left() <= button.left() && button.right() <= panel.right());
+        assert!(panel.top() >= button.bottom() && panel.right() <= px(width - 8.));
+        bench.cx.simulate_keystrokes("escape");
+        assert!(!bench.is_open());
+    }
+    // The branches are where they were.
+    bench.click("bar-branch");
+    let cell = bench.cx.debug_bounds("bar-branch").unwrap();
+    let panel = bench.cx.debug_bounds("picker").unwrap();
+    assert!((panel.left() - cell.left()).abs() < px(3.));
 }
 
 #[gpui::test]
