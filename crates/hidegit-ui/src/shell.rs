@@ -219,8 +219,8 @@ impl Shell {
         });
     }
 
-    /// Into what is open on the right, or back out of it. Out of a pull request
-    /// or a stash there is one step more, to what the column shows.
+    /// Into what is open on the right, or back out of it. Out of a pull request, a stash
+    /// or a file of a task there is one step more, to what the column shows.
     fn turn(&mut self, turn: keys::Turn, window: &mut Window, cx: &mut Context<Self>) {
         if turn == keys::Turn::In {
             window.focus(&self.side, cx);
@@ -233,9 +233,16 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return window.focus(&self.focus, cx);
         }
-        let repo = self.model.read(cx).state().app.active_repo();
-        let selection = repo.and_then(|repo| repo.selection.as_ref());
-        if let Some(Selection::Stash(_) | Selection::PullRequest(_)) = selection {
+        let state = &self.model.read(cx).state().app;
+        let selection = state.active_repo().and_then(|repo| repo.selection.as_ref());
+        let around = state.overview_shown();
+        let is_file = around.is_some_and(|around| around.doing.open.is_some());
+        if is_file
+            || matches!(
+                selection,
+                Some(Selection::Stash(_) | Selection::PullRequest(_))
+            )
+        {
             self.show(self.view, window, cx);
         }
     }
@@ -939,14 +946,13 @@ impl Render for Shell {
         let active = state.active.zip(state.active_repo());
 
         // The arrows move whichever list the column shows.
-        let is_overview = self.view == View::Overview;
-        let changes = (self.view == View::Changes).then(|| self.changes.clone());
+        let (view, changes, task) = (self.view, self.changes.clone(), self.task.clone());
         let step = move |by, window: &mut Window, cx: &mut App| {
-            let Some(changes) = &changes else {
-                // The overview has no list that the arrows move.
-                return is_overview;
-            };
-            changes.update(cx, |changes, cx| changes.step(by, window, cx));
+            match view {
+                View::Overview => task.update(cx, |task, cx| task.step(by, window, cx)),
+                View::Changes => changes.update(cx, |changes, cx| changes.step(by, window, cx)),
+                View::History => return false,
+            }
             true
         };
 

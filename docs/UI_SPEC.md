@@ -286,7 +286,8 @@ it. Without one it offers to start one.
 - **The column** has the branch, and below it each repository with its changed files. Its checkbox is whether anything is
   done in it. With something staged in a repository only that goes into the commit, and the other files are quieter. A
   file shows its diff in place of the table, without opening the repository. It is there to be read: staging a part of a
-  file is done in the repository. *Overview* or the cross brings the table back.
+  file is done in the repository. `↑` and `↓` go through the files of all of them. *Overview*, the cross or `Esc` brings
+  the table back.
 - **Committing** lists what goes where first, and says that each is a commit of its own. What came of it is in the row of
   each, as for *Fetch all*. The message is kept until it is in all that were chosen, and those that did not go through are
   what the button is about then. A repository whose files changed after they were listed is left as it was.
@@ -899,7 +900,7 @@ that gets the keyboard is scrolled into view. `↑` and
 Git it is resolved.
 
 `Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`
-leaves a pull request or a stash for what the column shows. The two sides of a conflict, a whole file
+leaves a pull request, a stash or a file of a task for what the column shows. The two sides of a conflict, a whole file
 and a pull request take the keyboard themselves, and the arrows, `PageUp`, `PageDown`, `Home` and `End`
 scroll them. When the control with the keyboard goes away or turns off, `Tab` goes on from the part of
 the window it was in.

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, Focusable as _, IntoElement, Pixels, Point,
-    Render, Role, SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -152,6 +152,37 @@ impl TaskView {
         self.body.update(cx, |field, cx| field.set_text(&body, cx));
     }
 
+    fn is_open(&self, part: usize, file: usize, cx: &App) -> bool {
+        let of = &self.parts[part];
+        let open = self.workspace(cx).and_then(|one| one.doing.open.as_ref());
+        open.is_some_and(|open| open.member == of.path && open.file == of.files[file].path)
+    }
+
+    /// Opens the file `by` files from the one that is open, or the first one. The names of
+    /// the repositories between them are passed over.
+    pub(crate) fn step(&self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.lines.iter().enumerate();
+        let files = lines.filter_map(|(line, what)| match *what {
+            Line::File(part, file) => Some((line, part, file)),
+            Line::Part(_) | Line::Pull(_) => None,
+        });
+        let files: Vec<_> = files.collect();
+        let Some(last) = files.len().checked_sub(1) else {
+            return;
+        };
+        let mut all = files.iter();
+        let open = all.position(|(_, part, file)| self.is_open(*part, *file, cx));
+        let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
+        if open == Some(to) {
+            return;
+        }
+        let (line, part, file) = files[to];
+        self.scroll.scroll_to_item(line, ScrollStrategy::Nearest);
+        let of = &self.parts[part];
+        let show = TaskMessage::FileOpened(of.path.clone(), of.files[file].row);
+        sends(&self.model, show.into())(window, cx);
+    }
+
     /// The other tasks, and a new one.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
@@ -283,8 +314,7 @@ impl TaskView {
         let of = &self.parts[part];
         let file = &of.files[at];
         let text = &self.model.read(cx).state().app.text;
-        let open = self.workspace(cx).and_then(|one| one.doing.open.as_ref());
-        let is_open = open.is_some_and(|open| open.member == of.path && open.file == file.path);
+        let is_open = self.is_open(part, at, cx);
         // With something staged, the rest stays where it is.
         let what = of.what.as_ref().filter(|_| of.is_chosen);
         let is_taken = what.is_some_and(|what| what.paths.contains(&file.path));
@@ -308,6 +338,7 @@ impl TaskView {
             .role(Role::ListBoxOption)
             .aria_label(heard)
             .aria_selected(is_open)
+            .when(is_open, |row| row.aria_active_descendant())
             .h(px(ROW))
             .w_full()
             .pl(px(36.))

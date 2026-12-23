@@ -520,3 +520,25 @@ fn the_buttons_of_a_task_stay_in_the_narrowest_column(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn the_arrows_go_through_the_files_of_a_task_and_escape_leaves_them(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    let open = |bench: &mut Bench<'_>| {
+        bench.model.read_with(bench.cx, |model, _| {
+            let open = model.state().app.overview()?.doing.open.as_ref()?;
+            Some(open.file.display().to_string())
+        })
+    };
+    press_keys(bench.cx, "down");
+    assert_eq!(open(&mut bench).as_deref(), Some("src/session.rs"));
+    // Over the name of the next repository, and no further than the last.
+    press_keys(bench.cx, "down down down");
+    assert_eq!(open(&mut bench).as_deref(), Some("package.json"));
+    press_keys(bench.cx, "down down down");
+    assert_eq!(open(&mut bench).as_deref(), Some("src/screens/login.tsx"));
+    press_keys(bench.cx, "up");
+    assert_eq!(open(&mut bench).as_deref(), Some("package.json"));
+    press_keys(bench.cx, "escape");
+    assert!(bench.draws("workspace"));
+}
