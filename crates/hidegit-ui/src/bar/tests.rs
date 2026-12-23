@@ -562,8 +562,8 @@ fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
     assert!(!bench.drawn("bar-branch"), "nothing is open any more");
 }
 
-/// The narrowest window there is, less the caption buttons Windows has in it, with two
-/// digits beside the pull requests.
+/// The narrowest window there is, less the caption buttons that all but macOS have in it,
+/// with two digits beside the pull requests.
 #[gpui::test]
 fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
     let mut state = sample::pull_requests();
@@ -571,7 +571,12 @@ fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
     let waiting = prs.iter().find(|pr| pr.number == 38).unwrap().clone();
     prs.extend(vec![waiting; 11]);
     let bench = bench(cx, state);
-    for width in [900., 900. - 3. * 46.] {
+    let captions = if cfg!(target_os = "macos") {
+        0.
+    } else {
+        3. * 46.
+    };
+    for width in [900., 900. - captions] {
         bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
         bench.cx.run_until_parked();
         let mut at = |selector| bench.cx.debug_bounds(selector).unwrap();

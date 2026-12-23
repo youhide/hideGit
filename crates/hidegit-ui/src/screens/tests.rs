@@ -229,8 +229,13 @@ fn no_ring_of_the_focus_is_cut() {
                 window.dispatch_keystroke(Keystroke::parse("tab").unwrap(), cx);
             });
             let now = screen.quads();
-            // What only moved, because its list scrolled, has not got the edge.
-            let is_ring = |quad: &&Quad| is_new(quad, &rest) && quad.border_color == accent;
+            // What only moved, because its list scrolled, has not got the edge. A box that is
+            // ticked has it always. It is filled, and its edge is drawn with none of the fill.
+            let is_ring = |quad: &&Quad| {
+                let fill = [1., 0.].map(|much| accent.opacity(much).into());
+                let is_filled = fill.contains(&quad.background);
+                is_new(quad, &rest) && quad.border_color == accent && !is_filled
+            };
             let new: Vec<_> = now.iter().filter(is_ring).collect();
             for quad in &new {
                 // One with round corners is drawn in parts.
