@@ -103,6 +103,22 @@ fn with_many_branches() -> Hidegit {
     state
 }
 
+/// A commit with more to say and more files than there is room for.
+fn large() -> Hidegit {
+    let mut state = sample::commit();
+    if let DetailPane::Commit { detail, .. } = &mut state.app.repos[0].detail {
+        let body = detail.commit.body.take().unwrap_or_default();
+        detail.commit.body = Some(vec![body; 6].join("\n\n"));
+        let file = detail.changes[2].clone();
+        detail.changes.extend((1..40).map(|nth| {
+            let mut file = file.clone();
+            file.path = format!("docs/graph/lanes/{nth}.md").into();
+            file
+        }));
+    }
+    state
+}
+
 fn failed() -> Hidegit {
     let mut state = sample::commit();
     let details = "fatal: bad object 41c2f0a\nerror: the pack is cut short\n".repeat(30);
@@ -430,6 +446,7 @@ pub fn all() -> Vec<Screen> {
     }
     vec![
         ("commit", sample::commit(), |_, _, _| {}),
+        ("commit-large", large(), |_, _, _| {}),
         ("side-by-side", beside, |_, _, _| {}),
         ("binary", binary, |_, _, _| {}),
         ("untracked", sample::untracked(), |_, _, _| {}),

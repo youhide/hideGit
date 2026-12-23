@@ -12,11 +12,15 @@ use hidegit_app::shortcuts::chord_label;
 use hidegit_app::state::{App as State, CommandPalette, Search};
 use hidegit_core::ops::SearchField;
 
-use super::{Layer, Layers};
+use super::{Layer, Layers, ending_in_half, off_the_corner, room};
 use crate::components::{Accessible as _, Reads as _, caption, heard, marked};
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const ROW: f32 = 35.;
+const HEADING: f32 = 31.;
+/// How many commits are shown before the list scrolls.
+const MOST_HITS: f32 = 11.5;
 
 /// The commands a palette shows, each after its heading if it begins a section.
 fn lines(app: &State, palette: &CommandPalette) -> Vec<(Option<&'static str>, &'static Command)> {
@@ -114,7 +118,11 @@ impl Layers {
         }
     }
 
-    pub(super) fn palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn palette(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let theme = cx.theme();
         let (field, _) = self.finder.as_ref()?;
         let app = &self.model.read(cx).state().app;
@@ -123,10 +131,17 @@ impl Layers {
 
         let mut list = Vec::new();
         let mut said = None;
-        for (at, (heading, command)) in lines(app, palette).into_iter().enumerate() {
+        let lines = lines(app, palette);
+        let high = ending_in_half(
+            lines.iter().map(|(heading, _)| heading.is_some()),
+            (ROW, HEADING),
+            room(420., 48., window),
+        );
+        for (at, (heading, command)) in lines.into_iter().enumerate() {
             if let Some(section) = heading {
                 let section = caption(text.get(section).to_owned(), cx);
-                list.push(section.px_2().pt_2().pb_1().into_any_element());
+                let section = section.flex_none().h(px(HEADING)).px_2().pt_2();
+                list.push(section.into_any_element());
             }
             let chosen = at == palette.selected;
             let chord = app.keymap.chord_for(command).map(chord_label);
@@ -180,19 +195,24 @@ impl Layers {
         let list = if list.is_empty() {
             nothing(text.get("palette.none"), &theme)
         } else {
-            div()
+            let list = div()
                 .id("palette-list")
+                .debug_selector(|| "palette-list".into())
                 .role(Role::ListBox)
                 .aria_label(text.get("bar.search").to_owned())
-                .min_h_0()
-                .max_h(px(420.))
+                .when_some(high, |list, high| list.max_h(px(high)))
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col()
                 .px_2()
                 .pb_2()
-                .children(list)
+                .children(list);
+            let bar = scroll::bar("palette-bar", self.scroll.clone(), theme, window, cx);
+            let whole = div().relative().min_h_0().flex().flex_col();
+            whole
+                .child(list.min_h_0())
+                .child(off_the_corner(bar))
                 .into_any_element()
         };
         let card = Self::card(560., &theme)
@@ -202,7 +222,7 @@ impl Layers {
         Some(card.into_any_element())
     }
 
-    pub(super) fn search(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn search(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (field, _) = self.finder.as_ref()?;
         let text = &self.model.read(cx).state().app.text;
@@ -214,7 +234,7 @@ impl Layers {
             .marked()
             .map(|hit| heard("hit-marked", hit_heard(hit, text)));
         let hits = (count > 0).then(|| {
-            uniform_list(
+            let list = uniform_list(
                 "search-list",
                 count,
                 cx.processor(|this, range: Range<usize>, _, cx| {
@@ -222,10 +242,16 @@ impl Layers {
                 }),
             )
             .track_scroll(&self.hits)
-            .h(px((count as f32 * ROW).min(12. * ROW)))
-            .min_h_0()
-            .mx_2()
-            .mb_2()
+            .size_full();
+            let bar = scroll::bar("search-bar", self.hits.clone(), theme, window, cx);
+            div()
+                .debug_selector(|| "search-list".into())
+                .relative()
+                .h(px((count as f32).min(MOST_HITS) * ROW))
+                .min_h_0()
+                .mb_2()
+                .child(div().size_full().px_2().child(list))
+                .child(bar)
         });
         let card = Self::card(680., &theme)
             .child(

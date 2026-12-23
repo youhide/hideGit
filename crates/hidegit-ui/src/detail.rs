@@ -6,9 +6,10 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
-    FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Canvas, ClipboardItem, Context, CursorStyle, Entity, FocusHandle,
+    Focusable as _, FontWeight, Hitbox, IntoElement, MouseButton, MouseDownEvent, Render, Role,
+    ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of};
 use hidegit_app::format::timestamp;
@@ -29,6 +30,7 @@ use crate::icons::Icon;
 use crate::keys::Press;
 use crate::model::Model;
 use crate::pull_request::PullRequestView;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -45,6 +47,8 @@ pub struct Detail {
     /// The files the filter leaves, as places in the commit's own list, and headings.
     files: Vec<Line>,
     scroll: UniformListScrollHandle,
+    /// The commit's message, when it is a long one.
+    body: ScrollHandle,
     /// Has the keyboard while the arrows move through the files.
     list: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -92,6 +96,7 @@ impl Detail {
             filter,
             files: Vec::new(),
             scroll: UniformListScrollHandle::new(),
+            body: ScrollHandle::new(),
             list: cx.focus_handle().tab_index(0).tab_stop(true),
             _subscriptions: subscriptions,
         };
@@ -188,6 +193,7 @@ impl Detail {
         detail: &CommitDetail,
         repo: &OpenRepo,
         text: &Catalogue,
+        bar: Canvas<Hitbox>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -314,12 +320,18 @@ impl Detail {
                     .when(!body.is_empty(), |message| {
                         message.child(
                             div()
-                                .id("commit-body")
-                                .debug_selector(|| "commit-body".into())
+                                .relative()
                                 .mt_1()
-                                .max_h(px(MESSAGE))
-                                .overflow_y_scroll()
-                                .child(spoken("commit-body-text", body.to_owned())),
+                                .child(
+                                    div()
+                                        .id("commit-body")
+                                        .debug_selector(|| "commit-body".into())
+                                        .max_h(px(MESSAGE))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.body)
+                                        .child(spoken("commit-body-text", body.to_owned())),
+                                )
+                                .child(bar),
                         )
                     }),
             )
@@ -428,6 +440,7 @@ impl Detail {
         &self,
         detail: &CommitDetail,
         state: &State,
+        bar: Canvas<Hitbox>,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -485,9 +498,11 @@ impl Detail {
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |style| style.border_color(theme.accent))
                     .aria_size_of_set(shown)
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .child(rows)
+                    .child(bar)
                     .into_any_element()
             })
     }
@@ -540,6 +555,8 @@ impl Render for Detail {
         self.model.update(cx, |model, cx| {
             model.field(FILE_FILTER_ID, &handle, window, cx);
         });
+        let body_bar = scroll::bar("commit-body-bar", self.body.clone(), theme, window, cx);
+        let files_bar = scroll::bar("commit-files-bar", self.scroll.clone(), theme, window, cx);
         let model = self.model.clone();
         let state = &model.read(cx).state().app;
         let text = &state.text;
@@ -556,7 +573,9 @@ impl Render for Detail {
         };
         match &repo.detail {
             DetailPane::Commit { detail, .. } => {
-                let message = self.message(detail, repo, text, cx).into_any_element();
+                let message = self
+                    .message(detail, repo, text, body_bar, cx)
+                    .into_any_element();
                 if detail.changes.is_empty() {
                     let none = text.get("detail.no-files").to_owned();
                     return base.child(message).child(said(none, theme));
@@ -568,7 +587,7 @@ impl Render for Detail {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .child(self.files(detail, state, window, cx))
+                        .child(self.files(detail, state, files_bar, window, cx))
                         .child(divider)
                         .child(div().flex_1().min_w_0().h_full().child(reading)),
                 )

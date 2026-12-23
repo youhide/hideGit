@@ -44,6 +44,9 @@ pub(crate) const PRIORITY: usize = 2;
 
 const KEY_CONTEXT: &str = "Layer";
 
+/// How far a panel is from the top of the window.
+const ABOVE: f32 = 60.;
+
 /// How wide a question is.
 const DIALOG: f32 = 440.;
 
@@ -949,6 +952,39 @@ impl Layers {
     }
 }
 
+/// How high the list of a panel may be: `most`, or what a small window leaves for it
+/// below `above`.
+fn room(most: f32, above: f32, window: &Window) -> f32 {
+    let height = f32::from(window.viewport_size().height);
+    // The last is the space below the panel.
+    (height - ABOVE - above - 16.).min(most)
+}
+
+/// The height at which a list goes through the middle of a row, so that it can be seen
+/// to go on. None if all of it fits in `most`. Each row says whether it is below a
+/// heading, and the sizes are those of a row and of a heading.
+fn ending_in_half(
+    rows: impl Iterator<Item = bool>,
+    (row, heading): (f32, f32),
+    most: f32,
+) -> Option<f32> {
+    let (mut height, mut half) = (0., None);
+    for is_first in rows {
+        height += if is_first { heading } else { 0. };
+        if height + row / 2. <= most {
+            half = Some(height + row / 2.);
+        }
+        height += row;
+    }
+    half.filter(|_| height > most)
+}
+
+/// Ends the bar of a list above the round corner of the panel it goes down to.
+fn off_the_corner(bar: impl IntoElement) -> gpui::Div {
+    let place = div().absolute().top_0().left_0().w_full().bottom(px(8.));
+    place.child(bar)
+}
+
 fn is_finder(layer: Layer) -> bool {
     matches!(layer, Layer::Search | Layer::Palette)
 }
@@ -987,12 +1023,15 @@ impl Render for Layers {
             Layer::Propose => (self.propose(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
-            Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),
+            Layer::Palette => (self.palette(window, cx), Some(Message::PaletteDismissed)),
             Layer::Search => (
-                self.search(cx),
+                self.search(window, cx),
                 self.on_repo(RepoMessage::SearchDismissed, cx),
             ),
-            Layer::Shortcuts => (self.shortcuts(cx), Some(Message::ShortcutsDismissed)),
+            Layer::Shortcuts => (
+                self.shortcuts(window, cx),
+                Some(Message::ShortcutsDismissed),
+            ),
         };
         let panel = beside.is_some();
         let steps = |up: bool| if up { Named::ArrowUp } else { Named::ArrowDown };
@@ -1040,7 +1079,7 @@ impl Render for Layers {
                 })
                 .bg(gpui::black().opacity(if panel { 0.25 } else { 0.4 }))
                 .p_4()
-                .when(panel, |element| element.pt(px(60.)))
+                .when(panel, |element| element.pt(px(ABOVE)))
                 .children(card.map(|card| {
                     let whole = div().size_full().flex().justify_center();
                     let whole = match panel {

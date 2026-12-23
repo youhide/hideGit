@@ -258,6 +258,7 @@ fn the_palette_filters_moves_and_runs(cx: &mut TestAppContext) {
 fn a_command_that_is_pressed_runs(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.keys("secondary-p");
+    bench.cx.simulate_input("fetch");
     bench.click("command-fetch");
     assert!(matches!(
         bench.last(),
@@ -296,6 +297,15 @@ fn the_chosen_command_is_kept_in_view(cx: &mut TestAppContext) {
     assert!(last.bottom() <= card.bottom(), "{last:?} in {card:?}");
 }
 
+#[test]
+fn a_list_that_goes_on_ends_in_half_a_row() {
+    // A heading, two rows, a heading and one more: 130 high.
+    let rows = || [true, false, true].into_iter();
+    assert_eq!(ending_in_half(rows(), (30., 20.), 130.), None);
+    assert_eq!(ending_in_half(rows(), (30., 20.), 129.), Some(115.));
+    assert_eq!(ending_in_half(rows(), (30., 20.), 110.), Some(65.));
+}
+
 #[gpui::test]
 fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
     for open in [
@@ -310,7 +320,7 @@ fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
         bench.cx.simulate_resize(gpui::size(px(900.), px(300.)));
         bench.send(open);
         let card = bench.cx.debug_bounds("layer-card").unwrap();
-        assert!(card.bottom() <= px(300.), "{card:?}");
+        assert!(card.bottom() <= px(300. - 16.), "{card:?}");
     }
 }
 

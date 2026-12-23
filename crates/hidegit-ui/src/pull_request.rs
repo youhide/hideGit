@@ -292,8 +292,9 @@ fn reviews(reviews: &[Review], text: &Catalogue, cx: &App) -> Option<AnyElement>
 }
 
 impl Render for PullRequestView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let bar = scroll::bar("pull-request-bar", self.scroll.clone(), theme, window, cx);
         let text = &self.model.read(cx).state().app.text;
         let Some(detail) = self.open(cx) else {
             return div().into_any_element();
@@ -313,7 +314,7 @@ impl Render for PullRequestView {
             .border_1()
             .border_color(gpui::transparent_black());
         // Read with the keyboard as well: it is prose, and it can be long.
-        scroll::reachable(page, self.scroll.clone(), theme)
+        let page = scroll::reachable(page, self.scroll.clone(), theme)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(
@@ -328,8 +329,9 @@ impl Render for PullRequestView {
                     .child(size_of(detail, text, theme))
                     .child(body)
                     .children(reviews(&detail.reviews, text, cx)),
-            )
-            .into_any_element()
+            );
+        let whole = div().relative().size_full();
+        whole.child(page).child(bar).into_any_element()
     }
 }
 
