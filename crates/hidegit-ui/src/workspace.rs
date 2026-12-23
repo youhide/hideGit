@@ -2,8 +2,8 @@
 //! in all of them.
 
 use gpui::{
-    App, Div, ElementId, Entity, FontWeight, IntoElement, RenderOnce, Role, ScrollHandle,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, RenderOnce, Role,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
@@ -408,7 +408,7 @@ fn overview(
     let edge = if width < 480. { 12. } else { 24. };
     let columns = Columns::within((width - 2. * edge).min(PAGE));
     let head = |width: Option<f32>, key: &str| {
-        column(width).child(SharedString::from(text.get(key).to_owned()))
+        wide(Cut::new(key.to_owned(), text.get(key).to_owned()), width)
     };
     let listed = workspace.all().enumerate();
     let listed = listed.filter(|(_, member)| state.is_listed(workspace, member));
@@ -464,14 +464,11 @@ fn overview(
                 .gap_x_4()
                 .gap_y_2()
                 .child(
-                    div()
+                    one_line("workspace-name", workspace.name())
                         .flex_auto()
-                        .min_w_0()
                         .max_w_full()
-                        .truncate()
                         .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .reads("workspace-name", workspace.name()),
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(actions(model, workspace, state, theme)),
         ))
@@ -595,10 +592,10 @@ fn coming(
                     false => icon(Icon::Folder, px(16.), theme.divider),
                 })
                 .child(
-                    column(None)
+                    one_line(("coming-name", index), name)
+                        .flex_1()
                         .text_color(theme.muted)
-                        .font_weight(FontWeight::MEDIUM)
-                        .reads(("coming-name", index), name),
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .children(buttons),
         )
@@ -821,11 +818,11 @@ fn how_far(update: &ProgressUpdate) -> String {
     }
 }
 
-/// One of a row. Without a width it takes what the others leave.
-fn column(width: Option<f32>) -> Div {
+/// The width of a column. Without one it takes what the others leave.
+fn wide<E: Styled>(cell: E, width: Option<f32>) -> E {
     match width {
-        Some(width) => div().flex_none().w(px(width)).truncate(),
-        None => div().flex_1().min_w_0().truncate(),
+        Some(width) => cell.flex_none().w(px(width)),
+        None => cell.flex_1().min_w_0(),
     }
 }
 
@@ -850,19 +847,19 @@ fn row(
         },
     );
     let say = |key: &str| text.get(key).to_owned();
-    let (cells, heard): (Vec<Div>, String) = match summary {
+    let cell = |id: &'static str, said: String, width: f32| wide(Cut::new(id, said), Some(width));
+    let instead = |said: &str, ink: Hsla| {
+        let cell = cell("instead", said.to_owned(), columns.together());
+        vec![cell.text_color(ink).into_any_element()]
+    };
+    let (cells, heard): (Vec<AnyElement>, String) = match summary {
         None => {
             let reading = say("workspace.reading");
-            let cell = column(Some(columns.together()));
-            (
-                vec![cell.text_color(theme.muted).child(reading.clone())],
-                reading,
-            )
+            (instead(&reading, theme.muted), reading)
         }
         Some(Err(error)) => {
-            let cell = column(Some(columns.together()));
             let why = trouble(&error, text);
-            (vec![cell.text_color(theme.danger).child(why.clone())], why)
+            (instead(&why, theme.danger), why)
         }
         Some(Ok(summary)) => {
             let (at, drifted) = (at(&summary, text), drift(&summary, text));
@@ -873,33 +870,30 @@ fn row(
                     .replace("{count}", &count.to_string()),
             };
             let fetched = summary.fetched.map(|then| time_ago(then, text));
-            let quiet = |cell: Div, is_quiet: bool| {
-                cell.when(is_quiet, |cell| cell.text_color(theme.muted))
-            };
             let heard = [Some(at.clone()), Some(changed.clone()), drifted.clone()];
             let heard = heard.into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let is_apart = matches!(
-                Drift::of(&summary),
-                Some(Drift::Apart { .. } | Drift::Unpublished)
-            );
-            let remote = column(Some(REMOTE));
-            let remote = match Drift::of(&summary) {
-                Some(Drift::Apart { ahead, behind }) => remote.child(arrows(ahead, behind, theme)),
-                _ => remote.children(drifted),
-            };
-            let branch = column(Some(columns.branch))
-                .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning))
-                .child(at);
-            let changed = quiet(column(Some(CHANGES)), summary.changes == 0)
-                .when(summary.changes > 0, |cell| cell.text_color(theme.warning))
-                .child(changed);
-            let remote = columns.has_remote.then(|| quiet(remote, !is_apart));
-            let fetched = columns.has_fetched.then(|| {
-                quiet(column(Some(FETCHED)), true)
-                    .child(fetched.unwrap_or_else(|| say("workspace.not-known")))
+            let branch = cell("branch", at, columns.branch)
+                .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning));
+            let changed = cell("changes", changed, CHANGES).text_color(match summary.changes {
+                0 => theme.muted,
+                _ => theme.warning,
             });
-            let cells = [branch, changed].into_iter().chain(remote).chain(fetched);
-            (cells.collect(), heard)
+            let remote = match Drift::of(&summary) {
+                Some(Drift::Apart { ahead, behind }) => {
+                    wide(arrows(ahead, behind, theme), Some(REMOTE)).into_any_element()
+                }
+                drift => cell("remote", drifted.unwrap_or_default(), REMOTE)
+                    .when(drift != Some(Drift::Unpublished), |cell| {
+                        cell.text_color(theme.muted)
+                    })
+                    .into_any_element(),
+            };
+            let fetched = fetched.unwrap_or_else(|| say("workspace.not-known"));
+            let fetched = cell("fetched", fetched, FETCHED).text_color(theme.muted);
+            let mut cells = vec![branch.into_any_element(), changed.into_any_element()];
+            cells.extend(columns.has_remote.then_some(remote));
+            cells.extend(columns.has_fetched.then(|| fetched.into_any_element()));
+            (cells, heard)
         }
     };
     let note = member.step.as_ref().and_then(|step| Note::of(step, state));
@@ -917,10 +911,10 @@ fn row(
             _ => icon(Icon::Folder, px(16.), theme.muted),
         })
         .child(
-            column(None)
+            wide(div(), None)
                 .debug_selector(|| format!("workspace-name-{index}"))
                 .font_weight(FontWeight::MEDIUM)
-                .child(name),
+                .child(Cut::new("name", name)),
         )
         .children(cells);
     div()

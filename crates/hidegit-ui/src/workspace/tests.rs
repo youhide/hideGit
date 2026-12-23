@@ -584,3 +584,17 @@ fn tab_brings_the_rows_of_a_dialog_into_view(cx: &mut TestAppContext) {
         assert!(is_in_view, "{last}");
     }
 }
+
+#[gpui::test]
+fn a_long_branch_to_start_from_leaves_room_for_the_name(cx: &mut TestAppContext) {
+    let mut state = sample::task_start();
+    let rows = &mut state.app.starting.as_mut().unwrap().rows;
+    rows[1].base = Some(format!("origin/{}", "a-long-name-".repeat(12)));
+    let bench = bench(cx, state);
+    let mut wide = |what| bench.cx.debug_bounds(what).unwrap().size.width;
+    let (line, base) = (wide("task-start-line-1"), wide("task-base-1"));
+    assert!(
+        base > line * 0.5 && base < line * 0.7,
+        "{base:?} of {line:?}"
+    );
+}

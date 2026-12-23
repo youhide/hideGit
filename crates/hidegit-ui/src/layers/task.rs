@@ -3,6 +3,7 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, RenderOnce, Window, div, prelude::*, px,
+    relative,
 };
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::state::App as AppState;
@@ -24,6 +25,7 @@ use crate::picker::Row;
 use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
+use crate::workspace::one_line;
 
 /// How high the list of repositories gets before it scrolls.
 const LIST: f32 = 340.;
@@ -186,18 +188,16 @@ impl Layers {
                     .min_w_0()
                     .child(
                         div()
+                            .debug_selector(|| format!("task-start-line-{at}"))
                             .flex()
                             .items_center()
                             .gap_2()
                             .min_h(px(22.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .reads(("task-start-name", at), row.name.clone()),
-                            )
-                            .when(is_free && !has_it, |line| line.child(base.clone())),
+                            .child(one_line(("task-start-name", at), row.name.clone()).flex_1())
+                            // A long name of a branch leaves room for the repository's.
+                            .when(is_free && !has_it, |line| {
+                                line.child(div().max_w(relative(0.6)).child(base.clone()))
+                            }),
                     )
                     .children(said.into_iter().enumerate().map(|(line, said)| {
                         let id = ("task-start-said", at * 10 + line);
@@ -216,7 +216,7 @@ impl Layers {
             div()
                 .p_2()
                 .pr_3()
-                .child(div().reads(("task-plan-name", at), part.name.clone()))
+                .child(one_line(("task-plan-name", at), part.name.clone()))
                 .child(
                     div()
                         .text_xs()
@@ -513,7 +513,7 @@ impl Layers {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().reads(("pulls-name", at), row.name.clone()))
+                    .child(one_line(("pulls-name", at), row.name.clone()))
                     .child(
                         div()
                             .text_xs()

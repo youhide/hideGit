@@ -20,7 +20,7 @@ use hidegit_forge::PullRequest;
 
 use crate::bar::sends;
 use crate::changes::{mark, split, what_happened};
-use crate::components::{Button, Checkbox, Checked, IconButton, Reads as _};
+use crate::components::{Button, Checkbox, Checked, Cut, IconButton};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -300,7 +300,7 @@ impl TaskView {
             .children(signs.into_iter().map(|(glyph, tone, _)| {
                 icon(glyph, px(12.), crate::pull_request::ink(tone, &theme))
             }))
-            .child(div().flex_1().min_w_0().truncate().child(said))
+            .child(Cut::new("said", said).flex_1().min_w_0())
     }
 
     fn file(
@@ -353,20 +353,23 @@ impl TaskView {
             })
             .on_click(move |_, window, cx| show(window, cx))
             .child(
-                div()
+                Cut::new("path", file.path.display().to_string())
                     .flex_1()
                     .min_w_0()
-                    .flex()
                     .when(!is_taken, |path| path.text_color(theme.muted))
-                    .children(folder.map(|folder| {
+                    .drawn(
                         div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .child(folder)
-                    }))
-                    .child(div().flex_none().max_w_full().truncate().child(name)),
+                            .flex()
+                            .children(folder.map(|folder| {
+                                div()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted)
+                                    .child(folder)
+                            }))
+                            .child(div().flex_none().max_w_full().truncate().child(name)),
+                    ),
             )
             .child(div().flex_none().text_xs().text_color(color).child(letter))
     }
@@ -396,7 +399,7 @@ impl TaskView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().reads("task-branch", branch))
+                    .child(one_line("task-branch", branch))
                     .child(
                         one_line("task-count", many)
                             .text_xs()

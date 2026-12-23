@@ -13,6 +13,7 @@ use crate::components::{Button, IconButton, Reads as _, Toggle, spoken};
 use crate::icons::{Icon, icon};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
+use crate::workspace::one_line;
 
 /// How high the list of repositories gets before it scrolls.
 const LIST: f32 = 260.;
@@ -100,13 +101,7 @@ impl Layers {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .reads("gather-folder", folder),
-                        )
+                        .child(one_line("gather-folder", folder).flex_1())
                         .child(
                             Button::new("gather-pick-folder", say("making.choose"))
                                 .on_click(self.sends(MakingMessage::FolderAsked.into())),
@@ -175,7 +170,7 @@ impl Layers {
             div()
                 .p_2()
                 .pr_3()
-                .child(div().reads(("clone-all-name", at), place.to_string()))
+                .child(one_line(("clone-all-name", at), place.to_string()))
                 .child(
                     div()
                         .text_xs()
@@ -286,7 +281,7 @@ impl Layers {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().reads(("gather-name", at), name))
+                    .child(one_line(("gather-name", at), name))
                     .child(
                         spoken(("gather-said", at), said)
                             .text_xs()
