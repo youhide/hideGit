@@ -572,7 +572,10 @@ impl History {
         let height = f32::from(self.list.get().size.height);
         let view = repo.listed();
         let thumb = view.thumb(view.viewport_rows, height)?;
-        let color: Hsla = theme.muted;
+        let color: Hsla = match self.held {
+            Some(_) => theme.muted,
+            None => theme.control,
+        };
         Some(
             div()
                 .id("history-scrollbar")
@@ -608,7 +611,7 @@ impl History {
                         .w(px(BAR - 2.))
                         .h(px(thumb.height))
                         .rounded_full()
-                        .bg(color.opacity(if self.held.is_some() { 0.8 } else { 0.45 })),
+                        .bg(color),
                 ),
         )
     }
