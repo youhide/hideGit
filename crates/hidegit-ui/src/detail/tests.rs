@@ -217,6 +217,25 @@ fn the_view_goes_from_one_column_to_two(cx: &mut TestAppContext) {
 // ---- a commit ----
 
 #[gpui::test]
+fn escape_clears_the_filter_and_then_leaves_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    bench.view.update_in(bench.cx, |view, window, cx| {
+        view.filter.focus_handle(cx).focus(window, cx);
+    });
+    bench.cx.simulate_input("lanes");
+    for has_keys in [true, false] {
+        bench.cx.simulate_keystrokes("escape");
+        bench.cx.run_until_parked();
+        let left = bench.view.update_in(bench.cx, |view, window, cx| {
+            let field = view.filter.read(cx).text().to_owned();
+            let is_focused = view.filter.focus_handle(cx).is_focused(window);
+            (field, view.files.len(), is_focused)
+        });
+        assert_eq!(left, (String::new(), 4, has_keys));
+    }
+}
+
+#[gpui::test]
 fn pressing_a_filtered_file_opens_that_one(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::commit());
     bench.view.update_in(bench.cx, |view, window, cx| {

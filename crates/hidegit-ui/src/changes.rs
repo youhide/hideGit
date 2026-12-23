@@ -64,11 +64,21 @@ impl Changes {
 
         let subscriptions = [
             cx.observe(&model, |this, _, cx| this.refresh(cx)),
-            cx.subscribe(&filter, |this, _, event, cx| {
-                if *event == TextFieldEvent::Edited {
-                    this.refresh(cx);
-                }
-            }),
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this, field, event, window, cx| match event {
+                    TextFieldEvent::Edited => this.refresh(cx),
+                    TextFieldEvent::Cancelled if field.read(cx).text().is_empty() => {
+                        window.blur(cx);
+                    }
+                    TextFieldEvent::Cancelled => {
+                        field.update(cx, |field, cx| field.set_text("", cx));
+                        this.refresh(cx);
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(&subject, window, |this, field, event, window, cx| {
                 let written = field.read(cx).text().to_owned();
                 this.on_field(*event, RepoMessage::SubjectChanged(written), window, cx);

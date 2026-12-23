@@ -68,7 +68,13 @@ impl Detail {
                         let words = field.read(cx).text().to_owned();
                         this.send(RepoMessage::FileFilterChanged(words), window, cx);
                     }
-                    TextFieldEvent::Cancelled => window.blur(cx),
+                    TextFieldEvent::Cancelled if field.read(cx).text().is_empty() => {
+                        window.blur(cx);
+                    }
+                    TextFieldEvent::Cancelled => {
+                        let all = RepoMessage::FileFilterChanged(String::new());
+                        this.send(all, window, cx);
+                    }
                     _ => {}
                 },
             ),

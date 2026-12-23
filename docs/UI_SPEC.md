@@ -404,6 +404,8 @@ checkbox above them all does the same for every file shown, which with a filter 
 - **A file is one row**, though Git may keep two entries for it. A file that is staged in part has two
   different diffs — `HEAD` against the index, and the index against the working tree — and a switch over the
   diff goes between them. It opens on what is not staged, which is the part still to be decided.
+- `Esc` in the filter above the files clears it, and leaves it when it is empty. The one above a commit's files does
+  the same.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
 - A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of

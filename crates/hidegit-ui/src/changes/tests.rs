@@ -143,6 +143,22 @@ fn a_filter_says_how_many_files_it_leaves_out(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_clears_the_filter_and_then_leaves_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.type_in(|view| &view.filter, "graph");
+    let left = |bench: &mut Bench<'_>| {
+        bench.cx.simulate_keystrokes("escape");
+        bench.cx.run_until_parked();
+        bench.view.update_in(bench.cx, |view, window, cx| {
+            let has_keys = view.filter.focus_handle(cx).is_focused(window);
+            (view.files.len(), has_keys)
+        })
+    };
+    assert_eq!(left(&mut bench), (3, true));
+    assert_eq!(left(&mut bench), (3, false));
+}
+
+#[gpui::test]
 fn a_message_and_enter_commit_what_is_staged(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.click("commit");
