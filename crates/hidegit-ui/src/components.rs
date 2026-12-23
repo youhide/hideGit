@@ -15,9 +15,7 @@ use std::time::Duration;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
-    Hsla, IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement,
-    StyledText, Task, Toggled, Window, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement, StyledText, Task, Toggled, Window, canvas, div, point, prelude::*, px, ClipboardItem,
 };
 
 use crate::icons::{Icon, icon};
@@ -1069,6 +1067,41 @@ pub fn worded(
         .on_click(move |_, window, cx| press(window, cx))
         .child(control)
         .child(words)
+}
+
+/// How long something says that it was copied.
+const COPIED: Duration = Duration::from_secs(2);
+
+/// For a button that copies `what`: whether it did so a moment ago, for it to say, and
+/// what is to happen when it is pressed. The id must be unique in the window, and
+/// another one for another `what`.
+pub fn copying(
+    id: ElementId,
+    what: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> (
+    bool,
+    impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<>,
+) {
+    let copied = window.use_keyed_state(id, cx, |_, _| None::<Task<()>>);
+    let is_copied = copied.read(cx).is_some();
+    let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        cx.write_to_clipboard(ClipboardItem::new_string(what.clone()));
+        copied.update(cx, |copied, cx| {
+            // In place of one that still waits, which ends with that.
+            *copied = Some(cx.spawn(async move |copied, cx| {
+                cx.background_executor().timer(COPIED).await;
+                let over = copied.update(cx, |copied, cx| {
+                    *copied = None;
+                    cx.notify();
+                });
+                over.ok();
+            }));
+            cx.notify();
+        });
+    };
+    (is_copied, press)
 }
 
 /// The small heading above a group of rows.
