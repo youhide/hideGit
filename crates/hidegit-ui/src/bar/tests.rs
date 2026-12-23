@@ -127,7 +127,7 @@ fn typing_and_enter_switch_to_a_branch(cx: &mut TestAppContext) {
 
 /// Heading, the branch you are on, `main`, heading, the one on the remote.
 #[gpui::test]
-fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppContext) {
+fn the_arrows_pass_over_headings_and_enter_leaves_the_branch_you_are_on(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");
     assert!(bench.drawn("picker-row-4"));
@@ -135,6 +135,8 @@ fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppConte
         !bench.drawn("picker-row-5"),
         "tracked branches are not repeated"
     );
+    bench.cx.simulate_keystrokes("down enter");
+    assert!(bench.sent().is_empty() && bench.is_open());
     bench.cx.simulate_keystrokes("down enter");
     assert!(matches!(
         &bench.sent()[..],
@@ -235,6 +237,46 @@ fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_keyboard_opens_what_can_be_done_to_a_row(cx: &mut TestAppContext) {
+    for key in ["shift-f10", "menu"] {
+        let mut bench = bench(cx, sample::repository());
+        bench.click("bar-branch");
+        bench.cx.simulate_keystrokes(key);
+        assert!(!bench.drawn("menu"), "no row is marked");
+        // The branch that is checked out, which has a name to change too.
+        bench.cx.simulate_keystrokes("down");
+        assert!(bench.drawn("picker-row-1"));
+        bench.cx.simulate_keystrokes(key);
+        assert!(bench.drawn("menu"), "{key}");
+        let row = bench.cx.debug_bounds("picker-row-1").unwrap();
+        let menu = bench.cx.debug_bounds("menu").unwrap();
+        assert!(menu.top() >= row.bottom(), "{menu:?} covers {row:?}");
+        bench.cx.simulate_keystrokes("up enter");
+        bench.cx.run_until_parked();
+        assert!(matches!(
+            &bench.sent()[..],
+            [Message::PromptRequested(prompt)]
+                if matches!(&prompt.kind, PromptKind::RenameBranch { from } if from == "feature/graph")
+        ));
+    }
+}
+
+#[gpui::test]
+fn what_is_typed_marks_a_row_that_can_be_chosen(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].refs.locals[1].name.short = "graph-too".to_owned();
+    let mut bench = bench(cx, state);
+    bench.click("bar-branch");
+    bench.cx.simulate_input("graph");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::CheckoutRequested(CheckoutTarget::Branch(name)))]
+            if name == "graph-too"
+    ));
+}
+
+#[gpui::test]
 fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");
@@ -242,7 +284,7 @@ fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
     bench.cx.simulate_keystrokes("escape");
     bench.cx.run_until_parked();
     assert!(bench.is_open());
-    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.simulate_keystrokes("down down enter");
     assert_eq!(bench.sent().len(), 1, "and the keyboard went back with it");
 }
 

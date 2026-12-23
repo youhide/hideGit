@@ -6,13 +6,14 @@
 //! Escape clears the field and then closes. Tab goes through the panel's own
 //! controls and does not leave it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     KeyBinding, MouseButton, Pixels, Point, Render, Role, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, WeakFocusHandle, Window, actions, anchored, deferred,
-    div, point, prelude::*, px, relative, uniform_list,
+    Subscription, UniformListScrollHandle, WeakFocusHandle, Window, actions, anchored, canvas,
+    deferred, div, point, prelude::*, px, relative, uniform_list,
 };
 use hidegit_app::keyboard::key::{Key, Named};
 use hidegit_app::shortcuts;
@@ -45,7 +46,9 @@ actions!(
         /// Marks the previous row, from a control that is not the field.
         Up,
         /// Clears the search, or closes the panel.
-        Dismiss
+        Dismiss,
+        /// Opens the menu of the row that is marked.
+        OpenMenu
     ]
 );
 
@@ -57,10 +60,14 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, picker),
         KeyBinding::new("up", Up, picker),
         KeyBinding::new("escape", Dismiss, picker),
+        KeyBinding::new("shift-f10", OpenMenu, picker),
+        KeyBinding::new("menu", OpenMenu, picker),
     ]);
 }
 
 const ROW: f32 = 30.;
+/// The button at the end of a row, with what else can be done.
+const MORE: f32 = 20.;
 /// The last is cut in half where there are more, which says so.
 const MOST_ROWS: f32 = 11.5;
 
@@ -260,8 +267,10 @@ pub struct Picker {
     /// Which list is shown.
     at: usize,
     lines: Vec<Line>,
-    /// The highlighted line, always a row that can be chosen.
+    /// The highlighted line, always a row that can be chosen or has a menu.
     selected: Option<usize>,
+    /// Where that line is in the window.
+    place: Rc<Cell<Bounds<Pixels>>>,
     actions: Vec<Action>,
     nothing_matches: SharedString,
     width: Pixels,
@@ -308,7 +317,7 @@ impl Picker {
                     this.selected = None;
                     this.refresh(cx);
                     if !this.filter.read(cx).text().is_empty() {
-                        this.step(true, cx);
+                        this.mark_first(cx);
                     }
                 }
                 TextFieldEvent::Confirmed => {
@@ -330,6 +339,7 @@ impl Picker {
             at: 0,
             lines: Vec::new(),
             selected: None,
+            place: Rc::default(),
             actions: Vec::new(),
             nothing_matches: nothing_matches.into(),
             width: px(360.),
@@ -362,7 +372,7 @@ impl Picker {
         self.lists = lists;
         self.at = self.at.min(self.lists.len().saturating_sub(1));
         self.refresh(cx);
-        if self.selected.is_some_and(|line| !self.can_choose(line)) {
+        if self.selected.is_some_and(|line| !self.can_mark(line)) {
             self.selected = None;
         }
     }
@@ -414,7 +424,28 @@ impl Picker {
         self.row_at(line).is_some_and(|row| !row.disabled)
     }
 
-    /// Moves the highlight to the next row that can be chosen, wrapping.
+    /// Whether there is something to do with it, if only in its menu.
+    fn can_mark(&self, line: usize) -> bool {
+        let row = self.row_at(line);
+        row.is_some_and(|row| !row.disabled || row.menu.is_some())
+    }
+
+    /// Marks what Enter takes after something was typed.
+    fn mark_first(&mut self, cx: &mut Context<Self>) {
+        let mut all = 0..self.lines.len();
+        match all.find(|line| self.can_choose(*line)) {
+            Some(first) => self.mark(first, cx),
+            None => self.step(true, cx),
+        }
+    }
+
+    fn mark(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.selected = Some(line);
+        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Moves the highlight to the next row there is something to do with, wrapping.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let count = self.lines.len();
         let start = match (self.selected, forward) {
@@ -431,11 +462,9 @@ impl Picker {
                     (start + count - i) % count
                 }
             })
-            .find(|line| self.can_choose(*line));
+            .find(|line| self.can_mark(*line));
         if let Some(next) = next {
-            self.selected = Some(next);
-            self.scroll.scroll_to_item(next, ScrollStrategy::Center);
-            cx.notify();
+            self.mark(next, cx);
         }
     }
 
@@ -506,6 +535,15 @@ impl Picker {
         window.defer(cx, move |window, cx| what(window, cx));
     }
 
+    /// Opens the menu of the marked row under it, below the button for it.
+    fn open_below(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(line) = self.selected {
+            let row = self.place.get();
+            let at = point(row.right() - px(MORE + 8.), row.bottom());
+            self.open_menu(line, at, window, cx);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
@@ -552,6 +590,7 @@ impl Picker {
             Line::Row(row) => &self.rows()[*row],
         };
         let has_menu = row.menu.is_some();
+        let is_marked = self.selected == Some(line);
         // What is at the end stays in one column when only some have one.
         let is_apart = !has_menu && self.rows().iter().any(|row| row.menu.is_some());
         let group = SharedString::from(format!("row-{line}"));
@@ -571,15 +610,21 @@ impl Picker {
             .items_center()
             .gap_2()
             .rounded_md()
-            .when(self.selected == Some(line), |this| marked(this, theme))
+            .when(is_marked, |this| {
+                let place = self.place.clone();
+                let measured = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {});
+                marked(this, theme).child(measured.absolute().top_0().left_0().size_full())
+            })
+            .when(self.can_mark(line), |this| {
+                this.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.selected != Some(line) {
+                        this.selected = Some(line);
+                        cx.notify();
+                    }
+                }))
+            })
             .when(!row.disabled, |this| {
                 this.cursor_pointer()
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.selected != Some(line) {
-                            this.selected = Some(line);
-                            cx.notify();
-                        }
-                    }))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(line, window, cx)))
             })
             .when(has_menu, |this| {
@@ -639,24 +684,29 @@ impl Picker {
                     ))
                     .into_any_element()
             }))
-            .when(is_apart, |this| this.child(div().flex_none().w(px(20.))))
+            .when(is_apart, |this| this.child(div().flex_none().w(px(MORE))))
             .when(has_menu, |this| {
                 this.child(
                     div()
                         .id(("picker-more", line))
                         .debug_selector(|| format!("picker-more-{line}"))
-                        .size(px(20.))
+                        .size(px(MORE))
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
                         .rounded_sm()
-                        .invisible()
-                        .group_hover(group, |more| more.visible())
+                        .when(!is_marked, |more| {
+                            more.invisible().group_hover(group, |more| more.visible())
+                        })
                         .hover(|more| more.bg(theme.divider))
                         .on_click(
                             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 cx.stop_propagation();
+                                // The pointer marked it on its way here.
+                                if this.selected == Some(line) {
+                                    return this.open_below(window, cx);
+                                }
                                 this.open_menu(line, event.position(), window, cx);
                             }),
                         )
@@ -707,6 +757,7 @@ impl Render for Picker {
             .on_action(cx.listener(|this, _: &Down, window, cx| this.step_from(true, window, cx)))
             .on_action(cx.listener(|this, _: &Up, window, cx| this.step_from(false, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.back_out(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_below(window, cx)))
             .on_action(cx.listener(|this, press: &Press, window, cx| this.hear(press, window, cx)))
             .when_some(self.lists.get(self.at), |panel, list| {
                 panel.aria_label(list.name.clone())
