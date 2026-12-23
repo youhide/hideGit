@@ -200,6 +200,7 @@
 "operation.cherry-pick" = "Cherry-picking {commit}"
 "operation.revert" = "Reverting {commit}"
 "operation.continue" = "Going on with the {operation}"
+"operation.push-to" = "Pushing to {remote}"
 "operation.push" = "Pushing {name} to {remote}"
 
 # ---- What can be done with a commit, or with a branch dropped on another ----
@@ -457,6 +458,8 @@
 "bar.cherry-picking" = "Cherry-picking"
 "bar.reverting" = "Reverting"
 "bar.bisecting" = "Bisecting"
+"bar.pull-requests.one" = "Pull requests: {count} awaits your review"
+"bar.pull-requests.other" = "Pull requests: {count} await your review"
 "bar.search" = "Search commands"
 "window.minimize" = "Minimize"
 "window.maximize" = "Maximize"
@@ -588,7 +591,6 @@
 "remote.add.title" = "Add a remote"
 "remote.add.confirm" = "Add"
 "remote.name" = "Name"
-"remote.fetch" = "Fetch every remote"
 "remote.edit" = "Change its URL…"
 "remote.edit.title" = "URL of {name}"
 "remote.edit.confirm" = "Save"

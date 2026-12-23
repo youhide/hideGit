@@ -19,14 +19,14 @@ use hidegit_forge::PrRole;
 
 use crate::branches;
 use crate::chrome::{self, TRAFFIC_LIGHTS};
-use crate::components::{Accessible as _, Badge, IconButton};
+use crate::components::{Accessible as _, Cut, IconButton, Tooltip};
 use crate::icons::{Icon, icon};
 use crate::layers;
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
 use crate::motion;
-use crate::picker::{Action, List, Picker, Row};
+use crate::picker::{Action, List, Mark, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
 use crate::workspace;
 
@@ -47,6 +47,9 @@ const YIELDS: [f32; 3] = [1., 0.75, 0.4];
 const LEAST: f32 = 140.;
 /// What of the bar is left empty at the least.
 const GRIP: f32 = 48.;
+
+/// How wide a panel is, for a name and the branch beside it.
+const PANEL: f32 = 440.;
 
 type Dismiss = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -140,14 +143,12 @@ impl Bar {
                 text.get("repositories.clone").to_owned(),
                 clone,
             ))
-            .action(
-                Action::new(
-                    Icon::Plus,
-                    text.get("command.new-workspace").to_owned() + "…",
-                    gather,
-                )
-                .small(),
-            )
+            .action(Action::new(
+                Icon::Plus,
+                text.get("command.new-workspace").to_owned() + "…",
+                gather,
+            ))
+            .width(px(PANEL))
         });
         self.show(picker, Open::Repositories, window, cx);
     }
@@ -159,7 +160,7 @@ impl Bar {
             return;
         }
         // Worktrees and submodules add their names to the row of lists.
-        let width = if lists.len() > 5 { 620. } else { 440. };
+        let width = if lists.len() > 5 { 620. } else { PANEL };
         let text = self.model.read(cx).state().app.text.clone();
         let picker = cx.new(|cx| {
             let mut picker = Picker::new(
@@ -204,6 +205,11 @@ impl Bar {
         let can_push = repo.push_target().is_some();
         let tracks = repo.push_target().is_some_and(|to| !to.set_upstream);
         let push = |force| self.sends(Message::Repo(index, RepoMessage::PushRequested { force }));
+        // Called as in the cell, which does the same.
+        let publishes = match repo.push_target() {
+            Some(to) if to.set_upstream => "sync.publish",
+            _ => "sync.push",
+        };
         let say = |key: &str| text.get(key).to_owned();
         let without = |is_there: bool, key: &str| {
             let key = match (has_remote, can_push) {
@@ -216,7 +222,7 @@ impl Bar {
 
         let mut items = vec![
             MenuItem::new(
-                say("sync.fetch"),
+                say("command.fetch"),
                 self.sends(Message::Repo(index, RepoMessage::FetchRequested)),
             )
             .icon(Icon::Refresh)
@@ -227,7 +233,7 @@ impl Bar {
             )
             .icon(Icon::ArrowDown)
             .off(without(tracks, "menu.why.not-published")),
-            MenuItem::new(say("sync.push"), push(ForceMode::None))
+            MenuItem::new(say(publishes), push(ForceMode::None))
                 .icon(Icon::ArrowUp)
                 .off(without(can_push, "menu.why.not-published")),
             MenuItem::new(say("sync.push.lease"), push(ForceMode::WithLease))
@@ -285,6 +291,10 @@ impl Bar {
         cx.notify();
     }
 
+    fn has_open(&self, which: fn(&Open) -> bool) -> bool {
+        self.open.as_ref().is_some_and(|(open, _)| which(open))
+    }
+
     fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
         sends(&self.model, message)
     }
@@ -316,17 +326,21 @@ impl Bar {
                     Some(Ok(summary)) => row
                         .detail(workspace::whereabouts(&summary, text))
                         .marks([workspace::mark(&summary, text)]),
-                    Some(Err(error)) => row.detail(workspace::trouble(&error, text)),
+                    // With an empty place for the mark, or this would end further right.
+                    Some(Err(error)) => row.detail(workspace::trouble(&error, text)).marks([None]),
                     None => row,
                 };
                 row.section(section.clone())
             }));
         }
         let is_apart = |path: &std::path::Path| state.workspace_of(path).is_none();
+        // The place of the marks above, for what is before it to end in one line.
+        let no_mark: Vec<Option<Mark>> = state.workspaces.iter().take(1).map(|_| None).collect();
         let open = state.repos.iter().filter(|repo| is_apart(&repo.path));
         rows.extend(open.map(|repo| {
             self.repository(&repo.path, repo.name(), state)
                 .detail(repo.head_label(text))
+                .marks(no_mark.clone())
                 .section(text.get("repositories.section.open").to_owned())
         }));
         let is_open = |path: &std::path::Path| state.repos.iter().any(|repo| repo.path == path);
@@ -336,6 +350,7 @@ impl Bar {
             let folder = path.parent().map(|parent| parent.display().to_string());
             self.repository(path, folder_name(path), state)
                 .detail(folder.unwrap_or_default())
+                .marks(no_mark.clone())
                 .section(text.get("repositories.section.recent").to_owned())
         }));
         vec![List::new(
@@ -469,11 +484,23 @@ fn then_push(ahead: usize) -> &'static str {
     }
 }
 
-/// What the third cell says instead of the next step.
-fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
-    let heard = how_far.clone();
-    let how_far = div().truncate().text_xs().child(how_far);
-    let what_it_is = div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD);
+/// What the third cell says instead of the next step. `count` is how far it is in numbers,
+/// which stay when the words before them are cut.
+fn under_way(phase: String, count: Option<String>, what: String, theme: Theme) -> Stateful<Div> {
+    let heard = match &count {
+        Some(count) => format!("{phase} {count}"),
+        None => phase.clone(),
+    };
+    let how_far = div()
+        .flex()
+        .gap_1()
+        .text_xs()
+        .text_color(theme.muted)
+        .child(Cut::new("phase", phase).min_w_0())
+        .children(count.map(|count| {
+            let count = div().flex_none().child(count);
+            count.debug_selector(|| "bar-count".into())
+        }));
     div()
         .id("bar-running")
         .debug_selector(|| "bar-running".into())
@@ -490,11 +517,11 @@ fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
         .gap_2p5()
         .child(motion::spinner(px(16.), theme.accent))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(how_far.text_color(theme.muted))
-                .child(what_it_is.child(what)),
+            div().flex_1().min_w_0().child(how_far).child(
+                Cut::new("what", what)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD),
+            ),
         )
 }
 
@@ -507,12 +534,13 @@ fn place() -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// Two lines beside an icon, the whole height of the bar.
+/// Two lines beside an icon, the whole height of the bar. `is_open` when what it opens is.
 fn cell(
     id: impl Into<ElementId>,
     glyph: Icon,
     above: SharedString,
     name: SharedString,
+    is_open: bool,
     theme: Theme,
 ) -> Stateful<Div> {
     let id = id.into();
@@ -533,7 +561,9 @@ fn cell(
         .border_color(gpui::transparent_black())
         .focus_visible(move |style| style.border_color(theme.accent))
         .cursor_pointer()
+        .when(is_open, |cell| cell.bg(theme.hover))
         .hover(move |style| style.bg(theme.hover))
+        .active(move |style| style.bg(theme.border))
         .child(icon(glyph, px(16.), theme.muted))
         .child(
             div()
@@ -541,19 +571,11 @@ fn cell(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .child(Cut::new("above", above).text_xs().text_color(theme.muted))
                 .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.muted)
-                        .child(above),
-                )
-                .child(
-                    div()
-                        .truncate()
+                    Cut::new("name", name)
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
+                        .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
 }
@@ -577,7 +599,7 @@ impl Bar {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         IconButton::new("bar-menus", Icon::Menu, label.to_owned())
-                            .open(matches!(self.open, Some((Open::Menus(_), _))))
+                            .open(self.has_open(|open| matches!(open, Open::Menus(_))))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
                             ),
@@ -628,6 +650,7 @@ impl Bar {
                     Icon::Folder,
                     above.into(),
                     name.into(),
+                    self.has_open(|open| matches!(open, Open::Repositories(_))),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
@@ -661,6 +684,7 @@ impl Bar {
                     Icon::Branch,
                     text.get(caption).to_owned().into(),
                     label.into(),
+                    self.has_open(|open| matches!(open, Open::Branches(_))),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
@@ -703,7 +727,7 @@ impl Bar {
     /// Something that is done here, takes a while, and is not stopped half way.
     fn working(what: &str, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
         let above = text.get("operation.working").to_owned();
-        under_way(above, what.to_owned(), theme).child(motion::progress(
+        under_way(above, None, what.to_owned(), theme).child(motion::progress(
             "bar-progress",
             None,
             theme.accent,
@@ -745,6 +769,8 @@ impl Bar {
                 text,
             )))),
         };
+        let is_open = self.has_open(|open| matches!(open, Open::Sync(_)));
+        let more = SharedString::from(text.get("sync.more").to_owned());
         div()
             .h_full()
             .flex()
@@ -754,6 +780,7 @@ impl Bar {
                     glyph,
                     above.into(),
                     sync.label(text).into(),
+                    false,
                     theme,
                 )
                 .flex_1()
@@ -766,7 +793,7 @@ impl Bar {
                     .id("bar-sync-more")
                     .debug_selector(|| "bar-sync-more".into())
                     .role(Role::Button)
-                    .aria_label(text.get("sync.more").to_owned())
+                    .aria_label(more.clone())
                     .tab_index(0)
                     .flex_none()
                     .h_full()
@@ -779,6 +806,12 @@ impl Bar {
                     .focus_visible(move |style| style.border_color(theme.accent))
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.hover))
+                    .active(move |style| style.bg(theme.border))
+                    .map(|arrow| match is_open {
+                        true => arrow.bg(theme.hover),
+                        false => arrow
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(more.clone())).into()),
+                    })
                     .on_click(cx.listener(|this, _, window, cx| this.open_sync(window, cx)))
                     .child(icon(Icon::ChevronDown, px(12.), theme.muted)),
             )
@@ -793,7 +826,8 @@ impl Bar {
         theme: Theme,
     ) -> impl IntoElement + use<> {
         let cancel = self.sends(Message::Repo(index, RepoMessage::OperationCancelled));
-        under_way(operation.detail(text), operation.label.clone(), theme)
+        let (phase, count) = operation.how_far(text);
+        under_way(phase, count, operation.label.clone(), theme)
             .child(
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -832,7 +866,12 @@ impl Bar {
                 .filter(|pr| pr.primary_role() == Some(PrRole::Reviewer))
                 .count()
         });
-        let is_open = matches!(self.open, Some((Open::PullRequests(_), _)));
+        let label = match waiting {
+            0 => text.get("selector.pull-requests").to_owned(),
+            _ => text
+                .plural(waiting, "bar.pull-requests.one", "bar.pull-requests.other")
+                .replace("{count}", &waiting.to_string()),
+        };
         place()
             .flex()
             .flex_none()
@@ -846,16 +885,12 @@ impl Bar {
                 Message::PaletteRequested,
             ))
             .when(active(state).is_some(), |row| {
-                let button = IconButton::new(
-                    "bar-pull-requests",
-                    Icon::PullRequest,
-                    text.get("selector.pull-requests").to_owned(),
-                );
-                let button = button
-                    .open(is_open)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_branches(branches::PULL_REQUESTS, window, cx);
-                    }));
+                let button = IconButton::new("bar-pull-requests", Icon::PullRequest, label)
+                    .count((waiting > 0).then_some(waiting))
+                    .open(self.has_open(|open| matches!(open, Open::PullRequests(_))));
+                let button = button.on_click(cx.listener(|this, _, window, cx| {
+                    this.open_branches(branches::PULL_REQUESTS, window, cx);
+                }));
                 row.child(
                     place()
                         .flex()
@@ -863,9 +898,6 @@ impl Bar {
                         .child(button)
                         .children(self.panel(|open| matches!(open, Open::PullRequests(_)), window)),
                 )
-            })
-            .when(waiting > 0, |row| {
-                row.child(Badge::new(waiting.to_string()))
             })
             .child(button(
                 "bar-settings",

@@ -72,7 +72,7 @@ impl Sync {
 
     pub fn label(self, text: &Catalogue) -> String {
         match self {
-            Self::NoRemote => text.get("sync.no-remote").to_owned(),
+            Self::NoRemote => text.get("remote.add").to_owned(),
             Self::Fetch => text.get("sync.fetch").to_owned(),
             Self::Pull { behind, .. } => text
                 .plural(behind, "sync.pull.one", "sync.pull.other")
@@ -365,6 +365,7 @@ mod tests {
     #[test]
     fn the_label_counts_in_the_language_of_the_catalogue() {
         let english = Catalogue::default();
+        assert_eq!(Sync::NoRemote.label(&english), "Add a remote…");
         assert_eq!(Sync::Push { ahead: 1 }.label(&english), "Push 1 commit");
         assert_eq!(Sync::Push { ahead: 2 }.label(&english), "Push 2 commits");
         let portuguese = Catalogue::for_locale("pt-BR");

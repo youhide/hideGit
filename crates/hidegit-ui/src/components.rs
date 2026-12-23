@@ -211,6 +211,7 @@ pub struct IconButton {
     label: SharedString,
     disabled: bool,
     open: bool,
+    count: Option<SharedString>,
     on_click: Option<OnClick>,
     opens: Option<OnChange<Point<Pixels>>>,
 }
@@ -223,6 +224,7 @@ impl IconButton {
             label: label.into(),
             disabled: false,
             open: false,
+            count: None,
             on_click: None,
             opens: None,
         }
@@ -237,6 +239,12 @@ impl IconButton {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// How many there are of what it opens, beside the icon. The label says it too.
+    pub fn count(mut self, count: Option<usize>) -> Self {
+        self.count = count.map(|count| count.to_string().into());
         self
     }
 
@@ -274,7 +282,11 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .relative()
-            .size(px(28.))
+            .h(px(28.))
+            .map(|button| match self.count {
+                Some(_) => button.px_1p5().gap_1(),
+                None => button.w(px(28.)),
+            })
             .rounded_md()
             .border_1()
             .border_color(gpui::transparent_black())
@@ -305,6 +317,7 @@ impl RenderOnce for IconButton {
                 icon(self.icon, px(14.), theme.muted)
                     .group_hover(group, move |icon| icon.text_color(theme.text)),
             )
+            .children(self.count.map(Badge::new))
     }
 }
 

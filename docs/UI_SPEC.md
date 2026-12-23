@@ -132,7 +132,7 @@ cuts off the end of the bar. Where the system draws no buttons to minimise, maxi
 close, hideGit does, and gives the settings a title bar too.
 
 **The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or
-clones another. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
+clones another, or begins a workspace. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
 In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
@@ -152,12 +152,15 @@ Publish, or adding a remote. A branch that is both ahead and behind is offered t
 would be refused. The arrow beside it opens the rest, force push among them. One press never rewrites
 what is on the remote.
 
+**A cell stays lit while what it opens is open**, and so do the buttons of the bar. A name that is cut is in a tooltip
+as a whole.
+
 **A pull that finds commits on both sides asks which way**, merge or rebase, with both branches named. Git refuses
 such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what to do, and where one of them does,
 it is done without a question.
 
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
-42/100"*), a progress bar, and Cancel. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
+42/100"*), a progress bar, and Cancel. The unit stays where the phase is cut. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
 time per repository.
 
 **Cancel only asks.** The worker notices, kills the subprocess, and reports back like any other

@@ -181,6 +181,7 @@
 "operation.cherry-pick" = "Cherry-pick de {commit}"
 "operation.revert" = "Revert de {commit}"
 "operation.continue" = "Continuando o {operation}"
+"operation.push-to" = "Fazendo push para {remote}"
 "operation.push" = "Fazendo push de {name} para {remote}"
 
 # ---- O que dá para fazer com um commit, ou com um branch solto sobre outro ----
@@ -438,6 +439,8 @@
 "bar.cherry-picking" = "Cherry-pick em andamento"
 "bar.reverting" = "Revert em andamento"
 "bar.bisecting" = "Bisect em andamento"
+"bar.pull-requests.one" = "Pull requests: {count} aguarda sua revisão"
+"bar.pull-requests.other" = "Pull requests: {count} aguardam sua revisão"
 "bar.search" = "Buscar comandos"
 "window.minimize" = "Minimizar"
 "window.maximize" = "Maximizar"
@@ -569,7 +572,6 @@
 "remote.add.title" = "Adicionar um remoto"
 "remote.add.confirm" = "Adicionar"
 "remote.name" = "Nome"
-"remote.fetch" = "Fazer fetch de todos os remotos"
 "remote.edit" = "Mudar a URL…"
 "remote.edit.title" = "URL de {name}"
 "remote.edit.confirm" = "Salvar"

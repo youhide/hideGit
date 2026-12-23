@@ -517,18 +517,29 @@ pub struct Operation {
 }
 
 impl Operation {
-    /// The banner's right-hand text: the phase and a real unit.
+    /// The phase, and a real unit once there is one.
     ///
     /// `UI_SPEC.md` requires a real unit rather than an indeterminate spinner, so
     /// before the first report this says what it is waiting for rather than
     /// inventing a number.
-    pub fn detail(&self, text: &Catalogue) -> String {
+    pub fn how_far(&self, text: &Catalogue) -> (String, Option<String>) {
         match &self.progress {
-            None => text.get("operation.starting").to_owned(),
-            Some(update) => match update.total {
-                Some(total) => format!("{} {}/{}", update.phase, update.done, total),
-                None => format!("{} {}", update.phase, update.done),
-            },
+            None => (text.get("operation.starting").to_owned(), None),
+            Some(update) => {
+                let count = match update.total {
+                    Some(total) => format!("{}/{total}", update.done),
+                    None => update.done.to_string(),
+                };
+                (update.phase.clone(), Some(count))
+            }
+        }
+    }
+
+    /// The same in one piece.
+    pub fn detail(&self, text: &Catalogue) -> String {
+        match self.how_far(text) {
+            (phase, Some(count)) => format!("{phase} {count}"),
+            (phase, None) => phase,
         }
     }
 

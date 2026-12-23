@@ -477,6 +477,36 @@ fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn how_far_a_push_is_stays_where_its_words_are_cut(cx: &mut TestAppContext) {
+    let operation = |total| Operation {
+        id: 1,
+        label: String::new(),
+        cancel: CancelToken::new(),
+        progress: Some(ProgressUpdate {
+            phase: "Writing objects".to_owned(),
+            done: 1_234,
+            total,
+        }),
+    };
+    let text = Catalogue::default();
+    let (phase, count) = operation(Some(56_789)).how_far(&text);
+    assert_eq!(
+        (&*phase, count.as_deref()),
+        ("Writing objects", Some("1234/56789"))
+    );
+    assert_eq!(operation(None).how_far(&text).1.as_deref(), Some("1234"));
+
+    let mut state = sample::repository();
+    state.app.repos[0].pending = Some(operation(Some(56_789)));
+    let bench = bench(cx, state);
+    bench.cx.simulate_resize(gpui::size(px(762.), px(560.)));
+    bench.cx.run_until_parked();
+    let count = bench.cx.debug_bounds("bar-count").unwrap();
+    let cancel = bench.cx.debug_bounds("bar-cancel").unwrap();
+    assert!(count.size.width > px(0.) && count.right() <= cancel.left());
+}
+
+#[gpui::test]
 fn a_force_push_is_only_offered_where_there_is_something_to_replace(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].refs.locals[0].upstream = None;

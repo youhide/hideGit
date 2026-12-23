@@ -443,7 +443,7 @@ fn a_remote(remote: &Remote, unseen: bool, send: &Send, text: &Catalogue) -> Row
     row.menu(move |menu| {
         let say = |key: &str| text.get(key).to_owned();
         menu.item(
-            MenuItem::new(say("remote.fetch"), send.to(RepoMessage::FetchRequested))
+            MenuItem::new(say("command.fetch"), send.to(RepoMessage::FetchRequested))
                 .icon(Icon::Refresh),
         )
         .item(MenuItem::new(say("remote.edit"), send.prompt(edit.clone())).icon(Icon::Editor))

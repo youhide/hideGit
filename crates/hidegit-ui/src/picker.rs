@@ -875,8 +875,9 @@ impl Render for Picker {
                                 return button.on_click(choose).into_any_element();
                             }
                             let button = Button::new(id, label).icon(action.icon).full_width();
+                            // By what each has to say, where equal shares would cut it.
                             div()
-                                .flex_1()
+                                .flex_auto()
                                 .min_w_0()
                                 .child(button.on_click(choose))
                                 .into_any_element()

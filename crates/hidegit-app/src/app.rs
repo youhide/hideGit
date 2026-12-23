@@ -2447,10 +2447,10 @@ impl Hidegit {
                     set_upstream: target.set_upstream,
                 };
                 let remote = target.remote;
-                let label = self.app.text.fill(
-                    "operation.push",
-                    &[("name", &target.branch), ("remote", &remote)],
-                );
+                let label = self
+                    .app
+                    .text
+                    .fill("operation.push-to", &[("remote", &remote)]);
 
                 self.start_operation(index, label, move |progress, cancel| {
                     backend
