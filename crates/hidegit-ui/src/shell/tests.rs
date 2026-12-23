@@ -451,6 +451,56 @@ fn opened(message: &Message) -> Option<StagingRow> {
     }
 }
 
+#[gpui::test]
+fn the_arrows_move_the_files_of_a_commit_from_their_list_only(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    let opened = |bench: &mut Bench<'_>| -> Vec<_> {
+        let sent = bench.sent();
+        sent.iter()
+            .filter_map(|message| match message {
+                Message::Repo(0, RepoMessage::FileSelected(at)) => Some(*at),
+                _ => None,
+            })
+            .collect()
+    };
+    let moved = |bench: &mut Bench<'_>| {
+        let moves =
+            |message: &Message| matches!(message, Message::Repo(0, RepoMessage::SelectionMoved(_)));
+        bench.sent().iter().filter(|one| moves(one)).count()
+    };
+    bench.click("commit-file-1");
+    for key in ["down", "down", "up"] {
+        bench.cx.simulate_keystrokes(key);
+        bench.cx.run_until_parked();
+    }
+    assert_eq!(opened(&mut bench), [1, 2, 3, 2]);
+    assert_eq!(moved(&mut bench), 0);
+
+    // Back out, and they are the history's again.
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.simulate_keystrokes("down");
+    assert_eq!(opened(&mut bench).len(), 4);
+    assert_eq!(moved(&mut bench), 1);
+}
+
+#[gpui::test]
+fn tab_goes_from_the_hash_to_the_files_in_a_few_steps(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    let hash = sample::commit().app.repos[0].graph.commits[0]
+        .id
+        .to_string();
+    // Into the commit, where the hash is the first control.
+    crate::press_keys(bench.cx, "enter enter");
+    let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(hash));
+    // What can be done with it, the filter, and the list.
+    crate::press_keys(bench.cx, "tab tab tab down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::FileSelected(_))
+    ));
+}
+
 /// They once moved the history behind it, and brought that up instead.
 #[gpui::test]
 fn the_arrows_move_the_list_on_screen(cx: &mut TestAppContext) {

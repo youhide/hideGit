@@ -469,7 +469,8 @@ file can be blamed, and opened elsewhere.
 any order and in either case. Rows address the
 commit's own list and not the filtered one: an index taken from the visible list would open whichever file
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
-be hidden with nothing on screen saying why. Nothing matching says so.
+be hidden with nothing on screen saying why. Nothing matching says so. The list is one stop for `Tab`, and in it the
+arrows go through the files that are shown.
 
 ### One package of several
 
@@ -863,7 +864,7 @@ command palette, or from a control on screen.
 | `Cmd+Shift+T` | Open in the terminal |
 | `Cmd+/` | This table, on screen. Modified deliberately: a bare `?`, which terminal tools use, would hit the same hazard `Space` did and open the reference instead of typing the first character of a commit message |
 | **Navigation** | |
-| `↑` / `↓` | Move through the files or the commits, whichever the column shows |
+| `↑` / `↓` | Move through the files or the commits, whichever the column shows. In the list of a commit's files, through those |
 | `PageUp` / `PageDown` | Move by twenty |
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
@@ -899,7 +900,7 @@ Shift held the character is the shifted one on most layouts.
 **Focus.** `Tab` and `Shift+Tab` go through the controls, and the one with the keyboard has an accent edge. The
 edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. In the overview, the settings and
 the lists of dialogs what `Tab` goes to is scrolled into view, and such a list has a scrollbar for as long as there is
-more of it than is in view. `↑` and `↓` move whichever list the column shows. `Space` does nothing on a file in
+more of it than is in view. `↑` and `↓` move whichever list the column shows, unless the list of a commit's files has the keyboard. `Space` does nothing on a file in
 conflict, because staging it tells Git it is resolved.
 
 `Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`

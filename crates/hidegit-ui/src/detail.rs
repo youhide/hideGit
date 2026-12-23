@@ -6,15 +6,17 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, CursorStyle, Entity, Focusable as _, FontWeight,
-    IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
+    FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of};
 use hidegit_app::format::timestamp;
 use hidegit_app::i18n::Catalogue;
+use hidegit_app::keyboard::key::{Key, Named};
 use hidegit_app::layout::Split;
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage, UiError};
+use hidegit_app::shortcuts;
 use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Selection};
 use hidegit_core::model::{ChangeStatus, CommitDetail};
 
@@ -24,6 +26,7 @@ use crate::changes::{mark, split, what_happened};
 use crate::components::{Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, spoken};
 use crate::diff::{DiffView, being_read, changes, said};
 use crate::icons::Icon;
+use crate::keys::Press;
 use crate::model::Model;
 use crate::pull_request::PullRequestView;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -42,6 +45,8 @@ pub struct Detail {
     /// The files the filter leaves, as places in the commit's own list, and headings.
     files: Vec<Line>,
     scroll: UniformListScrollHandle,
+    /// Has the keyboard while the arrows move through the files.
+    list: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -87,6 +92,7 @@ impl Detail {
             filter,
             files: Vec::new(),
             scroll: UniformListScrollHandle::new(),
+            list: cx.focus_handle().tab_index(0).tab_stop(true),
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -129,6 +135,41 @@ impl Detail {
         }
         self.filter
             .update(cx, |field, cx| field.set_text(&words, cx));
+    }
+
+    /// The arrows, while the list of files has the keyboard.
+    fn pressed(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        let by = match shortcuts::parse(&press.0) {
+            Some((Key::Named(key), modifiers)) if !modifiers.command() => match key {
+                Named::ArrowDown => 1,
+                Named::ArrowUp => -1,
+                Named::PageDown => 20,
+                Named::PageUp => -20,
+                _ => return cx.propagate(),
+            },
+            _ => return cx.propagate(),
+        };
+        let open = self.repo(cx).and_then(|repo| match &repo.detail {
+            DetailPane::Commit { file, .. } => Some(*file),
+            _ => None,
+        });
+        let files = self.files.iter().enumerate();
+        let files: Vec<_> = files
+            .filter_map(|(row, line)| match line {
+                Line::File(at) => Some((row, *at)),
+                Line::Area(_) => None,
+            })
+            .collect();
+        let now = files.iter().position(|(_, at)| Some(*at) == open);
+        // From one the filter hides, to the first that it shows.
+        let next = now.map_or(0, |now| now.saturating_add_signed(by));
+        let Some((row, at)) = files.get(next.min(files.len().saturating_sub(1))) else {
+            return;
+        };
+        self.scroll.scroll_to_item(*row, ScrollStrategy::Nearest);
+        if Some(*at) != open {
+            self.send(RepoMessage::FileSelected(*at), window, cx);
+        }
     }
 
     /// The diff, or the blame that was opened from it.
@@ -182,8 +223,14 @@ impl Detail {
             .debug_selector(|| "commit-hash".into())
             .role(Role::Button)
             .aria_label(format!("{}, {copy}", id.short(8)))
+            .tab_index(0)
             .px_1()
             .rounded_sm()
+            // The edge is there for the keyboard, and makes the line no higher.
+            .my(px(-1.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |style| style.border_color(theme.accent))
             .font_family(MONOSPACE)
             .cursor_pointer()
             .hover(move |style| style.bg(theme.hover).text_color(theme.text))
@@ -279,7 +326,7 @@ impl Detail {
             .children(actions)
     }
 
-    fn line(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&self, row: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
         match self.files.get(row) {
@@ -290,12 +337,12 @@ impl Detail {
                 let name = name.unwrap_or_else(|| text.get("areas.none").to_owned());
                 heading(("commit-area", row), None, name, own.count(), theme).into_any_element()
             }
-            Some(Line::File(at)) => self.file(row, *at, cx),
+            Some(Line::File(at)) => self.file(row, *at, window, cx),
             None => div().h(px(ROW)).into_any_element(),
         }
     }
 
-    fn file(&self, row: usize, at: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn file(&self, row: usize, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let found = self.repo(cx).and_then(|repo| match &repo.detail {
             DetailPane::Commit { detail, file, .. } => {
@@ -336,6 +383,10 @@ impl Detail {
             .aria_label(heard)
             .aria_selected(open)
             .aria_position_in_set(row)
+            // Only then: the window has a row of its own to point to.
+            .when(open && self.list.is_focused(window), |row| {
+                row.aria_active_descendant()
+            })
             .h(px(ROW))
             .w_full()
             .px_3()
@@ -410,7 +461,7 @@ impl Detail {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted)
-                    .reads("commit-files-count", counted),
+                    .reads("commit-files-count", counted.clone()),
             )
             .child(if shown == 0 {
                 said(text.get("empty.no-file-matches").to_owned(), theme).into_any_element()
@@ -418,8 +469,8 @@ impl Detail {
                 let rows = uniform_list(
                     "commit-files",
                     lines,
-                    cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|row| this.line(row, cx)).collect()
+                    cx.processor(|this, range: Range<usize>, window, cx| {
+                        range.map(|row| this.line(row, window, cx)).collect()
                     }),
                 )
                 .track_scroll(&self.scroll)
@@ -427,6 +478,12 @@ impl Detail {
                 div()
                     .id("commit-files-list")
                     .role(Role::ListBox)
+                    .aria_label(counted)
+                    .track_focus(&self.list)
+                    .on_action(cx.listener(Self::pressed))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |style| style.border_color(theme.accent))
                     .aria_size_of_set(shown)
                     .flex_1()
                     .min_h_0()
