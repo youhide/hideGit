@@ -7,20 +7,23 @@ use gpui::{
     WindowHandle, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use hidegit_app::message::{AlertToggle, Message, QuietBound};
-use hidegit_app::state::App as State;
+use hidegit_app::state::{App as State, SignIn};
 use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
+use hidegit_forge::DeviceCode;
 
 use crate::chrome;
 use crate::components::{
-    Accessible as _, Reads as _, Stepper, Toggle, caption, knob, prose, track,
+    Accessible as _, Button, Reads as _, Stepper, Toggle, caption, knob, prose, track,
 };
 use crate::icons::{Icon, icon};
 use crate::keys::step_with_tab;
 use crate::model::Model;
+use crate::motion;
 use crate::scroll;
-use crate::theme::{ActiveTheme, Theme};
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const KEY_CONTEXT: &str = "Settings";
 
@@ -42,6 +45,7 @@ pub(super) fn bind_keys(cx: &mut App) {
 /// Opens the window.
 pub(super) fn open(
     model: Entity<Model>,
+    on_account: bool,
     cx: &mut App,
 ) -> Task<gpui::Result<WindowHandle<Settings>>> {
     let title = model.read(cx).state().app.text.get("settings.title");
@@ -61,8 +65,14 @@ pub(super) fn open(
         icon: crate::window::icon(),
         ..WindowOptions::default()
     };
-    cx.open_window(options, |window, cx| {
-        cx.new(|cx| Settings::new(model, window, cx))
+    cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let mut settings = Settings::new(model, window, cx);
+            if on_account {
+                settings.show_account(cx);
+            }
+            settings
+        })
     })
 }
 
@@ -71,15 +81,17 @@ enum Section {
     Appearance,
     Tools,
     Window,
+    Account,
     Alerts,
     Diagnostics,
 }
 
 impl Section {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Tools,
         Self::Window,
+        Self::Account,
         Self::Alerts,
         Self::Diagnostics,
     ];
@@ -89,6 +101,7 @@ impl Section {
             Self::Appearance => "settings.section.appearance",
             Self::Tools => "settings.section.tools",
             Self::Window => "settings.section.window",
+            Self::Account => "settings.section.account",
             Self::Alerts => "settings.section.alerts",
             Self::Diagnostics => "settings.section.diagnostics",
         }
@@ -99,6 +112,7 @@ impl Section {
             Self::Appearance => Icon::Appearance,
             Self::Tools => Icon::External,
             Self::Window => Icon::Window,
+            Self::Account => Icon::Person,
             Self::Alerts => Icon::Bell,
             Self::Diagnostics => Icon::Warning,
         }
@@ -110,7 +124,9 @@ pub struct Settings {
     section: Section,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    _model: Subscription,
+    /// The token to sign in with. It is nowhere else until the button is pressed.
+    token: Entity<TextField>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl std::fmt::Debug for Settings {
@@ -125,9 +141,25 @@ impl Settings {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let hint = model
+            .read(cx)
+            .state()
+            .app
+            .text
+            .get("account.token.placeholder");
+        let hint = hint.to_owned();
+        let token = cx.new(|cx| TextField::new(hint, window, cx).secret());
+        let typed = cx.subscribe_in(&token, window, |this, _, event, window, cx| match event {
+            TextFieldEvent::Confirmed => this.use_token(window, cx),
+            TextFieldEvent::Cancelled => window.focus(&this.focus, cx),
+            // The button beside it needs something to send.
+            TextFieldEvent::Edited => cx.notify(),
+            TextFieldEvent::Blurred => {}
+        });
         Self {
-            _model: cx.observe(&model, |_, _, cx| cx.notify()),
+            _subscriptions: [cx.observe(&model, |_, _, cx| cx.notify()), typed],
             model,
+            token,
             section: Section::Appearance,
             focus,
             scroll: ScrollHandle::new(),
@@ -141,6 +173,28 @@ impl Settings {
             self.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
+    }
+
+    pub(super) fn show_account(&mut self, cx: &mut Context<Self>) {
+        let at = Section::ALL.iter().position(|at| *at == Section::Account);
+        self.show(at.unwrap_or_default(), cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_at_account(&self) -> bool {
+        self.section == Section::Account
+    }
+
+    fn use_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let token = self.token.read(cx).text().trim().to_owned();
+        if token.is_empty() {
+            return;
+        }
+        // It is a password, and is not left lying in a field.
+        self.token.update(cx, |field, cx| field.set_text("", cx));
+        self.model.update(cx, |model, cx| {
+            model.send(Message::TokenSubmitted(token), window, cx);
+        });
     }
 
     fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
@@ -352,6 +406,143 @@ impl Settings {
         all
     }
 
+    /// Who is signed in to GitHub, or the ways to do it.
+    fn account(&self, app: &State, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
+        let text = &app.text;
+        let say = |key: &str| text.get(key).to_owned();
+        let muted = |id: &'static str, key: &str| {
+            let line = div().text_color(theme.muted);
+            line.reads(id, text.get(key).to_owned())
+        };
+        if app.forge.no_keychain {
+            let none = muted("account-none", "pr.none.no-keychain");
+            return vec![none.into_any_element()];
+        }
+        if let Some(identity) = &app.forge.identity {
+            let sign_out = self.sends(Message::DisconnectRequested);
+            let sign_out = Button::new("account-sign-out", say("account.sign-out"))
+                .on_click(move |_, window, cx| sign_out(window, cx));
+            let who = text.fill("account.signed-in", &[("login", &identity.login)]);
+            let row = self.setting(&who, None, sign_out, theme);
+            return vec![row.into_any_element()];
+        }
+        let busy = |label: &str| {
+            div()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_color(theme.muted)
+                .child(motion::spinner(px(14.), theme.accent))
+                .child(div().reads("account-waiting", label.to_owned()).announced())
+        };
+        let refused = match &app.forge.sign_in {
+            SignIn::Asking => return vec![busy(text.get("account.asking")).into_any_element()],
+            SignIn::Code(code) => {
+                let waits = busy(text.get("device.waiting"));
+                return vec![self.code(code, app, theme), waits.into_any_element()];
+            }
+            SignIn::Refused(error) => Some(error),
+            SignIn::Idle => None,
+        };
+        let browser = self.sends(Message::DeviceFlowRequested);
+        let browser = Button::new("account-browser", say("account.browser"))
+            .icon(Icon::External)
+            .primary()
+            .on_click(move |_, window, cx| browser(window, cx));
+        let refused = refused.map(|error| {
+            let said = [&*error.summary, &*error.details];
+            let said: Vec<_> = said.into_iter().filter(|part| !part.is_empty()).collect();
+            div()
+                .debug_selector(|| "account-refused".into())
+                .pt_3()
+                .text_color(theme.danger)
+                .child(div().reads("refused", said.join("\n")).announced())
+        });
+        let is_typed = !self.token.read(cx).text().trim().is_empty();
+        let paste = Button::new("account-token", say("account.token.confirm"))
+            .disabled(!is_typed)
+            .on_click(cx.listener(|this, _, window, cx| this.use_token(window, cx)));
+        vec![
+            muted("account-why", "account.why").into_any_element(),
+            div().pt_3().flex().child(browser).into_any_element(),
+            div().children(refused).into_any_element(),
+            caption(say("account.token"), cx).pt_4().into_any_element(),
+            muted("account-token-note", "account.token.note")
+                .text_xs()
+                .py_1()
+                .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(self.token.clone()))
+                .child(paste)
+                .into_any_element(),
+        ]
+    }
+
+    /// The code to type, and the page to type it into. There is nothing to accept:
+    /// hideGit notices when GitHub answers.
+    fn code(&self, code: &DeviceCode, app: &State, theme: &Theme) -> AnyElement {
+        let say = |key: &str| app.text.get(key).to_owned();
+        let typed = code.user_code.clone();
+        let open = self.sends(Message::OpenUrl(code.verification_uri.clone()));
+        let back = self.sends(Message::DeviceCodeDismissed);
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().reads("device-body", say("device.body")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.sidebar)
+                    // Read off the screen and typed somewhere else.
+                    .child(
+                        div()
+                            .debug_selector(|| "device-code".into())
+                            .font_family(MONOSPACE)
+                            .text_2xl()
+                            .reads("device-code", code.user_code.clone()),
+                    )
+                    .child(
+                        Button::new("device-copy", say("device.copy"))
+                            .icon(Icon::Copy)
+                            .quiet()
+                            .copies(say("button.copied"))
+                            .on_click(move |_, _, cx| {
+                                let code = gpui::ClipboardItem::new_string(typed.clone());
+                                cx.write_to_clipboard(code);
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("device-open", say("device.open"))
+                            .icon(Icon::External)
+                            .primary()
+                            .on_click(move |_, window, cx| open(window, cx)),
+                    )
+                    .child(
+                        Button::new("device-back", say("dialog.cancel"))
+                            .quiet()
+                            .on_click(move |_, window, cx| back(window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn alerts(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
         let text = &app.text;
         let live = app.alerts.enabled;
@@ -484,7 +675,7 @@ impl Settings {
             .collect()
     }
 
-    fn body(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+    fn body(&self, app: &State, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let text = &app.text;
         match self.section {
             Section::Appearance => self.appearance(app, theme),
@@ -500,6 +691,7 @@ impl Settings {
                 )
                 .into_any_element(),
             ],
+            Section::Account => self.account(app, theme, cx),
             Section::Alerts => self.alerts(app, theme, cx),
             Section::Diagnostics => vec![
                 self.switch(
@@ -591,6 +783,9 @@ impl Render for Settings {
         let own_frame = chrome::draws_frame(window);
         // Whether what was just changed will still be so next time.
         let (note, color) = match &app.settings_error {
+            _ if self.section == Section::Account => {
+                (text.get("account.kept").to_owned(), theme.muted)
+            }
             None => (text.get("settings.saved").to_owned(), theme.muted),
             Some(why) => (
                 format!("{}{why}", text.get("settings.not-saved")),

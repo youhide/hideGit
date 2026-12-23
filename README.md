@@ -28,6 +28,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > windows and in the questions that hideGit asks. [0.2.2](./docs/releases/0.2.2.md) makes a tick what goes into the
 > commit, at once, and [0.2.3](./docs/releases/0.2.3.md) folds the list of repositories and ignores a file from its menu.
 > [0.2.4](./docs/releases/0.2.4.md) keeps every workspace in that list, and opens no terminal on Windows.
+> [0.2.5](./docs/releases/0.2.5.md) discards all changes at once, and signs in to GitHub from the settings.
 >
 > **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
 > up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it

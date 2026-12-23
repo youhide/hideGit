@@ -53,6 +53,7 @@
 "tools.open-in" = "Open in {program}"
 "tools.open-default" = "Open with default program"
 "settings.section.window" = "Window"
+"settings.section.account" = "GitHub account"
 "settings.section.diagnostics" = "Diagnostics"
 "settings.section.alerts" = "Pull request alerts"
 "settings.section.muted" = "Muted repositories"
@@ -81,6 +82,16 @@
 # Shown when no repository can be named yet, so the list is not an empty box.
 "settings.muted.none" = "Repositories appear here once one is open with a GitHub remote, or is muted in config.toml."
 "settings.muted.note" = "A repository that is switched on here sends no notifications."
+"account.why" = "For your pull requests, and to be told when one needs you. Everything else works without an account."
+"account.browser" = "Sign in with a browser"
+"account.asking" = "Asking GitHub…"
+"account.token" = "Or with a personal access token"
+"account.token.note" = "It needs read access to your repositories and pull requests."
+"account.token.placeholder" = "github_pat_… or ghp_…"
+"account.token.confirm" = "Sign in"
+"account.signed-in" = "Signed in as {login}"
+"account.sign-out" = "Sign out"
+"account.kept" = "What signs you in is in the keychain of this system, and never in a file."
 
 # ---- Themes --------------------------------------------------------------
 #
@@ -108,13 +119,6 @@
 
 # ---- Connecting to GitHub ----
 
-"connect.title" = "Sign in to GitHub"
-"connect.browser" = "Sign in with a browser…"
-"connect.paste" = "Paste a personal access token…"
-"connect.token.title" = "Personal access token"
-"connect.token.confirm" = "Sign in"
-"connect.token.label" = "A token with read access to your repositories and pull requests"
-"connect.token.placeholder" = "github_pat_… or ghp_…"
 
 # ---- Questions ----
 #
@@ -122,15 +126,13 @@
 # is at stake, and the button that says yes. Names in {braces} are filled in and
 # keep their spelling; the order is free.
 
-"dialog.sign-out.title" = "Sign out?"
-"dialog.sign-out.body" = "hideGit will forget the token for {who} and stop showing pull requests. Signing back in goes through the browser again."
-"dialog.sign-out.confirm" = "Sign out"
-"dialog.sign-out.who" = "GitHub as {login}"
 "dialog.discard.title" = "Discard changes?"
 "dialog.discard.confirm" = "Discard"
 "dialog.discard.one" = "Changes to {path} will be lost. This cannot be undone."
 "dialog.discard.many" = "Changes to {count} files will be lost. This cannot be undone."
 "dialog.discard.renamed" = "{path} will be {from} again, and changes to it will be lost. This cannot be undone."
+"dialog.discard.all.staged" = "What is staged goes too."
+"dialog.discard.all.stash" = "To have them back later, stash them instead."
 "dialog.delete.title" = "Delete for good?"
 "dialog.delete.confirm" = "Delete"
 "dialog.delete.one" = "The new file {path} will be deleted, and Git cannot bring it back."
@@ -249,7 +251,7 @@
 "toast.command.title" = "{command} failed"
 "toast.not-a-repository.title" = "{path} is not a Git repository"
 "toast.signed-out.title" = "GitHub does not accept your sign-in any more"
-"toast.signed-out.body" = "Pull requests are not checked, and there are no alerts, until you sign in again. The list of pull requests has the button for it."
+"toast.signed-out.body" = "Pull requests are not checked, and there are no alerts, until you sign in again. That is in the settings, under GitHub account."
 "toast.push-refused.title" = "The remote refused {refused}"
 "toast.push-refused.body" = "Updated: {updated}\nRefused: {refused}"
 "toast.discard-nested.title" = "There is nothing to discard here"
@@ -333,11 +335,12 @@
 "command.show-files.windows" = "Show in Explorer"
 "command.show-files.other" = "Show in the file manager"
 "command.discard" = "Discard changes or delete a new file"
+"command.discard-all" = "Discard all changes"
 "command.search" = "Search commits"
 "command.diff-mode" = "Show the diff in one column or two"
 "command.continue" = "Continue the operation in progress"
 "command.refresh-pull-requests" = "Refresh pull requests"
-"command.connect" = "Sign in to GitHub"
+"command.connect" = "GitHub account"
 
 # ---- The clone prompt ----
 
@@ -423,11 +426,10 @@
 "dialog.cancel" = "Cancel"
 "dialog.close" = "Close"
 
-"device.title" = "Sign in to GitHub"
 "device.body" = "Open the page and enter this code:"
 "device.copy" = "Copy the code"
 "device.open" = "Open the page"
-"device.waiting" = "hideGit is waiting. This closes on its own once you approve it."
+"device.waiting" = "hideGit is waiting, and notices by itself once you approve it."
 
 "palette.placeholder" = "Type a command…"
 "palette.none" = "Nothing matches that."
@@ -570,7 +572,7 @@
 "pr.new" = "New pull request…"
 "pr.refresh" = "Refresh"
 "pr.sign-in" = "Sign in to GitHub…"
-"pr.sign-out" = "Signed in as {login}. Sign out…"
+"pr.sign-out" = "Signed in as {login}…"
 "pr.install" = "Install hideGit on GitHub"
 "pr.settings" = "hideGit's settings on GitHub"
 "pr.open" = "Open on GitHub"
@@ -628,6 +630,8 @@
 "changes.count.other" = "{count} changed files"
 "changes.count.some" = "{shown} of {count} changed files"
 "changes.stash" = "Stash…"
+"changes.discard-all" = "Discard all changes…"
+"changes.discard-all.some" = "Discard changes in the {shown} files shown…"
 "changes.none" = "No changes."
 "areas.name" = "Area"
 "areas.all" = "All areas"

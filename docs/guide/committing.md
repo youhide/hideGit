@@ -61,8 +61,13 @@ For an older commit, see [Undo something](./history.md#undo-something).
 Click a file with the right button and choose **Discard changes…**, or press `Cmd+Backspace`. A hunk can be
 discarded too, from the diff, and so can the lines you left out.
 
-**A discarded change is gone.** It was never committed, so Git cannot bring it back. hideGit always asks first, and
-what is staged in Git is kept.
+To discard everything at once, press the bin above the files, or click that line with the right button and choose
+**Discard all changes…**. All files go back to the last commit, and new files are deleted. If a filter hides some of
+them, only those you see are discarded.
+
+**A discarded change is gone.** It was never committed, so Git cannot bring it back. hideGit always asks first and says
+what goes. For one file, what is staged in Git is kept; for all of them it goes too. To have your changes back later,
+stash them instead, with the button beside the bin.
 
 ## Keep a file out of Git
 

@@ -5,11 +5,12 @@ hideGit works without an account.
 
 ## Sign in
 
-1. Press the pull request button at the top right, then **Sign in to GitHub…**.
-2. hideGit shows a code. Press **Open the page**, and enter it there.
-3. Approve it. hideGit notices by itself.
+1. Open the settings with `Cmd+,` and choose **GitHub account**. **Sign in to GitHub…** in the list of pull requests
+   leads there too.
+2. Press **Sign in with a browser**. hideGit shows a code.
+3. Press **Open the page**, enter the code there and approve it. hideGit notices by itself.
 
-You can also paste a personal access token: choose **Sign in to GitHub** in the command palette, `Cmd+P`.
+You can also paste a personal access token on the same page. Signing out is there as well.
 
 What keeps you signed in is stored in your system's keychain, and never in a file.
 

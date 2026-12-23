@@ -648,6 +648,89 @@ fn discarding_a_renamed_file_brings_the_old_name_back() {
     assert_eq!(repo.sh("git status --porcelain; ls"), "old");
 }
 
+/// Each way a file can be staged, and none of it is left.
+#[test]
+fn discarding_everything_goes_back_to_the_last_commit() {
+    let repo =
+        Repo::holding("seq 9 > old; for f in staged both edited gone back; do echo 1 > $f; done");
+    let before = repo.sh("git ls-files -s; cat staged both edited gone back");
+    repo.sh(
+        "git mv old new && echo 2 > staged && echo 2 > both && git rm -q gone back && echo 1 > added
+         echo 1 > nowhere && git add . && rm nowhere && echo 3 > both && echo 2 > edited
+         echo 1 > back && mkdir folder && echo 1 > folder/x && git add folder && echo 1 > folder/y
+         echo 1 > untracked && echo 1 > '[u]'",
+    );
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    let all: Vec<_> = (status.staged.iter().chain(&status.unstaged))
+        .map(|change| change.path.clone())
+        .chain(status.untracked.iter().cloned())
+        .collect();
+    let all: Vec<_> = all.iter().map(PathBuf::as_path).collect();
+    backend.discard_all(&all).unwrap();
+    assert_eq!(repo.sh("git status --porcelain --ignored"), "");
+    let after = repo.sh("git ls-files -s; cat staged both edited gone back");
+    assert_eq!(after, before);
+    assert!(backend.status().unwrap().is_clean());
+}
+
+/// The filter hides files, and what it hides is not thrown away.
+#[test]
+fn discarding_everything_takes_only_what_it_is_given() {
+    let repo = Repo::holding("echo 1 > a && echo 1 > b");
+    repo.sh("echo 2 > a && echo 2 > b && git add . && echo 1 > c && echo 1 > d");
+    let backend = repo.backend();
+    backend
+        .discard_all(&[Path::new("a"), Path::new("c")])
+        .unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "M  b\n?? d");
+}
+
+#[test]
+fn everything_before_the_first_commit_can_be_discarded() {
+    let repo = Repo::empty();
+    repo.sh("echo 1 > a && git add a && echo 2 > a && echo 1 > b");
+    let backend = repo.backend();
+    backend
+        .discard_all(&[Path::new("a"), Path::new("b")])
+        .unwrap();
+    assert_eq!(repo.sh("ls; git status --porcelain"), "");
+}
+
+/// What is in it is not in this one's Git, so nothing could bring it back.
+#[test]
+fn discarding_everything_leaves_a_repository_in_this_one_alone() {
+    let repo = Repo::holding("echo 1 > a");
+    repo.sh("git init -q inner && echo 1 > inner/f && echo 2 > a");
+    let backend = repo.backend();
+    backend
+        .discard_all(&[Path::new("a"), Path::new("inner/")])
+        .unwrap();
+    assert_eq!(repo.sh("cat a inner/f"), "1\n1");
+}
+
+/// Windows takes 32,767 characters of arguments, and macOS a million.
+#[test]
+fn thousands_of_files_go_at_once() {
+    let repo = Repo::holding(
+        "mkdir -p f && seq 3000 | sed 's|^|f/a-name-that-is-rather-long-|' | xargs touch",
+    );
+    repo.sh("for f in f/*; do echo 1 > $f; done; mkdir n && git ls-files f | sed 's|^f|n|' | xargs touch && touch n/.gitkeep && git add n/.gitkeep");
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    assert_eq!(
+        (status.unstaged.len(), status.untracked.len()),
+        (3000, 3000)
+    );
+    let edited = status.unstaged.iter().map(|change| &*change.path);
+    let new = status.untracked.iter().map(PathBuf::as_path);
+    let all: Vec<_> = edited.chain(new).chain([Path::new("n/.gitkeep")]).collect();
+    backend.stage(&all).unwrap();
+    backend.unstage(&all).unwrap();
+    backend.discard_all(&all).unwrap();
+    assert_eq!(repo.sh("git status --porcelain"), "");
+}
+
 #[test]
 fn a_part_of_a_new_folder_can_be_discarded() {
     let repo = Repo::holding("echo 1 > f");

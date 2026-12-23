@@ -136,8 +136,8 @@ pub struct ForgeSession {
     pub client: Option<Arc<GitHub>>,
     /// Who the stored token belongs to. `None` means signed out.
     pub identity: Option<Identity>,
-    /// The device code currently on screen, while the flow waits for it.
-    pub connecting: Option<DeviceCode>,
+    /// How far signing in has come.
+    pub sign_in: SignIn,
     /// Set when there is no OS keychain.
     ///
     /// Forge features are disabled rather than downgraded to a file, so the UI
@@ -146,6 +146,19 @@ pub struct ForgeSession {
     pub no_keychain: bool,
     /// How many polls there have been, which numbers them.
     pub polls: u64,
+}
+
+/// Signing in, as the settings show it.
+#[derive(Debug, Clone, Default)]
+pub enum SignIn {
+    #[default]
+    Idle,
+    /// GitHub has been asked and has not answered.
+    Asking,
+    /// The code to type on its page, while hideGit waits for that.
+    Code(DeviceCode),
+    /// It was refused, or could not be asked.
+    Refused(crate::message::UiError),
 }
 
 impl ForgeSession {
@@ -498,9 +511,6 @@ pub enum PromptKind {
     /// One field: the URL. The destination is chosen with the platform's picker
     /// afterwards, because typing a path is worse than pointing at one.
     Clone,
-    /// One field: the token. Accepted with no repository open, because signing
-    /// in is not something you do to a repository.
-    PersonalAccessToken,
     /// Two fields: title, then body. The branches are already decided — you
     /// open a pull request *from* where you are standing.
     NewPullRequest { head: String, base: String },
@@ -1484,6 +1494,13 @@ pub struct LastCommit {
 }
 
 impl OpenRepo {
+    /// Whether all changes can be thrown away. In the middle of a merge or a rebase what
+    /// is there is not only one's own, and giving that up is another thing to ask for.
+    pub fn can_discard_all(&self) -> bool {
+        let is_busy = self.state.is_in_progress() && self.state != RepoState::Bisecting;
+        !is_busy && self.status.conflicted.is_empty() && !self.status.is_clean()
+    }
+
     /// The commit that can be taken back: the one just made here, while it is
     /// where `HEAD` is and only on this machine.
     pub fn undoable(&self) -> Option<&LastCommit> {
@@ -1752,6 +1769,8 @@ pub struct App {
     /// is nothing to hold and nothing to discard on close. Settings that only
     /// take effect on OK are settings people are afraid to explore.
     pub settings_open: bool,
+    /// They were asked for to sign in, or to see who is signed in.
+    pub settings_on_account: bool,
     /// Every user-facing string, in the language this session is running in.
     ///
     /// Held here so a widget reaches it the way it reaches the palette: through
@@ -1869,6 +1888,7 @@ impl Default for App {
             theme: Theme::default(),
             themes: Theme::built_in(),
             settings_open: false,
+            settings_on_account: false,
             text: Catalogue::default(),
             follows_system: true,
             opening: Vec::new(),

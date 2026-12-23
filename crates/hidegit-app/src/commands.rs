@@ -51,6 +51,7 @@ pub struct Front {
     pub can_undo: bool,
     /// The open file has changes that can be thrown away.
     pub can_discard: bool,
+    pub can_discard_all: bool,
     pub can_push: bool,
     /// There is a remote to ask.
     pub can_fetch: bool,
@@ -79,6 +80,7 @@ impl Front {
             commit: commit.message(&repo.draft).map(|_| commit),
             can_undo: repo.undoable().is_some(),
             can_discard: matches!(open, Some(Section::Unstaged | Section::Untracked)),
+            can_discard_all: repo.can_discard_all(),
             can_push: repo.push_target().is_some(),
             can_fetch: repo.default_remote().is_some(),
             can_pull: repo.push_target().is_some_and(|to| !to.set_upstream),
@@ -99,6 +101,7 @@ impl From<Option<usize>> for Front {
             commit: repo.map(|_| Commit::Staged(1)),
             can_undo: is_there,
             can_discard: is_there,
+            can_discard_all: is_there,
             can_push: is_there,
             can_fetch: is_there,
             can_pull: is_there,
@@ -310,6 +313,16 @@ pub const COMMANDS: &[Command] = &[
         },
     },
     Command {
+        id: "discard-all",
+        title: "command.discard-all",
+        section: "section.working-directory",
+        chord: None,
+        message: |front| {
+            let everything = RepoMessage::DiscardAllRequested(None);
+            repo_if(front.can_discard_all, front, everything)
+        },
+    },
+    Command {
         id: "search",
         title: "command.search",
         section: "section.history",
@@ -391,6 +404,7 @@ mod tests {
             "commit-and-push",
             "undo-commit",
             "discard",
+            "discard-all",
             "continue",
         ] {
             assert!(!offered.contains(&id), "{id} has nothing to do");
@@ -420,7 +434,7 @@ mod tests {
         };
         let offered = ids(&app);
         assert!(offered.contains(&"commit") && offered.contains(&"discard"));
-        assert!(offered.contains(&"commit-and-push"));
+        assert!(offered.contains(&"commit-and-push") && offered.contains(&"discard-all"));
         assert!(
             matches!(
                 crate::menus::message("commit", app.front()),

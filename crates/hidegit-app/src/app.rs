@@ -5,7 +5,7 @@
 //! through [`blocking`] onto tokio's blocking pool and comes back as another
 //! message. `update` itself only ever touches memory.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use hidegit_core::ask::{self, Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
-    DiffTarget, Discarded, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec,
-    SubmoduleState, WorktreeStatus,
+    DiffTarget, Discarded, Fates, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec,
+    SubmoduleState,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
@@ -46,8 +46,8 @@ use crate::preview::{self, Preview};
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
-    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptField, PromptKind, PushTarget,
-    RebaseEditor, Section, Selection,
+    PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptKind, PushTarget, RebaseEditor,
+    Section, Selection, SignIn,
 };
 use crate::task::{Task, UiRequest};
 use crate::workspaces::WorkspaceMessage;
@@ -500,6 +500,7 @@ impl Hidegit {
 
             Message::SettingsDismissed => {
                 self.app.settings_open = false;
+                self.app.settings_on_account = false;
                 Task::none()
             }
 
@@ -821,49 +822,34 @@ impl Hidegit {
             }
 
             Message::ConnectRequested => {
-                self.app.sheet = Some(
-                    ActionSheet::new(self.app.text.get("connect.title"))
-                        .item(
-                            self.app.text.get("connect.browser"),
-                            Message::DeviceFlowRequested,
-                        )
-                        .item(
-                            self.app.text.get("connect.paste"),
-                            Message::PromptRequested(Box::new(Prompt {
-                                kind: PromptKind::PersonalAccessToken,
-                                title: self.app.text.get("connect.token.title").to_owned(),
-                                confirm_label: self
-                                    .app
-                                    .text
-                                    .get("connect.token.confirm")
-                                    .to_owned(),
-                                fields: vec![PromptField::new(
-                                    self.app.text.get("connect.token.label"),
-                                    self.app.text.get("connect.token.placeholder"),
-                                )],
-                            })),
-                        ),
-                );
+                self.app.settings_open = true;
+                self.app.settings_on_account = true;
                 Task::none()
             }
 
             Message::DeviceFlowRequested => match self.app.forge.client.clone() {
-                Some(client) => forge::device_flow(client),
+                Some(client) => {
+                    self.app.forge.sign_in = SignIn::Asking;
+                    forge::device_flow(client)
+                }
                 None => Task::none(),
             },
 
             Message::DeviceCodeIssued(code) => {
-                self.app.forge.connecting = Some(*code);
+                self.app.forge.sign_in = SignIn::Code(*code);
                 Task::none()
             }
 
             Message::DeviceCodeDismissed => {
-                self.app.forge.connecting = None;
+                self.app.forge.sign_in = SignIn::Idle;
                 Task::none()
             }
 
             Message::TokenSubmitted(token) => match self.app.forge.client.clone() {
-                Some(client) => forge::with_token(client, token),
+                Some(client) => {
+                    self.app.forge.sign_in = SignIn::Asking;
+                    forge::with_token(client, token)
+                }
                 None => Task::none(),
             },
 
@@ -871,7 +857,7 @@ impl Hidegit {
                 // Cleared either way: the code is spent once the flow resolves,
                 // and leaving it up after a refusal would show a code that can
                 // no longer be typed.
-                self.app.forge.connecting = None;
+                let before = std::mem::take(&mut self.app.forge.sign_in);
 
                 match *result {
                     Ok(identity) => {
@@ -886,32 +872,17 @@ impl Hidegit {
                         self.poll_every_repository()
                     }
                     Err(error) => {
-                        self.app.toast(&error);
+                        // Said where the button was, and what has the attention.
+                        // Of a code that was cancelled, nobody waits for the end.
+                        if !matches!(before, SignIn::Idle) {
+                            self.app.forge.sign_in = SignIn::Refused(error);
+                        }
                         Task::none()
                     }
                 }
             }
 
-            Message::DisconnectRequested => {
-                let who = self.app.forge.identity.as_ref().map_or_else(
-                    || "GitHub".to_owned(),
-                    |i| {
-                        self.app
-                            .text
-                            .fill("dialog.sign-out.who", &[("login", &i.login)])
-                    },
-                );
-
-                self.app.confirming = Some(Confirmation {
-                    title: self.app.text.get("dialog.sign-out.title").to_owned(),
-                    body: self.app.text.fill("dialog.sign-out.body", &[("who", &who)]),
-                    confirm_label: self.app.text.get("dialog.sign-out.confirm").to_owned(),
-                    action: Box::new(Message::DisconnectConfirmed),
-                });
-                Task::none()
-            }
-
-            Message::DisconnectConfirmed => match self.app.forge.client.clone() {
+            Message::DisconnectRequested => match self.app.forge.client.clone() {
                 Some(client) => forge::sign_out(client),
                 None => Task::none(),
             },
@@ -923,6 +894,7 @@ impl Hidegit {
                 }
 
                 self.app.forge.identity = None;
+                self.app.forge.sign_in = SignIn::Idle;
                 for repo in &mut self.app.repos {
                     repo.prs.items.clear();
                     repo.prs.state = PrState::Idle;
@@ -1180,13 +1152,9 @@ impl Hidegit {
     /// repository, and stashing may be accepted with nothing typed, so both are
     /// resolved before the rest.
     fn prompt_action(&self, prompt: &Prompt) -> Option<Message> {
-        // Handled first: there need not be a repository open to clone one, or
-        // to sign in.
+        // Handled first: there need not be a repository open to clone one.
         if let PromptKind::Clone = &prompt.kind {
             return Some(Message::CloneRequested(prompt.first()?.to_owned()));
-        }
-        if let PromptKind::PersonalAccessToken = &prompt.kind {
-            return Some(Message::TokenSubmitted(prompt.first()?.to_owned()));
         }
 
         let index = self.app.active?;
@@ -1263,9 +1231,7 @@ impl Hidegit {
                 body: prompt.field(1).unwrap_or_default().to_owned(),
             },
             // All resolved above, before a repository or a value was required.
-            PromptKind::StashPush { .. } | PromptKind::Clone | PromptKind::PersonalAccessToken => {
-                return None;
-            }
+            PromptKind::StashPush { .. } | PromptKind::Clone => return None,
         };
 
         Some(Message::Repo(index, message))
@@ -2222,7 +2188,17 @@ impl Hidegit {
                 write_task(index, move || backend.ignore(&rule))
             }
 
-            RepoMessage::DiscardRequested(paths) => {
+            RepoMessage::DiscardRequested(_) | RepoMessage::DiscardAllRequested(_) => {
+                let (paths, whole) = match message {
+                    RepoMessage::DiscardRequested(paths) => (paths, false),
+                    // A merge that is half thrown away is neither made nor given up.
+                    _ if !repo.can_discard_all() => return Task::none(),
+                    RepoMessage::DiscardAllRequested(Some(paths)) => (paths, true),
+                    _ => {
+                        let files = repo.changed_files().into_iter();
+                        (files.map(|file| file.path).collect(), true)
+                    }
+                };
                 // Git leaves another repository as it is, and says nothing.
                 let status = &repo.status;
                 let (left, paths): (Vec<_>, Vec<_>) =
@@ -2238,17 +2214,40 @@ impl Hidegit {
                     return Task::none();
                 }
                 let text = &self.app.text;
-                let (title, mut body, confirm) = describe_discard(&paths, &repo.status, text);
+                let fates = match whole {
+                    true => repo.status.fates_to_the_commit(),
+                    false => repo.status.fates(),
+                };
+                let (title, mut body, confirm) = describe_discard(&paths, &fates, text);
                 if !left.is_empty() {
                     let files = some_of(&left, text);
                     let left = text.fill("dialog.discard.nested", &[("files", &files)]);
                     body = format!("{body}\n\n{left}");
                 }
+                if whole {
+                    let staged = repo.status.staged.iter().map(|change| &change.path);
+                    let staged: HashSet<_> = staged.collect();
+                    let is_staged = paths.iter().any(|path| staged.contains(path));
+                    let can_stash = !matches!(repo.head, Head::Unborn { .. });
+                    let more = [
+                        (is_staged, "dialog.discard.all.staged"),
+                        (can_stash, "dialog.discard.all.stash"),
+                    ];
+                    for (_, key) in more.into_iter().filter(|(is_so, _)| *is_so) {
+                        body = format!("{body}\n\n{}", text.get(key));
+                    }
+                }
                 self.app.confirming = Some(Confirmation {
                     title,
                     body,
                     confirm_label: confirm,
-                    action: Box::new(Message::Repo(index, RepoMessage::DiscardConfirmed(paths))),
+                    action: Box::new(Message::Repo(
+                        index,
+                        match whole {
+                            true => RepoMessage::DiscardAllConfirmed(paths),
+                            false => RepoMessage::DiscardConfirmed(paths),
+                        },
+                    )),
                 });
                 Task::none()
             }
@@ -2256,6 +2255,11 @@ impl Hidegit {
             RepoMessage::DiscardConfirmed(paths) => {
                 let backend = Arc::clone(&repo.backend);
                 write_task(index, move || backend.discard(&borrowed(&paths)))
+            }
+
+            RepoMessage::DiscardAllConfirmed(paths) => {
+                let backend = Arc::clone(&repo.backend);
+                write_task(index, move || backend.discard_all(&borrowed(&paths)))
             }
 
             RepoMessage::WriteFinished(result) => {
@@ -4516,8 +4520,6 @@ impl Hidegit {
     fn modal_keys(&self) -> Option<Modal> {
         if !self.app.asking.is_empty() {
             Some(Modal::Question)
-        } else if self.app.forge.connecting.is_some() {
-            Some(Modal::DeviceCode)
         } else if self.app.confirming.is_some() {
             Some(Modal::Confirmation)
         } else if self.app.prompt.is_some() {
@@ -4582,7 +4584,6 @@ pub enum Modal {
     Confirmation,
     Prompt,
     Sheet,
-    DeviceCode,
 }
 
 /// Everything a key press has to be resolved against.
@@ -4965,7 +4966,6 @@ fn modal_shortcut(key: &keyboard::Key, modal: Modal) -> Message {
         (Key::Named(Named::Enter), Modal::Sheet) => Message::SheetAccepted,
         // Dismisses the dialog, not the flow: the token still arrives and is
         // still stored, which is why there is no `Enter` binding to "accept".
-        (Key::Named(Named::Escape), Modal::DeviceCode) => Message::DeviceCodeDismissed,
         // `Tab` moves between a prompt's fields. A two-field prompt — "Add a
         // remote" takes a name and a URL — was otherwise reachable only with a
         // mouse, because the global `Tab` binding cycles panes and modals
@@ -5402,10 +5402,10 @@ fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirm
 /// what Git has of it.
 fn describe_discard(
     paths: &[PathBuf],
-    status: &WorktreeStatus,
+    fates: &Fates<'_>,
     text: &Catalogue,
 ) -> (String, String, String) {
-    let is_new = |path: &PathBuf| status.discarded(path) == Discarded::Deleted;
+    let is_new = |path: &PathBuf| fates.of(path) == Discarded::Deleted;
     let (new, changed): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(is_new);
 
     let new = (!new.is_empty()).then(|| {
@@ -5419,7 +5419,7 @@ fn describe_discard(
         said_of(&new, key, text)
     });
     let changed = (!changed.is_empty()).then(|| match &changed[..] {
-        [one] => match status.discarded(one) {
+        [one] => match fates.of(one) {
             Discarded::Renamed { from } => {
                 let names: [(&str, &dyn std::fmt::Display); 2] =
                     [("path", &one.display()), ("from", &from.display())];
@@ -9753,6 +9753,68 @@ mod tests {
         assert_eq!(button, "Discard and delete");
     }
 
+    fn all_kinds_changed() -> Hidegit {
+        let changed = |path: &str, status| hidegit_core::model::FileChange {
+            path: path.into(),
+            status,
+        };
+        let mut app = app_with(1);
+        app.app.repos[0].status = WorktreeStatus {
+            staged: vec![changed("added.txt", ChangeStatus::Added)],
+            unstaged: vec![changed("changed.txt", ChangeStatus::Modified)],
+            untracked: vec!["new.txt".into()],
+            ..WorktreeStatus::default()
+        };
+        app
+    }
+
+    /// What is staged goes as well, so a file that is only staged is a file deleted.
+    #[test]
+    fn discarding_all_asks_first_and_says_that_what_is_staged_goes() {
+        let mut app = all_kinds_changed();
+        let _ = app.update(Message::Repo(0, RepoMessage::DiscardAllRequested(None)));
+        let asked = app.app.confirming.take().expect("a question");
+        assert!(asked.loses());
+        let (new, rest) = asked.body.split_once("\n\nChanges to").expect(&asked.body);
+        assert!(new.starts_with("2 new files"), "{new}");
+        assert!(
+            new.contains("added.txt") && new.contains("new.txt"),
+            "{new}"
+        );
+        assert!(rest.contains("changed.txt"), "{rest}");
+        assert!(rest.contains("What is staged goes too"), "{rest}");
+        assert!(rest.ends_with("stash them instead."), "{rest}");
+        let Message::Repo(0, RepoMessage::DiscardAllConfirmed(paths)) = *asked.action else {
+            panic!("{:?}", asked.action);
+        };
+        assert_eq!(paths.len(), 3);
+    }
+
+    /// A filter hides files, and what it hides is not thrown away unseen.
+    #[test]
+    fn discarding_what_is_shown_is_only_about_that() {
+        let mut app = all_kinds_changed();
+        let shown = Some(vec!["changed.txt".into()]);
+        let _ = app.update(Message::Repo(0, RepoMessage::DiscardAllRequested(shown)));
+        let asked = app.app.confirming.take().expect("a question");
+        assert!(!asked.body.contains("new.txt"), "{}", asked.body);
+        assert!(!asked.body.contains("staged"), "{}", asked.body);
+    }
+
+    #[test]
+    fn nothing_is_discarded_as_a_whole_in_the_middle_of_a_merge() {
+        let asks = |change: fn(&mut OpenRepo)| {
+            let mut app = all_kinds_changed();
+            change(&mut app.app.repos[0]);
+            let _ = app.update(Message::Repo(0, RepoMessage::DiscardAllRequested(None)));
+            app.app.confirming.is_some()
+        };
+        assert!(asks(|_| {}));
+        assert!(asks(|repo| repo.state = RepoState::Bisecting));
+        assert!(!asks(|repo| repo.state = RepoState::Merging));
+        assert!(!asks(|repo| repo.status = WorktreeStatus::default()));
+    }
+
     #[test]
     fn dismissing_a_confirmation_drops_the_action_entirely() {
         let mut app = app_with(1);
@@ -11783,68 +11845,60 @@ mod tests {
         assert_eq!(app.app.repos[0].prs.items.len(), 1);
     }
 
-    #[test]
-    fn the_device_code_dialog_dismisses_without_cancelling_the_flow() {
-        // The flow keeps polling and the token still arrives. Only the dialog
-        // goes away, which is why there is no message that stops the task.
-        let mut app = Hidegit::default();
+    fn code_issued() -> Message {
+        Message::DeviceCodeIssued(Box::new(hidegit_forge::DeviceCode {
+            user_code: "WDJB-MJHT".into(),
+            verification_uri: "https://github.com/login/device".into(),
+            expires_in: std::time::Duration::from_secs(900),
+        }))
+    }
 
-        let _ = app.update(Message::DeviceCodeIssued(Box::new(
-            hidegit_forge::DeviceCode {
-                user_code: "WDJB-MJHT".into(),
-                verification_uri: "https://github.com/login/device".into(),
-                expires_in: std::time::Duration::from_secs(900),
-            },
-        )));
-        assert!(app.app.forge.connecting.is_some());
+    fn refused() -> Message {
+        let error = UiError::new("the code expired before it was approved", "");
+        Message::ForgeConnected(Box::new(Err(error)))
+    }
+
+    /// The ways to sign in used to float over the window, away from what asked for them.
+    #[test]
+    fn signing_in_is_in_the_settings_and_not_over_the_window() {
+        let mut app = Hidegit::default();
+        let _ = app.update(Message::ConnectRequested);
+        assert!(app.app.settings_open && app.app.settings_on_account);
+        assert!(app.app.sheet.is_none() && app.app.prompt.is_none());
+
+        let _ = app.update(Message::SettingsDismissed);
+        let _ = app.update(Message::SettingsRequested);
+        assert!(!app.app.settings_on_account, "only when it was asked for");
+
+        let _ = app.update(code_issued());
+        assert!(app.modal_keys().is_none(), "the window goes on working");
+    }
+
+    #[test]
+    fn a_code_can_be_given_up_and_its_end_is_not_reported() {
+        let mut app = Hidegit::default();
+        let _ = app.update(code_issued());
+        assert!(matches!(app.app.forge.sign_in, SignIn::Code(_)));
 
         let _ = app.update(Message::DeviceCodeDismissed);
-        assert!(app.app.forge.connecting.is_none());
+        assert!(matches!(app.app.forge.sign_in, SignIn::Idle));
+        let _ = app.update(refused());
+        assert!(matches!(app.app.forge.sign_in, SignIn::Idle));
     }
 
     #[test]
-    fn a_resolved_flow_clears_the_code_whether_it_worked_or_not() {
-        // Leaving it up after a refusal would show a code that can no longer be
-        // typed.
+    fn a_refusal_takes_the_place_of_the_code() {
+        // Leaving it up would show a code that can no longer be typed.
         let mut app = Hidegit::default();
-        let _ = app.update(Message::DeviceCodeIssued(Box::new(
-            hidegit_forge::DeviceCode {
-                user_code: "WDJB-MJHT".into(),
-                verification_uri: "https://github.com/login/device".into(),
-                expires_in: std::time::Duration::from_secs(900),
-            },
-        )));
+        let _ = app.update(code_issued());
+        let _ = app.update(refused());
 
-        let _ = app.update(Message::ForgeConnected(Box::new(Err(UiError::new(
-            "the code expired before it was approved",
-            "",
-        )))));
-
-        assert!(app.app.forge.connecting.is_none());
+        let SignIn::Refused(error) = &app.app.forge.sign_in else {
+            panic!("{:?}", app.app.forge.sign_in);
+        };
+        assert!(error.summary.contains("expired"));
         assert!(!app.app.forge.is_connected());
-        assert_eq!(app.app.toasts.len(), 1);
-    }
-
-    #[test]
-    fn escape_closes_the_device_code_dialog_before_anything_underneath_it() {
-        let key = keyboard::Key::Named(keyboard::key::Named::Escape);
-
-        assert!(matches!(
-            modal_shortcut(&key, Modal::DeviceCode),
-            Message::DeviceCodeDismissed
-        ));
-    }
-
-    #[test]
-    fn enter_does_nothing_on_the_device_code_dialog() {
-        // There is nothing to accept — hideGit is waiting on GitHub, not on the
-        // user's keyboard.
-        let key = keyboard::Key::Named(keyboard::key::Named::Enter);
-
-        assert!(matches!(
-            modal_shortcut(&key, Modal::DeviceCode),
-            Message::ToastDismissed(_)
-        ));
+        assert!(app.app.toasts.is_empty(), "it is said where the button is");
     }
 
     #[test]
@@ -12096,28 +12150,5 @@ mod tests {
         assert_eq!(error.summary, "this app does not have device flow enabled");
         assert!(error.details.contains("Enable Device Flow"), "{error:?}");
         assert!(!error.details.contains("DeviceFlow("), "{error:?}");
-    }
-
-    #[test]
-    fn a_pasted_token_is_accepted_with_no_repository_open() {
-        // Signing in is not something you do to a repository.
-        let app = Hidegit::default();
-        let prompt = Prompt {
-            kind: PromptKind::PersonalAccessToken,
-            title: "Personal access token".into(),
-            confirm_label: "Connect".into(),
-            fields: vec![PromptField {
-                label: "Token".into(),
-                placeholder: String::new(),
-                value: "  ghp_pasted  ".into(),
-            }],
-        };
-
-        match app.prompt_action(&prompt) {
-            Some(Message::TokenSubmitted(token)) => {
-                assert_eq!(token, "ghp_pasted", "trimmed, like every other prompt");
-            }
-            other => panic!("expected TokenSubmitted, got {other:?}"),
-        }
     }
 }

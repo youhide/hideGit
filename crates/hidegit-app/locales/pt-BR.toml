@@ -45,6 +45,7 @@
 "tools.open-in" = "Abrir no {program}"
 "tools.open-default" = "Abrir com o programa padrão"
 "settings.section.window" = "Janela"
+"settings.section.account" = "Conta do GitHub"
 "settings.section.diagnostics" = "Diagnóstico"
 "settings.section.alerts" = "Avisos"
 "settings.section.muted" = "Repositórios silenciados"
@@ -68,6 +69,16 @@
 
 "settings.muted.none" = "Os repositórios aparecem aqui quando um com remoto no GitHub estiver aberto, ou quando estiverem silenciados no config.toml."
 "settings.muted.note" = "Um repositório ligado aqui não manda notificações."
+"account.why" = "Para ver seus pull requests e ser avisado quando um precisa de você. Todo o resto funciona sem conta."
+"account.browser" = "Entrar pelo navegador"
+"account.asking" = "Perguntando ao GitHub…"
+"account.token" = "Ou com um personal access token"
+"account.token.note" = "Ele precisa de acesso de leitura aos seus repositórios e pull requests."
+"account.token.placeholder" = "github_pat_… ou ghp_…"
+"account.token.confirm" = "Entrar"
+"account.signed-in" = "Conectado como {login}"
+"account.sign-out" = "Sair"
+"account.kept" = "O que mantém você conectado fica no chaveiro deste sistema, e nunca em um arquivo."
 
 # ---- Temas -----------------------------------------------------------------
 
@@ -89,13 +100,6 @@
 
 # ---- Conexão com o GitHub ----
 
-"connect.title" = "Entrar no GitHub"
-"connect.browser" = "Entrar pelo navegador…"
-"connect.paste" = "Colar um personal access token…"
-"connect.token.title" = "Personal access token"
-"connect.token.confirm" = "Entrar"
-"connect.token.label" = "Um token com acesso de leitura aos seus repositórios e pull requests"
-"connect.token.placeholder" = "github_pat_… ou ghp_…"
 
 # ---- Perguntas ----
 #
@@ -103,15 +107,13 @@
 # botão que confirma. Os nomes entre {chaves} são preenchidos e não mudam; a
 # ordem é livre.
 
-"dialog.sign-out.title" = "Sair da conta?"
-"dialog.sign-out.body" = "O hideGit vai esquecer o token de {who} e parar de mostrar pull requests. Para voltar, será preciso entrar de novo pelo navegador."
-"dialog.sign-out.confirm" = "Sair"
-"dialog.sign-out.who" = "GitHub como {login}"
 "dialog.discard.title" = "Descartar alterações?"
 "dialog.discard.confirm" = "Descartar"
 "dialog.discard.one" = "As alterações em {path} serão perdidas. Isso não pode ser desfeito."
 "dialog.discard.many" = "As alterações em {count} arquivos serão perdidas. Isso não pode ser desfeito."
 "dialog.discard.renamed" = "{path} volta a ser {from}, e as alterações nele serão perdidas. Isso não pode ser desfeito."
+"dialog.discard.all.staged" = "O que está em staged também vai embora."
+"dialog.discard.all.stash" = "Para tê-las de volta depois, faça um stash em vez disso."
 "dialog.delete.title" = "Apagar de vez?"
 "dialog.delete.confirm" = "Apagar"
 "dialog.delete.one" = "O arquivo novo {path} será apagado, e o Git não pode trazê-lo de volta."
@@ -230,7 +232,7 @@
 "toast.command.title" = "{command} falhou"
 "toast.not-a-repository.title" = "{path} não é um repositório Git"
 "toast.signed-out.title" = "O GitHub não aceita mais o seu acesso"
-"toast.signed-out.body" = "Os pull requests não são verificados, e não há avisos, até você entrar de novo. O botão está na lista de pull requests."
+"toast.signed-out.body" = "Os pull requests não são verificados, e não há avisos, até você entrar de novo. Isso fica nas configurações, em Conta do GitHub."
 "toast.push-refused.title" = "O remoto recusou {refused}"
 "toast.push-refused.body" = "Atualizados: {updated}\nRecusados: {refused}"
 "toast.discard-nested.title" = "Não há o que descartar aqui"
@@ -314,11 +316,12 @@
 "command.show-files.windows" = "Mostrar no Explorer"
 "command.show-files.other" = "Mostrar no gerenciador de arquivos"
 "command.discard" = "Descartar alterações ou apagar um arquivo novo"
+"command.discard-all" = "Descartar todas as alterações"
 "command.search" = "Buscar commits"
 "command.diff-mode" = "Mostrar o diff em uma ou em duas colunas"
 "command.continue" = "Continuar a operação em andamento"
 "command.refresh-pull-requests" = "Atualizar os pull requests"
-"command.connect" = "Entrar no GitHub"
+"command.connect" = "Conta do GitHub"
 
 # ---- O diálogo de clonar ----
 
@@ -404,11 +407,10 @@
 "dialog.cancel" = "Cancelar"
 "dialog.close" = "Fechar"
 
-"device.title" = "Entrar no GitHub"
 "device.body" = "Abra a página e digite este código:"
 "device.copy" = "Copiar o código"
 "device.open" = "Abrir a página"
-"device.waiting" = "O hideGit está esperando. Esta janela se fecha quando você aprovar."
+"device.waiting" = "O hideGit está esperando, e percebe sozinho quando você aprovar."
 
 "palette.placeholder" = "Digite um comando…"
 "palette.none" = "Nada encontrado."
@@ -551,7 +553,7 @@
 "pr.new" = "Novo pull request…"
 "pr.refresh" = "Atualizar"
 "pr.sign-in" = "Entrar no GitHub…"
-"pr.sign-out" = "Conectado como {login}. Sair…"
+"pr.sign-out" = "Conectado como {login}…"
 "pr.install" = "Instalar o hideGit no GitHub"
 "pr.settings" = "Configurações do hideGit no GitHub"
 "pr.open" = "Abrir no GitHub"
@@ -609,6 +611,8 @@
 "changes.count.other" = "{count} arquivos alterados"
 "changes.count.some" = "{shown} de {count} arquivos alterados"
 "changes.stash" = "Stash…"
+"changes.discard-all" = "Descartar todas as alterações…"
+"changes.discard-all.some" = "Descartar as alterações dos {shown} arquivos exibidos…"
 "changes.none" = "Nenhuma alteração."
 "areas.name" = "Área"
 "areas.all" = "Todas as áreas"

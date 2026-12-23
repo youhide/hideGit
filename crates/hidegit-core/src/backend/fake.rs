@@ -75,6 +75,7 @@ pub enum WriteCall {
     StagePatch(Patch),
     Unstage(Vec<PathBuf>),
     Discard(Vec<PathBuf>),
+    DiscardAll(Vec<PathBuf>),
     Ignore(IgnoreRule),
     DiscardPatch(Patch),
     Commit {
@@ -593,6 +594,10 @@ impl GitBackend for FakeBackend {
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError> {
         self.record(WriteCall::Discard(owned(paths)))
+    }
+
+    fn discard_all(&self, paths: &[&Path]) -> Result<(), GitError> {
+        self.record(WriteCall::DiscardAll(owned(paths)))
     }
 
     fn ignore(&self, rule: &IgnoreRule) -> Result<(), GitError> {
