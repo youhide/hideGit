@@ -2,7 +2,7 @@
 //! of them comes to.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, RenderOnce, Stateful,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, RenderOnce, Role, Stateful,
     Window, div, prelude::*, px, relative,
 };
 use hidegit_app::i18n::Catalogue;
@@ -16,7 +16,8 @@ use super::{Field, Layers};
 use crate::bar::sends;
 use crate::choice::Choice;
 use crate::components::{
-    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken, worded,
+    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, prose, spoken,
+    worded,
 };
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -355,7 +356,7 @@ impl Layers {
             },
         );
         let rows = proposal.rows.iter().enumerate();
-        let rows = rows.map(|(at, row)| self.proposed(at, row, &proposal.branch, app, theme));
+        let rows = rows.map(|(at, row)| self.proposed(at, row, &proposal.branch, app, cx));
         let named = |key: &str, field: AnyElement| {
             let line = div().flex_none().flex().flex_col().gap_1();
             line.child(small(say(key))).child(field)
@@ -439,8 +440,9 @@ impl Layers {
         row: &Proposed,
         branch: &str,
         app: &AppState,
-        theme: Theme,
+        cx: &App,
     ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
         let text = &app.text;
         let say = |key: &str| text.get(key).to_owned();
         let into = row.into.clone().unwrap_or_default();
@@ -452,6 +454,7 @@ impl Layers {
             let number = row.pull().map_or(0, |pull| pull.number);
             text.fill(key, &[("number", &number)])
         };
+        let mut advice = String::new();
         let (said, tone) = match &row.state {
             State::Reading => (say("pr.none.loading"), None),
             State::Elsewhere => (say("pr.none.no-forge"), None),
@@ -466,11 +469,9 @@ impl Layers {
                 Some(Tone::Warning),
             ),
             State::Failed(error) => {
-                let (what, advice) = app.explain(error);
-                (
-                    format!("{what} {advice}").trim_end().to_owned(),
-                    Some(Tone::Danger),
-                )
+                let (what, then) = app.explain(error);
+                advice = then;
+                (what, Some(Tone::Danger))
             }
         };
         let ahead = (row.ahead > 0 && row.pull().is_none()).then(|| {
@@ -539,6 +540,11 @@ impl Layers {
                             .text_color(tone.map_or(theme.muted, |tone| tone.color(&theme)))
                             .reads(("pulls-said", at), said),
                     )
+                    .children((!advice.is_empty()).then(|| {
+                        let line = div().id(("pulls-advice", at)).text_xs();
+                        let line = line.role(Role::Label).aria_value(advice.clone());
+                        line.text_color(theme.muted).child(prose(&advice, cx))
+                    }))
                     .children(more.map(|(line, said)| {
                         let id = ("pulls-more", at * 10 + line);
                         div().text_xs().text_color(theme.warning).reads(id, said)

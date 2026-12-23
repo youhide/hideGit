@@ -204,6 +204,8 @@ fn those_that_are_not_there_yet_say_where_they_come_from(cx: &mut TestAppContext
         "Getting: 2 of 4",
         "https://example.invalid/team/docs.git",
         "The first commit is yours to make",
+        "asks for a password",
+        "sets one up.",
     ] {
         assert!(heard.contains(said), "“{said}” is not in {heard}");
     }

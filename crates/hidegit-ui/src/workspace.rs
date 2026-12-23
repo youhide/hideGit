@@ -19,7 +19,9 @@ use hidegit_core::model::{Head, MemberSummary};
 use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
 
 use crate::bar::{branch_caption, sends};
-use crate::components::{Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone};
+use crate::components::{
+    Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone, prose,
+};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
@@ -421,7 +423,7 @@ fn overview(
             .child(scroll::follows(
                 ("workspace-row", index),
                 scroll,
-                row(model, index, member, name, columns, state, theme),
+                row(model, index, member, name, columns, state, cx),
             ))
     });
     // What is not there needs nothing that the table can be narrowed to.
@@ -437,7 +439,7 @@ fn overview(
             .child(scroll::follows(
                 ("coming-row", index),
                 scroll,
-                self::coming(model, index, one, is_idle, state, theme),
+                self::coming(model, index, one, is_idle, state, cx),
             ))
     });
     let save = (!is_first && !workspace.is_listed()).then(|| {
@@ -545,8 +547,9 @@ fn coming(
     one: &Coming,
     is_idle: bool,
     state: &State,
-    theme: Theme,
+    cx: &App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.theme();
     let text = &state.text;
     let say = |key: &str| text.get(key).to_owned();
     let name = one.place.to_string();
@@ -610,7 +613,11 @@ fn coming(
                 .text_color(theme.muted)
                 // Whole, because it is what somebody agrees to.
                 .child(div().reads(("coming-from", index), from))
-                .children(note.map(|note| note.drawn(theme))),
+                .children(note.map(|note| {
+                    let heard = note.heard();
+                    let note = note.drawn(cx).id(("coming-note", index));
+                    note.role(Role::Label).aria_value(heard)
+                })),
         )
 }
 
@@ -691,6 +698,8 @@ fn first_commit(model: &Entity<Model>, state: &State) -> Option<impl IntoElement
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Note {
     said: String,
+    /// What to do about it, a sentence of the catalogue.
+    advice: String,
     /// None for what is only on the way.
     tone: Option<Tone>,
     /// What Git said, as it said it.
@@ -698,7 +707,20 @@ struct Note {
 }
 
 impl Note {
-    fn drawn(self, theme: Theme) -> Div {
+    /// All of it but what Git said.
+    fn heard(&self) -> String {
+        match self.advice.is_empty() {
+            true => self.said.clone(),
+            false => format!("{}. {}", self.said, self.advice),
+        }
+    }
+
+    fn drawn(self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let advice = (!self.advice.is_empty()).then(|| {
+            let advice = div().text_color(theme.muted);
+            advice.child(prose(&self.advice, cx))
+        });
         let details = (!self.details.is_empty()).then(|| {
             let details = div().pt_1().font_family(MONOSPACE);
             details.text_color(theme.muted).child(self.details)
@@ -706,6 +728,7 @@ impl Note {
         div()
             .text_color(self.tone.map_or(theme.muted, |tone| tone.color(&theme)))
             .child(self.said)
+            .children(advice)
             .children(details)
     }
 
@@ -778,6 +801,7 @@ impl Note {
         let details = String::new();
         Some(Self {
             said,
+            advice: String::new(),
             tone,
             details,
         })
@@ -785,20 +809,17 @@ impl Note {
 
     fn failed(error: &UiError, state: &State) -> Self {
         let text = &state.text;
-        let (said, tone) = match error.kind {
+        let nothing = String::new;
+        let (said, advice, tone) = match error.kind {
             ErrorKind::Cancelled { left_a_lock: false } => {
-                (text.get("workspace.cancelled").to_owned(), None)
+                (text.get("workspace.cancelled").to_owned(), nothing(), None)
             }
             ErrorKind::NotOwned | ErrorKind::FilesElsewhere | ErrorKind::NotARepository => {
-                (trouble(error, text), Some(Tone::Danger))
+                (trouble(error, text), nothing(), Some(Tone::Danger))
             }
             _ => {
                 let (what, advice) = state.explain(error);
-                let said = match advice.is_empty() {
-                    true => what,
-                    false => format!("{what}. {advice}"),
-                };
-                (said, Some(Tone::Danger))
+                (what, advice, Some(Tone::Danger))
             }
         };
         let details = match tone {
@@ -807,6 +828,7 @@ impl Note {
         };
         Self {
             said,
+            advice,
             tone,
             details,
         }
@@ -835,8 +857,9 @@ fn row(
     name: String,
     columns: Columns,
     state: &State,
-    theme: Theme,
+    cx: &App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.theme();
     let text = &state.text;
     let summary = state.summary_of(member);
     let is_unread = summary.is_none();
@@ -900,7 +923,7 @@ fn row(
     };
     let note = member.step.as_ref().and_then(|step| Note::of(step, state));
     let heard = match &note {
-        Some(note) => format!("{name}, {heard}, {}", note.said),
+        Some(note) => format!("{name}, {heard}, {}", note.heard()),
         None => format!("{name}, {heard}"),
     };
     let line = div()
@@ -943,7 +966,7 @@ fn row(
                 .mt(px(-6.))
                 .pb_2()
                 .text_xs()
-                .child(note.drawn(theme))
+                .child(note.drawn(cx))
         }))
 }
 
