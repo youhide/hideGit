@@ -601,6 +601,10 @@ impl Settings {
 
 /// Where a switch would be, while there is nothing for it to switch.
 fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
+    let (track, knob) = match on {
+        true => (theme.accent, theme.on_accent),
+        false => (theme.control, theme.window),
+    };
     div()
         .w(px(40.))
         .h(px(22.))
@@ -609,9 +613,9 @@ fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
         .items_center()
         .p(px(2.))
         .rounded_full()
-        .bg(if on { theme.accent } else { theme.divider })
+        .bg(track)
         .when(on, |track| track.justify_end())
-        .child(div().size(px(18.)).rounded_full().bg(gpui::white()))
+        .child(div().size(px(18.)).rounded_full().bg(knob))
 }
 
 impl Render for Settings {
