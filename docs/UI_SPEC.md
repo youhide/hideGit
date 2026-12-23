@@ -672,6 +672,8 @@ reverse of the graph's. Nothing has run while it is open, so closing it asks not
 - Merges are not in the list, and a line under the title says how many there are. Git leaves them out of
   its own: it replays what each side brought, and not the merge, nor a conflict solved in it.
 - A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
+- What can happen to the selected commit is above the list, and stays there whatever is chosen. What that does, and
+  the message of a `reword`, are below it.
 - `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
   struck through, to be found and kept after all.
 - A `reword` is typed in the plan, and starts from the message there is. The rebase does not stop for

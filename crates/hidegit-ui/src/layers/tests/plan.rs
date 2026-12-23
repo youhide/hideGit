@@ -42,6 +42,19 @@ fn the_letters_of_gits_todo_choose_what_happens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_actions_stay_under_the_pointer(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::planning());
+    bench.send(Message::Repo(0, RepoMessage::PlanRowSelected(0)));
+    let mut seen = Vec::new();
+    for key in ["p", "r"] {
+        bench.keys(key);
+        seen.push((bench.at("plan-action-1"), bench.at("plan-row-1")));
+    }
+    assert_eq!(bench.action(0), RebaseAction::Reword);
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[gpui::test]
 fn a_commit_is_moved_by_keyboard(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::planning());
     bench.send(Message::Repo(0, RepoMessage::PlanRowSelected(0)));

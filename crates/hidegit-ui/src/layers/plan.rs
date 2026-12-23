@@ -13,8 +13,9 @@ use hidegit_core::model::ObjectId;
 use hidegit_core::ops::RebaseAction;
 
 use super::{Field, Layers, heading};
-use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented, spoken};
+use crate::components::{Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, spoken};
 use crate::icons::Icon;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, MONOSPACE};
 
@@ -165,6 +166,7 @@ impl Layers {
                 .update(cx, |model, cx| model.field(MESSAGE, &focus, window, cx));
         }
         let theme = cx.theme();
+        let bar = scroll::bar("plan-bar", self.hits.clone(), theme, window, cx);
         let text = &self.model.read(cx).state().app.text;
         let plan = self.planning(cx)?;
         let (kept, count) = (plan.kept(), plan.steps.len());
@@ -263,15 +265,18 @@ impl Layers {
                             .reads("plan-merges", merges)
                     })),
             )
+            .children(self.actions(plan, cx))
             .child(
                 div()
                     .id("plan-commits")
                     .role(Role::ListBox)
                     .aria_size_of_set(count)
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .px_2()
-                    .child(list),
+                    .child(list)
+                    .child(bar),
             )
             .children(self.chosen(plan, cx))
             .child(foot);
@@ -290,7 +295,7 @@ impl Layers {
         let ink = match step.action {
             RebaseAction::Pick => theme.muted,
             RebaseAction::Drop => theme.danger,
-            _ => theme.accent,
+            _ => theme.accent_text,
         };
         let title = title(step);
         Some(
@@ -361,11 +366,10 @@ impl Layers {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .when(joins, |line| line.pl_4())
                         // It stays in the list, to be found and kept after all.
                         .when(dropped, |line| line.line_through().text_color(theme.muted))
-                        .child(title),
+                        .child(Cut::new(("plan-title", at), title)),
                 )
                 .child(
                     div()
@@ -378,13 +382,13 @@ impl Layers {
         )
     }
 
-    /// What is to happen to the selected commit.
-    fn chosen(&self, plan: &RebaseEditor, cx: &Context<Self>) -> Option<AnyElement> {
+    /// What can happen to the selected commit. Above the list, because what is below it is
+    /// higher for some than for others, and these would move from under the pointer.
+    fn actions(&self, plan: &RebaseEditor, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
         let at = plan.selected;
-        let step = plan.steps.get(at)?;
-        let (chosen, _, what) = verb(step.action);
+        let (chosen, _, _) = verb(plan.steps.get(at)?.action);
         let this = cx.entity();
         let actions = Segmented::new(
             "plan-action",
@@ -407,28 +411,41 @@ impl Layers {
             div()
                 .flex_none()
                 .px_4()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(actions)
+                .child(div().flex_1())
+                .child(step_by("plan-up", Icon::ArrowUp, "plan.up", -1, at > 0))
+                .child(step_by(
+                    "plan-down",
+                    Icon::ArrowDown,
+                    "plan.down",
+                    1,
+                    at < last,
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// What that does to the selected commit, and its message if it is getting one.
+    fn chosen(&self, plan: &RebaseEditor, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let (_, _, what) = verb(plan.steps.get(plan.selected)?.action);
+        Some(
+            div()
+                .flex_none()
+                .px_4()
                 .py_3()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .border_t_1()
                 .border_color(theme.border)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(actions)
-                        .child(div().flex_1())
-                        .child(step_by("plan-up", Icon::ArrowUp, "plan.up", -1, at > 0))
-                        .child(step_by(
-                            "plan-down",
-                            Icon::ArrowDown,
-                            "plan.down",
-                            1,
-                            at < last,
-                        )),
-                )
                 .child(
                     div()
                         .text_color(theme.muted)
