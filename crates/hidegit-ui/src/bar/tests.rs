@@ -501,6 +501,15 @@ fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
     ));
 }
 
+/// The narrowest window there is. On Linux it is less the caption buttons, which a window
+/// that draws its own frame has in it and the one of a test has not. On Windows they are
+/// drawn in a test as well, and macOS has none.
+const NARROWEST: f32 = if cfg!(target_os = "linux") {
+    900. - 3. * 46.
+} else {
+    900.
+};
+
 #[gpui::test]
 fn how_far_a_push_is_stays_where_its_words_are_cut(cx: &mut TestAppContext) {
     let operation = |total| Operation {
@@ -524,7 +533,9 @@ fn how_far_a_push_is_stays_where_its_words_are_cut(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].pending = Some(operation(Some(56_789)));
     let bench = bench(cx, state);
-    bench.cx.simulate_resize(gpui::size(px(762.), px(560.)));
+    bench
+        .cx
+        .simulate_resize(gpui::size(px(NARROWEST), px(560.)));
     bench.cx.run_until_parked();
     let count = bench.cx.debug_bounds("bar-count").unwrap();
     let cancel = bench.cx.debug_bounds("bar-cancel").unwrap();
@@ -562,8 +573,7 @@ fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
     assert!(!bench.drawn("bar-branch"), "nothing is open any more");
 }
 
-/// The narrowest window there is, less the caption buttons that all but macOS have in it,
-/// with two digits beside the pull requests.
+/// With two digits beside the pull requests.
 #[gpui::test]
 fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
     let mut state = sample::pull_requests();
@@ -571,12 +581,7 @@ fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
     let waiting = prs.iter().find(|pr| pr.number == 38).unwrap().clone();
     prs.extend(vec![waiting; 11]);
     let bench = bench(cx, state);
-    let captions = if cfg!(target_os = "macos") {
-        0.
-    } else {
-        3. * 46.
-    };
-    for width in [900., 900. - captions] {
+    for width in [900., NARROWEST] {
         bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
         bench.cx.run_until_parked();
         let mut at = |selector| bench.cx.debug_bounds(selector).unwrap();

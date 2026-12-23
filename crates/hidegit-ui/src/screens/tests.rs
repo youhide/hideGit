@@ -204,9 +204,13 @@ fn nothing_that_lights_up_touches_what_is_beside_it() {
                 let is_beside = across.max(down) >= px(1.);
                 // The next step and the arrow with the others are one control of the bar.
                 let is_split = b.size == size(px(28.), px(51.)) && a.right() == b.left();
+                // Windows has its caption buttons side by side, and so has every window on it.
+                let is_caption = |one: &Bounds<Pixels>| one.size == size(px(46.), px(51.));
+                let are_captions = cfg!(target_os = "windows") && is_caption(a) && is_caption(b);
                 if !(is_inside
                     || is_stacked
                     || is_split
+                    || are_captions
                     || is_beside
                     || one.is_apart(other, &quads))
                 {
