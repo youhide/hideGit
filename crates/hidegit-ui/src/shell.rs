@@ -298,6 +298,7 @@ impl Shell {
                         },
                     )
                     .when(has_overview, Segmented::by_content)
+                    .again(true)
                     .when(is_narrow, |segmented| segmented.icons(icons))
                     .full_width(),
                 ),

@@ -356,6 +356,18 @@ fn beginning_a_task_says_what_is_in_the_way_of_each(cx: &mut TestAppContext) {
     assert!(!bench.draws("task-join-3"), "it cannot go anywhere");
     assert!(!bench.draws("task-base-0"), "it is not made");
     bench.click("task-base-1");
+    // A press got through to it before too, while the dialog was painted over it.
+    let list = bench.cx.debug_bounds("picker").expect("the list is open");
+    let quads = bench.cx.update(|window, _| window.painted_quads());
+    let scale = bench.cx.update(|window, _| window.scale_factor());
+    let is_list = |quad: &&gpui::Quad| quad.bounds.origin == list.origin.scale(scale);
+    let of_list = quads.iter().filter(is_list).map(|quad| quad.order).min();
+    let dialog = quads.iter().filter(|quad| {
+        let size = quad.bounds.size;
+        size.width > list.size.width.scale(scale) && size.height > list.size.height.scale(scale)
+    });
+    let of_dialog = dialog.map(|quad| quad.order).max();
+    assert!(of_list > of_dialog, "{of_list:?} is below {of_dialog:?}");
     bench.click("picker-row-1");
     assert!(format!("{:?}", bench.last()).contains("Based(1, \"origin/next\")"));
     assert!(bench.heard().contains("from origin/next"));
@@ -419,4 +431,28 @@ fn a_button_that_is_off_cannot_be_pressed_and_what_is_missing_is_said(cx: &mut T
     let create = node(&mut on, "Create");
     assert!(create.contains("Click"), "{create}");
     assert!(!on.draws("dialog-lacks"));
+}
+
+#[gpui::test]
+fn pressing_overview_again_leaves_the_file_of_a_task(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_file());
+    bench.click("view-0");
+    let sent = bench
+        .model
+        .read_with(bench.cx, |model, _| format!("{:?}", model.sent()));
+    assert!(sent.contains("FileClosed"), "{sent}");
+}
+
+#[gpui::test]
+fn the_view_that_is_chosen_is_the_way_back_from_what_is_over_it(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].selection = Some(Selection::WorkingDirectory);
+    let mut bench = bench(cx, state);
+    let _ = bench.model.update(bench.cx, |model, cx| {
+        cx.notify();
+        model.sent().len()
+    });
+    bench.click("view-0");
+    let last = format!("{:?}", bench.last());
+    assert!(last.contains("Selected(WorkingDirectory)"), "{last}");
 }

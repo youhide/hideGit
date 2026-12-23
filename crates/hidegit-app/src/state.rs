@@ -488,11 +488,12 @@ impl Prompt {
 
     /// Is there enough here to act on?
     ///
-    /// Every field is required except a stash's message, which Git will invent —
-    /// so that one prompt can be accepted empty and the others cannot.
+    /// Every field is required except a stash's message, which Git will invent, and
+    /// the description of a pull request, whose label says that it is optional.
     pub fn is_ready(&self) -> bool {
         match self.kind {
             PromptKind::StashPush { .. } => true,
+            PromptKind::NewPullRequest { .. } => self.first().is_some(),
             _ => (0..self.fields.len()).all(|at| self.field(at).is_some()),
         }
     }

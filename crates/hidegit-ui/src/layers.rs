@@ -39,6 +39,9 @@ mod task;
 
 use settings::Settings;
 
+/// When a layer is drawn: after the window, its panels and its menus.
+pub(crate) const PRIORITY: usize = 2;
+
 const KEY_CONTEXT: &str = "Layer";
 
 /// How wide a question is.
@@ -1028,7 +1031,7 @@ impl Render for Layers {
                     motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
                 })),
         )
-        .priority(2)
+        .priority(PRIORITY)
         .into_any_element()
     }
 }

@@ -434,6 +434,7 @@ pub struct Segmented {
     selected: usize,
     full_width: bool,
     by_content: bool,
+    again: bool,
     icons: Vec<Icon>,
     on_change: OnChange<usize>,
 }
@@ -451,6 +452,7 @@ impl Segmented {
             selected,
             full_width: false,
             by_content: false,
+            again: false,
             icons: Vec::new(),
             on_change: Rc::new(on_change),
         }
@@ -460,6 +462,13 @@ impl Segmented {
     /// cut it.
     pub fn by_content(mut self) -> Self {
         self.by_content = true;
+        self
+    }
+
+    /// Whether the one that is chosen does something too, because there is something in
+    /// front of what it shows.
+    pub fn again(mut self, again: bool) -> Self {
+        self.again = again;
         self
     }
 
@@ -481,7 +490,7 @@ impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (selected, full_width) = (self.selected, self.full_width);
-        let (by_content, icons) = (self.by_content, self.icons);
+        let (by_content, icons, again) = (self.by_content, self.icons, self.again);
         let count = self.labels.len();
         // Where each choice was drawn last, for the mark to glide between them.
         let key = SharedString::from(format!("{}-places", self.id));
@@ -564,9 +573,10 @@ impl RenderOnce for Segmented {
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!chosen, |segment| {
-                        segment
-                            .hover(move |style| style.bg(theme.hover).text_color(theme.text))
-                            .on_click(move |_, window, cx| on_change(i, window, cx))
+                        segment.hover(move |style| style.bg(theme.hover).text_color(theme.text))
+                    })
+                    .when(!chosen || again, |segment| {
+                        segment.on_click(move |_, window, cx| on_change(i, window, cx))
                     })
                     .map(|segment| match icons.get(i) {
                         Some(glyph) => {

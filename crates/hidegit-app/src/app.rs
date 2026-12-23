@@ -10739,6 +10739,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_needs_a_title_and_no_description() {
+        let mut app = app_with(1);
+        let _ = app.update(Message::PromptRequested(Box::new(Prompt {
+            kind: PromptKind::NewPullRequest {
+                head: "feature".to_owned(),
+                base: "main".to_owned(),
+            },
+            title: String::new(),
+            confirm_label: String::new(),
+            fields: vec![crate::state::PromptField::new("", ""); 2],
+        })));
+        assert!(!app.app.prompt.as_ref().unwrap().is_ready());
+        let _ = app.update(Message::PromptChanged(0, "Why".to_owned()));
+        let prompt = app.app.prompt.clone().unwrap();
+        assert!(prompt.is_ready());
+        let action = app.prompt_action(&prompt);
+        assert!(
+            matches!(&action, Some(Message::Repo(0, RepoMessage::PrCreateRequested { title, body, .. }))
+                if title == "Why" && body.is_empty()),
+            "{action:?}"
+        );
+    }
+
+    #[test]
     fn every_other_prompt_needs_all_of_its_fields() {
         let mut app = app_with(1);
         let _ = app.update(Message::PromptRequested(Box::new(Prompt {

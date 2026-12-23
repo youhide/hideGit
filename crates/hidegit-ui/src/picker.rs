@@ -719,7 +719,7 @@ impl Render for Picker {
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
 }
-/// `picker` below what was drawn at `bounds`, over everything else.
+/// `picker` below what was drawn at `bounds`, over everything else, a dialog included.
 pub(crate) fn dropped(
     picker: &Entity<Picker>,
     bounds: Bounds<Pixels>,
@@ -739,8 +739,9 @@ pub(crate) fn dropped(
     let panel = panel.snap_to_window_with_margin(px(8.));
     div()
         .absolute()
-        .child(deferred(
-            anchored().position(point(px(0.), px(0.))).child(ground),
-        ))
-        .child(deferred(panel.child(picker.clone())).with_priority(1))
+        .child(
+            deferred(anchored().position(point(px(0.), px(0.))).child(ground))
+                .with_priority(crate::layers::PRIORITY + 1),
+        )
+        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 2))
 }
