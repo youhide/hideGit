@@ -42,7 +42,7 @@ use crate::error::GitError;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
     ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
-    Worktree, WorktreeStatus,
+    Uncommitted, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -112,6 +112,15 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+
+    /// The status and both diffs of the working directory, read together.
+    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
+        Ok(Uncommitted {
+            status: self.status()?,
+            staged: self.diff(&DiffTarget::Staged)?,
+            unstaged: self.diff(&DiffTarget::Unstaged)?,
+        })
+    }
 
     /// The whole of a file on both sides of `target`, for what is not shown as
     /// lines. `from` is what it is called on the old side.

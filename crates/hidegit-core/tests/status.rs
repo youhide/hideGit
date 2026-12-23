@@ -15,7 +15,7 @@ fn new_for_git(repo: &Repo) -> Vec<PathBuf> {
 
 #[test]
 fn a_new_folder_is_one_row_whatever_in_it_is_ignored() {
-    let shapes: [&[&str]; 9] = [
+    let shapes: [&[&str]; 13] = [
         &["new/a.txt", "new/b.txt", "new/deep/c.txt", "new/deep/x.db"],
         &["new/a.txt", "new/x.db"],
         // All that is in one of the folders is ignored.
@@ -26,6 +26,11 @@ fn a_new_folder_is_one_row_whatever_in_it_is_ignored() {
         &["logs/today.txt"],
         &["old/new/a.txt", "old/new/x.db", "old/new/deep/x.db"],
         &["old/x.db", "old/a.txt"],
+        // Nothing for Git in it, though there is an empty folder beside what is ignored.
+        &["old/new/x.db", "old/new/empty/"],
+        &["old/new/logs/today.txt", "old/new/empty/deep/"],
+        &["old/new/deep/x.db", "old/new/empty/"],
+        &["old/new/x.db", "old/new/empty/", "old/new/a.txt"],
     ];
     for files in shapes {
         let repo = fixture()
@@ -34,6 +39,10 @@ fn a_new_folder_is_one_row_whatever_in_it_is_ignored() {
             .build();
         for file in files {
             let path = repo.path().join(file);
+            if file.ends_with('/') {
+                fs::create_dir_all(path).unwrap();
+                continue;
+            }
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "new\n").unwrap();
         }
