@@ -172,6 +172,15 @@ impl App {
         }
     }
 
+    /// What a commit of a member would take: of one that is open, what is ticked there.
+    pub fn to_commit(&self, member: &Member) -> Option<ToCommit> {
+        let what = ToCommit::of(self.status_of(member)?)?;
+        match self.repos.iter().find(|repo| repo.path == member.path) {
+            Some(open) => open.only_ticked(what),
+            None => Some(what),
+        }
+    }
+
     /// The members that are on the same branch, other than the one that others are
     /// merged into. By the name of the branch.
     pub fn tasks<'a>(&self, workspace: &'a Workspace) -> Vec<Found<'a>> {
@@ -210,7 +219,7 @@ impl App {
             Some(Part {
                 path: member.path.clone(),
                 name: workspace.name_of(&member.path),
-                what: ToCommit::of(self.status_of(member)?)?,
+                what: self.to_commit(member)?,
             })
         });
         let parts: Vec<_> = parts.collect();

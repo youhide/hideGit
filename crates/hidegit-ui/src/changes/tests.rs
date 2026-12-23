@@ -82,7 +82,7 @@ fn unstaged_only() -> Hidegit {
 
 /// `README.md` is staged whole, `src/graph.rs` in part, and `notes.txt` is new.
 #[gpui::test]
-fn a_checkbox_stages_and_unstages_and_does_not_open_the_file(cx: &mut TestAppContext) {
+fn a_checkbox_ticks_and_unticks_and_does_not_open_the_file(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.click("change-staged-0");
     bench.click("change-staged-1");
@@ -92,9 +92,9 @@ fn a_checkbox_stages_and_unstages_and_does_not_open_the_file(cx: &mut TestAppCon
         matches!(
             &sent[..],
             [
-                RepoMessage::UnstageRequested(readme),
-                RepoMessage::StageRequested(notes),
-                RepoMessage::StageRequested(graph),
+                RepoMessage::Ticked(readme, false),
+                RepoMessage::Ticked(notes, true),
+                RepoMessage::Ticked(graph, true),
             ] if readme == &[Path::new("README.md")]
                 && notes == &[Path::new("notes.txt")]
                 && graph == &[Path::new("src/graph.rs")]
@@ -123,7 +123,15 @@ fn the_checkbox_above_them_all_takes_only_what_the_filter_shows(cx: &mut TestApp
     bench.click("changes-all");
     let sent = bench.sent();
     assert!(
-        matches!(&sent[..], [RepoMessage::StageRequested(paths)]
+        matches!(&sent[..], [RepoMessage::Ticked(paths, false)]
+            if paths == &[Path::new("src/graph.rs")]),
+        "{sent:?}"
+    );
+    // And the same press again takes it back.
+    bench.click("changes-all");
+    let sent = bench.sent();
+    assert!(
+        matches!(&sent[..], [_, RepoMessage::Ticked(paths, true)]
             if paths == &[Path::new("src/graph.rs")]),
         "{sent:?}"
     );

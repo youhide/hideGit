@@ -642,7 +642,7 @@ fn find<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::V
 fn a_screen_reader_gets_the_files_and_the_lines_of_a_diff(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     let (all, focus) = heard(&mut bench);
-    assert!(all.contains(", changed, staged"), "{all}");
+    assert!(all.contains(", changed, in the commit"), "{all}");
     assert!(all.contains(", added: "), "{all}");
     assert!(all.contains(", removed: "), "{all}");
     assert!(focus.contains(", changed, "), "{focus}");

@@ -618,8 +618,11 @@ pub enum RepoMessage {
     /// The focus query answered: `true` when no text input holds focus, so the
     /// key belongs to the file list rather than to something being typed.
     StageToggleResolved(bool),
-    /// The button on a row: stage what is not staged, unstage what is. Which one
-    /// it means is decided from the row's section.
+    /// The checkbox of these files: whether they go into the next commit.
+    Ticked(Vec<PathBuf>, bool),
+    /// What was ticked is in the index, or could not be put there.
+    TicksWritten(Box<Result<(), UiError>>),
+    /// The button of the open file: stages it, whatever the others are.
     StageRequested(Vec<PathBuf>),
     /// The same, with the repositories among them accepted as what they are.
     StageConfirmed(Vec<PathBuf>),
@@ -629,8 +632,8 @@ pub enum RepoMessage {
     DiscardSelectedRequested,
     /// The file filter above a commit's file list changed.
     FileFilterChanged(String),
-    /// Changed lines by hunk and index, all picked for the next patch or all let
-    /// go.
+    /// Changed lines by hunk and index, all ticked or all not. For the commit, or for
+    /// the next patch while the index is what is committed.
     LinesPicked(Vec<(usize, usize)>, bool),
     /// `[Stage hunk]`, by hunk index.
     HunkStageRequested(usize),
@@ -1171,11 +1174,15 @@ pub enum PrsLoad {
 /// One unit of work rather than three messages: the staging view is not usable
 /// until all of it has arrived, and showing the lists before the diffs would
 /// flash an empty pane next to a populated one.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct StatusLoad {
     pub status: WorktreeStatus,
     pub staged: Diff,
     pub unstaged: Diff,
+    /// These two are read from the index as well, which is written without anything
+    /// else in the repository being another.
+    pub submodules: Vec<Submodule>,
+    pub areas: Vec<PathBuf>,
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ There is nothing to set up. A repository with fewer than two packages has no are
 
 **Changes** shows the files below the name of their area. What belongs to none is last, below **In no area**.
 
-- **Stage a whole area:** mark the box beside its name.
+- **Take or leave a whole area:** press the box beside its name.
 - **See only one:** press **All areas**, above the list, and choose. Choose **All areas** to go back.
 
 If a commit touches more than one area, a line above the button names them. It is there for you to know, and does not

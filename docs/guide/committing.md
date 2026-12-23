@@ -4,10 +4,12 @@
 
 ## Choose what goes in
 
-The checkbox of a file is Git's staging area. Ticked files go into the next commit. With none ticked, all of them
-do, and the button says which: **Commit 2 staged files** or **Commit all 5 files**.
+Ticked files go into the next commit. Every file starts ticked, so take the tick from what should wait. The button says
+how many go in: **Commit 5 files**.
 
-The checkbox can be half ticked. That means part of the file is staged.
+The checkbox at the top ticks all of them or none. A half-ticked file goes in without some of its lines.
+
+What you leave out of one commit stays without a tick for the next.
 
 | Letter | The file is |
 |---|---|
@@ -22,15 +24,20 @@ The checkbox can be half ticked. That means part of the file is staged.
 
 ## Commit part of a file
 
-![A diff with a checkbox beside each changed line, and buttons to stage or discard each hunk](../../site/assets/lines.png)
+![A diff with a checkbox beside each changed line and each block of them](../../site/assets/lines.png)
 
 Two unrelated changes in one file can be two commits:
 
-- **A block of changes:** press **Stage hunk** above it.
-- **Some lines:** tick them, and press **Stage lines**.
+- **Some lines:** take the tick from those that should wait. Drag down the margin to do several at once.
+- **A block of changes:** the checkbox above it is for all of its lines.
 
-When a file is staged in part, **Not staged** and **Staged** above the diff go from one half to the other. To take
-something back out, choose **Staged** and unstage it the same way.
+## If you use `git add` too
+
+What you stage in a terminal shows up here. While something is staged, only that is ticked, and ticking a file stages
+it. That is also so when you **Amend**, and in the middle of a merge or a rebase.
+
+A file that is staged in part has two halves then. **Not staged** and **Staged** above the diff go from one to the other,
+and buttons stage or unstage a block, or the lines you pick.
 
 ## Write the message
 
@@ -51,11 +58,11 @@ For an older commit, see [Undo something](./history.md#undo-something).
 
 ## Discard changes
 
-Click a file with the right button and choose **Discard changes…**, or press `Cmd+Backspace`. A hunk and picked
-lines can be discarded too, from the diff.
+Click a file with the right button and choose **Discard changes…**, or press `Cmd+Backspace`. A hunk can be
+discarded too, from the diff, and so can the lines you left out.
 
 **A discarded change is gone.** It was never committed, so Git cannot bring it back. hideGit always asks first, and
-what is staged is kept.
+what is staged in Git is kept.
 
 ## Put changes aside
 

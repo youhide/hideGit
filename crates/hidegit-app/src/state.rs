@@ -925,6 +925,8 @@ pub struct OpenRepo {
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
+    /// Which files go into the next commit, beside what the index says.
+    pub ticks: crate::ticks::Ticks,
     /// The commit message being written, and whether it is being amended.
     pub draft: Draft,
     /// The commit hideGit made last, while nothing else has been asked for.

@@ -56,7 +56,7 @@ impl Areas {
         };
         let sends = |area| sends(&self.model, Message::Repo(index, choose(area)));
         let files = match self.of {
-            Of::Changes => ChangedFile::all(&repo.status),
+            Of::Changes => repo.changed_files(),
             Of::History => Vec::new(),
         };
         let all = Row::new(Icon::Rows, text.get("areas.all").to_owned(), sends(None));

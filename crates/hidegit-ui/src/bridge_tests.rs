@@ -129,6 +129,7 @@ fn staging() -> (Hidegit, Arc<FakeBackend>) {
         status: dirty(),
         staged: Diff::default(),
         unstaged: Diff::default(),
+        ..StatusLoad::default()
     };
     let row = StagingRow {
         section: Section::Unstaged,

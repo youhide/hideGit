@@ -24,9 +24,11 @@ use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
-use crate::changes::{path, split};
+use crate::changes::{hinted, path, split};
 use crate::code::{self, Line};
-use crate::components::{Accessible as _, Button, Cut, IconButton, Reads as _, Segmented};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _, Segmented,
+};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -314,6 +316,42 @@ impl DiffView {
 
     // ---- picking lines ----
 
+    /// Whether a line's box says that it goes into the commit.
+    fn ticks_lines(&self, cx: &App) -> bool {
+        self.repo(cx).is_some_and(OpenRepo::ticks_lines)
+    }
+
+    /// The box of a hunk, for all of its changed lines.
+    fn hunk_tick(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let repo = self.repo(cx).filter(|repo| repo.ticks_lines())?;
+        let lines = self.hunks().get(at)?.lines.iter().enumerate();
+        let changed = lines.filter(|(_, line)| line.kind != LineKind::Context);
+        let places: Vec<_> = changed.map(|(line, _)| (at, line)).collect();
+        let ticked = places.iter().filter(|place| repo.is_line_ticked(**place));
+        let checked = match ticked.count() {
+            0 => Checked::No,
+            all if all == places.len() => Checked::Yes,
+            _ => Checked::Partly,
+        };
+        let text = &self.model.read(cx).state().app.text;
+        let hint = text.get(match checked {
+            Checked::Yes => "diff.leave-hunk",
+            Checked::No | Checked::Partly => "diff.take-hunk",
+        });
+        let hint = hint.to_owned();
+        let this = cx.entity();
+        let tick = Checkbox::new(
+            ("tick-hunk", at),
+            text.get("diff.take-hunk").to_owned(),
+            checked,
+            move |on, window, cx| {
+                let ticked = RepoMessage::LinesPicked(places.clone(), on);
+                this.update(cx, |this, cx| this.send(ticked, window, cx));
+            },
+        );
+        Some(hinted(("tick-hunk-hint", at), hint, tick).into_any_element())
+    }
+
     fn can_pick(&self) -> bool {
         matches!(self.section, Some(Section::Staged | Section::Unstaged))
             && self.file.as_ref().is_some_and(FileDiff::is_divisible)
@@ -340,7 +378,7 @@ impl DiffView {
         let Some(place) = self.places(row, side) else {
             return;
         };
-        let picks = !self.repo(cx).is_some_and(|repo| picked(repo, place));
+        let picks = !self.repo(cx).is_some_and(|repo| repo.is_line_ticked(place));
         self.drag = Some(Drag { row, side, picks });
         self.send(RepoMessage::LinesPicked(vec![place], picks), window, cx);
     }
@@ -404,6 +442,10 @@ impl DiffView {
                 .filter_map(|place| Some(self.line(*place)?.text.as_str()))
                 .collect();
             items.push(copies(text.get("diff.copy-lines"), picked.join("\n")));
+        }
+        if let Some(hunk) = self.hunks().get(place.0) {
+            let lines: Vec<_> = hunk.lines.iter().map(|line| line.text.as_str()).collect();
+            items.push(copies(text.get("diff.copy-hunk"), lines.join("\n")));
         }
         let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
         self.open_menu(menu, window, cx);
@@ -504,7 +546,7 @@ impl DiffView {
             LineKind::Context => (" ", theme.muted, None),
         };
         let changed = line.kind != LineKind::Context;
-        let picked = changed && self.repo(cx).is_some_and(|repo| picked(repo, place));
+        let picked = changed && self.repo(cx).is_some_and(|repo| repo.is_line_ticked(place));
         let width = px(self.digits as f32 * 7.3 + 10.);
         let number = |number: Option<u32>| {
             div()
@@ -544,7 +586,11 @@ impl DiffView {
             })
             .children(numbers)
             .when(self.can_pick() && changed, |gutter| {
-                let pick = self.model.read(cx).state().app.text.get("diff.pick-line");
+                let text = &self.model.read(cx).state().app.text;
+                let pick = text.get(match self.ticks_lines(cx) {
+                    true => "diff.take-line",
+                    false => "diff.pick-line",
+                });
                 gutter
                     .cursor_pointer()
                     .role(Role::CheckBox)
@@ -626,8 +672,9 @@ impl DiffView {
             .into_any_element()
     }
 
-    fn heading(&self, at: usize, cx: &Context<Self>) -> AnyElement {
+    fn heading(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let tick = self.hunk_tick(at, cx);
         let text = &self.model.read(cx).state().app.text;
         let Some(hunk) = self.hunks().get(at) else {
             return div().into_any_element();
@@ -648,6 +695,9 @@ impl DiffView {
         let discard = RepoMessage::HunkDiscardRequested(at);
         let actions = match self.section {
             _ if partly || !self.can_pick() => vec![],
+            Some(Section::Unstaged) if tick.is_some() => {
+                vec![button("discard-hunk", "diff.discard-hunk", discard).quiet()]
+            }
             Some(Section::Unstaged) => vec![
                 button("discard-hunk", "diff.discard-hunk", discard).quiet(),
                 button("stage-hunk", "diff.stage-hunk", stage),
@@ -662,6 +712,8 @@ impl DiffView {
             .w_full()
             .h(px(32.))
             .px_3()
+            // Its box is above those of its lines.
+            .when(tick.is_some(), |row| row.pl_1())
             .flex()
             .items_center()
             .gap_2()
@@ -680,6 +732,7 @@ impl DiffView {
                         .bg(theme.accent),
                 )
             })
+            .children(tick)
             .child(
                 div()
                     .flex_1()
@@ -741,7 +794,7 @@ impl DiffView {
             // With lines picked and without, or the lines would move while they are.
             let changed = if self.can_pick() { added + removed } else { 0 };
             let buttons = [0, changed].map(|picked| {
-                let labels = action_labels(&repo.detail, picked, text);
+                let labels = action_labels(repo, picked, text);
                 labels.iter().map(button).sum::<f32>()
             });
             let buttons = buttons[0].max(buttons[1]);
@@ -914,7 +967,8 @@ impl DiffView {
             .child(bar)
     }
 
-    /// Stage, unstage and discard, for the lines picked or else for the file.
+    /// Stage, unstage and discard, for the lines picked or else for the file. Only discard
+    /// while the commit takes what is ticked.
     fn file_actions(&self, path: &Path, repo: &OpenRepo, text: &Catalogue) -> Vec<Button> {
         let DetailPane::WorkingDirectory {
             lines,
@@ -925,7 +979,15 @@ impl DiffView {
             return Vec::new();
         };
         let paths = vec![path.to_path_buf()];
-        let does = match (row.section, lines.len()) {
+        // The boxes do the rest while the commit is what is ticked.
+        let is_ticked = !repo.commits_index();
+        let count = match is_ticked {
+            true => repo.lines_left_out().len(),
+            false => lines.len(),
+        };
+        let does = match (row.section, count) {
+            (_, 0) if is_ticked => vec![],
+            _ if is_ticked => vec![("discard-lines", RepoMessage::SelectedLinesDiscardRequested)],
             (Section::Staged, 0) => vec![("stage-file", RepoMessage::UnstageRequested(paths))],
             (_, 0) => vec![("stage-file", RepoMessage::StageRequested(paths))],
             (Section::Staged, _) => vec![("stage-lines", RepoMessage::SelectedLinesStageRequested)],
@@ -934,7 +996,7 @@ impl DiffView {
                 ("stage-lines", RepoMessage::SelectedLinesStageRequested),
             ],
         };
-        let labels = action_labels(&repo.detail, lines.len(), text);
+        let labels = action_labels(repo, count, text);
         let buttons = labels.into_iter().zip(does).map(|(label, (id, message))| {
             let model = self.model.clone();
             let button = Button::new(id, label)
@@ -973,14 +1035,19 @@ pub(crate) fn room(state: &State, repo: &OpenRepo, window: &Window) -> f32 {
     window - layout.sidebar_in(window) - 1. - files
 }
 
-/// What the buttons for the file that is open say with `picked` lines of it picked.
-fn action_labels(detail: &DetailPane, picked: usize, text: &Catalogue) -> Vec<String> {
+/// What the buttons for the file that is open say with `picked` lines of it picked, or
+/// left out of the commit.
+fn action_labels(repo: &OpenRepo, picked: usize, text: &Catalogue) -> Vec<String> {
     let counted = |one, other| {
         let key = if picked == 1 { one } else { other };
         text.fill(key, &[("count", &picked)])
     };
-    match (section(detail), picked) {
+    match (section(&repo.detail), picked) {
         (None | Some(Section::Conflicted), _) => vec![],
+        (_, 0) if !repo.commits_index() => vec![],
+        _ if !repo.commits_index() => {
+            vec![counted("diff.discard-left.one", "diff.discard-left.other")]
+        }
         (Some(Section::Staged), 0) => vec![text.get("diff.unstage-file").to_owned()],
         (_, 0) => vec![text.get("diff.stage-file").to_owned()],
         (Some(Section::Staged), _) => {
@@ -1254,13 +1321,6 @@ fn open_row(detail: &DetailPane) -> Option<StagingRow> {
 
 fn section(detail: &DetailPane) -> Option<Section> {
     open_row(detail).map(|row| row.section)
-}
-
-fn picked(repo: &OpenRepo, place: Place) -> bool {
-    match &repo.detail {
-        DetailPane::WorkingDirectory { lines, .. } => lines.contains(&place),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

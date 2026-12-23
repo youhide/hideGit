@@ -118,12 +118,8 @@ impl ChangedFile {
     /// What pressing the checkbox sends. A half-ticked one ticks, as a half-done
     /// thing is finished before it is undone. Nothing for a conflict.
     pub fn toggled(&self) -> Option<RepoMessage> {
-        let paths = vec![self.path.clone()];
-        match (&self.what, self.staged) {
-            (What::Conflicted, _) => None,
-            (_, Staged::Everything) => Some(RepoMessage::UnstageRequested(paths)),
-            (_, Staged::Partly | Staged::Nothing) => Some(RepoMessage::StageRequested(paths)),
-        }
+        let on = self.staged != Staged::Everything;
+        (!self.is_conflicted()).then(|| RepoMessage::Ticked(vec![self.path.clone()], on))
     }
 
     /// Whether `row` is one of this file's entries, so that the file stays
@@ -206,8 +202,8 @@ pub enum Commit {
     Nothing,
     /// Commits the files with something staged.
     Staged(usize),
-    /// Nothing is staged, so it takes every file. The label says so.
-    All(usize),
+    /// Nothing is staged, so it takes the files that are ticked.
+    Ticked(usize),
     /// Replaces the last commit, with whatever is staged added to it.
     Amend,
 }
@@ -221,12 +217,12 @@ impl Commit {
         if repo.draft.amend {
             return Self::Amend;
         }
-        if !status.staged.is_empty() {
-            return Self::Staged(status.staged.len());
-        }
-        match ChangedFile::all(status).len() {
-            0 => Self::Nothing,
-            files => Self::All(files),
+        let files = repo.changed_files();
+        let taken = files.iter().filter(|file| file.staged != Staged::Nothing);
+        match (taken.count(), repo.commits_index()) {
+            (0, _) => Self::Nothing,
+            (files, true) => Self::Staged(files),
+            (files, false) => Self::Ticked(files),
         }
     }
 
@@ -239,7 +235,7 @@ impl Commit {
         match self {
             Self::Nothing => None,
             Self::Staged(_) | Self::Amend => Some(RepoMessage::CommitRequested),
-            Self::All(_) => Some(RepoMessage::CommitAllRequested),
+            Self::Ticked(_) => Some(RepoMessage::CommitAllRequested),
         }
     }
 
@@ -250,8 +246,9 @@ impl Commit {
         };
         match self {
             Self::Nothing => text.get("commit.button").to_owned(),
-            Self::Staged(files) => counted(files, "commit.staged.one", "commit.staged.other"),
-            Self::All(files) => counted(files, "commit.all.one", "commit.all.other"),
+            Self::Staged(files) | Self::Ticked(files) => {
+                counted(files, "commit.files.one", "commit.files.other")
+            }
             Self::Amend => text.get("commit.amend").to_owned(),
         }
     }
@@ -324,16 +321,16 @@ mod tests {
     }
 
     #[test]
-    fn ticking_stages_and_only_a_full_tick_unstages() {
+    fn only_a_full_tick_is_taken_away_and_the_others_are_filled() {
         for name in ["a.rs", "notes.txt", "src/new.rs"] {
             assert!(matches!(
                 file(name).toggled(),
-                Some(RepoMessage::StageRequested(_))
+                Some(RepoMessage::Ticked(_, true))
             ));
         }
         assert!(matches!(
             file("src/whole.rs").toggled(),
-            Some(RepoMessage::UnstageRequested(_))
+            Some(RepoMessage::Ticked(_, false))
         ));
     }
 
@@ -376,13 +373,13 @@ mod tests {
     }
 
     #[test]
-    fn with_nothing_staged_the_button_takes_everything_and_says_so() {
+    fn with_nothing_staged_the_button_takes_what_is_ticked_which_is_everything() {
         let mut status = dirty();
         status.staged.clear();
         let app = ready(status);
         let commit = Commit::of(&app.app.repos[0]);
-        assert_eq!(commit, Commit::All(2));
-        assert_eq!(commit.label(&Catalogue::default()), "Commit all 2 files");
+        assert_eq!(commit, Commit::Ticked(2));
+        assert_eq!(commit.label(&Catalogue::default()), "Commit 2 files");
         assert!(matches!(sends(&app), Some(RepoMessage::CommitAllRequested)));
     }
 

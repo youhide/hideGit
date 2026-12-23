@@ -46,7 +46,7 @@ fn the_heading_of_an_area_stages_what_is_below_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let sent = last(&model, cx);
     assert!(
-        sent.contains("StageRequested") && sent.contains("token.ts"),
+        sent.contains("Ticked") && sent.contains("token.ts"),
         "{sent}"
     );
     assert!(

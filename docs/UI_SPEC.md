@@ -401,9 +401,20 @@ repository's own reflog. **An update that succeeded and changed nothing is repor
 
 ## Changes
 
-**One list of files, each with a checkbox that is Git's index.** Ticked when all of it is staged, half
-ticked when part of it is, as after staging one hunk. Pressing a half-ticked one stages the rest. The
-checkbox above them all does the same for every file shown, which with a filter on is only those.
+**One list of files, each with a checkbox: ticked goes into the next commit.** Half ticked when only some of
+its lines do, and pressing that takes the rest too. The checkbox above them all does the same for every file shown,
+which with a filter on is only those.
+
+- **Everything is ticked to begin with**, and one takes out what is to wait. Nothing is written for that: with nothing
+  in the index a tick is a note in hideGit, and the files are staged as part of the commit. If a hook refuses it, they
+  are taken out of the index again. What was left out of a commit has no tick after it either. A file that turns up
+  later has one. The notes go when hideGit closes.
+- **With something in the index, that is what the ticks show**, and pressing one stages or unstages. That is so after a
+  `git add` in a terminal, while the last commit is amended, and during a merge or a rebase. Once the index is empty the
+  notes are back.
+- **A tick changes when it is pressed**, and does not wait for `git`. One `git` runs at a time, and what is pressed
+  meanwhile goes to the next one together. A commit asked for before they are done waits for them. If one fails, the
+  window says so and shows what is really in the index.
 
 - **Conflicts come first**, because nothing else can be finished until they are resolved. They have no
   checkbox: staging one tells Git it is resolved. Opening one opens the
@@ -416,23 +427,24 @@ checkbox above them all does the same for every file shown, which with a filter 
   the same.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
-- Where a path does not fit, the folder is cut at its start, because long ones begin alike. Resting on the row shows
+- Where a path does not fit, it is cut at its start, because long ones begin alike. What is left begins where the
+  others do. Resting on the row shows
   all of it and what the letter means, and resting on a checkbox says what pressing it does.
-- A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of
-  them.
+- A folder with nothing but new files in it is one row, with a slash after its name, and its tick is for all of
+  them. One that holds only what Git ignores, or other empty folders, is not listed.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
 - Everything that scrolls here, the files, a diff and a blame, has a thin bar over its edge while the pointer is over it.
-- The right button opens the file's menu: stage, unstage, the ways to
+- The right button opens the file's menu: put it in the commit or leave it out, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
   The row it was opened for stays lit.
-  What is staged survives a discard, so a file that is staged whole has nothing to discard.
+  What is staged survives a discard, so a file that is in the index whole has nothing to discard.
 - Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
   deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
   ignores. A renamed file gets its old name back.
 - A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
   several files it is left out, and the question says so.
-- Staging a repository that is not a submodule asks first, by itself and in "commit all". Git records the commit
+- Staging or committing a repository that is not a submodule asks first. Git records the commit
   that is checked out in it and none of its files, and whoever clones this one gets nothing there.
 
 **With nothing to commit, the window says so and suggests what applies**, at most four things: publish,
@@ -480,7 +492,7 @@ A repository with several packages has **areas**, which are their folders. The t
 a Cargo workspace, the `workspaces` of npm and Yarn, and `pnpm-workspace.yaml`. Without one of those they are the
 folders at the top that have a manifest of their own. A repository with fewer than two looks as it always did.
 
-- **Changes** has the files of each area below a heading, whose checkbox stages all of them. Paths begin inside the
+- **Changes** has the files of each area below a heading, whose checkbox is for all of them. Paths begin inside the
   area. One with a conflict comes first, and what is in no area last.
 - A button beside the count narrows the changes to one area. Its list has only the areas with changes. The button in
   History does the same there, and offers all of them. The two do not follow each other.
@@ -497,8 +509,7 @@ folders at the top that have a manifest of their own. A repository with fewer th
 Under the list of files, because it is about the whole commit rather than about whichever file is open.
 Subject and description are separate fields; `Enter` in the subject commits, as does `Cmd+Enter` from either.
 
-- **The button says what it will take.** With something staged, that; with nothing staged, every file, and it
-  counts them.
+- **The button says how many files it will take**, and is off when none is ticked.
 - **Amend** starts from the message it is replacing, the way `git commit --amend` opens an editor
   already holding it, and stays available with nothing staged — rewording the last commit is a
   real thing to want.
@@ -588,22 +599,26 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
 ┌─────────────────────────────────────────────────────────────────┐
 │ crates/hidegit-core/src/patch.rs          +91 −0     [⇄] [⊞]    │
 ├─────────────────────────────────────────────────────────────────┤
-│ @@ -0,0 +1,24 @@                              [Stage hunk]      │
-│ + pub struct Patch {                                             │
-│ +     pub file:  PathBuf,                                        │
-│ +     pub hunks: Vec<Hunk>,                                      │
-│ + }                                                              │
+│ [✓] @@ -0,0 +1,24 @@                          [Discard hunk…]   │
+│ [✓] + pub struct Patch {                                         │
+│ [✓] +     pub file:  PathBuf,                                    │
+│ [✓] +     pub hunks: Vec<Hunk>,                                  │
+│ [✓] + }                                                          │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- Hunk headers carry stage and discard, or unstage; the file header stages or unstages the whole file
-- Pressing the margin of a changed line picks it out, and dragging picks a run of them. The file header then
-  offers those lines instead, and their hunk offers nothing, because acting on the whole hunk would silently
-  include what was left out
+- **A changed line has a checkbox that means what the one of its file does**: ticked goes into the commit. Pressing the
+  margin changes one, dragging changes a run, and the checkbox of a hunk is for all of its lines. The file header
+  offers to discard the lines that are left out. When the file changes on disk, a line that was left out still is,
+  wherever it is now
+- **While something is in the index** there are two halves to go between, *Not staged* and *Staged*. In those the margin
+  picks lines for a button instead: hunk headers carry stage and discard, or unstage, the file header stages or unstages
+  the whole file, and with lines picked it offers those, and their hunk nothing, because acting on the whole hunk would
+  silently include what was left out
 - Where the file's name and all that can be done with it do not fit beside each other, the choice between the two
   halves and the buttons are in a second line. It is there before lines are picked too, so that picking them does
   not move them
-- The right button copies a line, or the ones that are picked
+- The right button copies a line, its hunk, or the lines that are picked
 - The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
   version has nothing to blame
 - Blame names a commit once for the lines in a row that came with it: its hash, who made it and how long ago. In a pane

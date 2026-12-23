@@ -196,7 +196,7 @@ pub fn commit_one(
     }
     match ToCommit::of(&status) {
         None => return left(LeftAlone::NothingToCommit),
-        Some(found) if found != *what => return left(LeftAlone::NotAsShown),
+        Some(found) if !what.is_of(&found) => return left(LeftAlone::NotAsShown),
         Some(_) => {}
     }
     let repo = HybridBackend::open(path)?;
@@ -205,9 +205,16 @@ pub fn commit_one(
     }
     let paths = both_names(&what.paths, &status.unstaged);
     let paths: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
+    let is_whole = |path: &&Path| !what.parts.iter().any(|part| part.file == *path);
+    let whole: Vec<&Path> = paths.iter().copied().filter(is_whole).collect();
     // Nothing was staged before, so nothing is after a commit that was refused.
     let made = repo
-        .stage(&paths)
+        .stage(&whole)
+        .and_then(|()| {
+            what.parts
+                .iter()
+                .try_for_each(|part| repo.stage_patch(part))
+        })
         .and_then(|()| repo.create_commit(message, opts));
     if made.is_err()
         && let Err(error) = repo.unstage(&paths)

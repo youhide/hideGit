@@ -23,7 +23,7 @@
 | `↑` `↓` | Move through the files or the commits |
 | `Page Up` `Page Down` | Move by twenty |
 | `Tab` `Shift+Tab` | Go to the next or the previous control |
-| `Space` | Stage or unstage the open file |
+| `Space` | Put the open file in the commit, or leave it out |
 | `Cmd+Enter` | Commit |
 | `Cmd+Shift+Enter` | Commit and push |
 | `Cmd+Backspace` | Discard the changes of the open file. It asks first |

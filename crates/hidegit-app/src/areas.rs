@@ -101,7 +101,7 @@ impl OpenRepo {
     /// The one area whose changes are shown. None once nothing in it is changed.
     pub fn narrowed(&self) -> Option<&Path> {
         let area = self.changes_in.as_deref()?;
-        let files = ChangedFile::all(&self.status);
+        let files = self.changed_files();
         let mut of = files.iter().map(|file| area_of(&self.areas, &file.path));
         of.any(|of| of == Some(area)).then_some(area)
     }
@@ -142,23 +142,11 @@ impl OpenRepo {
         if self.areas.is_empty() {
             return Vec::new();
         }
-        let status = &self.status;
-        let paths: Vec<&Path> = match Commit::of(self) {
-            Commit::Nothing => return Vec::new(),
-            Commit::Staged(_) | Commit::Amend => {
-                let staged = status.staged.iter();
-                staged.map(|change| change.path.as_path()).collect()
-            }
-            Commit::All(_) => {
-                let changed = status.unstaged.iter().map(|change| change.path.as_path());
-                changed
-                    .chain(status.untracked.iter().map(PathBuf::as_path))
-                    .collect()
-            }
-        };
-        let of = paths
-            .into_iter()
-            .filter_map(|path| area_of(&self.areas, path));
+        if Commit::of(self) == Commit::Nothing {
+            return Vec::new();
+        }
+        let paths = self.ticked();
+        let of = paths.iter().filter_map(|path| area_of(&self.areas, path));
         let mut touched: Vec<_> = of.collect();
         touched.sort_unstable();
         touched.dedup();

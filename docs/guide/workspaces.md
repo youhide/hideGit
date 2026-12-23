@@ -56,7 +56,8 @@ A task you began in a terminal is there too. All it takes is the same name.
 The task has the changed files of each repository. Press one to read what changed, and **Overview** to go back.
 
 Write one message and press **Commit in 2 repositories…**. hideGit lists what goes where, and makes a commit in each once you
-agree. If something is staged in a repository, only that goes in. To leave a repository out, clear the box beside its name.
+agree. What you left without a tick in a repository that is open
+stays out, and if something is staged in one, only that goes in. To leave a repository out, clear the box beside its name.
 
 They are separate commits. If one is refused, by a hook for instance, the others stay. Its line says why, your message is
 kept, and pressing the button again is only about that one.
