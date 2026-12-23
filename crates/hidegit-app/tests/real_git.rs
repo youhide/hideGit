@@ -714,7 +714,8 @@ fn all_files_are_ticked_and_one_press_takes_them_all_out() {
 
     app.commits("without b");
     assert_eq!(repo.sh("git show --format= --name-only HEAD"), "a\nc");
-    assert!(app.ticked().0.is_empty(), "b was left out, and still is");
+    // It was left out, and still is.
+    assert_eq!(app.ticked(), (vec![], vec![]), "{:?}", app.repo().status);
     app.toggle("b");
     app.commits("b");
     assert_eq!(repo.sh("git status --porcelain"), "");

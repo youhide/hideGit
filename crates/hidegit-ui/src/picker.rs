@@ -861,7 +861,8 @@ impl Picker {
             .justify_center()
             .rounded_sm()
             .when(self.selected != Some(line), |more| {
-                more.invisible().group_hover(group, |more| more.visible())
+                // What is not painted takes no press, and a screen reader does press it.
+                more.opacity(0.).group_hover(group, |more| more.opacity(1.))
             })
             .hover(|more| more.bg(theme.divider))
             .on_click(
@@ -874,17 +875,6 @@ impl Picker {
                     this.open_menu(line, event.position(), window, cx);
                 }),
             )
-            // From a screen reader. The press that GPUI makes of it reaches the line as well,
-            // which folds, or opens what it is for.
-            .on_a11y_action(gpui::AccessibleAction::Click, {
-                let this = cx.entity();
-                move |_, window, cx| {
-                    this.update(cx, |this, cx| {
-                        this.selected = Some(line);
-                        this.open_below(window, cx);
-                    });
-                }
-            })
             .child(icon(Icon::More, px(14.), theme.muted))
     }
 

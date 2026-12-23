@@ -3919,6 +3919,9 @@ impl Hidegit {
 
             RepoMessage::Committed(result) => {
                 repo.ticks.commit_ends();
+                // Begun before the commit was made, they would show its files once more.
+                repo.reading_status.outdate();
+                repo.rereading.outdate();
                 match *result {
                     Ok(id) => {
                         let then_push = repo.draft.push_after_commit;
@@ -9305,6 +9308,34 @@ mod tests {
             panic!("the staging view is open");
         };
         assert!(lines.is_empty());
+    }
+
+    /// It showed the files of the commit again until the next one, ticked.
+    #[test]
+    fn a_status_begun_before_a_commit_does_not_end_it() {
+        let lines = [(LineKind::Added, "x")];
+        let both = || vec![edited("a.rs", &lines), edited("b.rs", &lines)];
+        let id = ObjectId::from_hex(&"a".repeat(40)).unwrap();
+        let mut app = app_with(3);
+        let _ = app.update(status_of(vec![], both()));
+        let out = RepoMessage::Ticked(vec!["b.rs".into()], false);
+        let _ = app.update(Message::Repo(0, out));
+        app.app.repos[0].draft.subject = "one".to_owned();
+        let _ = app.update(Message::Repo(0, RepoMessage::CommitAllRequested));
+
+        let saved = RepoMessage::RepositoryChanged(Change::Worktree);
+        let _ = app.update(Message::Repo(0, saved));
+        let _ = app.update(Message::Repo(0, RepoMessage::Committed(Box::new(Ok(id)))));
+        let _ = app.update(status_of(vec![], both()));
+        assert!(
+            app.app.repos[0].ticks.is_committing(),
+            "that was the old one"
+        );
+
+        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        let repo = &app.app.repos[0];
+        assert!(!repo.ticks.is_committing());
+        assert!(repo.ticked().is_empty(), "b.rs was left out, and still is");
     }
 
     /// A one-hunk edit of `path`, with `lines` of `(kind, text)`.
