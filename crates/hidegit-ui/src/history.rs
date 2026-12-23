@@ -209,9 +209,14 @@ impl History {
             .px_2()
             .pb_2()
             .flex()
+            // The count goes below the button before it takes room from the name in it.
+            .flex_wrap()
+            // Without a width of its own nothing wraps.
+            .w_full()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap_x_2()
+            .gap_y_1()
             .text_xs()
             .text_color(cx.theme().muted)
             .child(self.areas.clone())

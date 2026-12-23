@@ -163,7 +163,7 @@ impl Render for Areas {
                         this.toggle(window, cx);
                     }))
                     .child(measured.absolute().top_0().left_0().size_full())
-                    .child(Cut::new("label", label).min_w_0())
+                    .child(Cut::new("area-shown", label).min_w_0())
                     .child(icon(Icon::ChevronDown, px(10.), theme.muted)),
             )
             .children(list)

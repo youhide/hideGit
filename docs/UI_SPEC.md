@@ -485,7 +485,8 @@ folders at the top that have a manifest of their own. A repository with fewer th
 - **The history of one area is a list, without the graph**: two commits that follow each other in it have others
   between them, and a line would hide that. It has the commits that changed something in the folder as it is called
   now, and a merge only when it differs from all of its parents. Rows appear while the rest is read, and the line says
-  how far that is. Choosing a commit from somewhere else that is not in the list leaves the area.
+  how far that is, in a narrow column below the button. Choosing a commit from somewhere else that is not in the list
+  leaves the area.
 - What is about to be committed can touch more than one area. A line above the button names them, and nothing is
   held up by it.
 

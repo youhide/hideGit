@@ -2,6 +2,7 @@
 
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point};
 use hidegit_app::Hidegit;
+use hidegit_app::layout::Layout;
 use hidegit_app::state::GraphView;
 
 use super::*;
@@ -276,6 +277,17 @@ fn the_keyboard_keeps_the_selection_on_screen(cx: &mut TestAppContext) {
     let list = bench.bounds("history-list");
     let row = bench.bounds("commit-30");
     assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+}
+
+#[gpui::test]
+fn the_name_of_an_area_keeps_its_room_in_a_narrow_column(cx: &mut TestAppContext) {
+    let button = |cx: &mut TestAppContext, column: f32| {
+        let mut state = sample::area_history(true);
+        state.app.layout = Layout::restore(column, 280.);
+        bench(cx, state).bounds("history-area")
+    };
+    let (narrow, usual) = (button(cx, 160.), button(cx, 520.));
+    assert_eq!(narrow.size.width, usual.size.width);
 }
 
 /// What a commit says of its author goes into the columns as it is.
