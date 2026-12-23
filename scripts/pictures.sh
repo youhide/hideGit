@@ -40,7 +40,6 @@ clone() { # <folder> <branch> <commit> <what main is>
 # A real change, taken back out of its commit.
 clone working tooltips e1ddfd80c66fe3203264ecdd0da89b744620f991 d331de1379f8b61039c987d44311c1ec59a34e9e
 git reset --quiet HEAD~1
-git add crates/hidegit-ui/src/bar.rs crates/hidegit-ui/src/changes.rs
 git branch --quiet docs/window dd139bf
 git branch --quiet menu-return 406a48d
 
