@@ -303,6 +303,17 @@ fn the_views_of_a_narrow_column_stay_inside_it(cx: &mut TestAppContext) {
     }
 }
 
+/// It had one or two words of code to a line, beside the name and the age.
+#[gpui::test]
+fn beside_the_files_of_a_commit_blame_leaves_the_room_to_the_code(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::blamed());
+    for (width, margin) in [(900., 76.), (1600., 210.)] {
+        bench.resize(width);
+        let commit = bench.bounds("blame-commit-0").size.width;
+        assert_eq!(commit, px(margin), "{width}");
+    }
+}
+
 #[gpui::test]
 fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut state = sample::repository();

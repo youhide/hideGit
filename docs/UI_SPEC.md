@@ -584,6 +584,8 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 - The right button copies a line, or the ones that are picked
 - The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
   version has nothing to blame
+- Blame names a commit once for the lines in a row that came with it: its hash, who made it and how long ago. In a pane
+  under 540px it is the hash alone, and the rest is in its tooltip. The `×` goes back to the diff
 - A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
   text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on

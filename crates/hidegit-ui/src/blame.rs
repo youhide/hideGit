@@ -8,7 +8,7 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ListAlignment, ListState, Render, Role,
-    Subscription, Task, Window, div, list, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, list, prelude::*, px,
 };
 use hidegit_app::format::relative_time;
 use hidegit_app::message::{Message, RepoMessage};
@@ -16,15 +16,21 @@ use hidegit_app::state::{BlameView, Selection};
 use hidegit_core::model::ObjectId;
 use hidegit_core::ops::BlameLine;
 
-use crate::changes::one_line;
+use crate::changes::{one_line, path, split};
 use crate::code::{self, Line};
-use crate::components::{Button, Reads as _};
+use crate::components::{Cut, IconButton, Tooltip};
+use crate::diff::room;
+use crate::icons::Icon;
 use crate::model::Model;
 use crate::scroll;
 use crate::theme::{ActiveTheme, CODE_LINE, MONOSPACE, Theme};
 
 /// Room for a short hash, a name and how long ago.
 const GUTTER: f32 = 210.;
+/// For the hash alone, with the rest in its tooltip.
+const NARROW_GUTTER: f32 = 76.;
+/// Below this there would be less than forty letters of code beside all three.
+const WIDE: f32 = 540.;
 
 pub struct Blame {
     model: Entity<Model>,
@@ -125,7 +131,7 @@ impl Blame {
         });
     }
 
-    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, at: usize, is_narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let Some((blame, line)) = self
             .open(cx)
@@ -142,18 +148,22 @@ impl Blame {
                 Some(commit) => (commit.author.name.clone(), relative_time(commit.time, text)),
                 None => (text.get("blame.unread").to_owned(), String::new()),
             };
+            let who = SharedString::from(format!("{name}, {when}"));
             div()
                 .id(("blame-commit", at))
                 .role(Role::Button)
-                .aria_label(format!("{}, {name}, {when}", id.short(7)))
+                .aria_label(format!("{}, {who}", id.short(7)))
                 .debug_selector(|| format!("blame-commit-{at}"))
                 .size_full()
                 .px_3()
                 .flex()
+                .items_center()
                 .gap_2()
                 .cursor_pointer()
                 .tab_index(0)
-                .focus_visible(move |style| style.bg(theme.hover))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |style| style.border_color(theme.accent))
                 .hover(move |style| style.bg(theme.hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let commit = Selection::Commit(id);
@@ -163,11 +173,17 @@ impl Blame {
                     div()
                         .flex_none()
                         .font_family(MONOSPACE)
-                        .text_color(theme.accent)
+                        .text_color(theme.accent_text)
                         .child(id.short(7)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(div().flex_none().text_color(theme.muted).child(when))
+                .map(|commit| match is_narrow {
+                    true => {
+                        commit.tooltip(move |_, cx| cx.new(|_| Tooltip::new(who.clone())).into())
+                    }
+                    false => commit
+                        .child(Cut::new("name", name).flex_1().min_w_0())
+                        .child(div().flex_none().text_color(theme.muted).child(when)),
+                })
         });
         let digits = blame.lines.len().to_string().len() as f32;
 
@@ -179,7 +195,7 @@ impl Blame {
             .child(
                 div()
                     .flex_none()
-                    .w(px(GUTTER))
+                    .w(px(if is_narrow { NARROW_GUTTER } else { GUTTER }))
                     .h(px(CODE_LINE))
                     .children(who),
             )
@@ -215,7 +231,11 @@ impl Render for Blame {
             self.refresh(cx);
         }
         let bar = scroll::bar("blame-bar", self.list.clone(), theme, window, cx);
-        let text = &self.model.read(cx).state().app.text;
+        let app = &self.model.read(cx).state().app;
+        let is_narrow = app
+            .active_repo()
+            .is_some_and(|repo| room(app, repo, window) < WIDE);
+        let text = &app.text;
         let base = div()
             .debug_selector(|| "blame".into())
             .size_full()
@@ -230,6 +250,8 @@ impl Render for Blame {
         // Which revision is said, because blame has a different answer at each.
         let at = text.fill("blame.at", &[("commit", &blame.at.short(7))]);
         let close = text.get("blame.close").to_owned();
+        let whole = blame.path.display().to_string();
+        let (folder, name) = split(&blame.path);
 
         base.child(
             div()
@@ -241,19 +263,27 @@ impl Render for Blame {
                 .gap_2()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(one_line("blame-path", blame.path.display().to_string()))
                 .child(
                     div()
-                        .flex_1()
+                        .id("blame-path")
+                        .role(Role::Heading)
+                        .aria_label(whole.clone())
                         .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.muted)
-                        .reads("blame-at", at),
+                        .child(Cut::new("path", whole).drawn(path(folder, name, theme))),
                 )
-                .child(Button::new("blame-close", close).on_click(cx.listener(
-                    |this, _, window, cx| this.send(RepoMessage::BlameDismissed, window, cx),
-                ))),
+                .child(
+                    one_line("blame-at", at)
+                        .flex_1()
+                        .text_xs()
+                        .text_color(theme.muted),
+                )
+                .child(
+                    IconButton::new("blame-close", Icon::Close, close).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.send(RepoMessage::BlameDismissed, window, cx);
+                        },
+                    )),
+                ),
         )
         .child(
             div()
@@ -265,7 +295,7 @@ impl Render for Blame {
                 .child(
                     list(
                         self.list.clone(),
-                        cx.processor(|this, at, _, cx| this.row(at, cx)),
+                        cx.processor(move |this, at, _, cx| this.row(at, is_narrow, cx)),
                     )
                     .size_full(),
                 )

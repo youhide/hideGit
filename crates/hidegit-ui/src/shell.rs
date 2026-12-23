@@ -643,8 +643,7 @@ impl Shell {
 
     /// With no repository at all. One that is on its way has a line of its own, and
     /// those hideGit knows are in the list of the bar.
-    fn welcome(&self, state: &State, cx: &App) -> impl IntoElement + use<> {
-        let theme = cx.theme();
+    fn welcome(&self, state: &State) -> impl IntoElement + use<> {
         let text = &state.text;
         let press = |message| {
             let act = self.sends(message);
@@ -671,17 +670,9 @@ impl Shell {
                     .text_sm()
                     .child(
                         div()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("hideGit"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.muted)
-                                    .reads("tagline", text.get("welcome.tagline").to_owned()),
-                            ),
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("hideGit"),
                     )
                     .child(
                         div()
@@ -694,20 +685,16 @@ impl Shell {
                                     .on_click(press(Message::OpenDialogRequested)),
                             )
                             .child(
-                                Button::new(
-                                    "welcome-clone",
-                                    text.get("repositories.clone").to_owned(),
-                                )
-                                .icon(Icon::Remote)
-                                .on_click(press(Message::ClonePromptRequested)),
+                                Button::new("welcome-clone", text.get("welcome.clone").to_owned())
+                                    .icon(Icon::Remote)
+                                    .on_click(press(Message::ClonePromptRequested)),
                             ),
                     ),
             )
     }
 
     /// What went wrong, in Git's own words, and the notes that nothing else on
-    /// screen would tell. The newest is at the bottom, nearest to where the last one
-    /// was read.
+    /// screen would tell. The newest is first.
     fn toasts(&self, state: &State, cx: &App) -> Option<impl IntoElement + use<>> {
         if state.toasts.is_empty() {
             return None;
@@ -994,7 +981,7 @@ impl Render for Shell {
                     })
                     .into_any_element(),
                 None if !state.opening.is_empty() => div().flex_1().into_any_element(),
-                None => self.welcome(state, cx).into_any_element(),
+                None => self.welcome(state).into_any_element(),
             })
             .children(self.toasts(state, cx))
             .child(self.layers.clone())

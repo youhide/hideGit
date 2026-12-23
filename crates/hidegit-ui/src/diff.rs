@@ -16,7 +16,9 @@ use hidegit_app::format;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::Content;
-use hidegit_app::state::{DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow};
+use hidegit_app::state::{
+    App as State, DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow,
+};
 use hidegit_app::workspaces::tasks::{OpenFile, TaskMessage};
 use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
@@ -677,7 +679,7 @@ impl DiffView {
             let buttons = buttons[0].max(buttons[1]);
             // Its edges, and the two buttons without words.
             let needed = 24. + NAME + 72. + choice.unwrap_or_default() + buttons;
-            buttons > 0. && self.room(repo, window, cx) < needed
+            buttons > 0. && room(&self.model.read(cx).state().app, repo, window) < needed
         };
         let switch = halves.map(|(unstaged, staged)| {
             let model = self.model.clone();
@@ -778,6 +780,7 @@ impl DiffView {
         let owner = state.overview_shown().map(|one| one.name_of(&open.member));
         let owner = owner.unwrap_or_default();
         let path = open.file.display().to_string();
+        let (folder, name) = split(&open.file);
         let (added, removed) = self.file.as_ref().map(diff::counts).unwrap_or_default();
         let side_by_side = self.mode == DiffMode::SideBySide;
         let (glyph, key) = match side_by_side {
@@ -799,6 +802,7 @@ impl DiffView {
             });
         });
         let heard = format!("{owner}, {path}");
+        let path = Cut::new("path", path).drawn(self::path(folder, name, theme));
         div()
             .debug_selector(|| "diff-header".into())
             .flex_none()
@@ -822,7 +826,7 @@ impl DiffView {
                             .flex()
                             .gap_2()
                             .child(div().flex_none().text_color(theme.muted).child(owner))
-                            .child(Cut::new("path", path).min_w_0())
+                            .child(path.min_w_0())
                             .id("diff-path")
                             .role(Role::Heading)
                             .aria_label(heard),
@@ -857,20 +861,6 @@ impl DiffView {
             .child(bar)
     }
 
-    /// How wide it is. Worked out and not measured, so that it is right at once when
-    /// the window or a divider changes it.
-    fn room(&self, repo: &OpenRepo, window: &Window, cx: &App) -> f32 {
-        let layout = &self.model.read(cx).state().app.layout;
-        let window = f32::from(window.viewport_size().width);
-        let is_beside_files = !self.is_task && matches!(repo.detail, DetailPane::Commit { .. });
-        let files = if is_beside_files {
-            layout.files_in(window) + 1.
-        } else {
-            0.
-        };
-        window - layout.sidebar_in(window) - 1. - files
-    }
-
     /// Stage, unstage and discard, for the lines picked or else for the file.
     fn file_actions(&self, path: &Path, repo: &OpenRepo, text: &Catalogue) -> Vec<Button> {
         let DetailPane::WorkingDirectory {
@@ -903,6 +893,20 @@ impl DiffView {
         });
         buttons.collect()
     }
+}
+
+/// How wide what is read of a file is. Worked out and not measured, so that it is right at
+/// once when the window or a divider changes it.
+pub(crate) fn room(state: &State, repo: &OpenRepo, window: &Window) -> f32 {
+    let layout = &state.layout;
+    let window = f32::from(window.viewport_size().width);
+    let is_beside_files = matches!(repo.detail, DetailPane::Commit { .. });
+    let files = if is_beside_files && state.overview_shown().is_none() {
+        layout.files_in(window) + 1.
+    } else {
+        0.
+    };
+    window - layout.sidebar_in(window) - 1. - files
 }
 
 /// What the buttons for the file that is open say with `picked` lines of it picked.
