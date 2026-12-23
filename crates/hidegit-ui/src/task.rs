@@ -20,7 +20,7 @@ use hidegit_forge::PullRequest;
 
 use crate::bar::sends;
 use crate::changes::{mark, split, what_happened};
-use crate::components::{Button, Checkbox, Checked, Cut, IconButton};
+use crate::components::{Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -422,7 +422,10 @@ impl TaskView {
         let say = |key: &str| text.get(key).to_owned();
         let is_idle = !workspace.is_under_way();
         let count = state.plan(workspace).map_or(0, |plan| plan.parts.len());
-        let label = text.plural(count, "task.commit.one", "task.commit.other");
+        let label = match count {
+            0 => text.get("task.nothing-to-commit"),
+            _ => text.plural(count, "task.commit.one", "task.commit.other"),
+        };
         let label = label.replace("{count}", &count.to_string());
         let ready = count > 0 && is_idle && workspace.doing.draft.is_ready();
         let is_any = self.parts.iter().any(|part| part.is_chosen);
@@ -463,6 +466,11 @@ impl TaskView {
                     ))
                     .child(sign_off),
             )
+            .children((!is_any).then(|| {
+                let said = div().px_1().text_xs().text_color(theme.muted);
+                said.reads("task-lacks", say("task.lacks.repository"))
+                    .announced()
+            }))
             .child(
                 Button::new("task-commit", label)
                     .primary()
@@ -490,7 +498,7 @@ impl TaskView {
                             Button::new("task-pulls", say("pulls.ask"))
                                 .icon(Icon::PullRequest)
                                 .full_width()
-                                .disabled(!is_idle)
+                                .disabled(!is_idle || !is_any)
                                 .on_click(press(TaskMessage::Pulls(PullsMessage::Asked))),
                         ),
                     ),

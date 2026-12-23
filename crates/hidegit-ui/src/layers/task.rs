@@ -385,7 +385,10 @@ impl Layers {
             )
             .child(listed("pulls-rows", LIST, rows));
         let count = proposal.count();
-        let confirm = text.plural(count, "pulls.confirm.one", "pulls.confirm.other");
+        let confirm = match count {
+            0 => text.get("pulls.confirm.none"),
+            _ => text.plural(count, "pulls.confirm.one", "pulls.confirm.other"),
+        };
         let confirm = confirm.replace("{count}", &count.to_string());
         // Once some are open there is nothing to cancel.
         let is_begun = proposal
@@ -410,8 +413,15 @@ impl Layers {
                     .disabled(!is_signed_in || !proposal.is_ready())
                     .on_click(self.sends(PullsMessage::Accepted.into())),
             );
-        let lacks_title = proposal.title.trim().is_empty() && proposal.count() > 0;
-        let why = lacks_title.then(|| say("pulls.lacks.title"));
+        let mut rows = proposal.rows.iter();
+        let is_any_left = rows.any(|row| matches!(row.state, State::Ready | State::Failed(_)));
+        let why = match count {
+            0 => is_any_left.then(|| say("task.lacks.repository")),
+            _ => {
+                let lacks_title = proposal.title.trim().is_empty();
+                lacks_title.then(|| say("pulls.lacks.title"))
+            }
+        };
         let buttons = with_why(why, buttons, theme);
         let title = say("pulls.title");
         Some(self.dialog(560., &title, body, buttons, &theme))

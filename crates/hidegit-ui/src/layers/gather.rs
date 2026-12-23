@@ -307,5 +307,5 @@ fn titles(gathering: &Gathering, text: &Catalogue) -> (String, String) {
     };
     let name = hidegit_app::workspaces::folder_name(root);
     let title = text.fill("making.add-to", &[("workspace", &name)]);
-    (title, text.get("making.add").to_owned())
+    (title, text.get("making.add-them").to_owned())
 }

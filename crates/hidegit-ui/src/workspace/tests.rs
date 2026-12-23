@@ -598,3 +598,25 @@ fn a_long_branch_to_start_from_leaves_room_for_the_name(cx: &mut TestAppContext)
         "{base:?} of {line:?}"
     );
 }
+
+#[gpui::test]
+fn with_nothing_marked_the_buttons_of_a_task_say_what_is_missing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    assert!(!bench.draws("task-lacks"));
+    for member in ["task-member-0", "task-member-1", "task-member-2"] {
+        bench.click(member);
+    }
+    let heard = bench.heard();
+    assert!(heard.contains("Nothing to commit") && heard.contains("Mark at least one repository."));
+    assert!(!node(&mut bench, "Pull requests…").contains("Click"));
+
+    let mut pulls = self::bench(cx, sample::task_pulls());
+    pulls.click("pulls-join-0");
+    pulls.click("pulls-join-3");
+    let heard = pulls.heard();
+    assert!(
+        heard.contains("\"Open pull requests\"") && !heard.contains("Open 0"),
+        "{heard}"
+    );
+    assert!(heard.contains("Mark at least one repository."));
+}

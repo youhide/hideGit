@@ -249,7 +249,8 @@ and a folder, which is the one of the repository that was worked on last unless 
 an address each, or one that is on this machine. hideGit makes the outer repository, with a line for each in
 `.gitignore` and a short README, and opens it. The repositories are rows of the overview from then on, and arrive there.
 One that is still being cloned is no member: Git makes its folder first, and nothing in it can be read before the end.
-While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the same.
+While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the
+same, and so does the column of a task in which no repository is marked.
 The first commit is for the person to make, and a line above the table says so.
 
 One that is on this machine is **cloned anew from where it comes from, and its folder stays as it is**. The dialog says
