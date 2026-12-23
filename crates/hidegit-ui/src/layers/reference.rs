@@ -1,17 +1,22 @@
 //! The shortcut reference: every key, by what it does.
 
-use gpui::{AnyElement, App, Role, div, prelude::*, px};
+use gpui::{AnyElement, App, Role, Window, div, prelude::*, px};
 use hidegit_app::message::Message;
 use hidegit_app::shortcuts::{REFERENCE, chord_label};
 
-use super::{Layers, heading};
+use super::{Layers, ending_in_half, heading, off_the_corner, room};
 use crate::components::{IconButton, KeyChip, caption};
 use crate::icons::Icon;
+use crate::scroll;
 use crate::theme::ActiveTheme;
 
+const ROW: f32 = 33.;
+const HEADING: f32 = 35.;
+
 impl Layers {
-    pub(super) fn shortcuts(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn shortcuts(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let theme = cx.theme();
+        let bar = scroll::bar("shortcut-bar", self.scroll.clone(), theme, window, cx);
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
 
@@ -28,7 +33,7 @@ impl Layers {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .py_1()
+                    .h(px(ROW))
                     .child(
                         div()
                             .w(px(170.))
@@ -41,9 +46,19 @@ impl Layers {
             div()
                 .flex()
                 .flex_col()
-                .child(caption(text.get(group.title).to_owned(), cx).pt_3().pb_1())
+                .child(
+                    caption(text.get(group.title).to_owned(), cx)
+                        .h(px(HEADING))
+                        .pt_3(),
+                )
                 .children(rows)
         });
+        let rows = REFERENCE.iter().flat_map(|group| 0..group.bindings.len());
+        let high = ending_in_half(
+            rows.map(|at| at == 0),
+            (ROW, HEADING),
+            room(480., 55., window),
+        );
         let card = Self::card(560., &theme)
             .child(
                 div()
@@ -66,15 +81,23 @@ impl Layers {
             )
             .child(
                 div()
-                    .id("shortcut-list")
-                    .debug_selector(|| "shortcut-list".into())
+                    .relative()
                     .min_h_0()
-                    .max_h(px(480.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .px_4()
-                    .pb_4()
-                    .children(groups),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("shortcut-list")
+                            .debug_selector(|| "shortcut-list".into())
+                            .min_h_0()
+                            .when_some(high, |list, high| list.max_h(px(high)))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px_4()
+                            .pb_4()
+                            .children(groups),
+                    )
+                    .child(off_the_corner(bar)),
             );
         Some(card.into_any_element())
     }

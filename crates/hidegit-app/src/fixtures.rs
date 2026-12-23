@@ -130,6 +130,15 @@ pub fn app_planning() -> Hidegit {
     app
 }
 
+/// A remote that nothing answers at.
+pub fn origin() -> hidegit_core::model::Remote {
+    hidegit_core::model::Remote {
+        name: "origin".into(),
+        fetch_url: "https://example.invalid/app.git".into(),
+        push_url: None,
+    }
+}
+
 /// A repository stopped mid-merge with one conflicted path.
 pub fn conflicted() -> WorktreeStatus {
     WorktreeStatus {

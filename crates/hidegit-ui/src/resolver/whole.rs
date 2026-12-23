@@ -15,7 +15,7 @@ use hidegit_app::state::OpenRepo;
 use hidegit_core::model::ConflictKind;
 use hidegit_core::ops::Take;
 
-use super::{after, note};
+use super::{after, line, note};
 use crate::components::{Button, Notice, Reads as _, Tone, spoken};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -33,6 +33,16 @@ fn why(whole: &Whole) -> &'static str {
         ConflictKind::AddedByUs => "whole.added-by-us",
         ConflictKind::AddedByThem => "whole.added-by-them",
         ConflictKind::BothDeleted => "whole.both-deleted",
+    }
+}
+
+/// How a file that only one side has is kept, where it can be. Otherwise that side says
+/// what can be done.
+pub(super) fn keeps(whole: &Whole) -> Option<&'static str> {
+    match whole.kind {
+        ConflictKind::AddedByUs if whole.can_take(Take::Ours) => Some("whole.keep.ours"),
+        ConflictKind::AddedByThem if whole.can_take(Take::Theirs) => Some("whole.keep.theirs"),
+        _ => None,
     }
 }
 
@@ -181,6 +191,10 @@ impl Render for WholeFile {
         };
         let text = &self.model.read(cx).state().app.text;
         let say = |key: &str| text.get(key).to_owned();
+        let why = match keeps(whole) {
+            Some(keeps) => format!("{} {}", say(why(whole)), say(keeps)),
+            None => say(why(whole)),
+        };
         let pictures = self.pictures.iter().any(Option::is_some);
         let broken = match &whole.disk {
             OnDisk::Broken(why) => Some(text.fill("whole.broken", &[("why", why)])),
@@ -209,13 +223,7 @@ impl Render for WholeFile {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(icon(Icon::File, px(14.), theme.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads("whole-path", whole.path.display().to_string()),
-                    ),
+                    .child(line("whole-path", whole.path.display().to_string()).flex_1()),
             )
             .child(
                 scroll::reachable(div().id("whole-body"), self.scroll.clone(), theme)
@@ -229,7 +237,7 @@ impl Render for WholeFile {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(spoken("whole-why", say(why(whole))))
+                    .child(spoken("whole-why", why))
                     .children(broken.map(|broken| Notice::new(broken).tone(Tone::Danger)))
                     .children(replays.map(|key| Notice::new(say(key)).tone(Tone::Warning)))
                     .children(sides.map(|sides| {
@@ -253,12 +261,9 @@ impl Render for WholeFile {
                     .border_color(theme.border)
                     .bg(theme.sidebar)
                     .child(
-                        div()
+                        line("whole-after", after(repo, text))
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .reads("whole-after", after(repo, text)),
+                            .text_color(theme.muted),
                     )
                     .when(whole.disk == OnDisk::Parts, |row| {
                         let parts = RepoMessage::ConflictOpenRequested(whole.path.clone());

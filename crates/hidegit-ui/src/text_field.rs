@@ -834,7 +834,7 @@ impl Element for TextElement {
         let run = |len, underline| TextRun {
             len,
             font: style.font(),
-            color: if empty { theme.faint } else { style.color },
+            color: if empty { theme.muted } else { style.color },
             background_color: None,
             underline,
             strikethrough: None,
@@ -906,7 +906,8 @@ impl Element for TextElement {
 
         let origin = bounds.origin - scroll;
         let focused = field.focus.is_focused(window);
-        let selection = if field.selection.is_empty() || empty {
+        // Two fields with something marked, and nothing says which one a key goes to.
+        let selection = if field.selection.is_empty() || empty || !focused {
             Vec::new()
         } else {
             let start = drawn.position(field.selection.start);
@@ -1120,7 +1121,11 @@ impl Render for TextField {
                 field.on_scroll(cx.listener(Self::on_scroll))
             })
             .w_full()
-            .when(self.multiline, |field| field.h_full().py_1p5())
+            .when(self.multiline, |field| {
+                // The first line is as far from the edge as in a field of one line.
+                let top = if self.code { px(6.) } else { px(3.) };
+                field.h_full().pt(top).pb_1p5()
+            })
             .when(!self.multiline, |field| {
                 field.h(px(30.)).flex().items_center()
             })

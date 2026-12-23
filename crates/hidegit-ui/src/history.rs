@@ -10,9 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FontWeight, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role, ScrollEvent,
-    SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, Context, CursorStyle, Entity, FontWeight, Hsla,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role,
+    ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px, relative,
 };
 use hidegit_app::format::{relative_time, timestamp};
 use hidegit_app::i18n::Catalogue;
@@ -21,7 +21,7 @@ use hidegit_app::state::{OpenRepo, ROW_HEIGHT, Selection};
 use hidegit_core::model::{Commit, Head, ObjectId, RefKind, RefName};
 
 use crate::areas::{Areas, Of};
-use crate::components::{IconButton, Reads as _, Tooltip, caption};
+use crate::components::{Cut, IconButton, Reads as _, Tooltip, caption};
 use crate::graph::{self, Band, Columns};
 use crate::icons::{Icon, icon};
 use crate::letters::{Letters, Style};
@@ -46,7 +46,7 @@ impl Form {
     const COLUMN: Self = Self {
         wide: false,
         row: 46.,
-        refs: 2,
+        refs: 1,
     };
     const WIDE: Self = Self {
         wide: true,
@@ -209,9 +209,14 @@ impl History {
             .px_2()
             .pb_2()
             .flex()
+            // The count goes below the button before it takes room from the name in it.
+            .flex_wrap()
+            // Without a width of its own nothing wraps.
+            .w_full()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap_x_2()
+            .gap_y_1()
             .text_xs()
             .text_color(cx.theme().muted)
             .child(self.areas.clone())
@@ -310,7 +315,7 @@ impl History {
             .flex()
             .flex_col()
             .justify_center()
-            .child(div().truncate().child(commit.summary.clone()))
+            .child(Cut::new(("summary", at), commit.summary.clone()))
             .child(
                 div()
                     .flex()
@@ -319,7 +324,7 @@ impl History {
                     .text_xs()
                     .text_color(theme.muted)
                     .children(self.refs(at, commit, repo, form, cx))
-                    .child(div().flex_1().min_w_0().truncate().child(by)),
+                    .child(Cut::new(("by", at), by).flex_1().min_w_0()),
             )
     }
 
@@ -345,11 +350,9 @@ impl History {
                     .gap_1p5()
                     .children(self.refs(at, commit, repo, form, cx))
                     .child(
-                        div()
+                        Cut::new(("summary", at), commit.summary.clone())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(commit.summary.clone()),
+                            .min_w_0(),
                     ),
             )
             // Painted for every row at once: see `columns`.
@@ -427,14 +430,16 @@ impl History {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let mut shown: Vec<_> = commit
-            .refs
+        // The branch that is checked out is never one of those that are only counted.
+        let mut refs: Vec<_> = commit.refs.iter().collect();
+        refs.sort_by_key(|name| !is_current(name, repo));
+        let mut shown: Vec<_> = refs
             .iter()
             .take(form.refs)
             .enumerate()
-            .map(|(nth, name)| self.badge(at, nth, name, repo, cx))
+            .map(|(nth, name)| self.badge(at, nth, name, repo, form, cx))
             .collect();
-        if let Some(rest) = commit.refs.get(form.refs..).filter(|rest| !rest.is_empty()) {
+        if let Some(rest) = refs.get(form.refs..).filter(|rest| !rest.is_empty()) {
             let names: Vec<_> = rest.iter().map(|name| name.short.as_str()).collect();
             let names: SharedString = names.join("\n").into();
             shown.push(
@@ -460,15 +465,17 @@ impl History {
         nth: usize,
         name: &RefName,
         repo: &OpenRepo,
+        form: Form,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let current =
-            matches!(&repo.head, Head::Branch { name: head, .. } if head.full == name.full);
+        let current = is_current(name, repo);
         let full: SharedString = name.short.clone().into();
         let badge = chip(name, current, &theme)
             .id(SharedString::from(format!("ref-{at}-{nth}")))
             .debug_selector(|| format!("ref-{}", name.short))
+            // The author and the age have a place beside it.
+            .when(!form.wide, |badge| badge.max_w(relative(0.42)))
             .tooltip(move |_, cx| cx.new(|_| Tooltip::new(full.clone())).into());
         if !matches!(name.kind, RefKind::LocalBranch | RefKind::RemoteBranch) {
             return badge.into_any_element();
@@ -487,8 +494,16 @@ impl History {
                     .downcast_ref::<Dragged>()
                     .is_some_and(|dragged| dragged.0.full != own)
             })
+            // An edge and not another ground, which would take another ink.
             .drag_over::<Dragged>(move |style, _, _, _| {
-                style.bg(theme.accent).text_color(theme.on_accent)
+                style.shadow(vec![BoxShadow {
+                    color: theme.accent,
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    // The badge can be seen through, and so could what is under it.
+                    inset: true,
+                }])
             })
             .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
                 let dropped = RepoMessage::BranchDropped {
@@ -555,7 +570,10 @@ impl History {
         let height = f32::from(self.list.get().size.height);
         let view = repo.listed();
         let thumb = view.thumb(view.viewport_rows, height)?;
-        let color: Hsla = theme.muted;
+        let color: Hsla = match self.held {
+            Some(_) => theme.muted,
+            None => theme.control,
+        };
         Some(
             div()
                 .id("history-scrollbar")
@@ -591,7 +609,7 @@ impl History {
                         .w(px(BAR - 2.))
                         .h(px(thumb.height))
                         .rounded_full()
-                        .bg(color.opacity(if self.held.is_some() { 0.8 } else { 0.45 })),
+                        .bg(color),
                 ),
         )
     }
@@ -645,12 +663,14 @@ struct Dragged(RefName);
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div()
+        let badge = div()
             .text_xs()
             .rounded_full()
             .bg(theme.window)
             .shadow_md()
-            .child(chip(&self.0, false, &theme))
+            .child(chip(&self.0, false, &theme));
+        // Below the pointer, or it would cover the name it is about to be dropped on.
+        div().pt(px(22.)).child(badge)
     }
 }
 
@@ -680,6 +700,10 @@ const HASH: f32 = 62.;
 const DATE: f32 = 172.;
 const GAP: f32 = 16.;
 const COLUMNS: f32 = AUTHOR + HASH + DATE + 2. * GAP;
+
+fn is_current(name: &RefName, repo: &OpenRepo) -> bool {
+    matches!(&repo.head, Head::Branch { name: head, .. } if head.full == name.full)
+}
 
 fn selected(repo: &OpenRepo) -> Option<ObjectId> {
     match &repo.selection {

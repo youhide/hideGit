@@ -244,9 +244,9 @@ fn the_keyboard_goes_back_to_where_it_was(cx: &mut TestAppContext) {
 fn the_palette_filters_moves_and_runs(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.keys("secondary-p");
-    assert!(bench.drawn("command-open"));
-    bench.cx.simulate_input("commit");
-    assert!(!bench.drawn("command-open"));
+    assert!(bench.drawn("command-fetch"));
+    bench.cx.simulate_input("open");
+    assert!(!bench.drawn("command-fetch"));
     bench.keys("down down up");
     assert_eq!(bench.app(|app| app.palette.as_ref().unwrap().selected), 1);
     bench.keys("enter");
@@ -258,6 +258,7 @@ fn the_palette_filters_moves_and_runs(cx: &mut TestAppContext) {
 fn a_command_that_is_pressed_runs(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.keys("secondary-p");
+    bench.cx.simulate_input("fetch");
     bench.click("command-fetch");
     assert!(matches!(
         bench.last(),
@@ -296,6 +297,15 @@ fn the_chosen_command_is_kept_in_view(cx: &mut TestAppContext) {
     assert!(last.bottom() <= card.bottom(), "{last:?} in {card:?}");
 }
 
+#[test]
+fn a_list_that_goes_on_ends_in_half_a_row() {
+    // A heading, two rows, a heading and one more: 130 high.
+    let rows = || [true, false, true].into_iter();
+    assert_eq!(ending_in_half(rows(), (30., 20.), 130.), None);
+    assert_eq!(ending_in_half(rows(), (30., 20.), 129.), Some(115.));
+    assert_eq!(ending_in_half(rows(), (30., 20.), 110.), Some(65.));
+}
+
 #[gpui::test]
 fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
     for open in [
@@ -310,7 +320,57 @@ fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
         bench.cx.simulate_resize(gpui::size(px(900.), px(300.)));
         bench.send(open);
         let card = bench.cx.debug_bounds("layer-card").unwrap();
-        assert!(card.bottom() <= px(300.), "{card:?}");
+        assert!(card.bottom() <= px(300. - 16.), "{card:?}");
+    }
+}
+
+/// As small as the window can be made.
+const SMALLEST: (f32, f32) = (900., 560.);
+
+/// Every layer that draws a card. A menu finds its own place.
+const CARDS: [Layer; 13] = [
+    Layer::Question,
+    Layer::DeviceCode,
+    Layer::Confirmation,
+    Layer::Prompt,
+    Layer::Gather,
+    Layer::CloneAll,
+    Layer::BeginTask,
+    Layer::CommitAll,
+    Layer::Propose,
+    Layer::Plan,
+    Layer::Search,
+    Layer::Palette,
+    Layer::Shortcuts,
+];
+
+#[gpui::test]
+fn every_layer_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let mut seen = Vec::new();
+    for (name, state, _) in crate::screens::all() {
+        let Some(layer) = Layer::top(&state).filter(|layer| CARDS.contains(layer)) else {
+            continue;
+        };
+        seen.push(layer);
+        let bench = bench(cx, state);
+        bench
+            .cx
+            .simulate_resize(gpui::size(px(SMALLEST.0), px(SMALLEST.1)));
+        bench.cx.run_until_parked();
+        let card = bench.cx.debug_bounds("layer-card").unwrap();
+        let room = px(16.)..=px(SMALLEST.1 - 16.);
+        assert!(
+            room.contains(&card.top()) && room.contains(&card.bottom()),
+            "{name}: {card:?}"
+        );
+        for button in ["layer-cancel", "layer-close", "layer-confirm"] {
+            if let Some(button) = bench.cx.debug_bounds(button) {
+                assert!(button.bottom() < card.bottom(), "{name}: {button:?}");
+            }
+        }
+    }
+    for layer in CARDS {
+        assert!(seen.contains(&layer), "no screen has {layer:?}");
     }
 }
 
@@ -333,6 +393,26 @@ fn a_found_commit_is_gone_to_by_keyboard_or_pointer(cx: &mut TestAppContext) {
         by_pointer.last(),
         Message::Repo(0, RepoMessage::SearchAccepted(id)) if id == ids[2]
     ));
+}
+
+#[gpui::test]
+fn the_pointer_and_the_arrows_move_one_mark(cx: &mut TestAppContext) {
+    let none = Modifiers::default();
+    let mut search = bench(cx, found(30));
+    let place = search.at("hit-3");
+    search.cx.simulate_mouse_move(place, None, none);
+    search.cx.run_until_parked();
+    search.keys("down");
+    let selected = search.app(|app| app.repos[0].search.as_ref().unwrap().selected);
+    assert_eq!(selected, 4);
+
+    let mut palette = bench(cx, sample::changed());
+    palette.keys("secondary-p");
+    let place = palette.at("command-clone");
+    palette.cx.simulate_mouse_move(place, None, none);
+    palette.cx.run_until_parked();
+    let selected = palette.app(|app| app.palette.as_ref().unwrap().selected);
+    assert_eq!(selected, 1);
 }
 
 #[gpui::test]
@@ -401,6 +481,7 @@ fn the_device_code_can_be_copied_and_closing_it_cancels_nothing(cx: &mut TestApp
     bench.click("device-copy");
     let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("WDJB-MJHT"));
+    assert!(bench.drawn("device-copy-copied"), "and says so");
     bench.click("device-open");
     assert!(matches!(bench.last(), Message::OpenUrl(url) if url.ends_with("/device")));
     bench.keys("escape");
@@ -533,6 +614,25 @@ fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
     }
     crate::press_keys(bench.cx, "space");
     assert!(matches!(bench.last(), Message::ThemeChosen(_)));
+}
+
+#[gpui::test]
+fn the_setting_with_the_keyboard_is_in_view(cx: &mut TestAppContext) {
+    let mut bench = settings(cx, sample::changed(), 3);
+    bench.cx.simulate_resize(gpui::size(px(620.), px(400.)));
+    bench.cx.run_until_parked();
+    let is_in_view = |bench: &mut Bench<'_>, control| {
+        let view = bench.cx.debug_bounds("settings-body").unwrap();
+        let control = bench.cx.debug_bounds(control).unwrap();
+        view.top() <= control.top() && control.bottom() <= view.bottom()
+    };
+    assert!(!is_in_view(&mut bench, "muted-0"));
+    // Backwards from the first section is the last switch there is.
+    crate::press_keys(bench.cx, "tab shift-tab");
+    assert!(is_in_view(&mut bench, "muted-0"));
+    assert!(!is_in_view(&mut bench, "alert-0"));
+    crate::press_keys(bench.cx, "tab tab tab tab tab tab");
+    assert!(is_in_view(&mut bench, "alert-0"));
 }
 
 #[gpui::test]

@@ -204,6 +204,8 @@ fn those_that_are_not_there_yet_say_where_they_come_from(cx: &mut TestAppContext
         "Getting: 2 of 4",
         "https://example.invalid/team/docs.git",
         "The first commit is yours to make",
+        "asks for a password",
+        "sets one up.",
     ] {
         assert!(heard.contains(said), "“{said}” is not in {heard}");
     }
@@ -263,6 +265,8 @@ fn what_the_list_has_is_offered_with_its_address(cx: &mut TestAppContext) {
         assert!(heard.contains(said), "“{said}” is not in {heard}");
     }
     assert!(!bench.draws("coming-forget-0"), "it would be back");
+    // Nothing is there that these would be about.
+    assert!(!heard.contains("Fetched") && !bench.draws("workspace-fetch-all"));
     bench.click("coming-bring-1");
     let sent = format!("{:?}", bench.last());
     assert!(
@@ -356,6 +360,18 @@ fn beginning_a_task_says_what_is_in_the_way_of_each(cx: &mut TestAppContext) {
     assert!(!bench.draws("task-join-3"), "it cannot go anywhere");
     assert!(!bench.draws("task-base-0"), "it is not made");
     bench.click("task-base-1");
+    // A press got through to it before too, while the dialog was painted over it.
+    let list = bench.cx.debug_bounds("picker").expect("the list is open");
+    let quads = bench.cx.update(|window, _| window.painted_quads());
+    let scale = bench.cx.update(|window, _| window.scale_factor());
+    let is_list = |quad: &&gpui::Quad| quad.bounds.origin == list.origin.scale(scale);
+    let of_list = quads.iter().filter(is_list).map(|quad| quad.order).min();
+    let dialog = quads.iter().filter(|quad| {
+        let size = quad.bounds.size;
+        size.width > list.size.width.scale(scale) && size.height > list.size.height.scale(scale)
+    });
+    let of_dialog = dialog.map(|quad| quad.order).max();
+    assert!(of_list > of_dialog, "{of_list:?} is below {of_dialog:?}");
     bench.click("picker-row-1");
     assert!(format!("{:?}", bench.last()).contains("Based(1, \"origin/next\")"));
     assert!(bench.heard().contains("from origin/next"));
@@ -419,4 +435,249 @@ fn a_button_that_is_off_cannot_be_pressed_and_what_is_missing_is_said(cx: &mut T
     let create = node(&mut on, "Create");
     assert!(create.contains("Click"), "{create}");
     assert!(!on.draws("dialog-lacks"));
+}
+
+#[gpui::test]
+fn pressing_overview_again_leaves_the_file_of_a_task(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_file());
+    bench.click("view-0");
+    let sent = bench
+        .model
+        .read_with(bench.cx, |model, _| format!("{:?}", model.sent()));
+    assert!(sent.contains("FileClosed"), "{sent}");
+}
+
+#[gpui::test]
+fn the_view_that_is_chosen_is_the_way_back_from_what_is_over_it(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].selection = Some(Selection::WorkingDirectory);
+    let mut bench = bench(cx, state);
+    let _ = bench.model.update(bench.cx, |model, cx| {
+        cx.notify();
+        model.sent().len()
+    });
+    bench.click("view-0");
+    let last = format!("{:?}", bench.last());
+    assert!(last.contains("Selected(WorkingDirectory)"), "{last}");
+}
+
+#[gpui::test]
+fn a_row_says_which_repository_it_is_in_the_smallest_window(cx: &mut TestAppContext) {
+    use hidegit_app::i18n::Catalogue;
+    use hidegit_app::layout::Layout;
+
+    for language in ["en", "pt-BR"] {
+        for (width, column) in [(900., 300.), (900., 520.), (1040., 300.), (1040., 520.)] {
+            let mut state = sample::workspace();
+            state.app.text = Catalogue::for_locale(language);
+            state.app.layout = Layout::restore(column, 300.);
+            let bench = bench(cx, state);
+            bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+            bench.cx.run_until_parked();
+            let case = format!("{language}, {width} with {column}");
+            let row = bench.cx.debug_bounds("workspace-member-1").unwrap();
+            assert!(row.right() <= px(width), "{case}: {row:?}");
+            let name = bench.cx.debug_bounds("workspace-name-1").unwrap();
+            assert!(name.size.width >= px(100.), "{case}: {name:?}");
+        }
+    }
+}
+
+#[test]
+fn a_column_leaves_before_the_name_does() {
+    let all = Columns::within(PAGE);
+    assert_eq!(
+        (all.branch, all.has_remote, all.has_fetched),
+        (BRANCH, true, true)
+    );
+    for room in 300..860 {
+        #[allow(clippy::cast_precision_loss)]
+        let room = room as f32;
+        let columns = Columns::within(room);
+        let name = room - AROUND - 2. * GAP - columns.together();
+        assert!(
+            name >= NAME_LEAST || columns.branch <= BRANCH_LEAST,
+            "{room}"
+        );
+        assert!(columns.has_remote || !columns.has_fetched, "{room}");
+    }
+}
+
+#[gpui::test]
+fn the_buttons_of_a_task_stay_in_the_narrowest_column(cx: &mut TestAppContext) {
+    use hidegit_app::i18n::Catalogue;
+    use hidegit_app::layout::Layout;
+
+    for language in ["en", "pt-BR"] {
+        for width in [160., 200., 235., 300.] {
+            let mut state = sample::task();
+            state.app.text = Catalogue::for_locale(language);
+            state.app.layout = Layout::restore(width, 300.);
+            let bench = bench(cx, state);
+            for button in ["task-commit", "task-push", "task-pulls"] {
+                let button = bench.cx.debug_bounds(button).unwrap();
+                assert!(
+                    button.right() < px(width),
+                    "{language}, {width}: {button:?}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn the_arrows_go_through_the_files_of_a_task_and_escape_leaves_them(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    let open = |bench: &mut Bench<'_>| {
+        bench.model.read_with(bench.cx, |model, _| {
+            let open = model.state().app.overview()?.doing.open.as_ref()?;
+            Some(open.file.display().to_string())
+        })
+    };
+    press_keys(bench.cx, "down");
+    assert_eq!(open(&mut bench).as_deref(), Some("src/session.rs"));
+    // Over the name of the next repository, and no further than the last.
+    press_keys(bench.cx, "down down down");
+    assert_eq!(open(&mut bench).as_deref(), Some("package.json"));
+    press_keys(bench.cx, "down down down");
+    assert_eq!(open(&mut bench).as_deref(), Some("src/screens/login.tsx"));
+    press_keys(bench.cx, "up");
+    assert_eq!(open(&mut bench).as_deref(), Some("package.json"));
+    press_keys(bench.cx, "escape");
+    assert!(bench.draws("workspace"));
+}
+
+#[gpui::test]
+fn a_row_that_tab_goes_to_comes_into_view(cx: &mut TestAppContext) {
+    let bench = bench(cx, sample::workspace());
+    bench.cx.simulate_resize(gpui::size(px(900.), px(360.)));
+    bench.cx.run_until_parked();
+    let end = |cx: &mut VisualTestContext| cx.debug_bounds("workspace-member-8").unwrap().bottom();
+    assert!(end(bench.cx) > px(360.));
+    let mut is_in_view = false;
+    for _ in 0..40 {
+        press_keys(bench.cx, "tab");
+        is_in_view |= end(bench.cx) <= px(360.);
+    }
+    assert!(is_in_view);
+}
+
+#[gpui::test]
+fn tab_brings_the_rows_of_a_dialog_into_view(cx: &mut TestAppContext) {
+    for (state, list, last) in [
+        (sample::task_start(), "task-rows", "task-join-7"),
+        (sample::task_pulls(), "pulls-rows", "pulls-join-3"),
+        (sample::gathering(), "gather-members", "gather-remove-3"),
+    ] {
+        let bench = bench(cx, state);
+        bench.cx.simulate_resize(gpui::size(px(900.), px(420.)));
+        bench.cx.run_until_parked();
+        let end = |cx: &mut VisualTestContext, what| {
+            let bounds = cx.debug_bounds(what);
+            bounds
+                .unwrap_or_else(|| panic!("{what} is not drawn"))
+                .bottom()
+        };
+        let list = end(bench.cx, list);
+        assert!(end(bench.cx, last) > list, "{last} is in view already");
+        let mut is_in_view = false;
+        for _ in 0..30 {
+            press_keys(bench.cx, "tab");
+            is_in_view |= end(bench.cx, last) <= list;
+        }
+        assert!(is_in_view, "{last}");
+    }
+}
+
+#[gpui::test]
+fn a_long_branch_to_start_from_leaves_room_for_the_name(cx: &mut TestAppContext) {
+    let mut state = sample::task_start();
+    let rows = &mut state.app.starting.as_mut().unwrap().rows;
+    rows[1].base = Some(format!("origin/{}", "a-long-name-".repeat(12)));
+    let bench = bench(cx, state);
+    let mut wide = |what| bench.cx.debug_bounds(what).unwrap().size.width;
+    let (line, base) = (wide("task-start-line-1"), wide("task-base-1"));
+    assert!(
+        base > line * 0.5 && base < line * 0.7,
+        "{base:?} of {line:?}"
+    );
+}
+
+#[gpui::test]
+fn with_nothing_marked_the_buttons_of_a_task_say_what_is_missing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    assert!(!bench.draws("task-lacks"));
+    for member in ["task-member-0", "task-member-1", "task-member-2"] {
+        bench.click(member);
+    }
+    let heard = bench.heard();
+    assert!(heard.contains("Nothing to commit") && heard.contains("Mark at least one repository."));
+    assert!(!node(&mut bench, "Pull requests…").contains("Click"));
+
+    let mut pulls = self::bench(cx, sample::task_pulls());
+    pulls.click("pulls-join-0");
+    pulls.click("pulls-join-3");
+    let heard = pulls.heard();
+    assert!(
+        heard.contains("\"Open pull requests\"") && !heard.contains("Open 0"),
+        "{heard}"
+    );
+    assert!(heard.contains("Mark at least one repository."));
+}
+
+#[gpui::test]
+fn the_words_beside_a_checkbox_do_what_it_does(cx: &mut TestAppContext) {
+    let mut start = bench(cx, sample::task_start());
+    start.click("task-start-name-1");
+    assert!(format!("{:?}", start.last()).contains("Joined(1, false)"));
+    let before = format!("{:?}", start.last());
+    start.click("task-start-name-3");
+    assert_eq!(
+        format!("{:?}", start.last()),
+        before,
+        "it cannot go anywhere"
+    );
+
+    let mut pulls = self::bench(cx, sample::task_pulls());
+    pulls.click("pulls-name-0");
+    assert!(format!("{:?}", pulls.last()).contains("Joined(0, false)"));
+
+    let mut task = self::bench(cx, sample::task());
+    task.click("task-sign-off-words");
+    assert!(format!("{:?}", task.last()).contains("SignOffToggled(true)"));
+}
+
+#[gpui::test]
+fn the_menu_of_a_task_is_below_its_button(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    let button = bench.cx.debug_bounds("task-more").unwrap();
+    bench.click("task-more");
+    let menu = bench.cx.debug_bounds("menu").expect("the menu is open");
+    assert!(menu.top() >= button.bottom(), "{menu:?} is over {button:?}");
+    assert!(bench.heard().contains("Start another task…"));
+}
+
+#[gpui::test]
+fn the_mark_of_a_pull_request_that_is_open_is_about_the_links(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_pulls());
+    assert!(
+        bench
+            .heard()
+            .contains("#31 is open already, and its text gets the links")
+    );
+    bench.click("pulls-join-2");
+    let heard = bench.heard();
+    assert!(heard.contains("#31 is open already, and stays out of the links"));
+    assert!(heard.contains("Open 2 pull requests"), "{heard}");
+    bench.click("pulls-linked");
+    assert!(!bench.draws("pulls-join-2"), "it decides nothing");
+}
+
+#[gpui::test]
+fn there_is_nothing_to_choose_from_before_it_is_read(cx: &mut TestAppContext) {
+    let mut state = sample::task_start();
+    let row = &mut state.app.starting.as_mut().unwrap().rows[1];
+    (row.base, row.bases) = (None, None);
+    let mut bench = bench(cx, state);
+    assert!(!bench.draws("task-base-1") && bench.draws("task-base-2"));
 }

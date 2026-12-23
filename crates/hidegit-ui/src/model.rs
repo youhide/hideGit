@@ -256,6 +256,13 @@ impl Model {
         cx.notify();
     }
 
+    /// Says how the diff that is drawn fits. Nobody asked for anything with that.
+    pub fn diff_fits(&mut self, is_narrow: bool, cx: &mut Context<Self>) {
+        let task = self.state.update(Message::DiffFitted { is_narrow });
+        self.start(task);
+        cx.notify();
+    }
+
     /// Introduces a text field, under the name `update` focuses it by.
     ///
     /// Every field has to be introduced, whether or not anything focuses it: this

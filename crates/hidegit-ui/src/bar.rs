@@ -19,37 +19,46 @@ use hidegit_forge::PrRole;
 
 use crate::branches;
 use crate::chrome::{self, TRAFFIC_LIGHTS};
-use crate::components::{Accessible as _, Badge, IconButton};
+use crate::components::{Accessible as _, Cut, IconButton, Tooltip};
 use crate::icons::{Icon, icon};
 use crate::layers;
 use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
 use crate::motion;
-use crate::picker::{Action, List, Picker, Row};
+use crate::picker::{Action, List, Mark, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
 use crate::workspace;
 
 /// How tall the bar is. The window's traffic lights are centred in it.
 pub const HEIGHT: f32 = 52.;
 
-/// Where the repository's cell ends, which is where the left column does.
+/// Where the repository's cell ends, which is where the left column does, if there is room.
 const REPOSITORY_END: f32 = 300.;
-/// The button with the menus, and the room around it.
-const MENUS: f32 = 36.;
+/// The button with the menus, and as much room on one side of it as on the other: the cell
+/// beside it lights up to its edge.
+const MENUS: f32 = 44.;
 const BRANCH_WIDTH: f32 = 230.;
 const SYNC_WIDTH: f32 = 230.;
-/// What those two give up when the window has the caption buttons as well.
+/// How much each of the three gives up of what a narrow window lacks, beside how wide it
+/// is. What the third does can be read to its end where the names are cut.
+const YIELDS: [f32; 3] = [1., 0.75, 0.4];
+/// None of them gets narrower.
 const LEAST: f32 = 140.;
 /// What of the bar is left empty at the least.
 const GRIP: f32 = 48.;
 
-type Dismiss = Box<dyn Fn(&mut App)>;
+/// How wide a panel is, for a name and the branch beside it.
+const PANEL: f32 = 440.;
+
+type Dismiss = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// Which of the bar's panels is open.
 enum Open {
     Repositories(Entity<Picker>),
     Branches(Entity<Picker>),
+    /// The same lists, opened from the button of the pull requests and below it.
+    PullRequests(Entity<Picker>),
     Sync(Entity<Menu>),
     Menus(Entity<Menu>),
 }
@@ -89,7 +98,9 @@ impl Bar {
         }
         let (picker, lists) = match open {
             Open::Repositories(picker) => (picker.clone(), self.repositories(cx)),
-            Open::Branches(picker) => (picker.clone(), self.branches(cx)),
+            Open::Branches(picker) | Open::PullRequests(picker) => {
+                (picker.clone(), self.branches(cx))
+            }
             Open::Sync(_) | Open::Menus(_) => return,
         };
         if lists.is_empty() {
@@ -132,26 +143,25 @@ impl Bar {
                 text.get("repositories.clone").to_owned(),
                 clone,
             ))
-            .action(
-                Action::new(
-                    Icon::Plus,
-                    text.get("command.new-workspace").to_owned() + "…",
-                    gather,
-                )
-                .small(),
-            )
+            .action(Action::new(
+                Icon::Plus,
+                text.get("command.new-workspace").to_owned() + "…",
+                gather,
+            ))
+            .more(text.get("selector.more").to_owned())
+            .width(px(PANEL))
         });
         self.show(picker, Open::Repositories, window, cx);
     }
 
-    /// Opens the branch selector on one of its lists.
+    /// Opens the branch selector on one of its lists, below what stands for it in the bar.
     pub fn open_branches(&mut self, list: usize, window: &mut Window, cx: &mut Context<Self>) {
         let lists = self.branches(cx);
         if lists.is_empty() {
             return;
         }
         // Worktrees and submodules add their names to the row of lists.
-        let width = if lists.len() > 5 { 620. } else { 440. };
+        let width = if lists.len() > 5 { 620. } else { PANEL };
         let text = self.model.read(cx).state().app.text.clone();
         let picker = cx.new(|cx| {
             let mut picker = Picker::new(
@@ -161,11 +171,16 @@ impl Bar {
                 window,
                 cx,
             )
+            .more(text.get("selector.more").to_owned())
             .width(px(width));
             picker.show_list(list, cx);
             picker
         });
-        self.show(picker, Open::Branches, window, cx);
+        let what = match list {
+            branches::PULL_REQUESTS => Open::PullRequests,
+            _ => Open::Branches,
+        };
+        self.show(picker, what, window, cx);
     }
 
     fn show(
@@ -192,6 +207,11 @@ impl Bar {
         let can_push = repo.push_target().is_some();
         let tracks = repo.push_target().is_some_and(|to| !to.set_upstream);
         let push = |force| self.sends(Message::Repo(index, RepoMessage::PushRequested { force }));
+        // Called as in the cell, which does the same.
+        let publishes = match repo.push_target() {
+            Some(to) if to.set_upstream => "sync.publish",
+            _ => "sync.push",
+        };
         let say = |key: &str| text.get(key).to_owned();
         let without = |is_there: bool, key: &str| {
             let key = match (has_remote, can_push) {
@@ -204,7 +224,7 @@ impl Bar {
 
         let mut items = vec![
             MenuItem::new(
-                say("sync.fetch"),
+                say("command.fetch"),
                 self.sends(Message::Repo(index, RepoMessage::FetchRequested)),
             )
             .icon(Icon::Refresh)
@@ -215,7 +235,7 @@ impl Bar {
             )
             .icon(Icon::ArrowDown)
             .off(without(tracks, "menu.why.not-published")),
-            MenuItem::new(say("sync.push"), push(ForceMode::None))
+            MenuItem::new(say(publishes), push(ForceMode::None))
                 .icon(Icon::ArrowUp)
                 .off(without(can_push, "menu.why.not-published")),
             MenuItem::new(say("sync.push.lease"), push(ForceMode::WithLease))
@@ -238,10 +258,7 @@ impl Bar {
                 .separator()
                 .item(add)
         });
-        menu.focus_handle(cx).focus(window, cx);
-        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
-        self.open = Some((Open::Sync(menu), closed));
-        cx.notify();
+        self.show_menu(menu, Open::Sync, window, cx);
     }
 
     /// Opens the menus macOS has at the top of the screen.
@@ -250,10 +267,34 @@ impl Bar {
             let menu = Menu::new(cx);
             menus::popup(&self.model, menu, window, cx)
         });
+        self.show_menu(menu, Open::Menus, window, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        menu: Entity<Menu>,
+        what: fn(Entity<Menu>) -> Open,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = window.focused(cx).map(|focus| focus.downgrade());
         menu.focus_handle(cx).focus(window, cx);
-        let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close(cx));
-        self.open = Some((Open::Menus(menu), closed));
+        let closed = cx.subscribe_in(
+            &menu,
+            window,
+            move |this, _, _: &DismissEvent, window, cx| {
+                if let Some(before) = before.as_ref().and_then(|focus| focus.upgrade()) {
+                    before.focus(window, cx);
+                }
+                this.close(cx);
+            },
+        );
+        self.open = Some((what(menu), closed));
         cx.notify();
+    }
+
+    fn has_open(&self, which: fn(&Open) -> bool) -> bool {
+        self.open.as_ref().is_some_and(|(open, _)| which(open))
     }
 
     fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
@@ -287,17 +328,21 @@ impl Bar {
                     Some(Ok(summary)) => row
                         .detail(workspace::whereabouts(&summary, text))
                         .marks([workspace::mark(&summary, text)]),
-                    Some(Err(error)) => row.detail(workspace::trouble(&error, text)),
+                    // With an empty place for the mark, or this would end further right.
+                    Some(Err(error)) => row.detail(workspace::trouble(&error, text)).marks([None]),
                     None => row,
                 };
                 row.section(section.clone())
             }));
         }
         let is_apart = |path: &std::path::Path| state.workspace_of(path).is_none();
+        // The place of the marks above, for what is before it to end in one line.
+        let no_mark: Vec<Option<Mark>> = state.workspaces.iter().take(1).map(|_| None).collect();
         let open = state.repos.iter().filter(|repo| is_apart(&repo.path));
         rows.extend(open.map(|repo| {
             self.repository(&repo.path, repo.name(), state)
                 .detail(repo.head_label(text))
+                .marks(no_mark.clone())
                 .section(text.get("repositories.section.open").to_owned())
         }));
         let is_open = |path: &std::path::Path| state.repos.iter().any(|repo| repo.path == path);
@@ -307,6 +352,7 @@ impl Bar {
             let folder = path.parent().map(|parent| parent.display().to_string());
             self.repository(path, folder_name(path), state)
                 .detail(folder.unwrap_or_default())
+                .marks(no_mark.clone())
                 .section(text.get("repositories.section.recent").to_owned())
         }));
         vec![List::new(
@@ -359,16 +405,18 @@ impl Bar {
     fn panel(&self, which: fn(&Open) -> bool, window: &Window) -> Option<AnyElement> {
         let (open, _) = self.open.as_ref().filter(|(open, _)| which(open))?;
         let (panel, dismiss): (AnyElement, Dismiss) = match open {
-            Open::Repositories(picker) | Open::Branches(picker) => {
+            Open::Repositories(picker) | Open::Branches(picker) | Open::PullRequests(picker) => {
                 let this = picker.clone();
                 (
                     picker.clone().into_any_element(),
-                    Box::new(move |cx| this.update(cx, |_, cx| cx.emit(DismissEvent))),
+                    Box::new(move |window, cx| {
+                        this.update(cx, |picker, cx| picker.close(window, cx));
+                    }),
                 )
             }
             // A menu closes itself.
             Open::Sync(menu) | Open::Menus(menu) => {
-                (menu.clone().into_any_element(), Box::new(|_| {}))
+                (menu.clone().into_any_element(), Box::new(|_, _| {}))
             }
         };
         let all = window.viewport_size();
@@ -383,7 +431,9 @@ impl Bar {
                             .w(all.width)
                             .h(all.height)
                             .occlude()
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| dismiss(cx)),
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                dismiss(window, cx)
+                            }),
                     ),
                 ))
                 .child(
@@ -436,11 +486,23 @@ fn then_push(ahead: usize) -> &'static str {
     }
 }
 
-/// What the third cell says instead of the next step.
-fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
-    let heard = how_far.clone();
-    let how_far = div().truncate().text_xs().child(how_far);
-    let what_it_is = div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD);
+/// What the third cell says instead of the next step. `count` is how far it is in numbers,
+/// which stay when the words before them are cut.
+fn under_way(phase: String, count: Option<String>, what: String, theme: Theme) -> Stateful<Div> {
+    let heard = match &count {
+        Some(count) => format!("{phase} {count}"),
+        None => phase.clone(),
+    };
+    let how_far = div()
+        .flex()
+        .gap_1()
+        .text_xs()
+        .text_color(theme.muted)
+        .child(Cut::new("phase", phase).min_w_0())
+        .children(count.map(|count| {
+            let count = div().flex_none().child(count);
+            count.debug_selector(|| "bar-count".into())
+        }));
     div()
         .id("bar-running")
         .debug_selector(|| "bar-running".into())
@@ -457,20 +519,30 @@ fn under_way(how_far: String, what: String, theme: Theme) -> Stateful<Div> {
         .gap_2p5()
         .child(motion::spinner(px(16.), theme.accent))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(how_far.text_color(theme.muted))
-                .child(what_it_is.child(what)),
+            div().flex_1().min_w_0().child(how_far).child(
+                Cut::new("what", what)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD),
+            ),
         )
 }
 
-/// Two lines beside an icon, the whole height of the bar.
+/// Where a cell of the bar is. A press there is not one on the title bar, and the cell
+/// has had it by then: what it opens gives the keyboard back to it.
+fn place() -> Div {
+    div()
+        .relative()
+        .h_full()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// Two lines beside an icon, the whole height of the bar. `is_open` when what it opens is.
 fn cell(
     id: impl Into<ElementId>,
     glyph: Icon,
     above: SharedString,
     name: SharedString,
+    is_open: bool,
     theme: Theme,
 ) -> Stateful<Div> {
     let id = id.into();
@@ -491,9 +563,9 @@ fn cell(
         .border_color(gpui::transparent_black())
         .focus_visible(move |style| style.border_color(theme.accent))
         .cursor_pointer()
+        .when(is_open, |cell| cell.bg(theme.hover))
         .hover(move |style| style.bg(theme.hover))
-        // A press on a cell is not a press on the title bar.
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .active(move |style| style.bg(theme.border))
         .child(icon(glyph, px(16.), theme.muted))
         .child(
             div()
@@ -501,19 +573,11 @@ fn cell(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .child(Cut::new("above", above).text_xs().text_color(theme.muted))
                 .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.muted)
-                        .child(above),
-                )
-                .child(
-                    div()
-                        .truncate()
+                    Cut::new("name", name)
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
+                        .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
 }
@@ -528,7 +592,7 @@ impl Bar {
             .w(px(MENUS))
             .flex()
             .items_center()
-            .justify_end()
+            .justify_center()
             .child(
                 div()
                     // The field being typed in keeps the keyboard, or there
@@ -537,13 +601,20 @@ impl Bar {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         IconButton::new("bar-menus", Icon::Menu, label.to_owned())
-                            .open(self.open.is_some())
+                            .open(self.has_open(|open| matches!(open, Open::Menus(_))))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
                             ),
                     ),
             )
-            .children(self.panel(|open| matches!(open, Open::Menus(_)), window))
+            // Below the button, and not below the room around it.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px((MENUS - 28.) / 2.))
+                    .children(self.panel(|open| matches!(open, Open::Menus(_)), window)),
+            )
     }
 
     fn repository_cell(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -571,17 +642,17 @@ impl Bar {
         } else {
             0.
         };
-        div()
-            .relative()
-            .flex_none()
-            .h_full()
+        place()
+            .flex_shrink(YIELDS[0])
             .w(px(REPOSITORY_END - before))
+            .min_w(px(LEAST))
             .child(
                 cell(
                     "bar-repository",
                     Icon::Folder,
                     above.into(),
                     name.into(),
+                    self.has_open(|open| matches!(open, Open::Repositories(_))),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
@@ -603,10 +674,8 @@ impl Bar {
             Head::Unborn { name } => ("bar.branch.unborn", name.short.clone()),
             _ => (branch_caption(repo.state), repo.head_label(text)),
         };
-        div()
-            .relative()
-            .flex_shrink(1.)
-            .h_full()
+        place()
+            .flex_shrink(YIELDS[1])
             .w(px(BRANCH_WIDTH))
             .min_w(px(LEAST))
             .border_l_1()
@@ -617,6 +686,7 @@ impl Bar {
                     Icon::Branch,
                     text.get(caption).to_owned().into(),
                     label.into(),
+                    self.has_open(|open| matches!(open, Open::Branches(_))),
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
@@ -646,10 +716,8 @@ impl Bar {
                 .next_step(index, repo, text, theme, cx)
                 .into_any_element(),
         };
-        div()
-            .relative()
-            .flex_shrink(1.)
-            .h_full()
+        place()
+            .flex_shrink(YIELDS[2])
             .w(px(SYNC_WIDTH))
             .min_w(px(LEAST))
             .border_x_1()
@@ -661,7 +729,7 @@ impl Bar {
     /// Something that is done here, takes a while, and is not stopped half way.
     fn working(what: &str, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
         let above = text.get("operation.working").to_owned();
-        under_way(above, what.to_owned(), theme).child(motion::progress(
+        under_way(above, None, what.to_owned(), theme).child(motion::progress(
             "bar-progress",
             None,
             theme.accent,
@@ -703,6 +771,8 @@ impl Bar {
                 text,
             )))),
         };
+        let is_open = self.has_open(|open| matches!(open, Open::Sync(_)));
+        let more = SharedString::from(text.get("sync.more").to_owned());
         div()
             .h_full()
             .flex()
@@ -712,9 +782,12 @@ impl Bar {
                     glyph,
                     above.into(),
                     sync.label(text).into(),
+                    false,
                     theme,
                 )
                 .flex_1()
+                // It opens nothing, so the keyboard stays where it is.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| act(window, cx)),
             )
             .child(
@@ -722,7 +795,7 @@ impl Bar {
                     .id("bar-sync-more")
                     .debug_selector(|| "bar-sync-more".into())
                     .role(Role::Button)
-                    .aria_label(text.get("sync.more").to_owned())
+                    .aria_label(more.clone())
                     .tab_index(0)
                     .flex_none()
                     .h_full()
@@ -735,7 +808,12 @@ impl Bar {
                     .focus_visible(move |style| style.border_color(theme.accent))
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.hover))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .active(move |style| style.bg(theme.border))
+                    .map(|arrow| match is_open {
+                        true => arrow.bg(theme.hover),
+                        false => arrow
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(more.clone())).into()),
+                    })
                     .on_click(cx.listener(|this, _, window, cx| this.open_sync(window, cx)))
                     .child(icon(Icon::ChevronDown, px(12.), theme.muted)),
             )
@@ -750,7 +828,8 @@ impl Bar {
         theme: Theme,
     ) -> impl IntoElement + use<> {
         let cancel = self.sends(Message::Repo(index, RepoMessage::OperationCancelled));
-        under_way(operation.detail(text), operation.label.clone(), theme)
+        let (phase, count) = operation.how_far(text);
+        under_way(phase, count, operation.label.clone(), theme)
             .child(
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -770,7 +849,12 @@ impl Bar {
             ))
     }
 
-    fn right_side(&self, state: &State, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn right_side(
+        &self,
+        state: &State,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let text = &state.text;
         let button = |id, glyph, key: &str, message| {
             let act = self.sends(message);
@@ -784,13 +868,18 @@ impl Bar {
                 .filter(|pr| pr.primary_role() == Some(PrRole::Reviewer))
                 .count()
         });
-        div()
+        let label = match waiting {
+            0 => text.get("selector.pull-requests").to_owned(),
+            _ => text
+                .plural(waiting, "bar.pull-requests.one", "bar.pull-requests.other")
+                .replace("{count}", &waiting.to_string()),
+        };
+        place()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
             .px_2()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(button(
                 "bar-search",
                 Icon::Search,
@@ -798,19 +887,19 @@ impl Bar {
                 Message::PaletteRequested,
             ))
             .when(active(state).is_some(), |row| {
+                let button = IconButton::new("bar-pull-requests", Icon::PullRequest, label)
+                    .count((waiting > 0).then_some(waiting))
+                    .open(self.has_open(|open| matches!(open, Open::PullRequests(_))));
+                let button = button.on_click(cx.listener(|this, _, window, cx| {
+                    this.open_branches(branches::PULL_REQUESTS, window, cx);
+                }));
                 row.child(
-                    IconButton::new(
-                        "bar-pull-requests",
-                        Icon::PullRequest,
-                        text.get("selector.pull-requests").to_owned(),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_branches(branches::PULL_REQUESTS, window, cx);
-                    })),
+                    place()
+                        .flex()
+                        .items_center()
+                        .child(button)
+                        .children(self.panel(|open| matches!(open, Open::PullRequests(_)), window)),
                 )
-            })
-            .when(waiting > 0, |row| {
-                row.child(Badge::new(waiting.to_string()))
             })
             .child(button(
                 "bar-settings",
@@ -823,7 +912,11 @@ impl Bar {
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((Open::Repositories(picker) | Open::Branches(picker), _)) = &self.open {
+        if let Some((
+            Open::Repositories(picker) | Open::Branches(picker) | Open::PullRequests(picker),
+            _,
+        )) = &self.open
+        {
             let handle = picker.focus_handle(cx);
             self.model.update(cx, |model, cx| {
                 model.field("hidegit-picker-field", &handle, window, cx);
@@ -857,7 +950,7 @@ impl Render for Bar {
             )
             // However narrow the window is, there is something to move it by.
             .child(div().flex_1().min_w(px(GRIP)))
-            .child(self.right_side(state, cx))
+            .child(self.right_side(state, window, cx))
             .children(chrome::captions(window, theme, &state.text))
     }
 }

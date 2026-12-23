@@ -1,6 +1,8 @@
 //! Each control, driven through GPUI's own event path: a press lands where the
 //! control was drawn, and a key goes through the focus and the key bindings.
 
+use std::time::Duration;
+
 use gpui::{
     App, Context, DismissEvent, Entity, Focusable as _, KeyBinding, KeyUpEvent, Keystroke,
     Modifiers, Render, SharedString, Subscription, TestAppContext, VisualTestContext, Window,
@@ -85,6 +87,28 @@ fn a_button_answers_the_pointer_and_the_keyboard(cx: &mut TestAppContext) {
         keystroke: Keystroke::parse("enter").expect("a key"),
     });
     assert_eq!(said(&view, cx), ["go", "go"], "Enter presses it too");
+}
+
+#[gpui::test]
+fn a_button_that_copies_says_so_for_a_moment(cx: &mut TestAppContext) {
+    let (view, cx) = bench(cx, |_, cx| {
+        let this = cx.entity();
+        Button::new("copy", "Copy details")
+            .copies("Copied")
+            .on_click(move |_, _, cx| Bench::say(&this, "copy", cx))
+            .into_any_element()
+    });
+    let before = cx.debug_bounds("copy");
+    assert!(cx.debug_bounds("copy-copied").is_none());
+    click(cx, "copy");
+    cx.run_until_parked();
+    assert_eq!(said(&view, cx), ["copy"]);
+    assert!(cx.debug_bounds("copy-copied").is_some());
+    assert_eq!(cx.debug_bounds("copy"), before, "and is as wide as it was");
+
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("copy-copied").is_none());
 }
 
 #[gpui::test]

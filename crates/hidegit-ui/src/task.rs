@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, Focusable as _, IntoElement, Pixels, Point,
-    Render, Role, SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -20,14 +20,16 @@ use hidegit_forge::PullRequest;
 
 use crate::bar::sends;
 use crate::changes::{mark, split, what_happened};
-use crate::components::{Button, Checkbox, Checked, IconButton, Reads as _};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _, worded,
+};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::pull_request::{checks, review};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
-use crate::workspace::beside;
+use crate::workspace::{beside, one_line};
 
 const ROW: f32 = 28.;
 
@@ -152,6 +154,37 @@ impl TaskView {
         self.body.update(cx, |field, cx| field.set_text(&body, cx));
     }
 
+    fn is_open(&self, part: usize, file: usize, cx: &App) -> bool {
+        let of = &self.parts[part];
+        let open = self.workspace(cx).and_then(|one| one.doing.open.as_ref());
+        open.is_some_and(|open| open.member == of.path && open.file == of.files[file].path)
+    }
+
+    /// Opens the file `by` files from the one that is open, or the first one. The names of
+    /// the repositories between them are passed over.
+    pub(crate) fn step(&self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.lines.iter().enumerate();
+        let files = lines.filter_map(|(line, what)| match *what {
+            Line::File(part, file) => Some((line, part, file)),
+            Line::Part(_) | Line::Pull(_) => None,
+        });
+        let files: Vec<_> = files.collect();
+        let Some(last) = files.len().checked_sub(1) else {
+            return;
+        };
+        let mut all = files.iter();
+        let open = all.position(|(_, part, file)| self.is_open(*part, *file, cx));
+        let to = open.map_or(0, |at| at.saturating_add_signed(by as isize).min(last));
+        if open == Some(to) {
+            return;
+        }
+        let (line, part, file) = files[to];
+        self.scroll.scroll_to_item(line, ScrollStrategy::Nearest);
+        let of = &self.parts[part];
+        let show = TaskMessage::FileOpened(of.path.clone(), of.files[file].row);
+        sends(&self.model, show.into())(window, cx);
+    }
+
     /// The other tasks, and a new one.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
@@ -161,13 +194,15 @@ impl TaskView {
         let item = |label: String, message: TaskMessage| {
             MenuItem::new(label, sends(&self.model, message.into()))
         };
+        let on_screen = self.branch.as_ref().map(|(branch, _)| branch);
         let tasks = state.tasks(workspace).into_iter();
         let tasks = tasks.map(|task| {
+            let is_shown = Some(&task.branch) == on_screen;
             let shown = TaskMessage::Shown(task.branch.clone());
-            item(task.branch, shown).icon(Icon::Branch)
+            item(task.branch, shown).icon(if is_shown { Icon::Check } else { Icon::Branch })
         });
         let tasks: Vec<_> = tasks.collect();
-        let start = state.text.get("command.start-task").to_owned() + "…";
+        let start = state.text.get("task.more").to_owned() + "…";
         let start = item(start, TaskMessage::StartAsked).icon(Icon::Plus);
         let is_connected = state.forge.is_connected();
         let again = state.text.get("pulls.again").to_owned();
@@ -269,7 +304,7 @@ impl TaskView {
             .children(signs.into_iter().map(|(glyph, tone, _)| {
                 icon(glyph, px(12.), crate::pull_request::ink(tone, &theme))
             }))
-            .child(div().flex_1().min_w_0().truncate().child(said))
+            .child(Cut::new("said", said).flex_1().min_w_0())
     }
 
     fn file(
@@ -283,8 +318,7 @@ impl TaskView {
         let of = &self.parts[part];
         let file = &of.files[at];
         let text = &self.model.read(cx).state().app.text;
-        let open = self.workspace(cx).and_then(|one| one.doing.open.as_ref());
-        let is_open = open.is_some_and(|open| open.member == of.path && open.file == file.path);
+        let is_open = self.is_open(part, at, cx);
         // With something staged, the rest stays where it is.
         let what = of.what.as_ref().filter(|_| of.is_chosen);
         let is_taken = what.is_some_and(|what| what.paths.contains(&file.path));
@@ -308,6 +342,7 @@ impl TaskView {
             .role(Role::ListBoxOption)
             .aria_label(heard)
             .aria_selected(is_open)
+            .when(is_open, |row| row.aria_active_descendant())
             .h(px(ROW))
             .w_full()
             .pl(px(36.))
@@ -322,20 +357,23 @@ impl TaskView {
             })
             .on_click(move |_, window, cx| show(window, cx))
             .child(
-                div()
+                Cut::new("path", file.path.display().to_string())
                     .flex_1()
                     .min_w_0()
-                    .flex()
                     .when(!is_taken, |path| path.text_color(theme.muted))
-                    .children(folder.map(|folder| {
+                    .drawn(
                         div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .child(folder)
-                    }))
-                    .child(div().flex_none().max_w_full().truncate().child(name)),
+                            .flex()
+                            .children(folder.map(|folder| {
+                                div()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted)
+                                    .child(folder)
+                            }))
+                            .child(div().flex_none().max_w_full().truncate().child(name)),
+                    ),
             )
             .child(div().flex_none().text_xs().text_color(color).child(letter))
     }
@@ -347,10 +385,10 @@ impl TaskView {
         let count = self.parts.len();
         let many = text.fill("task.repositories", &[("count", &count)]);
         let more = match others {
-            0 => "task.more",
-            _ => "task.others",
+            0 => text.get("task.more"),
+            _ => text.plural(others, "task.others.one", "task.others.other"),
         };
-        let more = text.fill(more, &[("count", &others)]);
+        let more = more.replace("{count}", &others.to_string());
         div()
             .flex_none()
             .px_3()
@@ -365,19 +403,18 @@ impl TaskView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().reads("task-branch", branch))
+                    .child(one_line("task-branch", branch))
                     .child(
-                        div()
+                        one_line("task-count", many)
                             .text_xs()
-                            .text_color(theme.muted)
-                            .reads("task-count", many),
+                            .text_color(theme.muted),
                     ),
             )
             .child(
                 IconButton::new("task-more", Icon::ChevronDown, more)
                     .open(self.menu.is_some())
-                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                        this.open_menu(event.position(), window, cx);
+                    .opens(cx.processor(|this, below, window, cx| {
+                        this.open_menu(below, window, cx);
                     })),
             )
     }
@@ -389,7 +426,10 @@ impl TaskView {
         let say = |key: &str| text.get(key).to_owned();
         let is_idle = !workspace.is_under_way();
         let count = state.plan(workspace).map_or(0, |plan| plan.parts.len());
-        let label = text.plural(count, "task.commit.one", "task.commit.other");
+        let label = match count {
+            0 => text.get("task.nothing-to-commit"),
+            _ => text.plural(count, "task.commit.one", "task.commit.other"),
+        };
         let label = label.replace("{count}", &count.to_string());
         let ready = count > 0 && is_idle && workspace.doing.draft.is_ready();
         let is_any = self.parts.iter().any(|part| part.is_chosen);
@@ -397,9 +437,24 @@ impl TaskView {
             let send = sends(&self.model, message.into());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| send(window, cx)
         };
-        let model = self.model.clone();
         let sign_off = SharedString::from(say("commit.sign-off"));
         let is_signed = workspace.doing.draft.sign_off;
+        let sign = || {
+            let toggled = TaskMessage::SignOffToggled(!is_signed);
+            sends(&self.model, toggled.into())
+        };
+        let (tick, words) = (sign(), sign());
+        let sign_off = worded(
+            "task-sign-off-words",
+            Checkbox::new(
+                "task-sign-off",
+                sign_off.clone(),
+                if is_signed { Checked::Yes } else { Checked::No },
+                move |_, window, cx| tick(window, cx),
+            ),
+            sign_off,
+            words,
+        );
         div()
             .debug_selector(|| "task-composer".into())
             .flex_none()
@@ -415,21 +470,15 @@ impl TaskView {
                 div()
                     .px_1()
                     .flex()
-                    .items_center()
-                    .gap_1p5()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(Checkbox::new(
-                        "task-sign-off",
-                        sign_off.clone(),
-                        if is_signed { Checked::Yes } else { Checked::No },
-                        move |now, window, cx| {
-                            let toggled = TaskMessage::SignOffToggled(now);
-                            sends(&model, toggled.into())(window, cx);
-                        },
-                    ))
-                    .child(sign_off),
+                    .child(sign_off.debug_selector(|| "task-sign-off-words".into())),
             )
+            .children((!is_any).then(|| {
+                let said = div().px_1().text_xs().text_color(theme.muted);
+                said.reads("task-lacks", say("task.lacks.repository"))
+                    .announced()
+            }))
             .child(
                 Button::new("task-commit", label)
                     .primary()
@@ -438,11 +487,13 @@ impl TaskView {
                     .on_click(press(TaskMessage::CommitAsked)),
             )
             .child(
+                // One below the other where the column is narrow.
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
-                        div().flex_1().child(
+                        div().flex_auto().max_w_full().child(
                             Button::new("task-push", say("task.push"))
                                 .icon(Icon::ArrowUp)
                                 .full_width()
@@ -451,11 +502,11 @@ impl TaskView {
                         ),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_auto().max_w_full().child(
                             Button::new("task-pulls", say("pulls.ask"))
                                 .icon(Icon::PullRequest)
                                 .full_width()
-                                .disabled(!is_idle)
+                                .disabled(!is_idle || !is_any)
                                 .on_click(press(TaskMessage::Pulls(PullsMessage::Asked))),
                         ),
                     ),

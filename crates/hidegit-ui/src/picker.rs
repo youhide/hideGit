@@ -2,31 +2,74 @@
 //! lists, and what else can be done underneath.
 //!
 //! The repository list and the branch selector are both this. The keyboard stays
-//! in the search field throughout: up and down move through the rows, Enter
-//! takes one, Escape closes.
+//! in the search field: up and down move through the rows, Enter takes one, and
+//! Escape clears the field and then closes. Tab goes through the panel's own
+//! controls and does not leave it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    MouseButton, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, anchored, deferred, div, point, prelude::*, px, relative,
-    uniform_list,
+    App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, MouseButton, Pixels, Point, Render, Role, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, WeakFocusHandle, Window, actions, anchored, canvas,
+    deferred, div, point, prelude::*, px, relative, uniform_list,
 };
+use hidegit_app::keyboard::key::{Key, Named};
+use hidegit_app::shortcuts;
 
 use crate::components::{
-    Accessible as _, Button, IconButton, Reads as _, Segmented, Tone, Tooltip, caption, spoken,
+    Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, Tone, Tooltip, caption,
+    marked, spoken,
 };
 use crate::icons::{Icon, icon};
+use crate::keys::Press;
 use crate::menu::Menu;
+use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::ActiveTheme;
 
-type OnChoose = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
+type OnChoose = Rc<dyn Fn(&mut Window, &mut App)>;
 type FillMenu = Rc<dyn Fn(Menu) -> Menu>;
 
+const KEY_CONTEXT: &str = "Picker";
+
+actions!(
+    picker,
+    [
+        /// Moves to the next control of the panel.
+        Next,
+        /// Moves to the previous control of the panel.
+        Previous,
+        /// Marks the next row, from a control that is not the field.
+        Down,
+        /// Marks the previous row, from a control that is not the field.
+        Up,
+        /// Clears the search, or closes the panel.
+        Dismiss,
+        /// Opens the menu of the row that is marked.
+        OpenMenu
+    ]
+);
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    let picker = Some(KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("tab", Next, picker),
+        KeyBinding::new("shift-tab", Previous, picker),
+        KeyBinding::new("down", Down, picker),
+        KeyBinding::new("up", Up, picker),
+        KeyBinding::new("escape", Dismiss, picker),
+        KeyBinding::new("shift-f10", OpenMenu, picker),
+        KeyBinding::new("menu", OpenMenu, picker),
+    ]);
+}
+
 const ROW: f32 = 30.;
-const MOST_ROWS: f32 = 12.;
+/// The button at the end of a row, with what else can be done.
+const MORE: f32 = 20.;
+/// The last is cut in half where there are more, which says so.
+const MOST_ROWS: f32 = 11.5;
 
 /// One thing that can be found.
 #[must_use]
@@ -61,7 +104,7 @@ impl Row {
     pub fn new(
         icon: Icon,
         label: impl Into<SharedString>,
-        on_choose: impl Fn(&mut Window, &mut gpui::App) + 'static,
+        on_choose: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             label: label.into(),
@@ -185,7 +228,7 @@ impl Action {
     pub fn new(
         icon: Icon,
         label: impl Into<SharedString>,
-        on_choose: impl Fn(&mut Window, &mut gpui::App) + 'static,
+        on_choose: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             label: label.into(),
@@ -224,14 +267,25 @@ pub struct Picker {
     /// Which list is shown.
     at: usize,
     lines: Vec<Line>,
-    /// The highlighted line, always a row that can be chosen.
+    /// The highlighted line, always a row that can be chosen or has a menu.
     selected: Option<usize>,
+    /// Whether it was the pointer that marked it, which takes the mark along.
+    is_pointed: bool,
+    /// Where that line is in the window.
+    place: Rc<Cell<Bounds<Pixels>>>,
     actions: Vec<Action>,
     nothing_matches: SharedString,
+    /// What the button at the end of a row is called.
+    more: SharedString,
     width: Pixels,
     scroll: UniformListScrollHandle,
     menu: Option<(Entity<Menu>, Subscription)>,
+    /// All of the panel, which Tab stays in.
+    focus: FocusHandle,
+    /// What had the keyboard before: the button it was opened with.
+    before: Option<WeakFocusHandle>,
     _filter: Subscription,
+    _focus: Subscription,
 }
 
 impl std::fmt::Debug for Picker {
@@ -247,7 +301,7 @@ impl EventEmitter<DismissEvent> for Picker {}
 
 /// Focus the picker as soon as it is created: it has no keyboard until then.
 impl Focusable for Picker {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.filter.focus_handle(cx)
     }
 }
@@ -267,7 +321,7 @@ impl Picker {
                     this.selected = None;
                     this.refresh(cx);
                     if !this.filter.read(cx).text().is_empty() {
-                        this.step(true, cx);
+                        this.mark_first(cx);
                     }
                 }
                 TextFieldEvent::Confirmed => {
@@ -275,21 +329,32 @@ impl Picker {
                         this.choose(line, window, cx);
                     }
                 }
-                TextFieldEvent::Cancelled => cx.emit(DismissEvent),
+                TextFieldEvent::Cancelled => this.back_out(window, cx),
                 TextFieldEvent::Blurred => {}
             });
+        let focus = cx.focus_handle();
+        // A press beside its controls, or one of them that is gone.
+        let caught = cx.on_focus(&focus, window, |this, window, cx| {
+            this.filter.focus_handle(cx).focus(window, cx);
+        });
         let mut this = Self {
             filter,
             lists,
             at: 0,
             lines: Vec::new(),
             selected: None,
+            is_pointed: false,
+            place: Rc::default(),
             actions: Vec::new(),
             nothing_matches: nothing_matches.into(),
+            more: SharedString::default(),
             width: px(360.),
             scroll: UniformListScrollHandle::new(),
             menu: None,
+            focus,
+            before: window.focused(cx).map(|focus| focus.downgrade()),
             _filter: subscription,
+            _focus: caught,
         };
         this.refresh(cx);
         this
@@ -298,6 +363,13 @@ impl Picker {
     #[must_use]
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Names the button of a row that has a menu.
+    #[must_use]
+    pub fn more(mut self, label: impl Into<SharedString>) -> Self {
+        self.more = label.into();
         self
     }
 
@@ -313,7 +385,7 @@ impl Picker {
         self.lists = lists;
         self.at = self.at.min(self.lists.len().saturating_sub(1));
         self.refresh(cx);
-        if self.selected.is_some_and(|line| !self.can_choose(line)) {
+        if self.selected.is_some_and(|line| !self.can_mark(line)) {
             self.selected = None;
         }
     }
@@ -365,7 +437,43 @@ impl Picker {
         self.row_at(line).is_some_and(|row| !row.disabled)
     }
 
-    /// Moves the highlight to the next row that can be chosen, wrapping.
+    /// Whether there is something to do with it, if only in its menu.
+    fn can_mark(&self, line: usize) -> bool {
+        let row = self.row_at(line);
+        row.is_some_and(|row| !row.disabled || row.menu.is_some())
+    }
+
+    /// Marks what Enter takes after something was typed.
+    fn mark_first(&mut self, cx: &mut Context<Self>) {
+        let mut all = 0..self.lines.len();
+        match all.find(|line| self.can_choose(*line)) {
+            Some(first) => self.mark(first, cx),
+            None => self.step(true, cx),
+        }
+    }
+
+    /// The pointer is not over the rows any more: Enter would take one that nobody
+    /// looks at. With something typed there is one to take again.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if !self.is_pointed || self.menu.is_some() {
+            return;
+        }
+        self.is_pointed = false;
+        self.selected = None;
+        if !self.filter.read(cx).text().is_empty() {
+            self.mark_first(cx);
+        }
+        cx.notify();
+    }
+
+    fn mark(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.selected = Some(line);
+        self.is_pointed = false;
+        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    /// Moves the highlight to the next row there is something to do with, wrapping.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let count = self.lines.len();
         let start = match (self.selected, forward) {
@@ -382,11 +490,9 @@ impl Picker {
                     (start + count - i) % count
                 }
             })
-            .find(|line| self.can_choose(*line));
+            .find(|line| self.can_mark(*line));
         if let Some(next) = next {
-            self.selected = Some(next);
-            self.scroll.scroll_to_item(next, ScrollStrategy::Center);
-            cx.notify();
+            self.mark(next, cx);
         }
     }
 
@@ -397,10 +503,78 @@ impl Picker {
         self.leave(row.on_choose.clone(), window, cx);
     }
 
+    /// Closes, and gives the keyboard back to what had it.
+    pub(crate) fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.before.as_ref().and_then(WeakFocusHandle::upgrade);
+        if let Some(before) = before {
+            before.focus(window, cx);
+        }
+        cx.emit(DismissEvent);
+    }
+
+    /// One step back: what is typed goes first, and then the panel.
+    fn back_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter.read(cx).text().is_empty() {
+            return self.close(window, cx);
+        }
+        self.filter.update(cx, |filter, cx| filter.set_text("", cx));
+        self.selected = None;
+        self.refresh(cx);
+        self.filter.focus_handle(cx).focus(window, cx);
+    }
+
+    /// To the next control of the panel, and never to one behind it.
+    fn turn(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // As many as could be in the way: the window's own controls.
+        for _ in 0..256 {
+            if forward {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+            if self.focus.contains_focused(window, cx) && !self.focus.is_focused(window) {
+                return;
+            }
+        }
+    }
+
+    /// Back to the field and on to a row, from another control of the panel.
+    fn step_from(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.focus_handle(cx).focus(window, cx);
+        self.step(forward, cx);
+    }
+
+    /// A key that is a shortcut of the window. It would change what is behind the panel.
+    fn hear(&self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        let is_ours = match shortcuts::parse(&press.0) {
+            Some((_, modifiers)) if modifiers.command() => false,
+            // They press the button that has the keyboard.
+            Some((Key::Named(Named::Enter | Named::Space), _)) => false,
+            _ => !self.filter.read(cx).is_focused(window),
+        };
+        if !is_ours {
+            cx.propagate();
+        }
+    }
+
     /// Closes, and then does `what`: it may open something in the same place.
     fn leave(&self, what: OnChoose, window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
+        self.close(window, cx);
         window.defer(cx, move |window, cx| what(window, cx));
+    }
+
+    /// Opens the menu of the marked row under it, below the button for it.
+    fn open_below(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(line) = self.selected {
+            let row = self.place.get();
+            let at = point(row.right() - px(MORE + 8.), row.bottom());
+            self.open_menu(line, at, window, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     fn open_menu(
@@ -418,7 +592,7 @@ impl Picker {
         let closed = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
             this.menu = None;
             if menu.read(cx).was_chosen() {
-                cx.emit(DismissEvent);
+                this.close(window, cx);
             } else {
                 this.filter.focus_handle(cx).focus(window, cx);
             }
@@ -444,6 +618,7 @@ impl Picker {
             Line::Row(row) => &self.rows()[*row],
         };
         let has_menu = row.menu.is_some();
+        let is_marked = self.selected == Some(line);
         // What is at the end stays in one column when only some have one.
         let is_apart = !has_menu && self.rows().iter().any(|row| row.menu.is_some());
         let group = SharedString::from(format!("row-{line}"));
@@ -463,21 +638,30 @@ impl Picker {
             .items_center()
             .gap_2()
             .rounded_md()
-            .when(self.selected == Some(line), |this| this.bg(theme.hover))
+            .when(is_marked, |this| {
+                let place = self.place.clone();
+                let measured = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {});
+                marked(this, theme).child(measured.absolute().top_0().left_0().size_full())
+            })
+            .when(self.can_mark(line), |this| {
+                this.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.selected != Some(line) {
+                        this.selected = Some(line);
+                        this.is_pointed = true;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(!row.disabled, |this| {
                 this.cursor_pointer()
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.selected != Some(line) {
-                            this.selected = Some(line);
-                            cx.notify();
-                        }
-                    }))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(line, window, cx)))
             })
             .when(has_menu, |this| {
                 this.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        // The panel would take the keyboard from the menu.
+                        window.prevent_default();
                         this.open_menu(line, event.position, window, cx);
                     }),
                 )
@@ -492,22 +676,19 @@ impl Picker {
                 },
             ))
             .child(
-                div()
+                Cut::new("label", row.label.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .when(row.disabled && !row.current, |label| {
                         label.text_color(theme.muted)
-                    })
-                    .child(row.label.clone()),
+                    }),
             )
+            // The name is what somebody looks for, so it gets more of the row.
             .children(row.detail.clone().map(|detail| {
-                div()
-                    .max_w(relative(0.55))
-                    .truncate()
+                Cut::new("detail", detail)
+                    .max_w(relative(0.42))
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(detail)
             }))
             .children(row.marks.iter().map(|mark| {
                 let place = div().flex_none().size(px(14.));
@@ -532,24 +713,37 @@ impl Picker {
                     ))
                     .into_any_element()
             }))
-            .when(is_apart, |this| this.child(div().flex_none().w(px(20.))))
+            .when(is_apart, |this| this.child(div().flex_none().w(px(MORE))))
             .when(has_menu, |this| {
                 this.child(
                     div()
                         .id(("picker-more", line))
                         .debug_selector(|| format!("picker-more-{line}"))
-                        .size(px(20.))
+                        .role(Role::Button)
+                        .aria_label(self.more.clone())
+                        .when(self.menu.is_none() && !self.more.is_empty(), |more| {
+                            let label = self.more.clone();
+                            more.tooltip(move |_, cx| {
+                                cx.new(|_| Tooltip::new(label.clone())).into()
+                            })
+                        })
+                        .size(px(MORE))
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
                         .rounded_sm()
-                        .invisible()
-                        .group_hover(group, |more| more.visible())
+                        .when(!is_marked, |more| {
+                            more.invisible().group_hover(group, |more| more.visible())
+                        })
                         .hover(|more| more.bg(theme.divider))
                         .on_click(
                             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 cx.stop_propagation();
+                                // The pointer marked it on its way here.
+                                if this.selected == Some(line) {
+                                    return this.open_below(window, cx);
+                                }
                                 this.open_menu(line, event.position(), window, cx);
                             }),
                         )
@@ -568,7 +762,7 @@ fn heard(row: &Row) -> String {
 }
 
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let this = cx.entity();
         let count = self.lines.len();
@@ -593,6 +787,15 @@ impl Render for Picker {
             .id("picker")
             .debug_selector(|| "picker".into())
             .role(Role::Dialog)
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &Next, window, cx| this.turn(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Previous, window, cx| this.turn(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Down, window, cx| this.step_from(true, window, cx)))
+            .on_action(cx.listener(|this, _: &Up, window, cx| this.step_from(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.back_out(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_below(window, cx)))
+            .on_action(cx.listener(|this, press: &Press, window, cx| this.hear(press, window, cx)))
             .when_some(self.lists.get(self.at), |panel, list| {
                 panel.aria_label(list.name.clone())
             })
@@ -652,9 +855,16 @@ impl Render for Picker {
                     }),
             )
             .when(count > 0, |panel| {
+                let bar = scroll::bar("picker-bar", self.scroll.clone(), theme, window, cx);
                 panel.child(
                     div()
                         .id("picker-list")
+                        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                            if !over {
+                                this.left(cx);
+                            }
+                        }))
+                        .relative()
                         .role(Role::ListBox)
                         .aria_size_of_set(count)
                         .child(
@@ -667,7 +877,8 @@ impl Render for Picker {
                             )
                             .track_scroll(&self.scroll)
                             .h(height),
-                        ),
+                        )
+                        .child(bar),
                 )
             })
             .when(count == 0, |panel| {
@@ -693,9 +904,7 @@ impl Render for Picker {
                             let this = this.clone();
                             let (what, stays) = (action.on_choose.clone(), action.stays);
                             let choose =
-                                move |_: &gpui::ClickEvent,
-                                      window: &mut Window,
-                                      cx: &mut gpui::App| {
+                                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                                     let what = what.clone();
                                     if stays {
                                         return what(window, cx);
@@ -708,8 +917,9 @@ impl Render for Picker {
                                 return button.on_click(choose).into_any_element();
                             }
                             let button = Button::new(id, label).icon(action.icon).full_width();
+                            // By what each has to say, where equal shares would cut it.
                             div()
-                                .flex_1()
+                                .flex_auto()
                                 .min_w_0()
                                 .child(button.on_click(choose))
                                 .into_any_element()
@@ -719,7 +929,7 @@ impl Render for Picker {
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
 }
-/// `picker` below what was drawn at `bounds`, over everything else.
+/// `picker` below what was drawn at `bounds`, over everything else, a dialog included.
 pub(crate) fn dropped(
     picker: &Entity<Picker>,
     bounds: Bounds<Pixels>,
@@ -731,16 +941,17 @@ pub(crate) fn dropped(
     // A press beside it closes it, and does nothing else.
     let ground = div().w(all.width).h(all.height).occlude().on_mouse_down(
         MouseButton::Left,
-        move |_, _, cx| {
-            dismissed.update(cx, |_, cx| cx.emit(DismissEvent));
+        move |_, window, cx| {
+            dismissed.update(cx, |picker, cx| picker.close(window, cx));
         },
     );
     let panel = anchored().position(below);
     let panel = panel.snap_to_window_with_margin(px(8.));
     div()
         .absolute()
-        .child(deferred(
-            anchored().position(point(px(0.), px(0.))).child(ground),
-        ))
-        .child(deferred(panel.child(picker.clone())).with_priority(1))
+        .child(
+            deferred(anchored().position(point(px(0.), px(0.))).child(ground))
+                .with_priority(crate::layers::PRIORITY + 1),
+        )
+        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 2))
 }

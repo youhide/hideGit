@@ -57,6 +57,14 @@ impl Bench<'_> {
         })
     }
 
+    /// What the open menu has in it.
+    fn menu(&mut self) -> String {
+        self.view.read_with(self.cx, |view, cx| {
+            let menu = view.menu.as_ref().map(|(menu, _)| menu.read(cx));
+            format!("{menu:?}")
+        })
+    }
+
     fn type_in(&mut self, field: fn(&Changes) -> &Entity<TextField>, text: &str) {
         self.view.update_in(self.cx, |view, window, cx| {
             field(view).focus_handle(cx).focus(window, cx);
@@ -132,6 +140,22 @@ fn a_filter_says_how_many_files_it_leaves_out(cx: &mut TestAppContext) {
     assert_eq!(counted(&mut bench), "3 changed files");
     bench.type_in(|view| &view.filter, "graph");
     assert_eq!(counted(&mut bench), "1 of 3 changed files");
+}
+
+#[gpui::test]
+fn escape_clears_the_filter_and_then_leaves_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.type_in(|view| &view.filter, "graph");
+    let left = |bench: &mut Bench<'_>| {
+        bench.cx.simulate_keystrokes("escape");
+        bench.cx.run_until_parked();
+        bench.view.update_in(bench.cx, |view, window, cx| {
+            let has_keys = view.filter.focus_handle(cx).is_focused(window);
+            (view.files.len(), has_keys)
+        })
+    };
+    assert_eq!(left(&mut bench), (3, true));
+    assert_eq!(left(&mut bench), (3, false));
 }
 
 #[gpui::test]
@@ -216,6 +240,9 @@ fn a_repository_of_its_own_is_not_offered_to_be_discarded(cx: &mut TestAppContex
 fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.press("change-1", MouseButton::Right);
+    // It is new, and Git has no copy of it.
+    let offered = bench.menu();
+    assert!(offered.contains("Delete…") && !offered.contains("Discard"));
     bench.cx.simulate_keystrokes("up enter");
     bench.cx.run_until_parked();
     assert!(matches!(
@@ -225,6 +252,9 @@ fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext)
     assert!(bench.model.read_with(bench.cx, |model, _| {
         model.state().app.confirming.is_some()
     }));
+    bench.press("change-2", MouseButton::Right);
+    let offered = bench.menu();
+    assert!(offered.contains("Discard changes…") && !offered.contains("Delete…"));
 }
 
 #[gpui::test]
@@ -261,4 +291,59 @@ fn files_in_conflict_cannot_be_stashed(cx: &mut TestAppContext) {
     bench.cx.run_until_parked();
     assert!(bench.cx.debug_bounds("changes-all").is_some());
     assert!(bench.cx.debug_bounds("changes-stash").is_none());
+}
+
+/// Only the box did it, which is sixteen pixels wide.
+#[gpui::test]
+fn the_words_beside_a_checkbox_tick_it_too(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let words = bench.cx.debug_bounds("commit-sign-off-worded").unwrap();
+    let on_them = gpui::point(words.right() - px(4.), words.center().y);
+    bench.cx.simulate_click(on_them, Modifiers::default());
+    bench.cx.run_until_parked();
+    // And the box once, not twice.
+    bench.click("commit-sign-off");
+    assert!(matches!(
+        bench.sent()[..],
+        [
+            RepoMessage::SignOffToggled(true),
+            RepoMessage::SignOffToggled(false)
+        ]
+    ));
+}
+
+#[gpui::test]
+fn a_filter_that_matches_nothing_has_no_checkbox_that_does_nothing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    assert!(bench.cx.debug_bounds("changes-all").is_some());
+    bench.type_in(|view| &view.filter, "nothing is called that");
+    assert!(bench.cx.debug_bounds("changes-all").is_none());
+}
+
+/// It opened at the pointer and lay over the button and what is beside it.
+#[gpui::test]
+fn the_menu_of_a_button_opens_below_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let button = bench.cx.debug_bounds("changes-stash").unwrap();
+    bench.click("changes-stash");
+    let menu = bench.cx.debug_bounds("menu").expect("it is open");
+    assert!(menu.top() >= button.bottom(), "{menu:?} {button:?}");
+}
+
+/// "Delete…" is in that menu, and the row that was lit was another one.
+#[gpui::test]
+fn the_file_that_a_menu_is_about_is_known_until_it_closes(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let about = |bench: &mut Bench<'_>| {
+        bench
+            .view
+            .read_with(bench.cx, |view, _| view.menu_of.clone())
+    };
+    bench.press("change-1", MouseButton::Right);
+    assert_eq!(about(&mut bench), Some("notes.txt".into()));
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.run_until_parked();
+    assert_eq!(about(&mut bench), None);
+    bench.click("changes-stash");
+    assert_eq!(about(&mut bench), None);
 }

@@ -6,32 +6,46 @@ use std::sync::Arc;
 
 use gpui::{
     AccessibleAction, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity,
-    Focusable as _, Hsla, Image, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task,
-    Window, div, list, prelude::*, px,
+    Focusable as _, FontWeight, Image, IntoElement, ListAlignment, ListOffset, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful,
+    Subscription, Task, Window, div, list, prelude::*, px,
 };
-use hidegit_app::changes::halves;
+use hidegit_app::changes::{halves, is_folder};
 use hidegit_app::diff::{self, Place, Row};
 use hidegit_app::format;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::Content;
-use hidegit_app::state::{DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow};
+use hidegit_app::state::{
+    App as State, DetailPane, DiffMode, OpenRepo, Section, Selection, StagingRow,
+};
 use hidegit_app::workspaces::tasks::{OpenFile, TaskMessage};
 use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
-use crate::changes::{is_folder, split};
+use crate::changes::{path, split};
 use crate::code::{self, Line};
-use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented};
+use crate::components::{Accessible as _, Button, Cut, IconButton, Reads as _, Segmented};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::motion;
 use crate::outside;
 use crate::pictures::{framed, image};
+use crate::scroll;
+use crate::shell::wide;
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
+
+/// How much room the name of the file has at least beside what can be done with it.
+const NAME: f32 = 170.;
+
+/// Side by side needs this much, or each half has fewer than forty letters to a line and
+/// words are broken in two.
+const TWO_COLUMNS: f32 = 700.;
+/// How much more it takes to get them back. A divider held at the limit would switch with
+/// every pixel.
+const AND_BACK: f32 = 24.;
 
 /// The line numbers and the text of one side of a side-by-side diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +74,10 @@ pub struct DiffView {
     section: Option<Section>,
     /// The two versions of a picture, ready to draw.
     pictures: Option<[Option<Arc<Image>>; 2]>,
+    /// How somebody wants it, and how it is drawn: in one column where two do not fit.
+    chosen: DiffMode,
     mode: DiffMode,
+    is_narrow: bool,
     rows: Vec<Row>,
     lines: Vec<Vec<Line>>,
     /// The widest line number, in digits.
@@ -102,7 +119,9 @@ impl DiffView {
             file: None,
             section: None,
             pictures: None,
+            chosen: DiffMode::Unified,
             mode: DiffMode::Unified,
+            is_narrow: false,
             rows: Vec::new(),
             lines: Vec::new(),
             digits: 1,
@@ -150,7 +169,7 @@ impl DiffView {
             self.rebuild(cx);
             return;
         };
-        let mode = repo.diff_mode;
+        let chosen = repo.diff_mode;
         let (now, hunk, section, pictures) = match self.is_task {
             true => {
                 let open = self.task_file(cx).and_then(|open| open.diff.as_ref());
@@ -165,8 +184,11 @@ impl DiffView {
         if pictures != self.pictures {
             self.pictures = pictures;
         }
-        if now == self.file.as_ref() && mode == self.mode && section == self.section {
-            if hunk != self.hunk {
+        if now == self.file.as_ref() && section == self.section {
+            let goes_to = (hunk != self.hunk).then_some(hunk);
+            self.chosen = chosen;
+            self.arrange();
+            if let Some(hunk) = goes_to {
                 self.hunk = hunk;
                 self.reveal_hunk();
             }
@@ -176,11 +198,13 @@ impl DiffView {
         // The same file read again keeps its place. Staging a hunk must not
         // send the reader back to the top.
         let path = |file: Option<&FileDiff>| file.map(|file| file.path.clone());
-        let same = path(now) == path(self.file.as_ref()) && mode == self.mode;
+        let same = path(now) == path(self.file.as_ref());
+        let file = now.cloned();
+        self.chosen = chosen;
+        self.arrange();
         let top = same.then(|| self.list.logical_scroll_top());
-        self.file = now.cloned();
+        self.file = file;
         self.section = section;
-        self.mode = mode;
         self.hunk = hunk;
         self.drag = None;
         self.rebuild(cx);
@@ -189,9 +213,61 @@ impl DiffView {
         }
     }
 
+    /// Goes from one column to two or back, if it has to, with the same line at the top.
+    fn arrange(&mut self) {
+        let mode = match self.is_narrow {
+            true => DiffMode::Unified,
+            false => self.chosen,
+        };
+        if mode == self.mode {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        let was = self.rows.get(top.item_ix).copied();
+        self.mode = mode;
+        self.rows = diff::rows(self.hunks(), mode);
+        self.list
+            .reset_with_uniform_height(self.rows.len(), px(CODE_LINE));
+        // It is a place in the rows that are gone.
+        self.drag = None;
+        let now = was.and_then(|was| self.rows.iter().position(|now| meet(was, *now)));
+        if let Some(item_ix) = now {
+            // The line may be a shorter one now.
+            let offset_in_item = top.offset_in_item.min(px(CODE_LINE - 1.));
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+        }
+    }
+
+    /// Whether two columns fit, for a diff that is `room` wide.
+    fn fit(&mut self, room: f32) {
+        let needed = match self.is_narrow {
+            true => TWO_COLUMNS + AND_BACK,
+            false => TWO_COLUMNS,
+        };
+        self.is_narrow = room < needed;
+        self.arrange();
+    }
+
+    /// The button that goes from one column to two and back.
+    fn mode_button(&self, text: &Catalogue) -> IconButton {
+        let (glyph, key) = match (self.is_narrow, self.mode) {
+            (true, _) => (Icon::Columns, "diff.no-room"),
+            (false, DiffMode::SideBySide) => (Icon::Rows, "diff.unified"),
+            (false, DiffMode::Unified) => (Icon::Columns, "diff.side-by-side"),
+        };
+        let model = self.model.clone();
+        IconButton::new("diff-mode", glyph, text.get(key).to_owned())
+            .disabled(self.is_narrow)
+            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx))
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.rows = diff::rows(self.hunks(), self.mode);
-        self.list.reset(self.rows.len());
+        self.list
+            .reset_with_uniform_height(self.rows.len(), px(CODE_LINE));
         let last = self
             .hunks()
             .iter()
@@ -449,6 +525,7 @@ impl DiffView {
         };
         let gutter = div()
             .id((name, at))
+            .group(name)
             .debug_selector(|| format!("{name}-{at}"))
             .flex()
             .flex_none()
@@ -462,7 +539,7 @@ impl DiffView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(changed, |cell| cell.child(tick(picked, theme))),
+                        .when(changed, |cell| cell.child(tick(picked, name, theme))),
                 )
             })
             .children(numbers)
@@ -584,8 +661,7 @@ impl DiffView {
             .relative()
             .w_full()
             .h(px(32.))
-            .pl_3()
-            .pr_2()
+            .px_3()
             .flex()
             .items_center()
             .gap_2()
@@ -635,6 +711,7 @@ impl DiffView {
         status: Option<&ChangeStatus>,
         repo: &OpenRepo,
         text: &Catalogue,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -654,11 +731,29 @@ impl DiffView {
             Some(Selection::WorkingDirectory) => halves(path, &repo.status),
             _ => None,
         };
+        let both = [text.get("diff.unstaged"), text.get("diff.staged")].map(str::to_owned);
+        let is_below = {
+            let choice = halves.map(|_| {
+                let wide = |word| wide(word, FontWeight::SEMIBOLD, window) + 26.;
+                18. + both.iter().map(|word| wide(word)).sum::<f32>()
+            });
+            let button = |word: &String| wide(word, FontWeight::NORMAL, window) + 34.;
+            // With lines picked and without, or the lines would move while they are.
+            let changed = if self.can_pick() { added + removed } else { 0 };
+            let buttons = [0, changed].map(|picked| {
+                let labels = action_labels(&repo.detail, picked, text);
+                labels.iter().map(button).sum::<f32>()
+            });
+            let buttons = buttons[0].max(buttons[1]);
+            // Its edges, and the two buttons without words.
+            let needed = 24. + NAME + 72. + choice.unwrap_or_default() + buttons;
+            buttons > 0. && room(&self.model.read(cx).state().app, repo, window) < needed
+        };
         let switch = halves.map(|(unstaged, staged)| {
             let model = self.model.clone();
             Segmented::new(
                 "half",
-                [text.get("diff.unstaged"), text.get("diff.staged")].map(str::to_owned),
+                both,
                 usize::from(self.section == Some(Section::Staged)),
                 move |half, window, cx| {
                     let row = if half == 0 { unstaged } else { staged };
@@ -667,15 +762,7 @@ impl DiffView {
             )
         });
 
-        let side_by_side = self.mode == DiffMode::SideBySide;
-        let (glyph, key) = if side_by_side {
-            (Icon::Rows, "diff.unified")
-        } else {
-            (Icon::Columns, "diff.side-by-side")
-        };
-        let model = self.model.clone();
-        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
-            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        let mode = self.mode_button(text);
         // A file that is new here has no history to blame.
         let blamed_at = match (&repo.detail, status) {
             (_, Some(ChangeStatus::Added | ChangeStatus::Deleted) | None) => None,
@@ -687,55 +774,58 @@ impl DiffView {
         let whole = path.to_path_buf();
         let more = IconButton::new("diff-more", Icon::More, text.get("diff.more").to_owned())
             .open(self.menu.is_some())
-            .on_click(move |event, window, cx| {
-                let at = event.position();
+            .opens(move |at, window, cx| {
                 this.update(cx, |this, cx| {
                     this.open_file_menu(whole.clone(), blamed_at, at, window, cx);
                 });
             });
 
-        div()
-            .debug_selector(|| "diff-header".into())
-            .flex_none()
-            .min_h(px(44.))
-            .px_3()
+        let name = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .child(
-                                div()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(theme.muted)
-                                    .child(before),
-                            )
-                            .child(div().flex_none().max_w_full().truncate().child(name))
-                            .id("diff-path")
-                            .role(Role::Heading)
-                            .aria_label(whole_path),
-                    )
-                    .when(added + removed > 0, |line| {
-                        line.child(changes(added, removed, text, theme))
-                    }),
+                    .child(Cut::new("path", whole_path.clone()).drawn(self::path(
+                        Some(before),
+                        name,
+                        theme,
+                    )))
+                    .debug_selector(|| "diff-path".into())
+                    .id("diff-path")
+                    .role(Role::Heading)
+                    .aria_label(whole_path),
             )
-            .children(switch)
-            .children(self.file_actions(path, repo, text))
-            .when(!self.rows.is_empty(), |header| header.child(mode))
-            .child(more)
+            .when(added + removed > 0, |line| {
+                line.child(changes(added, removed, text, theme))
+            });
+        let actions = self.file_actions(path, repo, text);
+        let mode = (!self.rows.is_empty()).then_some(mode);
+        let line = || div().flex().items_center().gap_2();
+        let header = div()
+            .debug_selector(|| "diff-header".into())
+            .flex_none()
+            .px_3()
+            .border_b_1()
+            .border_color(theme.border);
+        if is_below {
+            let actions = line().flex_wrap().justify_end().ml_auto().children(actions);
+            let below = line().flex_wrap().pb_2().children(switch).child(actions);
+            let first = line().h(px(40.)).child(name).children(mode).child(more);
+            return header.child(first).child(below);
+        }
+        header.min_h(px(44.)).flex().items_center().child(
+            line()
+                .w_full()
+                .child(name)
+                .children(switch)
+                .children(actions)
+                .children(mode)
+                .child(more),
+        )
     }
 
     /// Whose file it is and what it is called, and the way back to the table.
@@ -750,15 +840,9 @@ impl DiffView {
         let owner = state.overview_shown().map(|one| one.name_of(&open.member));
         let owner = owner.unwrap_or_default();
         let path = open.file.display().to_string();
+        let (folder, name) = split(&open.file);
         let (added, removed) = self.file.as_ref().map(diff::counts).unwrap_or_default();
-        let side_by_side = self.mode == DiffMode::SideBySide;
-        let (glyph, key) = match side_by_side {
-            true => (Icon::Rows, "diff.unified"),
-            false => (Icon::Columns, "diff.side-by-side"),
-        };
-        let model = self.model.clone();
-        let mode = IconButton::new("diff-mode", glyph, text.get(key).to_owned())
-            .on_click(move |_, window, cx| send(&model, RepoMessage::DiffModeToggled, window, cx));
+        let mode = self.mode_button(text);
         let model = self.model.clone();
         let close = IconButton::new(
             "task-file-close",
@@ -771,6 +855,7 @@ impl DiffView {
             });
         });
         let heard = format!("{owner}, {path}");
+        let path = Cut::new("path", path).drawn(self::path(folder, name, theme));
         div()
             .debug_selector(|| "diff-header".into())
             .flex_none()
@@ -794,7 +879,7 @@ impl DiffView {
                             .flex()
                             .gap_2()
                             .child(div().flex_none().text_color(theme.muted).child(owner))
-                            .child(div().min_w_0().truncate().child(path))
+                            .child(path.min_w_0())
                             .id("diff-path")
                             .role(Role::Heading)
                             .aria_label(heard),
@@ -807,10 +892,12 @@ impl DiffView {
             .child(close)
     }
 
-    fn lines_of_it(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn lines_of_it(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let bar = scroll::bar("diff-bar", self.list.clone(), cx.theme(), window, cx);
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .text_size(px(CODE))
             .line_height(px(CODE_LINE))
             .on_mouse_up(
@@ -824,6 +911,7 @@ impl DiffView {
                 )
                 .size_full(),
             )
+            .child(bar)
     }
 
     /// Stage, unstage and discard, for the lines picked or else for the file.
@@ -836,57 +924,92 @@ impl DiffView {
         else {
             return Vec::new();
         };
-        let button = |id: &'static str, label: String, message: RepoMessage| {
-            let model = self.model.clone();
-            Button::new(id, label)
-                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx))
-        };
-        let count = lines.len();
-        let counted = |one, other| {
-            let key = if count == 1 { one } else { other };
-            text.fill(key, &[("count", &count)])
-        };
-        let picked = RepoMessage::SelectedLinesStageRequested;
         let paths = vec![path.to_path_buf()];
-        match (row.section, count) {
-            (Section::Conflicted, _) => vec![],
-            (Section::Staged, 0) => vec![button(
-                "stage-file",
-                text.get("diff.unstage-file").to_owned(),
-                RepoMessage::UnstageRequested(paths),
-            )],
-            (_, 0) => vec![button(
-                "stage-file",
-                text.get("diff.stage-file").to_owned(),
-                RepoMessage::StageRequested(paths),
-            )],
-            (Section::Staged, _) => vec![button(
-                "stage-lines",
-                counted("diff.unstage-lines.one", "diff.unstage-lines.other"),
-                picked,
-            )],
+        let does = match (row.section, lines.len()) {
+            (Section::Staged, 0) => vec![("stage-file", RepoMessage::UnstageRequested(paths))],
+            (_, 0) => vec![("stage-file", RepoMessage::StageRequested(paths))],
+            (Section::Staged, _) => vec![("stage-lines", RepoMessage::SelectedLinesStageRequested)],
             _ => vec![
-                button(
-                    "discard-lines",
-                    counted("diff.discard-lines.one", "diff.discard-lines.other"),
-                    RepoMessage::SelectedLinesDiscardRequested,
-                )
-                .quiet(),
-                button(
-                    "stage-lines",
-                    counted("diff.stage-lines.one", "diff.stage-lines.other"),
-                    picked,
-                ),
+                ("discard-lines", RepoMessage::SelectedLinesDiscardRequested),
+                ("stage-lines", RepoMessage::SelectedLinesStageRequested),
             ],
+        };
+        let labels = action_labels(&repo.detail, lines.len(), text);
+        let buttons = labels.into_iter().zip(does).map(|(label, (id, message))| {
+            let model = self.model.clone();
+            let button = Button::new(id, label)
+                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx));
+            match id {
+                "discard-lines" => button.quiet(),
+                _ => button,
+            }
+        });
+        buttons.collect()
+    }
+}
+
+/// Whether two rows, one of each way to draw a diff, have a line in common.
+fn meet(one: Row, other: Row) -> bool {
+    match (one, other) {
+        (Row::Hunk(one), Row::Hunk(other)) => one == other,
+        (Row::Line(line), Row::Pair(old, new)) | (Row::Pair(old, new), Row::Line(line)) => {
+            old == Some(line) || new == Some(line)
         }
+        _ => false,
+    }
+}
+
+/// How wide what is read of a file is. Worked out and not measured, so that it is right at
+/// once when the window or a divider changes it.
+pub(crate) fn room(state: &State, repo: &OpenRepo, window: &Window) -> f32 {
+    let layout = &state.layout;
+    let window = f32::from(window.viewport_size().width);
+    let is_beside_files = matches!(repo.detail, DetailPane::Commit { .. });
+    let files = if is_beside_files && state.overview_shown().is_none() {
+        layout.files_in(window) + 1.
+    } else {
+        0.
+    };
+    window - layout.sidebar_in(window) - 1. - files
+}
+
+/// What the buttons for the file that is open say with `picked` lines of it picked.
+fn action_labels(detail: &DetailPane, picked: usize, text: &Catalogue) -> Vec<String> {
+    let counted = |one, other| {
+        let key = if picked == 1 { one } else { other };
+        text.fill(key, &[("count", &picked)])
+    };
+    match (section(detail), picked) {
+        (None | Some(Section::Conflicted), _) => vec![],
+        (Some(Section::Staged), 0) => vec![text.get("diff.unstage-file").to_owned()],
+        (_, 0) => vec![text.get("diff.stage-file").to_owned()],
+        (Some(Section::Staged), _) => {
+            vec![counted(
+                "diff.unstage-lines.one",
+                "diff.unstage-lines.other",
+            )]
+        }
+        _ => vec![
+            counted("diff.discard-lines.one", "diff.discard-lines.other"),
+            counted("diff.stage-lines.one", "diff.stage-lines.other"),
+        ],
     }
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         if theme != self.theme {
             self.colour(cx);
+        }
+        let state = &self.model.read(cx).state().app;
+        if let Some(room) = state.active_repo().map(|repo| room(state, repo, window)) {
+            self.fit(room);
+        }
+        let is_narrow = self.is_narrow;
+        if self.model.read(cx).state().app.diff_is_narrow != is_narrow {
+            let model = self.model.clone();
+            cx.defer(move |cx| model.update(cx, |model, cx| model.diff_fits(is_narrow, cx)));
         }
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
@@ -926,7 +1049,7 @@ impl Render for DiffView {
             return base.child(header).child(match instead {
                 Err(reading) => reading,
                 Ok(Some(instead)) => said(instead, theme).into_any_element(),
-                Ok(None) => self.lines_of_it(cx).into_any_element(),
+                Ok(None) => self.lines_of_it(window, cx).into_any_element(),
             });
         }
 
@@ -969,13 +1092,13 @@ impl Render for DiffView {
         };
 
         let header = self
-            .header(&path, status, repo, text, cx)
+            .header(&path, status, repo, text, window, cx)
             .into_any_element();
         base.child(header)
             .child(match (&self.pictures, instead) {
                 (Some(both), _) => compared(both, text, theme).into_any_element(),
                 (None, Some(instead)) => said(instead, theme).into_any_element(),
-                (None, None) => self.lines_of_it(cx).into_any_element(),
+                (None, None) => self.lines_of_it(window, cx).into_any_element(),
             })
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
     }
@@ -1087,19 +1210,23 @@ pub fn being_read(what: String, theme: Theme) -> impl IntoElement {
         .child(div().reads("said", what))
 }
 
-fn tick(picked: bool, theme: Theme) -> impl IntoElement {
-    let edge: Hsla = if picked { theme.accent } else { theme.muted };
+/// The box in the margin of a changed line. All of the margin in `group` can be pressed.
+fn tick(picked: bool, group: &'static str, theme: Theme) -> impl IntoElement {
+    let edge = if picked { theme.accent } else { theme.muted };
     div()
-        .size(px(13.))
+        .size(px(14.))
         .rounded_sm()
         .border_1()
         .border_color(edge)
+        .when(!picked, |tick| {
+            tick.group_hover(group, move |tick| tick.border_color(theme.accent))
+        })
         .flex()
         .items_center()
         .justify_center()
         .when(picked, |tick| {
             tick.bg(theme.accent)
-                .child(icon(Icon::Check, px(9.), theme.on_accent))
+                .child(icon(Icon::Check, px(10.), theme.on_accent))
         })
 }
 

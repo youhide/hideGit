@@ -2,6 +2,7 @@
 
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point};
 use hidegit_app::Hidegit;
+use hidegit_app::layout::Layout;
 use hidegit_app::state::GraphView;
 
 use super::*;
@@ -210,6 +211,20 @@ fn a_tag_is_neither_dragged_nor_dropped_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_column_shows_one_name_and_that_is_the_branch_checked_out(cx: &mut TestAppContext) {
+    let mut state = sample::history(100);
+    let commit = &mut state.app.repos[0].graph.commits[0];
+    let mut other = commit.refs[0].clone();
+    for name in [&mut other.full, &mut other.short] {
+        *name = name.replace("feature/graph", "an-earlier-one");
+    }
+    commit.refs.insert(0, other);
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("ref-feature/graph") && bench.drawn("more-refs-0"));
+    assert!(!bench.drawn("ref-an-earlier-one"));
+}
+
+#[gpui::test]
 fn a_press_on_a_badge_selects_its_commit(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::history(100));
     let id = bench.graph(|graph| graph.commits[3].id);
@@ -276,6 +291,17 @@ fn the_keyboard_keeps_the_selection_on_screen(cx: &mut TestAppContext) {
     let list = bench.bounds("history-list");
     let row = bench.bounds("commit-30");
     assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+}
+
+#[gpui::test]
+fn the_name_of_an_area_keeps_its_room_in_a_narrow_column(cx: &mut TestAppContext) {
+    let button = |cx: &mut TestAppContext, column: f32| {
+        let mut state = sample::area_history(true);
+        state.app.layout = Layout::restore(column, 280.);
+        bench(cx, state).bounds("history-area")
+    };
+    let (narrow, usual) = (button(cx, 160.), button(cx, 520.));
+    assert_eq!(narrow.size.width, usual.size.width);
 }
 
 /// What a commit says of its author goes into the columns as it is.

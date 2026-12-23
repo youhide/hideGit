@@ -127,7 +127,7 @@ fn typing_and_enter_switch_to_a_branch(cx: &mut TestAppContext) {
 
 /// Heading, the branch you are on, `main`, heading, the one on the remote.
 #[gpui::test]
-fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppContext) {
+fn the_arrows_pass_over_headings_and_enter_leaves_the_branch_you_are_on(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");
     assert!(bench.drawn("picker-row-4"));
@@ -136,6 +136,8 @@ fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppConte
         "tracked branches are not repeated"
     );
     bench.cx.simulate_keystrokes("down enter");
+    assert!(bench.sent().is_empty() && bench.is_open());
+    bench.cx.simulate_keystrokes("down enter");
     assert!(matches!(
         &bench.sent()[..],
         [Message::Repo(
@@ -143,6 +145,31 @@ fn the_arrows_pass_over_headings_and_the_branch_you_are_on(cx: &mut TestAppConte
             RepoMessage::CheckoutRequested(CheckoutTarget::Branch(name))
         )] if name == "main"
     ));
+}
+
+#[gpui::test]
+fn the_pointer_takes_its_mark_along_when_it_leaves(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    assert!(bench.drawn("picker-row-2"));
+    let row = bench.cx.debug_bounds("picker-row-2").unwrap().center();
+    let field = gpui::point(row.x, px(HEIGHT + 20.));
+    for at in [row, field] {
+        bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+        bench.cx.run_until_parked();
+    }
+    bench.cx.simulate_keystrokes("enter");
+    assert!(bench.sent().is_empty(), "nobody looks at that row any more");
+
+    // With something typed there is one that Enter takes, wherever the pointer was.
+    bench.cx.simulate_input("main");
+    let row = bench.cx.debug_bounds("picker-row-1").unwrap().center();
+    for at in [row, field] {
+        bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+        bench.cx.run_until_parked();
+    }
+    bench.cx.simulate_keystrokes("enter");
+    assert_eq!(bench.sent().len(), 1);
 }
 
 #[gpui::test]
@@ -173,6 +200,56 @@ fn pressing_the_cell_again_or_escape_closes_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_clears_the_search_before_it_closes_the_panel(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    bench.cx.simulate_input("windows");
+    assert!(!bench.drawn("picker-row-4"));
+    bench.cx.simulate_keystrokes("escape");
+    assert!(bench.is_open() && bench.drawn("picker-row-4"));
+    bench.cx.simulate_keystrokes("escape");
+    assert!(!bench.is_open());
+}
+
+#[gpui::test]
+fn tab_stays_in_a_panel_and_the_keyboard_goes_back_to_its_button(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    for button in ["bar-repository", "bar-branch", "bar-pull-requests"] {
+        bench.click(button);
+        // More often than a panel has controls.
+        for key in ["tab"; 12].into_iter().chain(["shift-tab"; 12]) {
+            crate::press_keys(bench.cx, key);
+            let bar = bench.bar.clone();
+            let inside = bench.cx.update(|window, cx| match &bar.read(cx).open {
+                Some((
+                    Open::Repositories(picker)
+                    | Open::Branches(picker)
+                    | Open::PullRequests(picker),
+                    _,
+                )) => picker.read(cx).has_keyboard(window, cx),
+                _ => false,
+            });
+            assert!(inside, "{button}: {key}");
+        }
+        crate::press_keys(bench.cx, "escape");
+        assert!(!bench.is_open(), "{button}");
+        // It opens again, so the button has the keyboard.
+        crate::press_keys(bench.cx, "enter");
+        assert!(bench.is_open(), "{button}");
+        crate::press_keys(bench.cx, "escape");
+    }
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
+fn the_keyboard_goes_back_to_the_button_of_a_menu(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-sync-more");
+    crate::press_keys(bench.cx, "escape enter");
+    assert!(bench.drawn("menu"));
+}
+
+#[gpui::test]
 fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");
@@ -188,6 +265,46 @@ fn the_right_button_opens_what_can_be_done_to_a_branch(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_keyboard_opens_what_can_be_done_to_a_row(cx: &mut TestAppContext) {
+    for key in ["shift-f10", "menu"] {
+        let mut bench = bench(cx, sample::repository());
+        bench.click("bar-branch");
+        bench.cx.simulate_keystrokes(key);
+        assert!(!bench.drawn("menu"), "no row is marked");
+        // The branch that is checked out, which has a name to change too.
+        bench.cx.simulate_keystrokes("down");
+        assert!(bench.drawn("picker-row-1"));
+        bench.cx.simulate_keystrokes(key);
+        assert!(bench.drawn("menu"), "{key}");
+        let row = bench.cx.debug_bounds("picker-row-1").unwrap();
+        let menu = bench.cx.debug_bounds("menu").unwrap();
+        assert!(menu.top() >= row.bottom(), "{menu:?} covers {row:?}");
+        bench.cx.simulate_keystrokes("up enter");
+        bench.cx.run_until_parked();
+        assert!(matches!(
+            &bench.sent()[..],
+            [Message::PromptRequested(prompt)]
+                if matches!(&prompt.kind, PromptKind::RenameBranch { from } if from == "feature/graph")
+        ));
+    }
+}
+
+#[gpui::test]
+fn what_is_typed_marks_a_row_that_can_be_chosen(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].refs.locals[1].name.short = "graph-too".to_owned();
+    let mut bench = bench(cx, state);
+    bench.click("bar-branch");
+    bench.cx.simulate_input("graph");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::Repo(0, RepoMessage::CheckoutRequested(CheckoutTarget::Branch(name)))]
+            if name == "graph-too"
+    ));
+}
+
+#[gpui::test]
 fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-branch");
@@ -195,7 +312,7 @@ fn escape_in_a_branch_menu_goes_back_to_the_selector(cx: &mut TestAppContext) {
     bench.cx.simulate_keystrokes("escape");
     bench.cx.run_until_parked();
     assert!(bench.is_open());
-    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.simulate_keystrokes("down down enter");
     assert_eq!(bench.sent().len(), 1, "and the keyboard went back with it");
 }
 
@@ -211,6 +328,26 @@ fn the_pull_request_button_opens_the_selector_on_them(cx: &mut TestAppContext) {
             RepoMessage::Selected(Selection::PullRequest(41))
         )]
     ));
+}
+
+#[gpui::test]
+fn the_pull_requests_open_below_their_button_and_inside_the_window(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::pull_requests());
+    for width in [900., 1040., 1600.] {
+        bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        bench.click("bar-pull-requests");
+        let button = bench.cx.debug_bounds("bar-pull-requests").unwrap();
+        let panel = bench.cx.debug_bounds("picker").unwrap();
+        assert!(panel.left() <= button.left() && button.right() <= panel.right());
+        assert!(panel.top() >= button.bottom() && panel.right() <= px(width - 8.));
+        bench.cx.simulate_keystrokes("escape");
+        assert!(!bench.is_open());
+    }
+    // The branches are where they were.
+    bench.click("bar-branch");
+    let cell = bench.cx.debug_bounds("bar-branch").unwrap();
+    let panel = bench.cx.debug_bounds("picker").unwrap();
+    assert!((panel.left() - cell.left()).abs() < px(3.));
 }
 
 #[gpui::test]
@@ -342,11 +479,11 @@ fn what_was_known_stays_when_github_does_not_answer(cx: &mut TestAppContext) {
 fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-repository");
-    bench.cx.simulate_input("term");
+    bench.cx.simulate_input("webs");
     bench.cx.simulate_keystrokes("enter");
     assert!(matches!(
         &bench.sent()[..],
-        [Message::OpenRepository(path)] if path.ends_with("hideterm")
+        [Message::OpenRepository(path)] if path.ends_with("website")
     ));
 }
 
@@ -354,14 +491,55 @@ fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
 fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-repository");
-    bench.cx.simulate_input("term");
+    bench.cx.simulate_input("webs");
     bench.press("picker-row-1", MouseButton::Right);
     bench.cx.simulate_keystrokes("down enter");
     bench.cx.run_until_parked();
     assert!(matches!(
         &bench.sent()[..],
-        [Message::RepositoryForgotten(path)] if path.ends_with("hideterm")
+        [Message::RepositoryForgotten(path)] if path.ends_with("website")
     ));
+}
+
+/// The narrowest window there is. On Linux it is less the caption buttons, which a window
+/// that draws its own frame has in it and the one of a test has not. On Windows they are
+/// drawn in a test as well, and macOS has none.
+const NARROWEST: f32 = if cfg!(target_os = "linux") {
+    900. - 3. * 46.
+} else {
+    900.
+};
+
+#[gpui::test]
+fn how_far_a_push_is_stays_where_its_words_are_cut(cx: &mut TestAppContext) {
+    let operation = |total| Operation {
+        id: 1,
+        label: String::new(),
+        cancel: CancelToken::new(),
+        progress: Some(ProgressUpdate {
+            phase: "Writing objects".to_owned(),
+            done: 1_234,
+            total,
+        }),
+    };
+    let text = Catalogue::default();
+    let (phase, count) = operation(Some(56_789)).how_far(&text);
+    assert_eq!(
+        (&*phase, count.as_deref()),
+        ("Writing objects", Some("1234/56789"))
+    );
+    assert_eq!(operation(None).how_far(&text).1.as_deref(), Some("1234"));
+
+    let mut state = sample::repository();
+    state.app.repos[0].pending = Some(operation(Some(56_789)));
+    let bench = bench(cx, state);
+    bench
+        .cx
+        .simulate_resize(gpui::size(px(NARROWEST), px(560.)));
+    bench.cx.run_until_parked();
+    let count = bench.cx.debug_bounds("bar-count").unwrap();
+    let cancel = bench.cx.debug_bounds("bar-cancel").unwrap();
+    assert!(count.size.width > px(0.) && count.right() <= cancel.left());
 }
 
 #[gpui::test]
@@ -395,19 +573,26 @@ fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
     assert!(!bench.drawn("bar-branch"), "nothing is open any more");
 }
 
-/// The narrowest window there is, less the caption buttons Windows has in it.
+/// With two digits beside the pull requests.
 #[gpui::test]
 fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
-    let bench = bench(cx, sample::repository());
-    for width in [900., 900. - 3. * 46.] {
+    let mut state = sample::pull_requests();
+    let prs = &mut state.app.repos[0].prs.items;
+    let waiting = prs.iter().find(|pr| pr.number == 38).unwrap().clone();
+    prs.extend(vec![waiting; 11]);
+    let bench = bench(cx, state);
+    for width in [900., NARROWEST] {
         bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
         bench.cx.run_until_parked();
-        let last = bench.cx.debug_bounds("bar-settings").unwrap();
-        let sync = bench.cx.debug_bounds("bar-sync-more").unwrap();
-        assert!(last.right() <= px(width), "{width}");
+        let mut at = |selector| bench.cx.debug_bounds(selector).unwrap();
+        assert!(at("bar-settings").right() <= px(width), "{width}");
         // What is between them moves the window.
-        let search = bench.cx.debug_bounds("bar-search").unwrap();
-        assert!(sync.right() + px(GRIP) <= search.left(), "{width}");
+        let end = at("bar-sync-more").right();
+        assert!(end + px(GRIP) <= at("bar-search").left(), "{width}");
+        // Each has room for words, and not only for its icons.
+        for cell in ["bar-repository", "bar-branch", "bar-sync"] {
+            assert!(at(cell).size.width >= px(155.), "{cell} at {width}");
+        }
     }
 }
 

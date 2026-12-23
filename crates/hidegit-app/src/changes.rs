@@ -143,6 +143,11 @@ impl ChangedFile {
     }
 }
 
+/// Whether this is a new folder, which is one entry with all that is in it.
+pub fn is_folder(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(std::path::is_separator)
+}
+
 /// The two halves of a file that is staged in part: what is not staged, and
 /// what is. Nothing for a file that has only one.
 pub fn halves(path: &Path, status: &WorktreeStatus) -> Option<(StagingRow, StagingRow)> {
@@ -160,7 +165,8 @@ pub fn halves(path: &Path, status: &WorktreeStatus) -> Option<(StagingRow, Stagi
 ///
 /// The file that was open, wherever it is now: the same half of it when there
 /// still is one, and the other when that was all staged or unstaged. A file that
-/// is gone gives way to the first one, so that there is something to read.
+/// is gone gives way to the first one, so that there is something to read. That is one in
+/// conflict while there is any, which is what has to be done first.
 pub fn reopen(status: &WorktreeStatus, was: Option<(Section, &Path)>) -> Option<StagingRow> {
     let files = ChangedFile::all(status);
     let file = was.and_then(|(_, path)| files.iter().find(|file| file.path == path));
@@ -172,11 +178,7 @@ pub fn reopen(status: &WorktreeStatus, was: Option<(Section, &Path)>) -> Option<
         });
         return Some(same.unwrap_or(file.row));
     }
-    // Opening a conflict starts the resolver, which is for the person to ask.
-    files
-        .iter()
-        .find(|file| !file.is_conflicted())
-        .map(|file| file.row)
+    files.first().map(|file| file.row)
 }
 
 /// How much of `files` is staged, for the checkbox above them all.

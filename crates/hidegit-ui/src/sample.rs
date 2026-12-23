@@ -39,7 +39,7 @@ fn local(name: &str) -> RefName {
 /// one only on the remote, a tag, a stash and two pull requests.
 pub fn repository() -> Hidegit {
     let mut app = app_with_branches();
-    app.app.recents = ["/work/hideterm", "/work/hidecore"].map(Into::into).into();
+    app.app.recents = ["/work/website", "/work/notes"].map(Into::into).into();
     app.app.installed = hidegit_app::tools::Installed::stand_in();
     app.app.git = hidegit_app::git::Choice {
         reserve: Some("/Applications/hideGit.app/Contents/Resources/git/aarch64".into()),

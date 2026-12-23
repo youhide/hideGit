@@ -574,7 +574,32 @@ pub struct WorktreeStatus {
     pub state: RepoState,
 }
 
+/// What throwing away the changes of a path does to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discarded<'a> {
+    /// It goes back to what the index has.
+    Restored,
+    /// It is deleted, and the file is back under the name it had.
+    Renamed { from: &'a Path },
+    /// It is deleted. Git has no copy of it.
+    Deleted,
+}
+
 impl WorktreeStatus {
+    /// What discarding `path` does to it. It is asked about with this, and done with it.
+    pub fn discarded(&self, path: &Path) -> Discarded<'_> {
+        let change = self.unstaged.iter().find(|change| change.path == path);
+        match change.map(|change| &change.status) {
+            // The index has the file under the name it had before.
+            Some(ChangeStatus::Renamed { from }) => Discarded::Renamed { from },
+            Some(ChangeStatus::Copied { .. }) => Discarded::Deleted,
+            Some(_) => Discarded::Restored,
+            // A folder that is new as a whole is one entry, and this may be in it.
+            None if self.untracked.iter().any(|new| path.starts_with(new)) => Discarded::Deleted,
+            None => Discarded::Restored,
+        }
+    }
+
     /// Total number of entries, for the badge on the sidebar heading.
     pub fn change_count(&self) -> usize {
         self.staged.len() + self.unstaged.len() + self.untracked.len() + self.conflicted.len()

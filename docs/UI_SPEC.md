@@ -126,12 +126,15 @@ changed", rather than each operation remembering which views it invalidated.
 ```
 
 **The bar is the title bar.** It moves the window, and a double click does what the platform does with one, and some
-of it is empty however narrow the window is. The window can be made 900 by 560 pixels small. A compositor that makes
-it narrower all the same cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
-close, hideGit does, and gives the settings a title bar too.
+of it is empty however narrow the window is. The window can be made 900 by 560 pixels small, and then the three cells
+are narrower: the first gives up most, and the third least. A compositor that makes the window narrower all the same
+cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
+close, hideGit does, and gives the settings a title bar too. On Linux it then also draws a line of one pixel round
+the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
+button closes.
 
 **The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or
-clones another. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
+clones another, or begins a workspace. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
 In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
@@ -151,12 +154,15 @@ Publish, or adding a remote. A branch that is both ahead and behind is offered t
 would be refused. The arrow beside it opens the rest, force push among them. One press never rewrites
 what is on the remote.
 
+**A cell stays lit while what it opens is open**, and so do the buttons of the bar. A name that is cut is in a tooltip
+as a whole.
+
 **A pull that finds commits on both sides asks which way**, merge or rebase, with both branches named. Git refuses
 such a pull until `pull.rebase`, `pull.ff` or `branch.<name>.rebase` says what to do, and where one of them does,
 it is done without a question.
 
 **An operation in flight takes the third cell over**: the phase, a real unit (*"Receiving objects
-42/100"*), a progress bar, and Cancel. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
+42/100"*), a progress bar, and Cancel. The unit stays where the phase is cut. A ring turns beside them. Until a total is known the bar runs from side to side, and then it glides to how far the work is. One operation at a
 time per repository.
 
 **Cancel only asks.** The worker notices, kills the subprocess, and reports back like any other
@@ -170,7 +176,7 @@ settings. On Windows and Linux the [menus](#menu-bar) are in a button at its sta
 **A repository in the middle of something** — a merge, a rebase, a cherry-pick — has a banner across the
 window with Continue, Skip and Abort. It cannot be dismissed, because the repository genuinely is in that
 state and hiding it is how people lose work. Continue is off, with the reason, while there are conflicts. A merge
-has nothing to skip.
+has nothing to skip. While Git is at one of the three, all of them are off.
 Bisecting is named and not driven.
 
 **Opening or cloning a repository** has a banner in the same place, also when no other is open. It names the repository and the step — *"Counting commits…
@@ -182,13 +188,16 @@ The banner clears **after** the repository is on screen.
 
 **The column** switches between Changes and History, and the [Overview](#workspaces) of a workspace, by selecting
 something that belongs to each, so the two sides of the window never show different things. A stash or a pull request
-belongs to neither and leaves the column where it was.
+belongs to neither and leaves the column where it was. In a column too narrow for their names the
+views are icons, with the name in a tooltip.
 
 **The two dividers can be dragged**: the column against the rest, and a commit's files against its diff.
 Each is one pixel with a wider area to take hold of. A double click puts it back where it shipped, which is
 why resizing needs no settings entry. Both are pixels and not a fraction, because they hold names, and a
 name does not get longer when the window does. The defaults are 300px and 280px, and neither can be dragged
-out of existence.
+out of existence. Nor can what is beside them: the column leaves 460px of the window, and a commit's files leave 240px
+to the diff. That holds in a window that got smaller as well, where a pane is drawn narrower than it was left, and is
+as it was when there is room again.
 
 **Where they end up is written to `state.toml`, not to `config.toml`.** It is state, like the window's
 size and position — written when the drag ends, and clamped again on the way back in, so a hand-edited file
@@ -200,11 +209,15 @@ A repository with others in its folders is a [workspace](./adr/0016-workspaces-a
 and a repository without any looks as it always did.
 
 **The control at the top of the column gets a first view, *Overview*, and a workspace opens on it.** It has a row for
-each member: its branch or the operation that is not finished, how many files are not committed, commits to push and
+each member: its branch or the operation that is not finished, the number of files not committed, commits to push and
 to pull, and when it was last fetched. A click goes there. `Cmd+0` comes back from any member. The outer repository has
 no row, because it is in the bar, and its own changes are one view further. The commit box is there and not beside the
 overview, where it would be taken for one that commits to all of them. In a column that is too narrow for the three
 words they are icons, which a tooltip names.
+
+Where the table is narrow, the name of the repository keeps its room: the column that says when it was fetched is left
+out first, then the branch is cut, and then what there is to push and to pull is left out. A heading is there when its
+column is.
 
 The line above the table counts repositories, not commits: how many have changes, how many have something to push and
 how many something to pull. A branch the remote does not know counts as something to push. Each part narrows the table
@@ -236,7 +249,8 @@ and a folder, which is the one of the repository that was worked on last unless 
 an address each, or one that is on this machine. hideGit makes the outer repository, with a line for each in
 `.gitignore` and a short README, and opens it. The repositories are rows of the overview from then on, and arrive there.
 One that is still being cloned is no member: Git makes its folder first, and nothing in it can be read before the end.
-While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the same.
+While the button that goes ahead is off, a line beside it says what is missing. The dialogs of a task do the
+same, and so does the column of a task in which no repository is marked.
 The first commit is for the person to make, and a line above the table says so.
 
 One that is on this machine is **cloned anew from where it comes from, and its folder stays as it is**. The dialog says
@@ -273,7 +287,8 @@ it. Without one it offers to start one.
 - **The column** has the branch, and below it each repository with its changed files. Its checkbox is whether anything is
   done in it. With something staged in a repository only that goes into the commit, and the other files are quieter. A
   file shows its diff in place of the table, without opening the repository. It is there to be read: staging a part of a
-  file is done in the repository. *Overview* or the cross brings the table back.
+  file is done in the repository. `↑` and `↓` go through the files of all of them. *Overview*, the cross or `Esc` brings
+  the table back.
 - **Committing** lists what goes where first, and says that each is a commit of its own. What came of it is in the row of
   each, as for *Fetch all*. The message is kept until it is in all that were chosen, and those that did not go through are
   what the button is about then. A repository whose files changed after they were listed is left as it was.
@@ -282,18 +297,20 @@ it. Without one it offers to start one.
   row for each repository: what goes into what, a pull request that is there already, commits that were not pushed, or
   that no remote is on GitHub. What hideGit may not open, or nobody is signed in for, has a button that opens the page in
   the browser with everything filled in. When all have their numbers, the text of each gets links to the others at its
-  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. The
+  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. While
+  it is on, one that is open already has a mark that leaves it out of the links, and the row says which it is. The
   dialog stays, and says what came of each.
 - **Their checks and reviews** are a line under the repository's name, which opens the pull request in the browser. A
   repository that is open has them from its own polling. The others have what was read when the dialog was opened, or
-  with *Read the pull requests again* in the menu beside the branch.
+  with *Refresh pull requests* in the menu beside the branch.
 
 ### Branch selector
 
 One panel with a search field over several lists: branches, pull requests, tags, stashes, remotes, and the
 worktrees and submodules of a repository that has any. The keyboard stays in the field: `↑` and `↓` move
-through the rows, `Enter` takes one, `Esc` closes. The right button, or the `⋯` of a row, opens what else can
-be done to it. Under a list is the way to make what it holds.
+through the rows, `Enter` takes one, `Esc` clears the field and then closes. The right button, or the `⋯` of a row, opens what else can
+be done to it, and so do `Shift+F10` and the menu key for the row that is marked. The arrows also stop at a row that
+cannot be chosen and has a menu, such as the branch that is checked out, where `Enter` does nothing. Under a list is the way to make what it holds.
 
 | List | Choosing one | Its menu | Under it |
 |---|---|---|---|
@@ -376,7 +393,7 @@ one that squashes fixups rewrites more commits than the plain one. Its confirmat
 is Git's own `--autosquash`, so the result is what the same person gets in a terminal. Merge and rebase name
 both branches: "Merge" alone leaves the direction to be guessed.
 
-**A submodule offers one thing or nothing**: to be set up when it has no checkout, or to return to the
+**A submodule says its state, and offers one thing or nothing**: to be set up when it has no checkout, or to return to the
 recorded commit when it has moved. Neither is marked destructive: `git submodule update` refuses rather than
 discarding when the nested checkout has uncommitted work, and the commits it moves off stay in the nested
 repository's own reflog. **An update that succeeded and changed nothing is reported**, because
@@ -391,18 +408,28 @@ checkbox above them all does the same for every file shown, which with a filter 
 - **Conflicts come first**, because nothing else can be finished until they are resolved. They have no
   checkbox: staging one tells Git it is resolved. Opening one opens the
   [resolver](#conflict-resolver).
+  When nothing was open, the first of them is what a repository opens at.
 - **A file is one row**, though Git may keep two entries for it. A file that is staged in part has two
   different diffs — `HEAD` against the index, and the index against the working tree — and a switch over the
   diff goes between them. It opens on what is not staged, which is the part still to be decided.
+- `Esc` in the filter above the files clears it, and leaves it when it is empty. The one above a commit's files does
+  the same.
 - **A rename is one row** too, rather than a deletion and an addition to pair up.
 - Status is carried by a letter (`A`/`M`/`D`/`R`/`C`/`T`/`?`/`!`) as well as by colour.
+- Where a path does not fit, the folder is cut at its start, because long ones begin alike. Resting on the row shows
+  all of it and what the letter means, and resting on a checkbox says what pressing it does.
 - A folder with nothing but new files in it is one row, with a slash after its name, and staging it stages all of
   them.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
+- Everything that scrolls here, the files, a diff and a blame, has a thin bar over its edge while the pointer is over it.
 - The right button opens the file's menu: stage, unstage, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
+  The row it was opened for stays lit.
   What is staged survives a discard, so a file that is staged whole has nothing to discard.
+- Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
+  deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
+  ignores. A renamed file gets its old name back.
 - A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
   several files it is left out, and the question says so.
 - Staging a repository that is not a submodule asks first, by itself and in "commit all". Git records the commit
@@ -410,7 +437,8 @@ checkbox above them all does the same for every file shown, which with a filter 
 
 **With nothing to commit, the window says so and suggests what applies**, at most four things: publish,
 pull or push the branch, open a pull request from it, or review one that awaits you. Under them are the ways
-to open the repository elsewhere.
+to open the repository elsewhere. While something runs in the repository, that is said in place of the button that would
+publish, pull or push.
 
 ## History
 
@@ -420,11 +448,13 @@ How the lanes are laid out and drawn is in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md).
 
 - Which form is open is remembered. A double click on a commit of the wide one goes back to the column with
   that commit beside it.
-- A branch or a tag is a badge on its commit. **A branch dragged onto another** offers to merge or rebase.
+- A branch or a tag is a badge on its commit. The column shows one of them, the branch that is checked out before
+  any other, and how many more there are; the wide form shows four. **A branch dragged onto another** offers to merge or rebase.
   A tag cannot be dragged: nothing merges or rebases onto one.
 - A commit's menu has cherry-pick, revert and the three resets, each under its own name: the difference
   between them is the difference between keeping work and losing it. A merge is picked or reverted against its
-  first parent, and that is asked first.
+  first parent, and that is asked first. While a merge or a rebase is in progress the menu opens with all of it off
+  and the reason beside each, because every one of them moves `HEAD`.
 
 **The scrollbar is draggable, and it takes the click before the rows do.** A strip wider than the bar it
 draws answers to a press — an 8px target is one people miss, and missing it would select a commit. Dragging
@@ -432,16 +462,17 @@ past the bottom edge keeps scrolling. Clicking the track brings the thumb under 
 from its middle. The thumb has a minimum height: at a hundred thousand commits its proportional size is
 under a pixel.
 
-**A commit** shows its message, author, date and hash, which copies when pressed, then its files beside the
-diff of one of them. The committer is named when they are not the author or committed it at another time, as after
-a rebase, and a merge names its parents. A
-file can be blamed, and opened elsewhere.
+**A commit** shows its message, author, date and hash, then its files beside the diff of one of them. The hash copies
+when pressed, and then says "Copied" in its place for two seconds. The committer is named when they are not the
+author or committed it at another time, as after a rebase, and a merge names its parents. A file can be blamed, and
+opened elsewhere.
 
 **The file list has a filter**, as the list of changes has. Every word typed has to be somewhere in the path, in
 any order and in either case. Rows address the
 commit's own list and not the filtered one: an index taken from the visible list would open whichever file
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
-be hidden with nothing on screen saying why. Nothing matching says so.
+be hidden with nothing on screen saying why. Nothing matching says so. `Esc` empties the filter, and then
+goes to the list. The list is one stop for `Tab`, and in it the arrows go through the files that are shown.
 
 ### One package of several
 
@@ -456,7 +487,8 @@ folders at the top that have a manifest of their own. A repository with fewer th
 - **The history of one area is a list, without the graph**: two commits that follow each other in it have others
   between them, and a line would hide that. It has the commits that changed something in the folder as it is called
   now, and a merge only when it differs from all of its parents. Rows appear while the rest is read, and the line says
-  how far that is. Choosing a commit from somewhere else that is not in the list leaves the area.
+  how far that is, in a narrow column below the button. Choosing a commit from somewhere else that is not in the list
+  leaves the area.
 - What is about to be committed can touch more than one area. A line above the button names them, and nothing is
   held up by it.
 
@@ -484,12 +516,16 @@ Subject and description are separate fields; `Enter` in the subject commits, as 
 ## Layers over the window
 
 A question, a prompt, a menu or a panel that finds something. The topmost one has the keyboard, `Tab` stays
-inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing.
+inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing: one that
+comes while a question is up can be read and pressed, and the question keeps the keyboard.
+No card is higher than the window. In a low one the list in it gets shorter, and its title and its buttons stay.
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
 This cannot be undone."* — never a generic "are you sure?". Its accept button carries the verb
-("Discard"), not "OK". Cancel comes first and unemphasised, because the safe choice should not be
-the one that takes aim. While it is up it owns the keyboard: `Esc` cancels, `Enter` accepts, and
+("Discard", or "Delete" for a file that is new), not "OK". New and changed files together are counted and named
+apart. Cancel comes first and unemphasised, because the safe choice should not be
+the one that takes aim. The accept button is red, except where nothing is lost: applying or reverting a merge, and
+staging a repository inside this one, are asked about because they do something else than one may think. While it is up it owns the keyboard: `Esc` cancels, `Enter` accepts, and
 nothing else reaches the screen behind it.
 
 A **menu** is the list of things that can be done to one item, opened beside it with the right button or its
@@ -498,12 +534,17 @@ marked, so `Enter` alone does nothing: a list one of whose items may be "Delete"
 Destructive items are distinguishable by colour *and* by a sign. What a commit offers, and what a branch
 dropped on another offers, are menus too.
 
+A **finder** is the command palette or the commit search: a field over the list of what it finds. The search says
+that it is looking from the first letter. What an earlier word found stays in the list until then and is marked no
+longer, so `Enter` goes to nothing that was not asked for. The arrows and the pointer move one mark, as in a menu.
+A list that goes on ends in the middle of a row.
+
 A **prompt** is a modal that collects text before acting — a branch name, a remote's URL, a stash
 message. It is a sibling of the confirmation rather than a variant of it, because a confirmation's
 action is fixed and an action that depends on what the user types cannot be. `Esc` dismisses, `Enter`
 accepts, and its primary button is the accent rather than the danger colour, so that creating a branch does
 not wear the red of discarding one. Every field is required except a stash's message, which Git
-will invent.
+will invent, and the description of a pull request, whose label says so.
 
 A **toast** reports a failure and keeps Git's own stderr verbatim rather than paraphrasing it,
 because that text is the most useful thing hideGit has to say when a command fails. Success is
@@ -538,6 +579,11 @@ A question that names files puts each on a line of its own, five at most and the
 
 Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 
+Side by side needs 700px for the diff, whatever the window has: less, and each half has under forty letters to a line.
+Below that it is drawn in one column, the button for it is off and its tooltip says why, and the choice stays as it is.
+`Cmd+D` does nothing there either, and the palette and the menu bar do not offer it.
+At 724px the two columns are back. The line at the top, the hunk and the lines that are picked stay the same.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ crates/hidegit-core/src/patch.rs          +91 −0     [⇄] [⊞]    │
@@ -554,9 +600,14 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 - Pressing the margin of a changed line picks it out, and dragging picks a run of them. The file header then
   offers those lines instead, and their hunk offers nothing, because acting on the whole hunk would silently
   include what was left out
+- Where the file's name and all that can be done with it do not fit beside each other, the choice between the two
+  halves and the buttons are in a second line. It is there before lines are picked too, so that picking them does
+  not move them
 - The right button copies a line, or the ones that are picked
 - The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
   version has nothing to blame
+- Blame names a commit once for the lines in a row that came with it: its hash, who made it and how long ago. In a pane
+  under 540px it is the hash alone, and the rest is in its tooltip. The `×` goes back to the diff
 - A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
   text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
@@ -621,7 +672,15 @@ hideGit with a rebase.
 Rules:
 
 - Per-conflict resolution, not per-file. Files with many conflicts are the common hard case.
+- Both sides show up to two lines of the file before and after the conflict, fainter than it, to say where it is. The
+  lines of the conflict have a bar at their left. A long line goes on below, as in the result.
 - The result is directly editable — resolution is not limited to the three preset choices.
+- **Taking a side goes on to the next conflict without a decision**, and from the last of them to one further up. The
+  keyboard stays on the button, so a whole file can be decided without the pointer. With none left it stays, and
+  **Mark resolved** turns on. Until then the line beside that button says how many are missing. Choosing again for a
+  conflict that had a decision moves nothing, and neither does typing, which has no last letter.
+- `Cmd+Z` takes the last decision back and goes to its conflict. In the result it is the field's own.
+- The number of conflicts that are left, at the top, is a button that goes to the next one without a decision.
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
@@ -654,6 +713,8 @@ reverse of the graph's. Nothing has run while it is open, so closing it asks not
 - Merges are not in the list, and a line under the title says how many there are. Git leaves them out of
   its own: it replays what each side brought, and not the merge, nor a conflict solved in it.
 - A row is dragged to its place, or moved there with the keyboard. It moves as it is dragged.
+- What can happen to the selected commit is above the list, and stays there whatever is chosen. What that does, and
+  the message of a `reword`, are below it.
 - `squash` and `fixup` are indented under the commit they join. A dropped commit stays in the list,
   struck through, to be found and kept after all.
 - A `reword` is typed in the plan, and starts from the message there is. The rebase does not stop for
@@ -664,8 +725,8 @@ reverse of the graph's. Nothing has run while it is open, so closing it asks not
 
 ## Pull requests
 
-A list of the branch selector, and the button at the end of the bar opens it there. The transport is described
-in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration).
+A list of the branch selector. The button at the end of the bar opens the selector on it, below that button and with
+the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARCHITECTURE.md#forge-integration).
 
 - Open PRs where you are author, reviewer or assignee, grouped by role
 - Per PR: number, title, review state, CI state, conflict state
@@ -777,8 +838,8 @@ accelerator is taken by the operating system before the window ever sees the key
 the default chord of a moved command would resurrect the binding they replaced, not merely describe
 it wrongly.
 
-**An entry is greyed out exactly when its command has nothing to do.** Push with no repository open
-is the case that matters, and it is the same rule that decides whether the palette's own entry does
+**An entry is greyed out exactly when its command has nothing to do.** Push with no repository open is one case,
+and Commit without a message another. It is the same rule that decides whether the palette's own entry does
 anything: the item cannot be enabled and inert. Every command is off while a question or a panel is up,
 because nothing runs behind one.
 
@@ -812,12 +873,12 @@ command palette, or from a control on screen.
 | `Cmd+Shift+T` | Open in the terminal |
 | `Cmd+/` | This table, on screen. Modified deliberately: a bare `?`, which terminal tools use, would hit the same hazard `Space` did and open the reference instead of typing the first character of a commit message |
 | **Navigation** | |
-| `↑` / `↓` | Move through the files or the commits, whichever the column shows |
+| `↑` / `↓` | Move through the files or the commits, whichever the column shows. In the list of a commit's files, through those |
 | `PageUp` / `PageDown` | Move by twenty |
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
-| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is short |
-| `G` then `W` | Go to the working directory |
+| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard changes or delete a new file" under `push` because the letters appear in order is worse than no match, and the list is short |
+| `G` then `W` | Go to Changes |
 | **Working directory** | |
 | `Space` | Stage / unstage the open file |
 | `Cmd+Enter` | Commit |
@@ -832,6 +893,7 @@ command palette, or from a control on screen.
 | `Cmd+D` | Toggle unified ⇄ side-by-side |
 | **Conflicts** | |
 | `Cmd+]` / `Cmd+[` | Next / previous conflict |
+| `Cmd+Z` | Take back the last decision about a conflict |
 | `Cmd+Shift+.` | Continue operation |
 | **Rebase plan** | While it is open |
 | `↑` / `↓` | Move the selection |
@@ -845,12 +907,13 @@ written, and a text field keeps every bare key for itself. They are matched case
 Shift held the character is the shifted one on most layouts.
 
 **Focus.** `Tab` and `Shift+Tab` go through the controls, and the one with the keyboard has an accent edge. The
-edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. `↑` and
-`↓` move whichever list the column shows. `Space` does nothing on a file in conflict, because staging it tells
-Git it is resolved.
+edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. In the overview, the settings and
+the lists of dialogs what `Tab` goes to is scrolled into view, and such a list has a scrollbar for as long as there is
+more of it than is in view. `↑` and `↓` move whichever list the column shows, unless the list of a commit's files has the keyboard. `Space` does nothing on a file in
+conflict, because staging it tells Git it is resolved.
 
 `Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`
-leaves a pull request or a stash for what the column shows. The two sides of a conflict, a whole file
+leaves a pull request, a stash or a file of a task for what the column shows. The two sides of a conflict, a whole file
 and a pull request take the keyboard themselves, and the arrows, `PageUp`, `PageDown`, `Home` and `End`
 scroll them. When the control with the keyboard goes away or turns off, `Tab` goes on from the part of
 the window it was in.
@@ -899,7 +962,9 @@ none, because it is believed.
 Each palette row carries the chord that also runs it, and a second test asserts every chord the
 palette prints is one the reference lists — so the palette teaches shortcuts rather than competing
 with them. A command with nothing to act on is absent from the list rather than present and inert:
-a row that does nothing when pressed reads as the application being broken.
+a row that does nothing when pressed reads as the application being broken. So *Continue* is there only while
+something is in progress and nothing is in conflict, *Push* with somewhere to push to, *Undo the last commit* and
+*Discard* with something to take back, and *Commit* when the button is on. It does what the button would.
 
 That test found three bindings nobody chose. `↑`, `↓`, `PageUp`, `PageDown` and `Tab` were matched
 on the key alone, so `Cmd+↑` moved the selection and `Cmd+Tab` cycled panes — on macOS both mean
@@ -912,6 +977,22 @@ guarded; a panel that owns the keyboard owns all of it.
 The controls are hideTerm's, with its measurements, and are in `crates/hidegit-ui/src/components.rs`: buttons,
 icon buttons, toggles, checkboxes, segmented controls, key chips, badges and tooltips. A view uses one of them
 rather than drawing its own. `cargo run -p hidegit-ui --example gallery` shows all of them.
+
+What holds for all of them, and is drawn in one place:
+
+- **Words that do not fit are cut, and then a tooltip has all of them** (`Cut`). Where nothing is cut there is no tooltip
+  to be in the way.
+- **The row that `Enter` would take** in a menu or a panel has a bar in the accent at its left (`marked`). That is not the
+  row that is selected, which has the selection's colour.
+- **An entry that is off says why**, in ink as strong as that of the entries that are on. Only its name is faded. Where
+  all of a menu is off for one reason, that is one sentence above them. A screen reader has the reason with each.
+- **A switch has a white knob**, and a track in the accent when it is on. When it is off its edge is `control`, and in the
+  light theme that of its knob too, which would not be seen otherwise.
+- **A long entry of a menu goes on in a second line.** What tells two of them apart can be at the end.
+- **A menu opens below its button**, level with it, whether the pointer or the keyboard opened it.
+- **The keyboard's ring** is an accent outline, and a ring outside what is filled, where an outline would not be seen.
+- **What scrolls has a thin bar over its edge** while the pointer is over it or something was just scrolled
+  (`scroll::bar`). It takes no room. Lists of a fixed height end in half a row where there is more.
 
 A number that belongs to one thing is a named constant beside it: a file's row is 28px, the bar 52px, a line of
 code 20px at 12px of type. Space between things comes from GPUI's own steps of 4px.
@@ -950,8 +1031,8 @@ formula serves a dark theme and a light one, and purple is the accent.
 
 - **Every promise about contrast is tested, for both themes.** Text meets WCAG AA (4.5:1) on every surface it is
   written on, code on the background of an added, removed or selected line, and ink on a filled button. A colour
-  that falls short is moved toward white or black only as far as it takes. Placeholders and section captions
-  are below that on purpose, and nothing the reader needs is written in them.
+  that falls short is moved toward white or black only as far as it takes. The words in an
+  empty field are text like any other, because some fields have no other name.
 - **Graph lanes stay apart** under deuteranopia and protanopia, and stand out from the window and from the
   selected row. Their order was chosen by measuring. A graph that is unreadable for 8% of men is a broken graph.
 - **Colour is never the only carrier of meaning.** Added and removed lines, checks and conflicts all have a sign
@@ -1092,6 +1173,7 @@ where there are more.
 fixes them. Unexpected errors become a toast with a **Copy details** action containing the argument
 vector and Git's own stderr — or, for a forge failure, the provider's own message. Git's error
 messages are good; hideGit shows them rather than paraphrasing. Copying does not dismiss the toast.
+A button that copies says **Copied** for two seconds, because nothing else shows it.
 
 **Empty states** carry the next action, not just an absence. With no repository open: open or clone one. The recent
 ones are in the bar. With nothing to commit: [what applies to the branch](#changes). With no pull requests: the
@@ -1104,8 +1186,10 @@ list and an unread one mean opposite things.
 menu opens naming both branches on every entry; nothing runs until one is chosen. The
 discoverability of the gesture is the point, but not at the cost of an unintended rebase.
 
-Three things fall out of that:
+What falls out of that:
 
+- The badge under the pointer has an accent edge, and the one that is dragged stays below it, so that both names can be
+  read before letting go.
 - A press only becomes a drag once the pointer has travelled more than two pixels, so clicking a badge still
   selects its commit. Without the threshold, a slightly unsteady click would arm a merge.
 - Both operations act on the branch that is **checked out**, so the direction of the drag does not
@@ -1115,3 +1199,4 @@ Three things fall out of that:
 - Dropping between two branches neither of which is checked out says so rather than checking one out
   silently. Tags are not draggable at all: no operation merges or rebases onto one, and offering the
   gesture would promise it.
+- While a merge or a rebase is in progress no menu opens, and a note says to finish or abort that first.

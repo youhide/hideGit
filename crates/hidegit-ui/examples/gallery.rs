@@ -110,7 +110,6 @@ impl Render for Gallery {
             ("hover", theme.hover),
             ("border", theme.border),
             ("divider", theme.divider),
-            ("faint", theme.faint),
             ("muted", theme.muted),
             ("text", theme.text),
             ("accent", theme.accent),

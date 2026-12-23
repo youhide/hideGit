@@ -2,32 +2,38 @@
 //! is Git's index, and the commit composer always underneath.
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, Hsla,
+    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy,
+    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of, by_area};
-use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
+use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_of};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
-use hidegit_core::model::ChangeStatus;
+use hidegit_core::model::{ChangeStatus, Discarded};
 
 use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
 use crate::branches;
-use crate::components::{Accessible as _, Button, Checkbox, Checked, IconButton, Reads as _};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _, Tooltip, worded,
+};
 use crate::icons::Icon;
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
 use crate::outside;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
 
 const ROW: f32 = 28.;
+/// Three whole lines of 23 with what is around them, or it would cut one in half.
+const DESCRIPTION: f32 = 80.;
 
 pub struct Changes {
     model: Entity<Model>,
@@ -43,6 +49,8 @@ pub struct Changes {
     count: usize,
     scroll: UniformListScrollHandle,
     menu: Option<(Entity<Menu>, Subscription)>,
+    /// The file that menu is about.
+    menu_of: Option<PathBuf>,
     _subscriptions: [Subscription; 4],
 }
 
@@ -64,11 +72,21 @@ impl Changes {
 
         let subscriptions = [
             cx.observe(&model, |this, _, cx| this.refresh(cx)),
-            cx.subscribe(&filter, |this, _, event, cx| {
-                if *event == TextFieldEvent::Edited {
-                    this.refresh(cx);
-                }
-            }),
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this, field, event, window, cx| match event {
+                    TextFieldEvent::Edited => this.refresh(cx),
+                    TextFieldEvent::Cancelled if field.read(cx).text().is_empty() => {
+                        window.blur(cx);
+                    }
+                    TextFieldEvent::Cancelled => {
+                        field.update(cx, |field, cx| field.set_text("", cx));
+                        this.refresh(cx);
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(&subject, window, |this, field, event, window, cx| {
                 let written = field.read(cx).text().to_owned();
                 this.on_field(*event, RepoMessage::SubjectChanged(written), window, cx);
@@ -90,6 +108,7 @@ impl Changes {
             count: 0,
             scroll: UniformListScrollHandle::new(),
             menu: None,
+            menu_of: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -261,7 +280,14 @@ impl Changes {
         .off(why("menu.why.not-staged", file.staged == Staged::Nothing));
         // What is staged survives a discard, so a file that is staged whole has
         // nothing to lose here.
-        let discard = item("changes.discard", RepoMessage::DiscardRequested(paths))
+        let is_new = self
+            .repo(cx)
+            .is_some_and(|repo| repo.status.discarded(&file.path) == Discarded::Deleted);
+        let discard = match is_new {
+            true => "changes.delete",
+            false => "changes.discard",
+        };
+        let discard = item(discard, RepoMessage::DiscardRequested(paths))
             .icon(Icon::Trash)
             .danger()
             .off(why("menu.why.staged", whole));
@@ -278,9 +304,10 @@ impl Changes {
             }
         });
         self.show_menu(menu, window, cx);
+        self.menu_of = Some(file.path.clone());
     }
 
-    /// Opens the ways to stash what is listed, under the button at `at`.
+    /// Opens the ways to stash what is listed, below the button at `at`.
     fn open_stashes(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.model.read(cx).state().app;
         let Some(repo) = state.active_repo() else {
@@ -303,9 +330,11 @@ impl Changes {
         menu.focus_handle(cx).focus(window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
+            this.menu_of = None;
             cx.notify();
         });
         self.menu = Some((menu, closed));
+        self.menu_of = None;
         cx.notify();
     }
 
@@ -367,7 +396,9 @@ impl Changes {
         let shown = file.path.display().to_string();
         let row = file.row;
         let text = &self.model.read(cx).state().app.text;
-        let mut heard = format!("{shown}, {}", what_happened(&file.what, text));
+        // What is cut off, and what the letter at the end means.
+        let whole = format!("{shown}, {}", what_happened(&file.what, text));
+        let mut heard = whole.clone();
         if !file.is_conflicted() {
             heard += ", ";
             heard += text.get(match file.staged {
@@ -376,6 +407,12 @@ impl Changes {
                 Staged::Everything => "heard.staged",
             });
         }
+
+        let ticks = text.get(match file.staged {
+            Staged::Everything => "changes.unstage",
+            Staged::Nothing | Staged::Partly => "changes.stage",
+        });
+        let ticks = ticks.to_owned();
 
         div()
             .id(("change", at))
@@ -395,6 +432,8 @@ impl Changes {
             .map(|this| {
                 if open {
                     this.bg(theme.selection)
+                } else if self.menu_of.as_ref() == Some(&file.path) {
+                    this.bg(theme.hover)
                 } else {
                     this.hover(move |style| style.bg(theme.hover))
                 }
@@ -402,6 +441,10 @@ impl Changes {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.send(RepoMessage::StagingRowSelected(row), window, cx);
             }))
+            // It would be drawn over the menu.
+            .when(self.menu.is_none(), |row| {
+                row.tooltip(move |_, cx| cx.new(|_| Tooltip::new(whole.clone())).into())
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -414,7 +457,7 @@ impl Changes {
                 // Nothing to tick until it is resolved.
                 div().size(px(16.)).flex_none().into_any_element()
             } else {
-                Checkbox::new(
+                let tick = Checkbox::new(
                     ("change-staged", at),
                     shown,
                     checked(file.staged),
@@ -423,25 +466,10 @@ impl Changes {
                             this.send(message, window, cx);
                         }
                     }),
-                )
-                .into_any_element()
+                );
+                hinted(("change-hint", at), ticks, tick).into_any_element()
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .children(folder.map(|folder| {
-                        // The folder gives way first: the name is what is read.
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .child(folder)
-                    }))
-                    .child(div().flex_none().max_w_full().truncate().child(name)),
-            )
+            .child(path(folder, name, theme).flex_1())
             .child(div().flex_none().text_xs().text_color(color).child(letter))
             .into_any_element()
     }
@@ -478,15 +506,33 @@ impl Changes {
         let stash = stashes.then(|| {
             let label = text.get("changes.stash").to_owned();
             let button = IconButton::new("changes-stash", Icon::Stash, label);
-            button.open(self.menu.is_some()).on_click(cx.listener(
-                |this, event: &gpui::ClickEvent, window, cx| {
-                    this.open_stashes(event.position(), window, cx);
-                },
-            ))
+            let is_open = self.menu.is_some() && self.menu_of.is_none();
+            let this = cx.entity();
+            button.open(is_open).opens(move |at, window, cx| {
+                this.update(cx, |this, cx| this.open_stashes(at, window, cx));
+            })
         });
         let repo = state.active_repo();
         let has_areas = repo.is_some_and(|repo| !repo.areas.is_empty());
         let label = self.counted(has_areas, text);
+        // With none shown there is nothing to tick.
+        let all = (!self.files.is_empty()).then(|| {
+            let staged = staged_of(&self.files);
+            let name = text.get("changes.all").to_owned();
+            let hint = match staged {
+                Staged::Everything => text.get("changes.all.unstage").to_owned(),
+                Staged::Nothing | Staged::Partly => name.clone(),
+            };
+            let tick = Checkbox::new(
+                "changes-all",
+                name,
+                checked(staged),
+                cx.processor(|this, stage: bool, window, cx| {
+                    this.toggle(&this.files, stage, window, cx);
+                }),
+            );
+            hinted("changes-all-hint", hint, tick)
+        });
         div()
             .flex()
             .flex_col()
@@ -504,21 +550,8 @@ impl Changes {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(Checkbox::new(
-                        "changes-all",
-                        text.get("changes.all").to_owned(),
-                        checked(staged_of(&self.files)),
-                        cx.processor(|this, stage: bool, window, cx| {
-                            this.toggle(&this.files, stage, window, cx);
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads("changes-count", label),
-                    )
+                    .children(all)
+                    .child(one_line("changes-count", label).flex_1())
                     .children(has_areas.then(|| self.areas.clone()))
                     .children(stash),
             )
@@ -532,25 +565,22 @@ impl Changes {
         let switch = |id: &'static str, key: &str, on: bool, message: fn(bool) -> RepoMessage| {
             let label = SharedString::from(text.get(key).to_owned());
             let model = self.model.clone();
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
+            let turn = move |window: &mut Window, cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    if let Some(index) = model.state().app.active {
+                        model.send(Message::Repo(index, message(!on)), window, cx);
+                    }
+                });
+            };
+            let checked = if on { Checked::Yes } else { Checked::No };
+            let ticks = turn.clone();
+            let tick = Checkbox::new(id, label.clone(), checked, move |_, window, cx| {
+                ticks(window, cx);
+            });
+            worded((id, 0_usize), tick, label, turn)
+                .debug_selector(|| format!("{id}-worded"))
                 .text_xs()
                 .text_color(theme.muted)
-                .child(Checkbox::new(
-                    id,
-                    label.clone(),
-                    if on { Checked::Yes } else { Checked::No },
-                    move |on, window, cx| {
-                        model.update(cx, |model, cx| {
-                            if let Some(index) = model.state().app.active {
-                                model.send(Message::Repo(index, message(on)), window, cx);
-                            }
-                        });
-                    },
-                ))
-                .child(label)
         };
         let this = cx.entity();
         // Why the button is off, when it is not for want of a message.
@@ -588,11 +618,13 @@ impl Changes {
             .border_t_1()
             .border_color(theme.border)
             .child(self.subject.clone())
-            .child(div().h(px(72.)).child(self.body.clone()))
+            .child(div().h(px(DESCRIPTION)).child(self.body.clone()))
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_2()
                     .px_1()
                     .child(switch(
                         "commit-amend",
@@ -642,15 +674,12 @@ impl Changes {
                     .text_xs()
                     .text_color(theme.muted)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads(
-                                "last-commit",
-                                text.fill("commit.last", &[("subject", &subject)]),
-                            )
-                            .announced(),
+                        one_line(
+                            "last-commit",
+                            text.fill("commit.last", &[("subject", &subject)]),
+                        )
+                        .flex_1()
+                        .announced(),
                     )
                     .child(
                         Button::new("undo-commit", text.get("commit.undo").to_owned())
@@ -675,6 +704,44 @@ fn checked(staged: Staged) -> Checked {
         Staged::Partly => Checked::Partly,
         Staged::Everything => Checked::Yes,
     }
+}
+
+/// A folder and a name in one line. The folder gives way first, because the name is what
+/// is read, and at its start: long ones begin alike.
+pub(crate) fn path(folder: Option<String>, name: String, theme: Theme) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .children(folder.map(|folder| {
+            div()
+                .flex_shrink(1e6)
+                // The three dots. Half of them would read as a part of the name.
+                .min_w(px(14.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_right()
+                .text_color(theme.muted)
+                .child(folder)
+        }))
+        .child(div().flex_shrink(1.).min_w_0().truncate().child(name))
+}
+
+/// Text that is read out and is one line, with all of it in a tooltip where it is cut.
+pub(crate) fn one_line(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    let line = div().id(id).min_w_0().role(Role::Label);
+    line.aria_value(text.clone()).child(Cut::new("cut", text))
+}
+
+/// A checkbox that says what pressing it does, where no words beside it do.
+fn hinted(id: impl Into<ElementId>, hint: String, tick: Checkbox) -> impl IntoElement {
+    let hint = SharedString::from(hint);
+    div()
+        .id(id)
+        .flex_none()
+        .tooltip(move |_, cx| cx.new(|_| Tooltip::new(hint.clone())).into())
+        .child(tick)
 }
 
 /// Git's own letter for what happened to a file, and its colour. The letter says
@@ -713,11 +780,6 @@ pub(crate) fn what_happened(what: &What, text: &Catalogue) -> String {
         }
     };
     text.get(key).to_owned()
-}
-
-/// Whether this is a new folder, which is one entry with all that is in it.
-pub(crate) fn is_folder(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(std::path::is_separator)
 }
 
 /// A path as its folder, with the slash, and its name.
@@ -802,7 +864,15 @@ impl Render for Changes {
                     .aria_size_of_set(count)
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .child(rows)
+                    .child(scroll::bar(
+                        "changes-bar",
+                        self.scroll.clone(),
+                        theme,
+                        window,
+                        cx,
+                    ))
                     .into_any_element()
             })
             .child(composer)

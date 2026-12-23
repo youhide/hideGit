@@ -147,6 +147,7 @@ pub const REFERENCE: &[Group] = &[
         title: "section.conflicts",
         bindings: &[
             Binding::one("Cmd+] / Cmd+[", &["Cmd+]", "Cmd+["], "shortcut.conflict"),
+            Binding::one("Cmd+Z", &["Cmd+Z"], "shortcut.conflict.undo"),
             // Two chords for one key: with Shift held a US layout reports
             // `>`, and the binding accepts both rather than depending on the
             // keyboard.

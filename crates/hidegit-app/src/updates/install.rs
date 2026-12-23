@@ -479,6 +479,8 @@ impl Signer {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
@@ -607,7 +609,13 @@ mod tests {
         assert!(is_held(&waiting));
         fs::rename(&waiting, folder.path().join("hidegit")).unwrap();
         drop(held);
-        assert!(!is_held(&folder.path().join("hidegit")));
+        // A program that another test starts at this moment has a copy of the lock until it
+        // runs, so it can be there a little longer.
+        let until = Instant::now() + Duration::from_secs(2);
+        while is_held(&folder.path().join("hidegit")) {
+            assert!(Instant::now() < until, "it is held by nobody");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         // The one of macOS is a folder.
         #[cfg(unix)]
         {

@@ -5,6 +5,7 @@ use gpui::{
     Render, Role, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 
+use crate::components::Cut;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::picker::{List, Picker, Row, dropped};
@@ -108,7 +109,7 @@ impl Render for Choice {
                         this.toggle(window, cx);
                     }))
                     .child(measured.absolute().top_0().left_0().size_full())
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(Cut::new("label", label).min_w_0())
                     .child(icon(Icon::ChevronDown, px(10.), theme.muted)),
             )
             .children(list)

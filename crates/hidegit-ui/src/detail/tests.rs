@@ -217,6 +217,25 @@ fn the_view_goes_from_one_column_to_two(cx: &mut TestAppContext) {
 // ---- a commit ----
 
 #[gpui::test]
+fn escape_clears_the_filter_and_then_leaves_it(cx: &mut TestAppContext) {
+    let bench = bench(cx, sample::commit());
+    bench.view.update_in(bench.cx, |view, window, cx| {
+        view.filter.focus_handle(cx).focus(window, cx);
+    });
+    bench.cx.simulate_input("lanes");
+    for has_keys in [true, false] {
+        bench.cx.simulate_keystrokes("escape");
+        bench.cx.run_until_parked();
+        let left = bench.view.update_in(bench.cx, |view, window, cx| {
+            let field = view.filter.read(cx).text().to_owned();
+            let is_focused = view.filter.focus_handle(cx).is_focused(window);
+            (field, view.files.len(), is_focused)
+        });
+        assert_eq!(left, (String::new(), 4, has_keys));
+    }
+}
+
+#[gpui::test]
 fn pressing_a_filtered_file_opens_that_one(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::commit());
     bench.view.update_in(bench.cx, |view, window, cx| {
@@ -232,12 +251,29 @@ fn pressing_a_filtered_file_opens_that_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn nothing_matching_is_said_right_below_the_filter(cx: &mut TestAppContext) {
+    let mut state = sample::commit();
+    state.app.repos[0].file_filter = "nothing like it".to_owned();
+    let mut bench = bench(cx, state);
+    let files = bench.at("commit-files");
+    assert!(bench.at("commit-files-none").y < files.y - px(100.));
+}
+
+#[gpui::test]
 fn the_hash_is_copied_whole(cx: &mut TestAppContext) {
     let state = sample::commit();
     let id = state.app.repos[0].graph.commits[0].id.to_string();
     let mut bench = bench(cx, state);
+    let before = bench.at("commit-hash");
     bench.click("commit-hash");
     assert_eq!(bench.clipboard(), Some(id));
+
+    // It says so where it was pressed, for a moment, and nothing moves.
+    assert!(bench.drawn("commit-hash-copied"));
+    assert_eq!(bench.at("commit-hash"), before);
+    let moment = std::time::Duration::from_secs(3);
+    bench.cx.executor().advance_clock(moment);
+    assert!(!bench.drawn("commit-hash-copied"));
 }
 
 #[gpui::test]

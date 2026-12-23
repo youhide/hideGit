@@ -70,7 +70,7 @@ Turn **Link them to each other** off if one of the repositories is private and a
 Where hideGit may not open one, **Open in the browser** has the page ready with everything filled in.
 
 Below the name of each repository you then see its pull request, its checks and its review. For those that are not open
-in hideGit, choose **Read the pull requests again** in the menu beside the branch.
+in hideGit, choose **Refresh pull requests** in the menu beside the branch.
 
 Merge each on GitHub when it is ready. hideGit does not merge them together, because the order can matter.
 

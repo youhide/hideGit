@@ -1,7 +1,10 @@
 //! The dialogs of a task in several repositories: beginning one, and what a commit in all
 //! of them comes to.
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, RenderOnce, Role, Stateful,
+    Window, div, prelude::*, px, relative,
+};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::state::App as AppState;
 use hidegit_app::workspaces::is_at_rest;
@@ -13,14 +16,17 @@ use super::{Field, Layers};
 use crate::bar::sends;
 use crate::choice::Choice;
 use crate::components::{
-    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken,
+    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, prose, spoken,
+    worded,
 };
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
 use crate::picker::Row;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
+use crate::workspace::one_line;
 
 /// How high the list of repositories gets before it scrolls.
 const LIST: f32 = 340.;
@@ -111,8 +117,16 @@ impl Layers {
                     .child(small(say("task.name")))
                     .child(fields.name.0.clone()),
             )
-            .child(small(say("task.which")).flex_none())
-            .child(listed("task-rows", theme).children(rows));
+            .child(
+                div()
+                    .min_h_0()
+                    .flex_shrink(1.)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(small(say("task.which")).flex_none())
+                    .child(listed("task-rows", LIST, rows)),
+            );
         let buttons = self.two(
             text,
             TaskMessage::StartDismissed,
@@ -157,8 +171,10 @@ impl Layers {
             }
         }
         let is_chosen = row.is_chosen;
+        let small = |said: String| div().text_xs().text_color(theme.muted).child(said);
         let model = self.model.clone();
         let label = text.fill("task.choose", &[("repository", &row.name)]);
+        let press = is_free.then(|| self.sends(TaskMessage::Joined(at, !is_chosen).into()));
         let tick = is_free.then(|| {
             Checkbox::new(
                 ("task-join", at),
@@ -172,11 +188,10 @@ impl Layers {
         });
         div()
             .debug_selector(|| format!("task-start-{at}"))
-            .flex_none()
             .p_2()
+            .pr_3()
             .flex()
             .gap_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
             .child(div().flex_none().size(px(16.)).mt(px(3.)).children(tick))
             .child(
                 div()
@@ -184,18 +199,26 @@ impl Layers {
                     .min_w_0()
                     .child(
                         div()
+                            .debug_selector(|| format!("task-start-line-{at}"))
                             .flex()
                             .items_center()
                             .gap_2()
                             .min_h(px(22.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .reads(("task-start-name", at), row.name.clone()),
-                            )
-                            .when(is_free && !has_it, |line| line.child(base.clone())),
+                            .child(pressed(
+                                one_line(("task-start-name", at), row.name.clone()).flex_1(),
+                                press,
+                            ))
+                            // A long name of a branch leaves room for the repository's.
+                            .when(is_free && !has_it, |line| {
+                                line.child(
+                                    div().max_w(relative(0.6)).child(match &row.bases {
+                                        Some(_) => base.clone().into_any_element(),
+                                        // There is nothing to choose from yet.
+                                        None => small(text.get("workspace.reading").to_owned())
+                                            .into_any_element(),
+                                    }),
+                                )
+                            }),
                     )
                     .children(said.into_iter().enumerate().map(|(line, said)| {
                         let id = ("task-start-said", at * 10 + line);
@@ -212,10 +235,9 @@ impl Layers {
         let plan = app.committing.as_ref()?;
         let rows = plan.parts.iter().enumerate().map(|(at, part)| {
             div()
-                .flex_none()
                 .p_2()
-                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(div().reads(("task-plan-name", at), part.name.clone()))
+                .pr_3()
+                .child(one_line(("task-plan-name", at), part.name.clone()))
                 .child(
                     div()
                         .text_xs()
@@ -234,7 +256,7 @@ impl Layers {
                     .flex_none()
                     .text_color(theme.muted),
             )
-            .child(listed("task-plan", theme).children(rows));
+            .child(listed("task-plan", LIST, rows));
         let count = plan.parts.len();
         let confirm = text.plural(
             count,
@@ -290,11 +312,8 @@ impl Layers {
         let (titled, described) = (proposal.title.clone(), proposal.body.clone());
         let mut field = |label: String, before: &str, is_long: bool| {
             let field = cx.new(|cx| {
-                let field = TextField::new(label, window, cx);
-                let mut field = match is_long {
-                    true => field.multiline(),
-                    false => field.labelled(),
-                };
+                let field = TextField::new(label, window, cx).labelled();
+                let mut field = if is_long { field.multiline() } else { field };
                 field.set_text(before, cx);
                 field
             });
@@ -350,7 +369,7 @@ impl Layers {
             },
         );
         let rows = proposal.rows.iter().enumerate();
-        let rows = rows.map(|(at, row)| self.proposed(at, row, &proposal.branch, app, theme));
+        let rows = rows.map(|(at, row)| self.proposed(at, row, &proposal.branch, app, cx));
         let named = |key: &str, field: AnyElement| {
             let line = div().flex_none().flex().flex_col().gap_1();
             line.child(small(say(key))).child(field)
@@ -369,22 +388,26 @@ impl Layers {
             .child(named("suggest.pr.title", title))
             .child(named("suggest.pr.description", long.into_any_element()))
             .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(links)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(say("pulls.links"))
-                            .child(small(say("pulls.links.note"))),
+                worded(
+                    "pulls-linked-words",
+                    links,
+                    div()
+                        .min_w_0()
+                        .child(say("pulls.links"))
+                        .child(small(say("pulls.links.note"))),
+                    sends(
+                        &self.model,
+                        PullsMessage::Linked(!proposal.is_linked).into(),
                     ),
+                )
+                .flex_none(),
             )
-            .child(listed("pulls-rows", theme).children(rows));
+            .child(listed("pulls-rows", LIST, rows));
         let count = proposal.count();
-        let confirm = text.plural(count, "pulls.confirm.one", "pulls.confirm.other");
+        let confirm = match count {
+            0 => text.get("pulls.confirm.none"),
+            _ => text.plural(count, "pulls.confirm.one", "pulls.confirm.other"),
+        };
         let confirm = confirm.replace("{count}", &count.to_string());
         // Once some are open there is nothing to cancel.
         let is_begun = proposal
@@ -409,8 +432,15 @@ impl Layers {
                     .disabled(!is_signed_in || !proposal.is_ready())
                     .on_click(self.sends(PullsMessage::Accepted.into())),
             );
-        let lacks_title = proposal.title.trim().is_empty() && proposal.count() > 0;
-        let why = lacks_title.then(|| say("pulls.lacks.title"));
+        let mut rows = proposal.rows.iter();
+        let is_any_left = rows.any(|row| matches!(row.state, State::Ready | State::Failed(_)));
+        let why = match count {
+            0 => is_any_left.then(|| say("task.lacks.repository")),
+            _ => {
+                let lacks_title = proposal.title.trim().is_empty();
+                lacks_title.then(|| say("pulls.lacks.title"))
+            }
+        };
         let buttons = with_why(why, buttons, theme);
         let title = say("pulls.title");
         Some(self.dialog(560., &title, body, buttons, &theme))
@@ -423,8 +453,9 @@ impl Layers {
         row: &Proposed,
         branch: &str,
         app: &AppState,
-        theme: Theme,
+        cx: &App,
     ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
         let text = &app.text;
         let say = |key: &str| text.get(key).to_owned();
         let into = row.into.clone().unwrap_or_default();
@@ -436,12 +467,24 @@ impl Layers {
             let number = row.pull().map_or(0, |pull| pull.number);
             text.fill(key, &[("number", &number)])
         };
+        // Of one that is open already the mark only says whether it takes part in the
+        // links, which are written into its text.
+        let is_linked = app.proposing.as_ref().is_some_and(|all| all.is_linked);
+        let decides = is_linked && app.forge.is_connected();
+        let mut advice = String::new();
         let (said, tone) = match &row.state {
             State::Reading => (say("pr.none.loading"), None),
             State::Elsewhere => (say("pr.none.no-forge"), None),
             State::NotPushed => (say("pulls.not-pushed"), Some(Tone::Warning)),
             State::Ready => (goes(), None),
-            State::There(_) => (numbered("pulls.there"), None),
+            State::There(_) => {
+                let key = match (decides, row.is_chosen) {
+                    (false, _) => "pulls.there",
+                    (true, true) => "pulls.there.linked",
+                    (true, false) => "pulls.there.left-out",
+                };
+                (numbered(key), None)
+            }
             State::Opening => (say("pulls.opening"), None),
             State::Opened(_) => (numbered("pulls.opened"), Some(Tone::Success)),
             State::InBrowser(why) if why.is_empty() => (goes(), None),
@@ -450,11 +493,9 @@ impl Layers {
                 Some(Tone::Warning),
             ),
             State::Failed(error) => {
-                let (what, advice) = app.explain(error);
-                (
-                    format!("{what} {advice}").trim_end().to_owned(),
-                    Some(Tone::Danger),
-                )
+                let (what, then) = app.explain(error);
+                advice = then;
+                (what, Some(Tone::Danger))
             }
         };
         let ahead = (row.ahead > 0 && row.pull().is_none()).then(|| {
@@ -468,8 +509,13 @@ impl Layers {
             }
             _ => None,
         };
-        let can_be = matches!(row.state, State::Ready | State::There(_) | State::Failed(_));
+        let can_be = match row.state {
+            State::Ready | State::Failed(_) => true,
+            State::There(_) => decides,
+            _ => false,
+        };
         let is_chosen = row.is_chosen;
+        let press = can_be.then(|| self.sends(PullsMessage::Joined(at, !is_chosen).into()));
         let tick = can_be.then(|| {
             let model = self.model.clone();
             Checkbox::new(
@@ -503,23 +549,30 @@ impl Layers {
         let more = ahead.into_iter().chain(links).enumerate();
         div()
             .debug_selector(|| format!("pulls-{at}"))
-            .flex_none()
             .p_2()
+            .pr_3()
             .flex()
             .gap_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
             .child(div().flex_none().size(px(16.)).mt(px(3.)).child(mark))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().reads(("pulls-name", at), row.name.clone()))
+                    .child(pressed(
+                        one_line(("pulls-name", at), row.name.clone()),
+                        press,
+                    ))
                     .child(
                         div()
                             .text_xs()
                             .text_color(tone.map_or(theme.muted, |tone| tone.color(&theme)))
                             .reads(("pulls-said", at), said),
                     )
+                    .children((!advice.is_empty()).then(|| {
+                        let line = div().id(("pulls-advice", at)).text_xs();
+                        let line = line.role(Role::Label).aria_value(advice.clone());
+                        line.text_color(theme.muted).child(prose(&advice, cx))
+                    }))
                     .children(more.map(|(line, said)| {
                         let id = ("pulls-more", at * 10 + line);
                         div().text_xs().text_color(theme.warning).reads(id, said)
@@ -527,6 +580,14 @@ impl Layers {
             )
             .children(page.map(|page| div().flex_none().child(page)))
     }
+}
+
+/// The name beside a checkbox, which does the same. Not for one that has none.
+fn pressed(
+    name: Stateful<Div>,
+    press: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> Stateful<Div> {
+    name.when_some(press, |name, press| name.cursor_pointer().on_click(press))
 }
 
 /// What is still missing, beside a button that is off for it.
@@ -543,19 +604,63 @@ pub(super) fn with_why(
     line.children(why).child(buttons)
 }
 
-/// A box of rows that scrolls, and gives way in a low window.
-pub(super) fn listed(id: &'static str, theme: Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .max_h(px(LIST))
-        .min_h(px(60.))
-        .flex_shrink(1.)
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
+/// A box of rows that scrolls, and gives way in a low window, before the buttons do.
+#[derive(IntoElement)]
+pub(super) struct Listed {
+    id: &'static str,
+    most: f32,
+    rows: Vec<AnyElement>,
+}
+
+/// `most` is how high it gets.
+pub(super) fn listed(
+    id: &'static str,
+    most: f32,
+    rows: impl IntoIterator<Item = impl IntoElement>,
+) -> Listed {
+    let rows = rows.into_iter().map(IntoElement::into_any_element);
+    Listed {
+        id,
+        most,
+        rows: rows.collect(),
+    }
+}
+
+impl RenderOnce for Listed {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let scroll = scroll::handle((self.id, 0_usize), window, cx);
+        let bar = scroll::lasting_bar((self.id, 1_usize), scroll.clone(), theme, window, cx);
+        let rows = self.rows.into_iter().enumerate();
+        let rows = rows.map(|(at, row)| {
+            let row = div()
+                .flex_none()
+                .when(at > 0, |line| line.border_t_1().border_color(theme.border))
+                .child(row);
+            scroll::follows(("listed-row", at), &scroll, row)
+        });
+        let rows = div()
+            .id(self.id)
+            .debug_selector(|| self.id.into())
+            .min_h_0()
+            .track_scroll(&scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(rows);
+        div()
+            .relative()
+            .max_h(px(self.most))
+            .min_h(px(60.))
+            .flex_shrink(1.)
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .child(rows)
+            .child(bar)
+    }
 }
 
 /// `3 files: a.txt, b.txt and 1 more`, and whether only what is staged goes.
@@ -578,9 +683,8 @@ fn taken(what: &ToCommit, text: &Catalogue) -> String {
 fn from(model: &Entity<Model>, at: usize, cx: &App) -> String {
     let app = &model.read(cx).state().app;
     let row = app.starting.as_ref().and_then(|one| one.rows.get(at));
-    match row.map(|row| (&row.base, &row.bases)) {
-        Some((Some(base), _)) => app.text.fill("task.from", &[("branch", base)]),
-        Some((None, None)) => app.text.get("workspace.reading").to_owned(),
+    match row.map(|row| &row.base) {
+        Some(Some(base)) => app.text.fill("task.from", &[("branch", base)]),
         _ => app.text.get("task.from.nothing").to_owned(),
     }
 }

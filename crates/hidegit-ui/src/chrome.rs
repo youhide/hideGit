@@ -4,15 +4,18 @@
 
 use gpui::{
     App, ClickEvent, CursorStyle, Decorations, Div, ElementId, Hsla, IntoElement, MouseButton,
-    ResizeEdge, Role, SharedString, Stateful, Window, WindowControlArea, div, prelude::*, px,
+    ResizeEdge, Role, SharedString, Stateful, Tiling, Window, WindowControlArea, div, prelude::*,
+    px,
 };
 use hidegit_app::i18n::Catalogue;
 
 use crate::icons::{Icon, icon};
 use crate::theme::Theme;
 
-/// The room the macOS traffic lights take, from the left edge.
-pub const TRAFFIC_LIGHTS: f32 = 78.;
+/// The room the macOS traffic lights take, from the left edge. The last one ends at 73 or
+/// at 78, by the version of macOS, and what is beside it lights up under the pointer: the
+/// two do not touch.
+pub const TRAFFIC_LIGHTS: f32 = 90.;
 
 /// The width of a caption button, as Windows draws its own.
 const CAPTION_WIDTH: f32 = 46.;
@@ -188,92 +191,145 @@ pub fn closing_bar(window: &Window, theme: Theme, text: &Catalogue) -> Option<im
     Some(bar.debug_selector(|| "closing-bar".into()))
 }
 
-/// The edges and corners that resize a window drawing its own frame.
-pub fn resize_edges() -> impl IntoElement {
-    let margin = px(RESIZE_MARGIN);
-    let corner = px(RESIZE_MARGIN * 2.);
-    let strip = |id: &'static str, edge: ResizeEdge, cursor: CursorStyle| {
-        div().id(id).absolute().cursor(cursor).on_mouse_down(
+/// Which sides of a window that draws its own frame are free: not at the edge of the
+/// display or against another window, where there is nothing to resize.
+fn free_sides(window: &Window) -> Tiling {
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return Tiling::default();
+    };
+    let is_whole = window.is_maximized() || window.is_fullscreen();
+    free(if is_whole { Tiling::tiled() } else { tiling })
+}
+
+fn free(tiled: Tiling) -> Tiling {
+    Tiling {
+        top: !tiled.top,
+        left: !tiled.left,
+        right: !tiled.right,
+        bottom: !tiled.bottom,
+    }
+}
+
+/// The edges and corners that resize a window with these sides free, and how the pointer
+/// looks there. A corner needs both of its sides.
+fn handles(free: Tiling) -> Vec<(&'static str, ResizeEdge, CursorStyle)> {
+    use CursorStyle::{
+        ResizeLeftRight, ResizeUpDown, ResizeUpLeftDownRight, ResizeUpRightDownLeft,
+    };
+    use ResizeEdge::{Bottom, BottomLeft, BottomRight, Left, Right, Top, TopLeft, TopRight};
+    let Tiling {
+        top,
+        left,
+        right,
+        bottom,
+    } = free;
+    // The corners are over the ends of the edges.
+    [
+        (top, "resize-top", Top, ResizeUpDown),
+        (bottom, "resize-bottom", Bottom, ResizeUpDown),
+        (left, "resize-left", Left, ResizeLeftRight),
+        (right, "resize-right", Right, ResizeLeftRight),
+        (
+            top && left,
+            "resize-top-left",
+            TopLeft,
+            ResizeUpLeftDownRight,
+        ),
+        (
+            top && right,
+            "resize-top-right",
+            TopRight,
+            ResizeUpRightDownLeft,
+        ),
+        (
+            bottom && left,
+            "resize-bottom-left",
+            BottomLeft,
+            ResizeUpRightDownLeft,
+        ),
+        (
+            bottom && right,
+            "resize-bottom-right",
+            BottomRight,
+            ResizeUpLeftDownRight,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_free, id, edge, cursor)| is_free.then_some((id, edge, cursor)))
+    .collect()
+}
+
+/// What a window that draws its own frame has round it: a line, so that it ends somewhere
+/// on a dark background, and the edges and corners that resize it. `None` where the
+/// system draws the frame.
+pub fn frame(window: &Window, theme: Theme) -> Option<impl IntoElement> {
+    if !draws_frame(window) {
+        return None;
+    }
+    let free = free_sides(window);
+    let line = div()
+        .absolute()
+        .inset_0()
+        .border_color(theme.divider)
+        .when(free.top, |line| line.border_t_1())
+        .when(free.left, |line| line.border_l_1())
+        .when(free.right, |line| line.border_r_1())
+        .when(free.bottom, |line| line.border_b_1());
+    let handles = handles(free).into_iter().map(|(id, edge, cursor)| {
+        let margin = px(RESIZE_MARGIN);
+        let corner = px(RESIZE_MARGIN * 2.);
+        let handle = div().id(id).absolute().cursor(cursor).on_mouse_down(
             MouseButton::Left,
             move |_, window, cx| {
                 cx.stop_propagation();
                 window.start_window_resize(edge);
             },
-        )
-    };
-    use CursorStyle::{
-        ResizeLeftRight, ResizeUpDown, ResizeUpLeftDownRight, ResizeUpRightDownLeft,
-    };
+        );
+        match edge {
+            ResizeEdge::Top => handle.top_0().left_0().right_0().h(margin),
+            ResizeEdge::Bottom => handle.bottom_0().left_0().right_0().h(margin),
+            ResizeEdge::Left => handle.left_0().top_0().bottom_0().w(margin),
+            ResizeEdge::Right => handle.right_0().top_0().bottom_0().w(margin),
+            ResizeEdge::TopLeft => handle.top_0().left_0().size(corner),
+            ResizeEdge::TopRight => handle.top_0().right_0().size(corner),
+            ResizeEdge::BottomLeft => handle.bottom_0().left_0().size(corner),
+            ResizeEdge::BottomRight => handle.bottom_0().right_0().size(corner),
+        }
+    });
+    Some(div().absolute().inset_0().child(line).children(handles))
+}
 
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            strip("resize-top", ResizeEdge::Top, ResizeUpDown)
-                .top_0()
-                .left(corner)
-                .right(corner)
-                .h(margin),
-        )
-        .child(
-            strip("resize-bottom", ResizeEdge::Bottom, ResizeUpDown)
-                .bottom_0()
-                .left(corner)
-                .right(corner)
-                .h(margin),
-        )
-        .child(
-            strip("resize-left", ResizeEdge::Left, ResizeLeftRight)
-                .left_0()
-                .top(corner)
-                .bottom(corner)
-                .w(margin),
-        )
-        .child(
-            strip("resize-right", ResizeEdge::Right, ResizeLeftRight)
-                .right_0()
-                .top(corner)
-                .bottom(corner)
-                .w(margin),
-        )
-        .child(
-            strip(
-                "resize-top-left",
-                ResizeEdge::TopLeft,
-                ResizeUpLeftDownRight,
-            )
-            .top_0()
-            .left_0()
-            .size(corner),
-        )
-        .child(
-            strip(
-                "resize-top-right",
-                ResizeEdge::TopRight,
-                ResizeUpRightDownLeft,
-            )
-            .top_0()
-            .right_0()
-            .size(corner),
-        )
-        .child(
-            strip(
-                "resize-bottom-left",
-                ResizeEdge::BottomLeft,
-                ResizeUpRightDownLeft,
-            )
-            .bottom_0()
-            .left_0()
-            .size(corner),
-        )
-        .child(
-            strip(
-                "resize-bottom-right",
-                ResizeEdge::BottomRight,
-                ResizeUpLeftDownRight,
-            )
-            .bottom_0()
-            .right_0()
-            .size(corner),
-        )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(tiled: Tiling) -> Vec<&'static str> {
+        handles(free(tiled))
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect()
+    }
+
+    /// In a maximized window the corner of the close button closes.
+    #[test]
+    fn a_side_that_touches_something_is_not_dragged() {
+        assert_eq!(ids(Tiling::default()).len(), 8);
+        assert!(ids(Tiling::tiled()).is_empty());
+
+        // The left half of the display.
+        let half = Tiling {
+            right: false,
+            ..Tiling::tiled()
+        };
+        assert_eq!(ids(half), ["resize-right"]);
+        let free_top_and_right = Tiling {
+            left: true,
+            bottom: true,
+            ..Tiling::default()
+        };
+        assert_eq!(
+            ids(free_top_and_right),
+            ["resize-top", "resize-right", "resize-top-right"]
+        );
+    }
 }

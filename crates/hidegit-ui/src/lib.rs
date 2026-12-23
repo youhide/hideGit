@@ -55,6 +55,8 @@ pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod screens;
 mod scroll;
 pub mod shell;
 mod task;
@@ -72,6 +74,7 @@ pub use window::run;
 pub fn init(cx: &mut gpui::App) {
     text_field::bind_keys(cx);
     menu::bind_keys(cx);
+    picker::bind_keys(cx);
     layers::bind_keys(cx);
     about::bind_keys(cx);
     // `run` asks the system. A test and a picture want everything where it ends up.

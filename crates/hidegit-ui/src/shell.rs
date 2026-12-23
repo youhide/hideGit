@@ -6,13 +6,13 @@ use std::fmt::Display;
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
     IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, TextRun,
-    Window, div, prelude::*, px,
+    Window, deferred, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
-use hidegit_app::next::{Suggestion, Sync};
+use hidegit_app::next::{Suggestion, Sync, under_way};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_app::workspaces::folder_name;
 use hidegit_app::workspaces::tasks::TaskMessage;
@@ -21,17 +21,17 @@ use hidegit_core::ops::SequenceControl;
 
 use crate::bar::{Bar, branch_caption, sends};
 use crate::branches::new_pull_request;
-use crate::changes::Changes;
+use crate::changes::{Changes, one_line};
 use crate::chrome;
 use crate::components::{
-    Accessible as _, Button, IconButton, Reads as _, Segmented, prose, spoken,
+    Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, prose, spoken,
 };
 use crate::detail::Detail;
 use crate::diff::DiffView;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
-use crate::layers::Layers;
+use crate::layers::{self, Layers};
 use crate::model::Model;
 use crate::motion;
 use crate::outside;
@@ -43,30 +43,38 @@ use crate::workspace;
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
 /// that covers the window it reports on.
 const TOAST_DETAILS: f32 = 180.;
+/// How high a line of its title is.
+const TOAST_LINE: f32 = 22.;
 
-/// How wide the column has to be for these words side by side.
-fn room_for(words: &[String], window: &Window) -> f32 {
+/// How wide a word is on a control.
+pub(crate) fn wide(word: &str, weight: FontWeight, window: &Window) -> f32 {
     let style = window.text_style();
     let mut font = style.font();
-    // The one that is chosen, which can be any of them.
-    font.weight = FontWeight::SEMIBOLD;
-    let size = window.rem_size() * 0.75;
-    let wide = |word: &String| {
-        let run = TextRun {
-            len: word.len(),
-            font: font.clone(),
-            color: style.color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = window
-            .text_system()
-            .shape_line(word.clone().into(), size, &[run], None);
-        f32::from(line.width)
+    font.weight = weight;
+    let run = TextRun {
+        len: word.len(),
+        font,
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
     };
+    let (word, size) = (word.to_owned().into(), window.rem_size() * 0.75);
+    let line = window.text_system().shape_line(word, size, &[run], None);
+    f32::from(line.width)
+}
+
+/// How wide the column has to be for these words side by side: each with a share as
+/// large as the others', and each with what it needs.
+fn room_for(words: &[String], window: &Window) -> (f32, f32) {
+    // The one that is chosen has these letters, and that can be any of them.
+    let wide = |word: &String| wide(word, FontWeight::SEMIBOLD, window);
+    let widest = words.iter().map(wide).fold(0., f32::max);
+    let edges = 26. + 2. * (words.len() as f32 - 1.);
     // The column's edges and the control's, and those of each word.
-    26. + words.iter().map(|word| wide(word) + 20.).sum::<f32>()
+    let equal = edges + (widest + 26.) * words.len() as f32;
+    let needed = edges + words.iter().map(|word| wide(word) + 18.).sum::<f32>();
+    (equal, needed)
 }
 
 /// What the column shows.
@@ -211,8 +219,8 @@ impl Shell {
         });
     }
 
-    /// Into what is open on the right, or back out of it. Out of a pull request
-    /// or a stash there is one step more, to what the column shows.
+    /// Into what is open on the right, or back out of it. Out of a pull request, a stash
+    /// or a file of a task there is one step more, to what the column shows.
     fn turn(&mut self, turn: keys::Turn, window: &mut Window, cx: &mut Context<Self>) {
         if turn == keys::Turn::In {
             window.focus(&self.side, cx);
@@ -225,9 +233,16 @@ impl Shell {
         if !self.focus.is_focused(window) {
             return window.focus(&self.focus, cx);
         }
-        let repo = self.model.read(cx).state().app.active_repo();
-        let selection = repo.and_then(|repo| repo.selection.as_ref());
-        if let Some(Selection::Stash(_) | Selection::PullRequest(_)) = selection {
+        let state = &self.model.read(cx).state().app;
+        let selection = state.active_repo().and_then(|repo| repo.selection.as_ref());
+        let around = state.overview_shown();
+        let is_file = around.is_some_and(|around| around.doing.open.is_some());
+        if is_file
+            || matches!(
+                selection,
+                Some(Selection::Stash(_) | Selection::PullRequest(_))
+            )
+        {
             self.show(self.view, window, cx);
         }
     }
@@ -266,12 +281,15 @@ impl Shell {
             icons.insert(0, Icon::Rows);
         }
         let is_wide = self.wide(state, repo);
+        let sidebar = state
+            .layout
+            .sidebar_in(f32::from(window.viewport_size().width));
         let width = match is_wide {
             true => Layout::SIDEBAR,
             // The control does not get wider than that.
-            false => state.layout.sidebar().min(Layout::SIDEBAR),
+            false => sidebar.min(Layout::SIDEBAR),
         };
-        let is_narrow = has_overview && width < room_for(&labels, window);
+        let (equal, needed) = room_for(&labels, window);
         let chosen = views.iter().position(|view| *view == self.view);
         div()
             .debug_selector(|| "column".into())
@@ -279,7 +297,7 @@ impl Shell {
                 if is_wide {
                     column.flex_1().min_w_0()
                 } else {
-                    column.flex_none().w(px(state.layout.sidebar()))
+                    column.flex_none().w(px(sidebar))
                 }
             })
             .h_full()
@@ -297,8 +315,9 @@ impl Shell {
                             this.update(cx, |this, cx| this.show(view, window, cx));
                         },
                     )
-                    .when(has_overview, Segmented::by_content)
-                    .when(is_narrow, |segmented| segmented.icons(icons))
+                    .when(width < equal, Segmented::by_content)
+                    .again(true)
+                    .when(width < needed, |segmented| segmented.icons(icons))
                     .full_width(),
                 ),
             )
@@ -360,7 +379,7 @@ impl Shell {
             if around.doing.open.is_some() {
                 return self.task_diff.clone().into_any_element();
             }
-            return workspace::overview(&self.model, around, state, cx).into_any_element();
+            return workspace::Overview::new(self.model.clone()).into_any_element();
         }
         if repo.resolving().is_some() {
             return self.resolver.clone().into_any_element();
@@ -397,6 +416,22 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(at, suggestion)| {
+                let running = under_way(repo).filter(|_| suggestion.is_sync());
+                let running = running.map(|what| {
+                    div()
+                        .debug_selector(|| "suggestion-running".into())
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .child(motion::spinner(px(14.), theme.accent))
+                        .child(
+                            Cut::new("suggestion-running", what.to_owned())
+                                .max_w(px(200.))
+                                .text_xs()
+                                .text_color(theme.muted),
+                        )
+                });
                 let card = Card::of(suggestion, index, repo, text);
                 let act = self.sends(card.message);
                 let button =
@@ -419,21 +454,21 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .reads(("suggestion-title", at), card.title),
+                                one_line(("suggestion-title", at), card.title)
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                div()
-                                    .truncate()
+                                one_line(("suggestion-why", at), card.why)
                                     .text_xs()
-                                    .text_color(theme.muted)
-                                    .reads(("suggestion-why", at), card.why),
+                                    .text_color(theme.muted),
                             ),
                     )
                     // The first is the strongest, and the only one filled.
-                    .child(if at == 0 { button.primary() } else { button })
+                    .child(match running {
+                        Some(running) => running.into_any_element(),
+                        None if at == 0 => button.primary().into_any_element(),
+                        None => button.into_any_element(),
+                    })
             })
             .collect();
         div()
@@ -510,7 +545,10 @@ impl Shell {
                 index,
                 RepoMessage::SequenceControlRequested(control),
             ));
-            Button::new(id, text.get(key).to_owned()).on_click(move |_, window, cx| act(window, cx))
+            // One of them is on its way already.
+            Button::new(id, text.get(key).to_owned())
+                .disabled(repo.working.is_some())
+                .on_click(move |_, window, cx| act(window, cx))
         };
         let buttons = (!bisecting).then(|| {
             div()
@@ -533,7 +571,7 @@ impl Shell {
                         SequenceControl::Continue,
                     )
                     .primary()
-                    .disabled(conflicts > 0),
+                    .disabled(conflicts > 0 || repo.working.is_some()),
                 )
         });
         Some(
@@ -546,12 +584,9 @@ impl Shell {
                         .announced(),
                 )
                 .child(
-                    div()
+                    one_line("banner-detail", detail)
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
                         .text_color(theme.muted)
-                        .reads("banner-detail", detail)
                         .announced(),
                 )
                 .children(buttons),
@@ -615,8 +650,7 @@ impl Shell {
 
     /// With no repository at all. One that is on its way has a line of its own, and
     /// those hideGit knows are in the list of the bar.
-    fn welcome(&self, state: &State, cx: &App) -> impl IntoElement + use<> {
-        let theme = cx.theme();
+    fn welcome(&self, state: &State) -> impl IntoElement + use<> {
         let text = &state.text;
         let press = |message| {
             let act = self.sends(message);
@@ -643,17 +677,9 @@ impl Shell {
                     .text_sm()
                     .child(
                         div()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("hideGit"),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.muted)
-                                    .reads("tagline", text.get("welcome.tagline").to_owned()),
-                            ),
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("hideGit"),
                     )
                     .child(
                         div()
@@ -666,20 +692,16 @@ impl Shell {
                                     .on_click(press(Message::OpenDialogRequested)),
                             )
                             .child(
-                                Button::new(
-                                    "welcome-clone",
-                                    text.get("repositories.clone").to_owned(),
-                                )
-                                .icon(Icon::Remote)
-                                .on_click(press(Message::ClonePromptRequested)),
+                                Button::new("welcome-clone", text.get("welcome.clone").to_owned())
+                                    .icon(Icon::Remote)
+                                    .on_click(press(Message::ClonePromptRequested)),
                             ),
                     ),
             )
     }
 
     /// What went wrong, in Git's own words, and the notes that nothing else on
-    /// screen would tell. The newest is at the bottom, nearest to where the last one
-    /// was read.
+    /// screen would tell. The newest is first.
     fn toasts(&self, state: &State, cx: &App) -> Option<impl IntoElement + use<>> {
         if state.toasts.is_empty() {
             return None;
@@ -712,6 +734,7 @@ impl Shell {
             if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
+                let button = button.copies(text.get("button.copied").to_owned());
                 let button = button.on_click(move |_, window, cx| copy(window, cx));
                 // The one to press is the last.
                 let retry = toast.offers.contains(&Offer::Retry);
@@ -739,15 +762,26 @@ impl Shell {
                         .flex()
                         .items_start()
                         .gap_2()
-                        .child(div().pt(px(2.)).child(icon(kind, px(14.), color)))
+                        .line_height(px(TOAST_LINE))
+                        // Both are level with the first line of the title.
+                        .child(
+                            div()
+                                .h(px(TOAST_LINE))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .child(icon(kind, px(14.), color)),
+                        )
                         .child(div().flex_1().min_w_0().child(toast.summary.clone()))
                         .child(
-                            IconButton::new(
-                                ("toast-dismiss", id),
-                                Icon::Close,
-                                text.get("toast.dismiss").to_owned(),
-                            )
-                            .on_click(move |_, window, cx| dismiss(window, cx)),
+                            div().flex_none().my(px((TOAST_LINE - 28.) / 2.)).child(
+                                IconButton::new(
+                                    ("toast-dismiss", id),
+                                    Icon::Close,
+                                    text.get("toast.dismiss").to_owned(),
+                                )
+                                .on_click(move |_, window, cx| dismiss(window, cx)),
+                            ),
                         ),
                 )
                 // Under the title, both of them.
@@ -789,30 +823,35 @@ impl Shell {
                 });
             motion::arrives(("toast-shown", id), 8., card)
         };
-        Some(
-            div()
-                .absolute()
-                .top(px(crate::bar::HEIGHT + 8.))
-                .bottom_4()
-                .right_4()
-                .w(px(400.))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .text_sm()
-                // Under the bar at the most. The newest is first, so that it is what
-                // shows when they are more than the window holds.
-                .child(
-                    div()
-                        .id("toasts")
-                        .max_h_full()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(state.toasts.iter().rev().map(toast)),
-                ),
-        )
+        let is_covered = layers::covers(self.model.read(cx).state());
+        let toasts = div()
+            .absolute()
+            .top(px(crate::bar::HEIGHT + 8.))
+            .bottom_4()
+            .right_4()
+            .w(px(400.))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .text_sm()
+            // Under the bar at the most. The newest is first, so that it is what
+            // shows when they are more than the window holds.
+            .child(
+                div()
+                    .id("toasts")
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    // The keyboard stays with a question that waits for Escape.
+                    .when(is_covered, |toasts| {
+                        toasts.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    })
+                    .children(state.toasts.iter().rev().map(toast)),
+            );
+        // Also over a dialog, or nothing could be done about them until it is closed.
+        Some(deferred(toasts).priority(layers::PRIORITY + 1))
     }
 }
 
@@ -907,14 +946,13 @@ impl Render for Shell {
         let active = state.active.zip(state.active_repo());
 
         // The arrows move whichever list the column shows.
-        let is_overview = self.view == View::Overview;
-        let changes = (self.view == View::Changes).then(|| self.changes.clone());
+        let (view, changes, task) = (self.view, self.changes.clone(), self.task.clone());
         let step = move |by, window: &mut Window, cx: &mut App| {
-            let Some(changes) = &changes else {
-                // The overview has no list that the arrows move.
-                return is_overview;
-            };
-            changes.update(cx, |changes, cx| changes.step(by, window, cx));
+            match view {
+                View::Overview => task.update(cx, |task, cx| task.step(by, window, cx)),
+                View::Changes => changes.update(cx, |changes, cx| changes.step(by, window, cx)),
+                View::History => return false,
+            }
             true
         };
 
@@ -949,13 +987,11 @@ impl Render for Shell {
                     })
                     .into_any_element(),
                 None if !state.opening.is_empty() => div().flex_1().into_any_element(),
-                None => self.welcome(state, cx).into_any_element(),
+                None => self.welcome(state).into_any_element(),
             })
             .children(self.toasts(state, cx))
             .child(self.layers.clone())
-            .when(chrome::draws_frame(window), |frame| {
-                frame.child(chrome::resize_edges())
-            })
+            .children(chrome::frame(window, theme))
     }
 }
 

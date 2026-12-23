@@ -9,11 +9,11 @@ hideGit works without an account.
 2. hideGit shows a code. Press **Open the page**, and enter it there.
 3. Approve it. hideGit notices by itself.
 
-You can also paste a personal access token: choose **Connect to GitHub** in the command palette, `Cmd+P`.
+You can also paste a personal access token: choose **Sign in to GitHub** in the command palette, `Cmd+P`.
 
 What keeps you signed in is stored in your system's keychain, and never in a file.
 
-If the list says that **the hideGit app is not installed on this repository**, press **Install hideGit on GitHub…**
+If the list says that **the hideGit app is not installed on this repository**, press **Install hideGit on GitHub**
 and choose the repositories it may read. In an organisation, an owner may have to approve it.
 
 ## The list

@@ -11,12 +11,18 @@ use gpui::{
     actions, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::components::{Accessible as _, caption};
+use crate::components::{Accessible as _, Reads as _, caption, marked};
 use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::theme::ActiveTheme;
 
 const KEY_CONTEXT: &str = "Menu";
+
+/// A long name goes on in a second line from here.
+const WIDEST: f32 = 440.;
+
+/// How much is left of an entry that is off.
+const OFF: f32 = 0.45;
 
 actions!(
     menu,
@@ -218,6 +224,19 @@ impl Menu {
         self
     }
 
+    /// Why every entry is off, if it is the same for all of them. It is said once then.
+    fn off_for(&self) -> Option<SharedString> {
+        let mut whys = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Item(item) => Some(item.keys.clone().filter(|_| item.disabled)),
+            Entry::Submenu(..) => Some(None),
+            Entry::Heading(_) | Entry::Separator => None,
+        });
+        let first = whys.next()??;
+        let mut others = whys.peekable();
+        let is_one = others.peek().is_some() && others.all(|why| why.as_ref() == Some(&first));
+        is_one.then_some(first)
+    }
+
     fn can_choose(&self, index: usize) -> bool {
         match &self.entries[index] {
             Entry::Item(item) => !item.disabled,
@@ -325,9 +344,28 @@ impl Menu {
     }
 }
 
+/// What is beside an entry is a part of one. Alone it is a sentence.
+fn sentence(why: &str) -> SharedString {
+    let mut letters = why.chars();
+    let first = letters.next().map(char::to_uppercase);
+    let end = if why.ends_with('.') { "" } else { "." };
+    let first: String = first.into_iter().flatten().collect();
+    format!("{first}{}{end}", letters.as_str()).into()
+}
+
 impl Render for Menu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        // Where none has an icon there is no room to keep for one.
+        let has_icons = self.entries.iter().any(|entry| match entry {
+            Entry::Item(item) => item.icon.is_some(),
+            _ => false,
+        });
+        let off_for = self.off_for();
+        let is_said_once = off_for.is_some();
+        let headings = self.entries.iter();
+        let headings = headings.take_while(|entry| matches!(entry, Entry::Heading(_)));
+        let headings = headings.count();
         let rows = self.entries.iter().enumerate().map(|(i, entry)| {
             let item = match entry {
                 Entry::Separator => {
@@ -367,14 +405,13 @@ impl Render for Menu {
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(28.))
+                .min_h(px(28.))
+                .py_0p5()
                 .px_2()
                 .rounded_md()
                 .text_sm()
                 .text_color(ink)
-                .whitespace_nowrap()
-                .when(self.selected == Some(i), |row| row.bg(theme.hover))
-                .when(item.disabled, |row| row.opacity(0.45))
+                .when(self.selected == Some(i), |row| marked(row, theme))
                 .when(!item.disabled, |row| {
                     row.cursor_pointer()
                         .on_mouse_move(cx.listener(move |this, _, window, cx| {
@@ -384,20 +421,31 @@ impl Render for Menu {
                             this.choose(i, window, cx);
                         }))
                 })
+                .when(has_icons, |row| {
+                    let glyph = item.icon.map(|glyph| {
+                        icon(glyph, px(14.), if item.danger { ink } else { theme.muted })
+                    });
+                    let place = div().w(px(16.)).flex_none().children(glyph);
+                    row.child(place.when(item.disabled, |icon| icon.opacity(OFF)))
+                })
+                // Two lines rather than a name that is cut: what tells two entries apart
+                // can be at its end.
                 .child(
                     div()
-                        .w(px(16.))
-                        .flex_none()
-                        .children(item.icon.map(|glyph| {
-                            icon(glyph, px(14.), if item.danger { ink } else { theme.muted })
-                        })),
+                        .flex_1()
+                        .min_w_0()
+                        .when(item.disabled, |label| label.opacity(OFF))
+                        .child(item.label.clone()),
                 )
-                .child(div().flex_1().child(item.label.clone()))
-                .children(
-                    item.keys
-                        .clone()
-                        .map(|keys| div().pl_4().text_xs().text_color(theme.muted).child(keys)),
-                )
+                // Not faded with the rest: why it is off is what somebody needs then.
+                .children(item.keys.clone().filter(|_| !is_said_once).map(|keys| {
+                    let ink = match item.disabled {
+                        true => theme.text,
+                        false => theme.muted,
+                    };
+                    let keys = div().flex_none().pl_4().text_xs().child(keys);
+                    keys.whitespace_nowrap().text_color(ink)
+                }))
                 .when(holds, |row| {
                     row.relative()
                         .child(icon(Icon::ChevronRight, px(12.), theme.muted))
@@ -409,6 +457,18 @@ impl Render for Menu {
                 })
                 .into_any_element()
         });
+        let mut rows: Vec<_> = rows.collect();
+        if let Some(why) = off_for {
+            let why = div()
+                .reads("menu-off-for", sentence(&why))
+                .debug_selector(|| "menu-off-for".into())
+                .px_2()
+                .pt_0p5()
+                .pb_1p5()
+                .text_sm()
+                .text_color(theme.text);
+            rows.insert(headings, why.into_any_element());
+        }
 
         let panel = div()
             .id("menu")
@@ -458,6 +518,7 @@ impl Render for Menu {
             .flex()
             .flex_col()
             .min_w(px(200.))
+            .max_w(px(WIDEST))
             .p_1()
             .rounded_lg()
             .border_1()
@@ -491,5 +552,24 @@ mod tests {
         let off = item().off(Some("no remote"));
         assert!(off.disabled);
         assert_eq!(off.keys.as_deref(), Some("no remote"));
+    }
+
+    #[gpui::test]
+    fn one_reason_for_every_entry_is_said_once(cx: &mut gpui::TestAppContext) {
+        let off = |label: &'static str, why| MenuItem::new(label, |_, _| {}).off(Some(why));
+        let menu = |cx: &mut gpui::TestAppContext, items: Vec<MenuItem>| {
+            let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx), Menu::item));
+            menu.read_with(cx, |menu, _| menu.off_for())
+        };
+        let same = vec![off("Pull", "no remote"), off("Push", "no remote")];
+        assert_eq!(menu(cx, same).as_deref(), Some("no remote"));
+        let two = vec![off("Pull", "no remote"), off("Push", "deleted")];
+        assert_eq!(menu(cx, two), None);
+        let one_on = vec![off("Pull", "no remote"), MenuItem::new("Push", |_, _| {})];
+        assert_eq!(menu(cx, one_on), None);
+        assert_eq!(menu(cx, vec![off("Pull", "no remote")]), None);
+
+        assert_eq!(sentence("no remote"), "No remote.");
+        assert_eq!(sentence("Finish it first."), "Finish it first.");
     }
 }

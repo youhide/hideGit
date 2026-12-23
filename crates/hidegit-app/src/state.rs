@@ -14,7 +14,7 @@ use crate::areas::Below;
 use crate::asking::Asking;
 use crate::commands::Front;
 use crate::conflicts::Whole;
-use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
+use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution, Segment};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
@@ -22,7 +22,7 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::{
     BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebasePreview, RebaseStep,
-    SearchResults, StartPoint,
+    SearchHit, SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
 use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
@@ -32,7 +32,7 @@ use hidegit_forge::{
 };
 
 use crate::i18n::Catalogue;
-use crate::message::{ErrorKind, Message, UiError};
+use crate::message::{ErrorKind, Message, RepoMessage, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
 use crate::workspaces::making::{Gathering, Pick, why_not};
@@ -279,6 +279,23 @@ pub struct Confirmation {
     pub action: Box<Message>,
 }
 
+impl Confirmation {
+    /// Whether something is lost by it. Some questions are only about what one may not
+    /// expect, and what is new here counts as a loss until it is named.
+    pub fn loses(&self) -> bool {
+        !matches!(
+            &*self.action,
+            Message::Repo(
+                _,
+                RepoMessage::MergePickConfirmed(_)
+                    | RepoMessage::MergeRevertConfirmed(_)
+                    | RepoMessage::StageConfirmed(_)
+                    | RepoMessage::CommitAllConfirmed
+            )
+        )
+    }
+}
+
 /// A list of things that can be done to one item.
 ///
 /// Deliberately a **centred card, not a positioned context menu.** The toolkit
@@ -309,6 +326,8 @@ pub struct SheetItem {
     /// Rendered distinctly, per `UI_SPEC.md`: destructive actions must not look
     /// like the rest.
     pub destructive: bool,
+    /// Why it cannot be chosen now. It is shown all the same, with this beside it.
+    pub off: Option<String>,
 }
 
 impl ActionSheet {
@@ -324,16 +343,20 @@ impl ActionSheet {
     ///
     /// From nothing selected, down lands on the first row and up on the last —
     /// which is what every menu does, and what a hand reaching for the arrow
-    /// keys expects.
+    /// keys expects. Only rows that can be chosen count.
     pub fn step(&mut self, delta: i32) {
-        if self.items.is_empty() {
+        let rows = self.items.iter().enumerate();
+        let on = rows.filter_map(|(at, item)| item.off.is_none().then_some(at));
+        let on: Vec<usize> = on.collect();
+        if on.is_empty() {
             return;
         }
-        let len = self.items.len() as i32;
-        self.selected = Some(match self.selected {
-            None if delta > 0 => 0,
-            None => (len - 1) as usize,
-            Some(at) => (((at as i32 + delta) % len + len) % len) as usize,
+        let len = on.len() as i32;
+        let now = on.iter().position(|at| Some(*at) == self.selected);
+        self.selected = Some(match now {
+            None if delta > 0 => on[0],
+            None => on[on.len() - 1],
+            Some(at) => on[(at as i32 + delta).rem_euclid(len) as usize],
         });
     }
 
@@ -341,7 +364,17 @@ impl ActionSheet {
     pub fn chosen(&self) -> Option<Message> {
         self.items
             .get(self.selected?)
+            .filter(|item| item.off.is_none())
             .map(|item| item.message.clone())
+    }
+
+    /// Turns every row off if there is a reason for it.
+    #[must_use]
+    pub fn off(mut self, why: Option<&str>) -> Self {
+        for item in &mut self.items {
+            item.off = why.map(str::to_owned);
+        }
+        self
     }
 
     pub fn item(mut self, label: impl Into<String>, message: Message) -> Self {
@@ -349,6 +382,7 @@ impl ActionSheet {
             label: label.into(),
             message,
             destructive: false,
+            off: None,
         });
         self
     }
@@ -358,6 +392,7 @@ impl ActionSheet {
             label: label.into(),
             message,
             destructive: true,
+            off: None,
         });
         self
     }
@@ -488,11 +523,12 @@ impl Prompt {
 
     /// Is there enough here to act on?
     ///
-    /// Every field is required except a stash's message, which Git will invent —
-    /// so that one prompt can be accepted empty and the others cannot.
+    /// Every field is required except a stash's message, which Git will invent, and
+    /// the description of a pull request, whose label says that it is optional.
     pub fn is_ready(&self) -> bool {
         match self.kind {
             PromptKind::StashPush { .. } => true,
+            PromptKind::NewPullRequest { .. } => self.first().is_some(),
             _ => (0..self.fields.len()).all(|at| self.field(at).is_some()),
         }
     }
@@ -516,18 +552,29 @@ pub struct Operation {
 }
 
 impl Operation {
-    /// The banner's right-hand text: the phase and a real unit.
+    /// The phase, and a real unit once there is one.
     ///
     /// `UI_SPEC.md` requires a real unit rather than an indeterminate spinner, so
     /// before the first report this says what it is waiting for rather than
     /// inventing a number.
-    pub fn detail(&self, text: &Catalogue) -> String {
+    pub fn how_far(&self, text: &Catalogue) -> (String, Option<String>) {
         match &self.progress {
-            None => text.get("operation.starting").to_owned(),
-            Some(update) => match update.total {
-                Some(total) => format!("{} {}/{}", update.phase, update.done, total),
-                None => format!("{} {}", update.phase, update.done),
-            },
+            None => (text.get("operation.starting").to_owned(), None),
+            Some(update) => {
+                let count = match update.total {
+                    Some(total) => format!("{}/{total}", update.done),
+                    None => update.done.to_string(),
+                };
+                (update.phase.clone(), Some(count))
+            }
+        }
+    }
+
+    /// The same in one piece.
+    pub fn detail(&self, text: &Catalogue) -> String {
+        match self.how_far(text) {
+            (phase, Some(count)) => format!("{phase} {count}"),
+            (phase, None) => phase,
         }
     }
 
@@ -975,7 +1022,7 @@ pub struct CommandPalette {
 pub struct Search {
     pub query: String,
     pub results: SearchResults,
-    /// A search is in flight for a query that is not `query` any more.
+    /// `query` has no answer yet: `results` are those of an earlier one.
     ///
     /// Shown as a quiet marker rather than a spinner: on most repositories the
     /// walk finishes between keystrokes, and a spinner that flashes on every
@@ -995,8 +1042,14 @@ impl Search {
         self.selected = (self.selected as i32 + delta).clamp(0, last) as usize;
     }
 
+    /// The one `Enter` would go to. None while the list is of an earlier query.
+    pub fn marked(&self) -> Option<&SearchHit> {
+        let hit = self.results.hits.get(self.selected);
+        hit.filter(|_| !self.running)
+    }
+
     pub fn selected_commit(&self) -> Option<ObjectId> {
-        self.results.hits.get(self.selected).map(|h| h.commit.id)
+        self.marked().map(|h| h.commit.id)
     }
 }
 
@@ -1204,9 +1257,14 @@ pub struct Resolver {
     /// across a move between conflicts, because its content belongs to the
     /// conflict it was opened on.
     pub editor: Option<String>,
+    /// What was decided, oldest first: which conflict, and what it had before.
+    done: Vec<(usize, Resolution)>,
     /// The file changed on disk since, so what was decided was not written.
     pub changed: bool,
 }
+
+/// How many lines around a conflict are shown with it.
+const AROUND: usize = 2;
 
 impl Resolver {
     pub fn new(path: PathBuf, file: ConflictFile) -> Self {
@@ -1217,6 +1275,7 @@ impl Resolver {
             resolutions,
             focused: 0,
             editor: None,
+            done: Vec::new(),
             changed: false,
         }
     }
@@ -1257,6 +1316,92 @@ impl Resolver {
         self.file.conflicts().nth(self.focused)
     }
 
+    /// The last lines before the conflict on screen, and the first after it, which both
+    /// sides have. They say where in the file it is.
+    pub fn around(&self) -> [&[String]; 2] {
+        let mut conflicts = 0;
+        let here = self.file.segments.iter().position(|segment| {
+            let is_conflict = matches!(segment, Segment::Conflict(_));
+            conflicts += usize::from(is_conflict);
+            is_conflict && conflicts == self.focused + 1
+        });
+        let lines = |at: Option<usize>| match at.and_then(|at| self.file.segments.get(at)) {
+            Some(Segment::Context(lines)) => lines.as_slice(),
+            _ => &[],
+        };
+        let before = lines(here.and_then(|here| here.checked_sub(1)));
+        let after = lines(here.map(|here| here + 1));
+        [
+            &before[before.len().saturating_sub(AROUND)..],
+            &after[..after.len().min(AROUND)],
+        ]
+    }
+
+    /// The next conflict without a decision, from the top again after the last. Not the
+    /// one on screen.
+    pub fn next_left(&self) -> Option<usize> {
+        let count = self.conflict_count();
+        let after = (self.focused + 1..count).chain(0..self.focused);
+        let mut left =
+            after.filter(|&at| !self.resolutions.get(at).is_some_and(|r| r.is_resolved()));
+        left.next()
+    }
+
+    /// Puts the conflict at `at` on screen.
+    pub fn show(&mut self, at: usize) {
+        if at != self.focused && at < self.conflict_count() {
+            self.focused = at;
+            // The editor's content belongs to the conflict it was opened on.
+            self.editor = None;
+        }
+    }
+
+    /// Decides one conflict. The first decision about it goes on to the next that has
+    /// none. Another one, or taking it back, shows the conflict it is about.
+    pub fn decide(&mut self, at: usize, resolution: Resolution) {
+        let Some(slot) = self.resolutions.get_mut(at) else {
+            return;
+        };
+        if *slot == resolution {
+            return;
+        }
+        let is_first = !slot.is_resolved() && resolution.is_resolved();
+        let before = std::mem::replace(slot, resolution);
+        self.done.push((at, before));
+        self.show(at);
+        // It showed the choice before this one.
+        self.editor = None;
+        if is_first && let Some(next) = self.next_left() {
+            self.show(next);
+        }
+    }
+
+    /// Takes the last decision back, and shows the conflict it was about.
+    pub fn undo(&mut self) {
+        if let Some((at, before)) = self.done.pop()
+            && let Some(slot) = self.resolutions.get_mut(at)
+        {
+            *slot = before;
+            self.show(at);
+            self.editor = None;
+        }
+    }
+
+    /// Takes what was typed for the conflict on screen, which goes nowhere: there may be
+    /// more to type.
+    pub fn write(&mut self, lines: Vec<String>) {
+        let Some(slot) = self.resolutions.get_mut(self.focused) else {
+            return;
+        };
+        let before = std::mem::replace(slot, Resolution::Custom(lines));
+        // All that is typed in one go is one decision.
+        let goes_on = matches!(before, Resolution::Custom(_))
+            && self.done.last().is_some_and(|(at, _)| *at == self.focused);
+        if !goes_on {
+            self.done.push((self.focused, before));
+        }
+    }
+
     /// Moves the focus by `delta`, clamped to the conflicts that exist.
     ///
     /// Clamped rather than wrapping: wrapping past the last conflict looks
@@ -1268,11 +1413,7 @@ impl Resolver {
             return;
         }
         let target = (self.focused as i32 + delta).clamp(0, count as i32 - 1);
-        if target as usize != self.focused {
-            self.focused = target as usize;
-            // The editor's content belongs to the conflict it was opened on.
-            self.editor = None;
-        }
+        self.show(target as usize);
     }
 
     /// The file as it would be written right now.
@@ -1666,6 +1807,8 @@ pub struct App {
     /// having no settings screen at all.
     pub settings_error: Option<String>,
     pub sheet: Option<ActionSheet>,
+    /// Where the two columns of a diff do not fit it is drawn in one.
+    pub diff_is_narrow: bool,
     /// The prompt currently on screen, if any.
     pub prompt: Option<Prompt>,
     /// The forge session: one token, every open repository.
@@ -1739,6 +1882,7 @@ impl Default for App {
             confirming: None,
             asking: VecDeque::new(),
             sheet: None,
+            diff_is_narrow: false,
             prompt: None,
             forge: ForgeSession::default(),
             notifier: Arc::new(hidegit_forge::Desktop),
@@ -1834,10 +1978,7 @@ impl App {
 
     /// What is in front, for a command to act on.
     pub fn front(&self) -> Front {
-        Front {
-            repo: self.active,
-            in_workspace: self.around().is_some(),
-        }
+        Front::of(self)
     }
 
     /// Raises a toast carrying the error's details for copying.

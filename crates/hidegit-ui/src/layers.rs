@@ -20,7 +20,7 @@ use hidegit_app::state::{
 use hidegit_app::{Hidegit, shortcuts};
 use hidegit_core::ask::{Secret, Wanted};
 
-use crate::components::{Accessible as _, Button, IconButton, spoken};
+use crate::components::{Accessible as _, Button, spoken};
 use crate::icons::Icon;
 use crate::keys::Press;
 use crate::menu::{Menu, MenuItem};
@@ -39,7 +39,13 @@ mod task;
 
 use settings::Settings;
 
+/// When a layer is drawn: after the window, its panels and its menus.
+pub(crate) const PRIORITY: usize = 2;
+
 const KEY_CONTEXT: &str = "Layer";
+
+/// How far a panel is from the top of the window.
+const ABOVE: f32 = 60.;
 
 /// How wide a question is.
 const DIALOG: f32 = 440.;
@@ -146,6 +152,8 @@ pub struct Layers {
     /// The panels' lists. One is up at a time.
     scroll: ScrollHandle,
     hits: UniformListScrollHandle,
+    /// The pointer marked the row, and not a key.
+    is_pointed_at: bool,
     settings: Option<WindowHandle<Settings>>,
     theme: SharedString,
     /// Whether the settings ask for less motion.
@@ -184,6 +192,7 @@ impl Layers {
             planned: None,
             scroll: ScrollHandle::new(),
             hits: UniformListScrollHandle::new(),
+            is_pointed_at: false,
             settings: None,
             theme,
             is_still,
@@ -245,7 +254,9 @@ impl Layers {
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
         self.keep_plan(window, cx);
-        self.keep_in_view(top, cx);
+        if !std::mem::take(&mut self.is_pointed_at) {
+            self.keep_in_view(top, cx);
+        }
 
         if top == self.top && !(is_next && top == Some(Layer::Question)) {
             return;
@@ -509,9 +520,11 @@ impl Layers {
             let entry = MenuItem::new(item.label, move |window, cx| {
                 let chosen = Message::SheetChosen(Box::new(item.message.clone()));
                 model.update(cx, |model, cx| model.send(chosen, window, cx));
-            });
+            })
+            .off(item.off);
             menu.item(if item.destructive {
-                entry.danger()
+                // Not by its colour alone.
+                entry.icon(Icon::Warning).danger()
             } else {
                 entry
             })
@@ -626,7 +639,8 @@ impl Layers {
             .debug_selector(|| "layer-card".into())
             .w(px(width))
             .max_w_full()
-            // A small window scrolls the list in it, not the card out of view.
+            // A small window scrolls the list in it, not the card out of view. This is a
+            // part of what the card is in, which has to have a height for it.
             .max_h_full()
             .flex()
             .flex_col()
@@ -659,9 +673,16 @@ impl Layers {
             .aria_label(title.to_owned())
             // Until a control in it has the keyboard, it is what the title says.
             .aria_active_descendant()
-            .child(heading(title))
+            .child(div().flex_none().child(heading(title)))
             .child(body)
-            .child(div().flex().justify_end().gap_2().child(buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .gap_2()
+                    .child(buttons),
+            )
             .into_any_element()
     }
 
@@ -669,7 +690,10 @@ impl Layers {
         let theme = cx.theme();
         let app = &self.model.read(cx).state().app;
         let asked = app.confirming.as_ref()?;
-        let body = spoken("dialog-body", asked.body.clone()).text_color(theme.muted);
+        let body = spoken("dialog-body", asked.body.clone())
+            .min_h_0()
+            .overflow_y_scroll()
+            .text_color(theme.muted);
         let buttons = div()
             .flex()
             .gap_2()
@@ -681,7 +705,11 @@ impl Layers {
             )
             .child(
                 Button::new("layer-confirm", asked.confirm_label.clone())
-                    .danger()
+                    // Red is for what loses something.
+                    .map(|button| match asked.loses() {
+                        true => button.danger(),
+                        false => button.primary(),
+                    })
                     .on_click(self.sends(Message::ConfirmationAccepted)),
             );
         Some(self.dialog(DIALOG, &asked.title, body, buttons, &theme))
@@ -879,12 +907,14 @@ impl Layers {
                             .text_2xl(),
                     )
                     .child(
-                        IconButton::new("device-copy", Icon::Copy, say("device.copy")).on_click(
-                            move |_, _, cx| {
+                        Button::new("device-copy", say("device.copy"))
+                            .icon(Icon::Copy)
+                            .quiet()
+                            .copies(say("button.copied"))
+                            .on_click(move |_, _, cx| {
                                 let code = gpui::ClipboardItem::new_string(typed.clone());
                                 cx.write_to_clipboard(code);
-                            },
-                        ),
+                            }),
                     ),
             )
             .child(
@@ -921,6 +951,39 @@ impl Layers {
                 .update(cx, |model, cx| model.field(id, &focus, window, cx));
         }
     }
+}
+
+/// How high the list of a panel may be: `most`, or what a small window leaves for it
+/// below `above`.
+fn room(most: f32, above: f32, window: &Window) -> f32 {
+    let height = f32::from(window.viewport_size().height);
+    // The last is the space below the panel.
+    (height - ABOVE - above - 16.).min(most)
+}
+
+/// The height at which a list goes through the middle of a row, so that it can be seen
+/// to go on. None if all of it fits in `most`. Each row says whether it is below a
+/// heading, and the sizes are those of a row and of a heading.
+fn ending_in_half(
+    rows: impl Iterator<Item = bool>,
+    (row, heading): (f32, f32),
+    most: f32,
+) -> Option<f32> {
+    let (mut height, mut half) = (0., None);
+    for is_first in rows {
+        height += if is_first { heading } else { 0. };
+        if height + row / 2. <= most {
+            half = Some(height + row / 2.);
+        }
+        height += row;
+    }
+    half.filter(|_| height > most)
+}
+
+/// Ends the bar of a list above the round corner of the panel it goes down to.
+fn off_the_corner(bar: impl IntoElement) -> gpui::Div {
+    let place = div().absolute().top_0().left_0().w_full().bottom(px(8.));
+    place.child(bar)
 }
 
 fn is_finder(layer: Layer) -> bool {
@@ -961,12 +1024,15 @@ impl Render for Layers {
             Layer::Propose => (self.propose(window, cx), None),
             Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
-            Layer::Palette => (self.palette(cx), Some(Message::PaletteDismissed)),
+            Layer::Palette => (self.palette(window, cx), Some(Message::PaletteDismissed)),
             Layer::Search => (
-                self.search(cx),
+                self.search(window, cx),
                 self.on_repo(RepoMessage::SearchDismissed, cx),
             ),
-            Layer::Shortcuts => (self.shortcuts(cx), Some(Message::ShortcutsDismissed)),
+            Layer::Shortcuts => (
+                self.shortcuts(window, cx),
+                Some(Message::ShortcutsDismissed),
+            ),
         };
         let panel = beside.is_some();
         let steps = |up: bool| if up { Named::ArrowUp } else { Named::ArrowDown };
@@ -1013,22 +1079,18 @@ impl Render for Layers {
                     )
                 })
                 .bg(gpui::black().opacity(if panel { 0.25 } else { 0.4 }))
-                .flex()
-                .justify_center()
                 .p_4()
-                .map(|element| {
-                    if panel {
-                        element.items_start().pt(px(60.))
-                    } else {
-                        element.items_center()
-                    }
-                })
+                .when(panel, |element| element.pt(px(ABOVE)))
                 .children(card.map(|card| {
-                    let whole = div().max_w_full().max_h_full().flex().justify_center();
+                    let whole = div().size_full().flex().justify_center();
+                    let whole = match panel {
+                        true => whole.items_start(),
+                        false => whole.items_center(),
+                    };
                     motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
                 })),
         )
-        .priority(2)
+        .priority(PRIORITY)
         .into_any_element()
     }
 }

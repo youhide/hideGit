@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render, Role,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, actions, div, prelude::*, px, size,
+    ScrollHandle, SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds,
+    WindowHandle, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use hidegit_app::message::{AlertToggle, Message, QuietBound};
 use hidegit_app::state::App as State;
@@ -13,10 +13,13 @@ use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 
 use crate::chrome;
-use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, prose};
+use crate::components::{
+    Accessible as _, Reads as _, Stepper, Toggle, caption, knob, prose, track,
+};
 use crate::icons::{Icon, icon};
 use crate::keys::step_with_tab;
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::{ActiveTheme, Theme};
 
 const KEY_CONTEXT: &str = "Settings";
@@ -46,7 +49,7 @@ pub(super) fn open(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(760.), px(560.)),
+            size(px(760.), px(640.)),
             cx,
         ))),
         window_min_size: Some(size(px(620.), px(400.))),
@@ -106,6 +109,7 @@ pub struct Settings {
     model: Entity<Model>,
     section: Section,
     focus: FocusHandle,
+    scroll: ScrollHandle,
     _model: Subscription,
 }
 
@@ -126,6 +130,7 @@ impl Settings {
             model,
             section: Section::Appearance,
             focus,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -133,6 +138,7 @@ impl Settings {
     pub fn show(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(section) = Section::ALL.get(at) {
             self.section = *section;
+            self.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
@@ -450,14 +456,16 @@ impl Settings {
             .collect();
         names.sort();
         names.dedup();
+        let note = |id: &'static str, key: &str| {
+            let note = div().text_xs().text_color(theme.muted);
+            note.reads(id, app.text.get(key).to_owned())
+        };
         if names.is_empty() {
-            let none = div()
-                .py_2()
-                .text_xs()
-                .text_color(theme.muted)
-                .reads("muted-none", app.text.get("settings.muted.none").to_owned());
+            let none = note("muted-none", "settings.muted.none").py_2();
             return vec![none.into_any_element()];
         }
+        // On is silence here, and a notification everywhere above.
+        let note = note("muted-note", "settings.muted.note").pt_1();
         let row = |(at, name): (usize, String)| {
             let on = app.alerts.muted.contains(&name);
             if !app.alerts.enabled {
@@ -470,7 +478,10 @@ impl Settings {
             });
             self.setting(&name, None, control, theme).into_any_element()
         };
-        names.into_iter().enumerate().map(row).collect()
+        let rows = names.into_iter().enumerate().map(row);
+        std::iter::once(note.into_any_element())
+            .chain(rows)
+            .collect()
     }
 
     fn body(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {
@@ -559,22 +570,22 @@ impl Settings {
 
 /// Where a switch would be, while there is nothing for it to switch.
 fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
-    div()
-        .w(px(40.))
-        .h(px(22.))
+    track(div(), on, *theme)
         .flex_none()
         .flex()
-        .items_center()
-        .p(px(2.))
-        .rounded_full()
-        .bg(if on { theme.accent } else { theme.divider })
         .when(on, |track| track.justify_end())
-        .child(div().size(px(18.)).rounded_full().bg(gpui::white()))
+        .child(knob(on, *theme))
 }
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let bar = scroll::bar("settings-bar", self.scroll.clone(), theme, window, cx);
+        let body = self.body(&self.model.read(cx).state().app, &theme, cx);
+        let lines = body.into_iter().enumerate().map(|(at, line)| {
+            let line = div().flex_none().child(line);
+            scroll::follows((self.section.key(), at), &self.scroll, line)
+        });
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
         let own_frame = chrome::draws_frame(window);
@@ -618,19 +629,25 @@ impl Render for Settings {
                             .flex_col()
                             .child(
                                 div()
-                                    .id("settings-body")
+                                    .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .overflow_y_scroll()
-                                    .p_4()
-                                    .child(super::heading(text.get(self.section.key())))
                                     .child(
                                         div()
-                                            .pt_3()
+                                            .id("settings-body")
+                                            .debug_selector(|| "settings-body".into())
+                                            .size_full()
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.scroll)
+                                            .p_4()
                                             .flex()
                                             .flex_col()
-                                            .children(self.body(app, &theme, cx)),
-                                    ),
+                                            .child(div().flex_none().pb_3().child(super::heading(
+                                                text.get(self.section.key()),
+                                            )))
+                                            .children(lines),
+                                    )
+                                    .child(bar),
                             )
                             .child(
                                 div()
@@ -647,6 +664,6 @@ impl Render for Settings {
                             ),
                     ),
             )
-            .when(own_frame, |frame| frame.child(chrome::resize_edges()))
+            .children(chrome::frame(window, theme))
     }
 }

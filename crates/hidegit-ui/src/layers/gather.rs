@@ -7,11 +7,14 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::workspaces::making::{From, Gathering, MakingMessage, Wanted, why_not};
 use hidegit_core::redact::without_passwords;
 
+use super::task::listed;
 use super::{Field, Layers};
-use crate::components::{Button, IconButton, Reads as _, Toggle, spoken};
+use crate::bar::sends;
+use crate::components::{Button, IconButton, Reads as _, Toggle, spoken, worded};
 use crate::icons::{Icon, icon};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
+use crate::workspace::one_line;
 
 /// How high the list of repositories gets before it scrolls.
 const LIST: f32 = 260.;
@@ -99,13 +102,7 @@ impl Layers {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .reads("gather-folder", folder),
-                        )
+                        .child(one_line("gather-folder", folder).flex_1())
                         .child(
                             Button::new("gather-pick-folder", say("making.choose"))
                                 .on_click(self.sends(MakingMessage::FolderAsked.into())),
@@ -115,19 +112,7 @@ impl Layers {
         });
         let members = gathering.members.iter().enumerate();
         let members = members.map(|(at, one)| self.wanted(at, one, text, theme));
-        let members = div()
-            .id("gather-members")
-            .max_h(px(LIST))
-            // In a low window it gives way, and not the buttons.
-            .min_h(px(60.))
-            .flex_shrink(1.)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .children(members);
+        let members = listed("gather-members", LIST, members);
         let add = named(
             "making.url",
             div()
@@ -184,10 +169,9 @@ impl Layers {
         let picks = app.cloning.as_ref()?;
         let rows = picks.iter().enumerate().map(|(at, (place, source))| {
             div()
-                .flex_none()
                 .p_2()
-                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(div().reads(("clone-all-name", at), place.to_string()))
+                .pr_3()
+                .child(one_line(("clone-all-name", at), place.to_string()))
                 .child(
                     div()
                         .text_xs()
@@ -195,18 +179,7 @@ impl Layers {
                         .reads(("clone-all-from", at), source.said(text)),
                 )
         });
-        let rows = div()
-            .id("clone-all")
-            .max_h(px(LIST * 1.4))
-            .min_h(px(60.))
-            .flex_shrink(1.)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .children(rows);
+        let rows = listed("clone-all", LIST * 1.4, rows);
         let what = [(
             "file",
             &hidegit_core::listed::NAME as &dyn std::fmt::Display,
@@ -285,8 +258,11 @@ impl Layers {
                                 model.update(cx, |model, cx| model.send(moved, window, cx));
                             },
                         );
-                        let line = div().flex().items_center().gap_2().child(toggle);
-                        line.child(quiet(label)).into_any_element()
+                        let moved = MakingMessage::Moved(at, !*is_moved).into();
+                        let press = sends(&self.model, moved);
+                        let words = ("gather-move-words", at);
+                        let line = worded(words, toggle, quiet(label), press);
+                        div().flex().child(line).into_any_element()
                     }
                 };
                 (Icon::Folder, said, Some(switch))
@@ -296,31 +272,33 @@ impl Layers {
         let remove = text.fill("making.remove", &[("name", &name)]);
         div()
             .debug_selector(|| format!("gather-member-{at}"))
-            .flex()
-            .flex_none()
-            .items_start()
-            .gap_2()
             .p_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
-            .child(div().pt(px(2.)).child(icon(glyph, px(14.), theme.muted)))
+            .pr_3()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(glyph, px(14.), theme.muted).flex_none())
+                    .child(one_line(("gather-name", at), name).flex_1())
+                    .child(
+                        IconButton::new(("gather-remove", at), Icon::Close, remove)
+                            .on_click(self.sends(MakingMessage::Removed(at).into())),
+                    ),
+            )
+            .child(
+                div()
+                    // Below the name.
+                    .pl(px(22.))
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().reads(("gather-name", at), name))
                     .child(
                         spoken(("gather-said", at), said)
                             .text_xs()
                             .text_color(theme.muted),
                     )
                     .children(moving),
-            )
-            .child(
-                IconButton::new(("gather-remove", at), Icon::Close, remove)
-                    .on_click(self.sends(MakingMessage::Removed(at).into())),
             )
     }
 }
@@ -336,5 +314,5 @@ fn titles(gathering: &Gathering, text: &Catalogue) -> (String, String) {
     };
     let name = hidegit_app::workspaces::folder_name(root);
     let title = text.fill("making.add-to", &[("workspace", &name)]);
-    (title, text.get("making.add").to_owned())
+    (title, text.get("making.add-them").to_owned())
 }

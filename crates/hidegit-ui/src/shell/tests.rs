@@ -1,6 +1,6 @@
 //! The window, driven by the pointer, and what it sent.
 
-use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
+use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
@@ -43,6 +43,17 @@ impl Bench<'_> {
         let at = self.at(selector);
         self.cx.simulate_click(at, Modifiers::default());
         self.cx.run_until_parked();
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+        self.cx.run_until_parked();
+        let bounds = self.cx.debug_bounds(selector);
+        bounds.unwrap_or_else(|| panic!("{selector} was not drawn"))
+    }
+
+    /// Makes the window as wide, and as high as it has to be at least.
+    fn resize(&mut self, width: f32) {
+        self.cx.simulate_resize(size(px(width), px(560.)));
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -111,6 +122,15 @@ fn with_nothing_to_commit_it_says_what_to_do_next(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_runs_is_said_in_place_of_the_button_that_would_do_nothing(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].working = Some("Rebasing onto main".to_owned());
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("suggestion-running"));
+    assert!(!bench.drawn("suggestion-0"));
+}
+
+#[gpui::test]
 fn the_repository_opens_in_what_is_installed(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     for (button, kind) in [
@@ -165,6 +185,18 @@ fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_rebase_that_goes_on_is_not_told_to_twice(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Rebasing;
+    state.app.repos[0].working = Some("Going on with the rebase".to_owned());
+    let mut bench = bench(cx, state);
+    for button in ["banner-abort", "banner-skip", "banner-continue"] {
+        bench.click(button);
+    }
+    assert!(bench.sent().is_empty());
+}
+
+#[gpui::test]
 fn a_merge_in_conflict_cannot_continue_and_has_nothing_to_skip(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].state = RepoState::Merging;
@@ -211,6 +243,77 @@ fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContex
     assert_eq!(width, px(Layout::SIDEBAR));
 }
 
+/// It was dimmed behind the question, and could be read and pressed only after that.
+#[gpui::test]
+fn a_toast_can_be_pressed_while_a_question_is_up(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    let paths = vec!["README.md".into()];
+    let _ = state.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+    state.app.note("toast.lfs.title", "toast.lfs.body", &[]).id = 1;
+    let mut bench = bench(cx, state);
+    bench.click("toast-dismiss-1");
+    assert!(!bench.drawn("toast-1"));
+    // The question has the keyboard as before.
+    assert!(bench.drawn("layer"));
+    crate::press_keys(bench.cx, "escape");
+    assert!(!bench.drawn("layer"));
+}
+
+/// The name was all that gave way, and in Portuguese the last buttons were outside the
+/// window.
+#[gpui::test]
+fn with_lines_picked_the_heading_of_a_diff_keeps_its_name_and_its_buttons(cx: &mut TestAppContext) {
+    for tag in ["en", "pt-BR"] {
+        let mut state = sample::changed();
+        state.app.text = Catalogue::for_locale(tag);
+        let mut bench = bench(cx, state);
+        for width in [900., 1040., 1600.] {
+            bench.resize(width);
+            let whole = bench.bounds("diff-path").size.width;
+            let before = bench.bounds("diff-header").size.height;
+            bench.click("diff-gutter-3");
+            let name = bench.bounds("diff-path").size.width;
+            assert_eq!(name, whole, "{tag}, {width}");
+            for button in ["discard-lines", "stage-lines", "diff-mode", "diff-more"] {
+                let end = bench.bounds(button).right();
+                assert!(end <= px(width - 8.), "{tag}, {width}: {button}");
+            }
+            // Or the lines would go from under the pointer that is picking them.
+            assert_eq!(bench.bounds("diff-header").size.height, before);
+            bench.click("diff-gutter-3");
+            assert!(!bench.drawn("stage-lines"));
+        }
+    }
+}
+
+/// The last one was drawn over the edge of the column.
+#[gpui::test]
+fn the_views_of_a_narrow_column_stay_inside_it(cx: &mut TestAppContext) {
+    for width in [160., 180., 200., 240., 300.] {
+        let mut state = sample::changed();
+        state.app.text = Catalogue::for_locale("pt-BR");
+        state.app.layout = Layout::restore(width, Layout::FILES);
+        let mut bench = bench(cx, state);
+        let last = bench.bounds("view-1");
+        assert!(last.right() <= px(width - 8.), "{width}: {last:?}");
+        for part in ["commit", "commit-sign-off"] {
+            let end = bench.bounds(part).right();
+            assert!(end <= px(width - 8.), "{width}: {part}");
+        }
+    }
+}
+
+/// It had one or two words of code to a line, beside the name and the age.
+#[gpui::test]
+fn beside_the_files_of_a_commit_blame_leaves_the_room_to_the_code(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::blamed());
+    for (width, margin) in [(900., 76.), (1600., 210.)] {
+        bench.resize(width);
+        let commit = bench.bounds("blame-commit-0").size.width;
+        assert_eq!(commit, px(margin), "{width}");
+    }
+}
+
 #[gpui::test]
 fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut state = sample::repository();
@@ -225,6 +328,7 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     bench.click("toast-copy-7");
     assert!(matches!(bench.last(), Message::ToastCopied(7)));
+    assert!(bench.drawn("toast-copy-7-copied"), "and says so");
     bench.click("toast-dismiss-7");
     assert!(!bench.drawn("toast-7"));
 }
@@ -271,7 +375,7 @@ fn one_that_is_opening_is_not_asked_for(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos.clear();
     state.app.active = None;
-    let _ = state.update(Message::OpenRepository("/work/hideterm".into()));
+    let _ = state.update(Message::OpenRepository("/work/website".into()));
     let mut bench = bench(cx, state);
     assert!(!bench.drawn("welcome"));
 }
@@ -345,6 +449,107 @@ fn opened(message: &Message) -> Option<StagingRow> {
         Message::Repo(0, RepoMessage::StagingRowSelected(row)) => Some(*row),
         _ => None,
     }
+}
+
+#[gpui::test]
+fn the_arrows_move_the_files_of_a_commit_from_their_list_only(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    let opened = |bench: &mut Bench<'_>| -> Vec<_> {
+        let sent = bench.sent();
+        sent.iter()
+            .filter_map(|message| match message {
+                Message::Repo(0, RepoMessage::FileSelected(at)) => Some(*at),
+                _ => None,
+            })
+            .collect()
+    };
+    let moved = |bench: &mut Bench<'_>| {
+        let moves =
+            |message: &Message| matches!(message, Message::Repo(0, RepoMessage::SelectionMoved(_)));
+        bench.sent().iter().filter(|one| moves(one)).count()
+    };
+    bench.click("commit-file-1");
+    for key in ["down", "down", "up"] {
+        bench.cx.simulate_keystrokes(key);
+        bench.cx.run_until_parked();
+    }
+    assert_eq!(opened(&mut bench), [1, 2, 3, 2]);
+    assert_eq!(moved(&mut bench), 0);
+
+    // Back out, and they are the history's again.
+    bench.cx.simulate_keystrokes("escape");
+    bench.cx.simulate_keystrokes("down");
+    assert_eq!(opened(&mut bench).len(), 4);
+    assert_eq!(moved(&mut bench), 1);
+}
+
+/// The window gives the keyboard back to what is near when nothing has it, and that must
+/// not be the field that was just left.
+#[gpui::test]
+fn escape_leaves_the_filter_of_the_changes_in_the_whole_window(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let first = bench.bounds("change-0");
+    let filter = point(first.center().x, first.top() - px(48.));
+    bench.cx.simulate_click(filter, gpui::Modifiers::default());
+    bench.cx.simulate_input("graph");
+    bench.cx.run_until_parked();
+    assert!(!bench.drawn("change-1"), "it was typed in the filter");
+    crate::press_keys(bench.cx, "escape");
+    assert!(bench.drawn("change-1"));
+    crate::press_keys(bench.cx, "escape");
+    bench.cx.simulate_input("graph");
+    bench.cx.run_until_parked();
+    assert!(
+        bench.drawn("change-1"),
+        "the keyboard was still in the filter"
+    );
+}
+
+#[gpui::test]
+fn escape_empties_the_filter_of_a_commit_and_then_leaves_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    // Into the commit, to what can be done with it, and to the filter.
+    crate::press_keys(bench.cx, "enter tab tab");
+    bench.cx.simulate_input("docs");
+    let filter = |bench: &mut Bench<'_>| {
+        let app = |model: &Model, _: &gpui::App| model.state().app.repos[0].file_filter.clone();
+        bench.model.read_with(bench.cx, app)
+    };
+    assert_eq!(filter(&mut bench), "docs");
+    crate::press_keys(bench.cx, "escape");
+    assert_eq!(filter(&mut bench), "");
+    bench.cx.simulate_input("j");
+    assert_eq!(filter(&mut bench), "j", "the keyboard is still in it");
+
+    // To the list it is for, and from there to the history.
+    crate::press_keys(bench.cx, "escape escape down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::FileSelected(1))
+    ));
+    crate::press_keys(bench.cx, "escape down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::SelectionMoved(1))
+    ));
+}
+
+#[gpui::test]
+fn tab_goes_from_the_hash_to_the_files_in_a_few_steps(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    let hash = sample::commit().app.repos[0].graph.commits[0]
+        .id
+        .to_string();
+    // Into the commit, where the hash is the first control.
+    crate::press_keys(bench.cx, "enter enter");
+    let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(hash));
+    // What can be done with it, the filter, and the list.
+    crate::press_keys(bench.cx, "tab tab tab down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::FileSelected(_))
+    ));
 }
 
 /// They once moved the history behind it, and brought that up instead.

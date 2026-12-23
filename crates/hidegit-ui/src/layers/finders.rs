@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, App, Context, Role, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, App, Context, Role, Window, div, prelude::*, px, uniform_list};
 use hidegit_app::commands::{Command, matching};
 use hidegit_app::format::relative_time;
 use hidegit_app::i18n::Catalogue;
@@ -12,11 +12,15 @@ use hidegit_app::shortcuts::chord_label;
 use hidegit_app::state::{App as State, CommandPalette, Search};
 use hidegit_core::ops::SearchField;
 
-use super::Layers;
-use crate::components::{Accessible as _, Reads as _, caption, heard};
+use super::{Layer, Layers, ending_in_half, off_the_corner, room};
+use crate::components::{Accessible as _, Cut, Reads as _, caption, heard, marked};
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const ROW: f32 = 35.;
+const HEADING: f32 = 31.;
+/// How many commits are shown before the list scrolls.
+const MOST_HITS: f32 = 11.5;
 
 /// The commands a palette shows, each after its heading if it begins a section.
 fn lines(app: &State, palette: &CommandPalette) -> Vec<(Option<&'static str>, &'static Command)> {
@@ -91,7 +95,34 @@ fn nothing(said: &str, theme: &Theme) -> AnyElement {
 }
 
 impl Layers {
-    pub(super) fn palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Marks the row the pointer is on: there is one mark, for it and for the arrows.
+    fn point(&mut self, at: usize, window: &mut Window, cx: &mut App) {
+        let from = |selected: usize| at as i32 - selected as i32;
+        let palette = self.model.read(cx).state().app.palette.as_ref();
+        let message = match (self.top, palette) {
+            (Some(Layer::Palette), Some(palette)) if palette.selected != at => {
+                Some(Message::PaletteStepped(from(palette.selected)))
+            }
+            (Some(Layer::Search), _) => {
+                let selected = self.searching(cx).map(|search| search.selected);
+                let selected = selected.filter(|selected| *selected != at);
+                let step = selected.map(|selected| RepoMessage::SearchStepped(from(selected)));
+                step.and_then(|step| self.on_repo(step, cx))
+            }
+            _ => None,
+        };
+        if let Some(message) = message {
+            // It is under the pointer, and is not to be moved from there.
+            self.is_pointed_at = true;
+            self.send(message, window, cx);
+        }
+    }
+
+    pub(super) fn palette(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let theme = cx.theme();
         let (field, _) = self.finder.as_ref()?;
         let app = &self.model.read(cx).state().app;
@@ -99,16 +130,23 @@ impl Layers {
         let text = &app.text;
 
         let mut list = Vec::new();
-        let mut marked = None;
-        for (at, (heading, command)) in lines(app, palette).into_iter().enumerate() {
+        let mut said = None;
+        let lines = lines(app, palette);
+        let high = ending_in_half(
+            lines.iter().map(|(heading, _)| heading.is_some()),
+            (ROW, HEADING),
+            room(420., 48., window),
+        );
+        for (at, (heading, command)) in lines.into_iter().enumerate() {
             if let Some(section) = heading {
                 let section = caption(text.get(section).to_owned(), cx);
-                list.push(section.px_2().pt_2().pb_1().into_any_element());
+                let section = section.flex_none().h(px(HEADING)).px_2().pt_2();
+                list.push(section.into_any_element());
             }
             let chosen = at == palette.selected;
             let chord = app.keymap.chord_for(command).map(chord_label);
             if chosen {
-                marked = Some(heard("command-marked", text.get(command.title).to_owned()));
+                said = Some(heard("command-marked", text.get(command.title).to_owned()));
             }
             list.push(
                 div()
@@ -125,13 +163,10 @@ impl Layers {
                     .gap_3()
                     .rounded_md()
                     .cursor_pointer()
-                    .map(|row| {
-                        if chosen {
-                            row.bg(theme.selection)
-                        } else {
-                            row.hover(move |style| style.bg(theme.hover))
-                        }
-                    })
+                    .when(chosen, |row| marked(row, theme))
+                    .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                        this.point(at, window, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Closed first, as when Enter runs it.
                         this.send(Message::PaletteDismissed, window, cx);
@@ -141,11 +176,9 @@ impl Layers {
                         }
                     }))
                     .child(
-                        div()
+                        Cut::new("title", text.get(command.title).to_owned())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(text.get(command.title).to_owned()),
+                            .min_w_0(),
                     )
                     .children(chord.map(|chord| {
                         div()
@@ -160,29 +193,36 @@ impl Layers {
         let list = if list.is_empty() {
             nothing(text.get("palette.none"), &theme)
         } else {
-            div()
+            let list = div()
                 .id("palette-list")
+                .debug_selector(|| "palette-list".into())
                 .role(Role::ListBox)
                 .aria_label(text.get("bar.search").to_owned())
-                .min_h_0()
-                .max_h(px(420.))
+                .when_some(high, |list, high| list.max_h(px(high)))
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col()
-                .px_2()
+                .pl_2()
+                // Clear of the scrollbar.
+                .pr(px(10.))
                 .pb_2()
-                .children(list)
+                .children(list);
+            let bar = scroll::bar("palette-bar", self.scroll.clone(), theme, window, cx);
+            let whole = div().relative().min_h_0().flex().flex_col();
+            whole
+                .child(list.min_h_0())
+                .child(off_the_corner(bar))
                 .into_any_element()
         };
         let card = Self::card(560., &theme)
             .child(div().p_2().child(field.clone()))
-            .children(marked)
+            .children(said)
             .child(list);
         Some(card.into_any_element())
     }
 
-    pub(super) fn search(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn search(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (field, _) = self.finder.as_ref()?;
         let text = &self.model.read(cx).state().app.text;
@@ -190,10 +230,11 @@ impl Layers {
         let count = search.results.hits.len();
         let standing = standing(search, text);
 
-        let marked = search.results.hits.get(search.selected);
-        let marked = marked.map(|hit| heard("hit-marked", hit_heard(hit, text)));
+        let said = search
+            .marked()
+            .map(|hit| heard("hit-marked", hit_heard(hit, text)));
         let hits = (count > 0).then(|| {
-            uniform_list(
+            let list = uniform_list(
                 "search-list",
                 count,
                 cx.processor(|this, range: Range<usize>, _, cx| {
@@ -201,10 +242,16 @@ impl Layers {
                 }),
             )
             .track_scroll(&self.hits)
-            .h(px((count as f32 * ROW).min(12. * ROW)))
-            .min_h_0()
-            .mx_2()
-            .mb_2()
+            .size_full();
+            let bar = scroll::bar("search-bar", self.hits.clone(), theme, window, cx);
+            div()
+                .debug_selector(|| "search-list".into())
+                .relative()
+                .h(px((count as f32).min(MOST_HITS) * ROW))
+                .min_h_0()
+                .mb_2()
+                .child(div().size_full().pl_2().pr(px(10.)).child(list))
+                .child(bar)
         });
         let card = Self::card(680., &theme)
             .child(
@@ -224,7 +271,7 @@ impl Layers {
                             .announced(),
                     ),
             )
-            .children(marked)
+            .children(said)
             .children(hits);
         Some(card.into_any_element())
     }
@@ -241,14 +288,11 @@ impl Layers {
         let hit = search.results.hits.get(at)?;
         let commit = &hit.commit;
         let id = commit.id;
-        let chosen = at == search.selected;
-        let small = |width: f32| {
-            div()
-                .flex_none()
-                .w(px(width))
-                .truncate()
-                .text_xs()
-                .text_color(theme.muted)
+        let where_found = text.get(where_found(hit.field)).to_owned();
+        let chosen = at == search.selected && search.marked().is_some();
+        let small = |id: &'static str, width: f32, words: String| {
+            let cell = Cut::new(id, words).flex_none().w(px(width));
+            cell.text_xs().text_color(theme.muted)
         };
         let row = div()
             .id(("hit", at))
@@ -264,30 +308,25 @@ impl Layers {
             .gap_3()
             .rounded_md()
             .cursor_pointer()
-            .map(|row| {
-                if chosen {
-                    row.bg(theme.selection)
-                } else {
-                    row.hover(move |style| style.bg(theme.hover))
-                }
-            })
+            .when(chosen, |row| marked(row, theme))
+            .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                this.point(at, window, cx);
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(go) = this.on_repo(RepoMessage::SearchAccepted(id), cx) {
                     this.send(go, window, cx);
                 }
             }))
-            .child(small(58.).font_family(MONOSPACE).child(id.short(7)))
+            .child(small("hash", 58., id.short(7)).font_family(MONOSPACE))
             .child(
-                div()
+                Cut::new("summary", commit.summary.clone())
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(commit.summary.clone()),
+                    .min_w_0(),
             )
             // Why it is in the list, which its summary may not show.
-            .child(small(92.).child(text.get(where_found(hit.field)).to_owned()))
-            .child(small(100.).child(commit.author.name.clone()))
-            .child(small(54.).child(relative_time(commit.time, text)));
+            .child(small("field", 92., where_found))
+            .child(small("author", 100., commit.author.name.clone()))
+            .child(small("age", 54., relative_time(commit.time, text)));
         Some(row.into_any_element())
     }
 }

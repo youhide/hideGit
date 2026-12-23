@@ -392,6 +392,10 @@ pub enum LayoutMessage {
 pub enum Message {
     /// `Cmd+O`: ask for a repository with the platform's own picker.
     OpenDialogRequested,
+    /// Whether the diff on screen has room for only one column, which its window knows.
+    DiffFitted {
+        is_narrow: bool,
+    },
     /// The confirmation dialog was accepted, dismissed, or never raised.
     ConfirmationAccepted,
     ConfirmationDismissed,
@@ -960,6 +964,10 @@ pub enum RepoMessage {
     ConflictFileLoaded(Box<Result<(PathBuf, ConflictFile), UiError>>),
     /// A preset or a hand edit for one conflict, by index.
     ConflictResolved(usize, Resolution),
+    /// Takes the last decision back.
+    ConflictUndone,
+    /// Goes to the next conflict without a decision.
+    ConflictLeftRequested,
     /// `Cmd+]` / `Cmd+[`, or the arrows on the action bar.
     ConflictStepped(i32),
     /// The Edit button: opens the result pane for typing, seeded with whatever

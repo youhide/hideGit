@@ -1,7 +1,10 @@
 //! A workspace at a glance: a row for each repository in it, and what there is to do
 //! in all of them.
 
-use gpui::{App, Div, Entity, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Div, ElementId, Entity, FontWeight, HighlightStyle, Hsla, IntoElement,
+    RenderOnce, Role, ScrollHandle, SharedString, StyledText, Window, div, prelude::*, px,
+};
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{ErrorKind, Message, RepoMessage, UiError};
@@ -16,18 +19,66 @@ use hidegit_core::model::{Head, MemberSummary};
 use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
 
 use crate::bar::{branch_caption, sends};
-use crate::components::{Accessible as _, Button, IconButton, Notice, Reads as _, Tone};
+use crate::components::{
+    Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone, Tooltip, prose,
+};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
 use crate::picker::Mark;
+use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// How wide each column is, but for the name, which takes the rest.
 const BRANCH: f32 = 168.;
-const CHANGES: f32 = 84.;
+const CHANGES: f32 = 64.;
 const REMOTE: f32 = 112.;
-const FETCHED: f32 = 80.;
+const FETCHED: f32 = 92.;
+/// What the name has at the least, and the branch.
+const NAME_LEAST: f32 = 112.;
+const BRANCH_LEAST: f32 = 80.;
+/// Between two columns, and what a row has beside them: its edges and the icon.
+const GAP: f32 = 12.;
+const AROUND: f32 = 24. + 16.;
+
+/// The columns that there is room for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Columns {
+    branch: f32,
+    has_remote: bool,
+    has_fetched: bool,
+}
+
+impl Columns {
+    /// Without a name the rest says nothing, so the others give way to it: first when it
+    /// was fetched, then a part of the branch, and then what there is to push and to pull.
+    fn within(room: f32) -> Self {
+        let left = |remote: f32, fetched: f32| {
+            let others = CHANGES + GAP + remote + fetched;
+            room - AROUND - 2. * GAP - NAME_LEAST - others
+        };
+        let (remote, fetched) = (REMOTE + GAP, FETCHED + GAP);
+        let has_fetched = left(remote, fetched) >= BRANCH;
+        let has_remote = has_fetched || left(remote, 0.) >= BRANCH_LEAST;
+        let branch = match (has_remote, has_fetched) {
+            (_, true) => BRANCH,
+            (true, false) => left(remote, 0.),
+            (false, false) => left(0., 0.),
+        };
+        Self {
+            branch: branch.clamp(BRANCH_LEAST, BRANCH),
+            has_remote,
+            has_fetched,
+        }
+    }
+
+    /// All of them but the name, for what is said in place of them.
+    fn together(self) -> f32 {
+        let remote = if self.has_remote { REMOTE + GAP } else { 0. };
+        let fetched = if self.has_fetched { FETCHED + GAP } else { 0. };
+        self.branch + GAP + CHANGES + remote + fetched
+    }
+}
 
 /// The branch, or the operation that is not finished.
 fn at(summary: &MemberSummary, text: &Catalogue) -> String {
@@ -174,6 +225,7 @@ fn actions(
     let text = &state.text;
     let say = |key: &str| text.get(key).to_owned();
     let place = div().flex().flex_none().items_center().gap_2();
+    let is_empty = workspace.members.is_empty();
     let tally = workspace.tally();
     if let Some(round) = workspace
         .round
@@ -206,16 +258,19 @@ fn actions(
     let (fetch, pull) = (begin(Action::Fetch), begin(Action::Pull));
     let add = sends(model, MakingMessage::Asked { is_new: false }.into());
     place
-        .child(
-            Button::new("workspace-fetch-all", say("workspace.fetch-all"))
-                .icon(Icon::Refresh)
-                .on_click(move |_, window, cx| fetch(window, cx)),
-        )
-        .child(
-            Button::new("workspace-pull-all", say("workspace.pull-all"))
-                .icon(Icon::ArrowDown)
-                .on_click(move |_, window, cx| pull(window, cx)),
-        )
+        .when(!is_empty, |place| {
+            place
+                .child(
+                    Button::new("workspace-fetch-all", say("workspace.fetch-all"))
+                        .icon(Icon::Refresh)
+                        .on_click(move |_, window, cx| fetch(window, cx)),
+                )
+                .child(
+                    Button::new("workspace-pull-all", say("workspace.pull-all"))
+                        .icon(Icon::ArrowDown)
+                        .on_click(move |_, window, cx| pull(window, cx)),
+                )
+        })
         .child(
             IconButton::new("workspace-add", Icon::Plus, say("command.add-repository"))
                 .on_click(move |_, window, cx| add(window, cx)),
@@ -236,32 +291,47 @@ fn outcome(
     let text = &state.text;
     let tally = workspace.tally();
     let (done, nothing) = match round.action {
-        Action::Fetch => ("workspace.fetched", "workspace.nothing-to-fetch"),
-        Action::Pull => ("workspace.pulled", "workspace.nothing-to-pull"),
-        Action::Bring => ("making.brought", "making.brought"),
-        Action::Begin => ("task.begun", "task.begun"),
-        Action::Commit => ("task.committed", "task.nothing-to-commit"),
-        Action::Push => ("task.pushed", "task.nothing-to-push"),
+        Action::Fetch => (text.get("workspace.fetched"), "workspace.nothing-to-fetch"),
+        Action::Pull => (text.get("workspace.pulled"), "workspace.nothing-to-pull"),
+        Action::Bring => {
+            let arrived = text.plural(tally.done, "making.brought.one", "making.brought.other");
+            (arrived, "making.brought.other")
+        }
+        Action::Begin => (text.get("task.begun"), "task.begun"),
+        Action::Commit => (text.get("task.committed"), "task.nothing-to-commit"),
+        Action::Push => (text.get("task.pushed"), "task.nothing-to-push"),
     };
     let left = text.plural(
         tally.left,
         "workspace.left-count.one",
         "workspace.left-count.other",
     );
+    let cancelled = text.plural(
+        tally.cancelled,
+        "workspace.cancelled-count.one",
+        "workspace.cancelled-count.other",
+    );
     let said: Vec<_> = [
-        (text.get(done), tally.done),
+        (done, tally.done),
         (left, tally.left),
         (text.get("workspace.failed"), tally.failed),
-        (text.get("workspace.cancelled-count"), tally.cancelled),
+        (cancelled, tally.cancelled),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)
     .map(|(said, count)| said.replace("{count}", &count.to_string()))
     .collect();
+    let failed = text.get("workspace.failed");
+    let failed = failed.replace("{count}", &tally.failed.to_string());
     let said = match said.is_empty() {
         true => text.get(nothing).to_owned(),
         false => said.join(" · "),
     };
+    // What went well is not red with it.
+    let failed = said.find(&failed).filter(|_| tally.failed > 0).map(|at| {
+        let failed = at..at + failed.len();
+        (failed, HighlightStyle::from(theme.danger))
+    });
     let dismiss = sends(model, WorkspaceMessage::Dismissed.into());
     Some(
         div()
@@ -276,11 +346,13 @@ fn outcome(
             .bg(theme.card)
             .child(
                 div()
+                    .id("workspace-outcome")
+                    .role(Role::Label)
+                    .aria_value(said.clone())
+                    .announced()
                     .flex_1()
                     .min_w_0()
-                    .when(tally.failed > 0, |said| said.text_color(theme.danger))
-                    .reads("workspace-outcome", said)
-                    .announced(),
+                    .child(StyledText::new(said).with_highlights(failed)),
             )
             .child(
                 IconButton::new(
@@ -293,6 +365,21 @@ fn outcome(
     )
 }
 
+/// Words in one line that a screen reader reads too, whole where they are cut.
+pub(crate) fn one_line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
+    let (id, text) = (id.into(), text.into());
+    let name = id.to_string();
+    let line = div().min_w_0().id(id).debug_selector(|| name);
+    let line = line.role(Role::Label).aria_value(text.clone());
+    line.child(Cut::new("line", text))
+}
+
+/// How wide the page gets.
+const PAGE: f32 = 860.;
+
 /// What the column says beside the overview, where the changes of the outer repository
 /// would be taken for those of all.
 pub(crate) fn beside(text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
@@ -304,27 +391,74 @@ pub(crate) fn beside(text: &Catalogue, cx: &App) -> impl IntoElement + use<> {
         .reads("workspace-beside", text.get("workspace.choose").to_owned())
 }
 
-pub(crate) fn overview(
+/// The page of the workspace on screen.
+#[derive(IntoElement)]
+pub(crate) struct Overview {
+    model: Entity<Model>,
+}
+
+impl Overview {
+    pub(crate) fn new(model: Entity<Model>) -> Self {
+        Self { model }
+    }
+}
+
+impl RenderOnce for Overview {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = scroll::handle("workspace-scroll", window, cx);
+        let theme = cx.theme();
+        let bar = scroll::bar("workspace-bar", scroll.clone(), theme, window, cx);
+        let state = &self.model.read(cx).state().app;
+        let beside = state.layout.sidebar() + 1.;
+        let width = f32::from(window.viewport_size().width) - beside;
+        let page = state.overview_shown();
+        let page =
+            page.map(|workspace| overview(&self.model, workspace, state, width, &scroll, cx));
+        div().relative().size_full().children(page).child(bar)
+    }
+}
+
+/// `width` is what is beside the column.
+fn overview(
     model: &Entity<Model>,
     workspace: &Workspace,
     state: &State,
+    width: f32,
+    scroll: &ScrollHandle,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let text = &state.text;
+    // Where there is little room it is for the table.
+    let edge = if width < 480. { 12. } else { 24. };
+    let columns = Columns::within((width - 2. * edge).min(PAGE));
     let head = |width: Option<f32>, key: &str| {
-        column(width).child(SharedString::from(text.get(key).to_owned()))
+        wide(Cut::new(key.to_owned(), text.get(key).to_owned()), width)
     };
     let listed = workspace.all().enumerate();
     let listed = listed.filter(|(_, member)| state.is_listed(workspace, member));
-    let rows = listed.enumerate().map(|(line, (index, member))| {
-        let name = workspace.name_of(&member.path);
-        div()
-            .when(line > 0, |row| row.border_t_1().border_color(theme.border))
-            .child(row(model, index, member, name, state, theme))
-    });
+    let listed: Vec<_> = listed.collect();
+    let count = listed.len();
     // What is not there needs nothing that the table can be narrowed to.
     let is_all = state.need(workspace).is_none();
+    let has_more = is_all && !workspace.coming.is_empty();
+    let rows = listed
+        .into_iter()
+        .enumerate()
+        .map(|(line, (index, member))| {
+            let ends = Ends {
+                is_first: line == 0,
+                is_last: line + 1 == count && !has_more,
+            };
+            let name = workspace.name_of(&member.path);
+            div()
+                .when(line > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(scroll::follows(
+                    ("workspace-row", index),
+                    scroll,
+                    row(model, index, member, name, columns, ends, state, cx),
+                ))
+        });
     let is_idle = !workspace.is_under_way();
     let is_first = workspace.members.is_empty();
     let coming = workspace.coming.iter().filter(|_| is_all).enumerate();
@@ -333,49 +467,70 @@ pub(crate) fn overview(
             .when(index > 0 || !is_first, |row| {
                 row.border_t_1().border_color(theme.border)
             })
-            .child(self::coming(model, index, one, is_idle, state, theme))
+            .child(scroll::follows(
+                ("coming-row", index),
+                scroll,
+                self::coming(model, index, one, is_idle, state, cx),
+            ))
     });
     let save = (!is_first && !workspace.is_listed()).then(|| {
         let save = sends(model, MakingMessage::ListAsked.into());
-        div().pt_3().flex().justify_end().child(
-            Button::new("list-save", text.get("command.save-list").to_owned())
-                .compact()
-                .on_click(move |_, window, cx| save(window, cx)),
-        )
+        let save = Button::new("list-save", text.get("command.save-list").to_owned())
+            .compact()
+            .on_click(move |_, window, cx| save(window, cx));
+        let why = SharedString::from(text.fill("list.why", &[("file", &NAME)]));
+        let save = div()
+            .id("list-save-why")
+            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(why.clone())).into())
+            .child(save);
+        let line = div().pt_3().flex().justify_end().child(save);
+        scroll::follows("workspace-save", scroll, line)
     });
     let page = div()
         .debug_selector(|| "workspace".into())
         .w_full()
-        .max_w(px(860.))
+        .max_w(px(PAGE))
         .flex()
         .flex_col()
         .text_sm()
-        .child(
+        .child(scroll::follows(
+            "workspace-head",
+            scroll,
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_4()
+                .gap_x_4()
+                .gap_y_2()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
+                    one_line("workspace-name", workspace.name())
+                        .flex_auto()
+                        .max_w_full()
                         .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .reads("workspace-name", workspace.name()),
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(actions(model, workspace, state, theme)),
-        )
+        ))
         // Of none there is nothing to add up.
-        .child(match is_first {
-            true => div().pb_3(),
-            false => line(model, workspace, state, theme).pt_1().pb_3(),
-        })
-        .children(outcome(model, workspace, state, theme))
-        .children(first_commit(model, state))
-        .child(of_the_list(model, workspace, state))
-        .child(
+        .child(scroll::follows(
+            "workspace-line",
+            scroll,
+            match is_first {
+                true => div().pb_3(),
+                false => line(model, workspace, state, theme).pt_1().pb_3(),
+            },
+        ))
+        .child(scroll::follows(
+            "workspace-notes",
+            scroll,
+            div()
+                .children(outcome(model, workspace, state, theme))
+                .children(first_commit(model, state))
+                .child(of_the_list(model, workspace, state)),
+        ))
+        // One that is not there yet has none of the columns.
+        .children((!is_first).then(|| {
             div()
                 .flex()
                 .items_center()
@@ -387,11 +542,15 @@ pub(crate) fn overview(
                 // Where the icon of a row is.
                 .child(div().flex_none().w(px(16.)))
                 .child(head(None, "workspace.column.repository"))
-                .child(head(Some(BRANCH), "workspace.column.branch"))
+                .child(head(Some(columns.branch), "workspace.column.branch"))
                 .child(head(Some(CHANGES), "workspace.column.changes"))
-                .child(head(Some(REMOTE), "workspace.column.remote"))
-                .child(head(Some(FETCHED), "workspace.column.fetched")),
-        )
+                .when(columns.has_remote, |heads| {
+                    heads.child(head(Some(REMOTE), "workspace.column.remote"))
+                })
+                .when(columns.has_fetched, |heads| {
+                    heads.child(head(Some(FETCHED), "workspace.column.fetched"))
+                })
+        }))
         .child(
             div()
                 .flex()
@@ -408,11 +567,13 @@ pub(crate) fn overview(
     div()
         .id("workspace")
         .size_full()
+        .track_scroll(scroll)
         .overflow_y_scroll()
         .flex()
         .flex_col()
         .items_center()
-        .p_6()
+        .py_6()
+        .px(px(edge))
         .child(page)
 }
 
@@ -423,8 +584,9 @@ fn coming(
     one: &Coming,
     is_idle: bool,
     state: &State,
-    theme: Theme,
+    cx: &App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.theme();
     let text = &state.text;
     let say = |key: &str| text.get(key).to_owned();
     let name = one.place.to_string();
@@ -460,7 +622,7 @@ fn coming(
     });
     div()
         .debug_selector(|| format!("coming-{index}"))
-        .px_3()
+        .px(px(11.))
         .child(
             div()
                 .flex()
@@ -469,13 +631,13 @@ fn coming(
                 .h(px(38.))
                 .child(match under_way {
                     true => motion::spinner(px(16.), theme.accent),
-                    false => icon(Icon::Folder, px(16.), theme.divider),
+                    false => icon(Icon::Folder, px(16.), theme.muted),
                 })
                 .child(
-                    column(None)
+                    one_line(("coming-name", index), name)
+                        .flex_1()
                         .text_color(theme.muted)
-                        .font_weight(FontWeight::MEDIUM)
-                        .reads(("coming-name", index), name),
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .children(buttons),
         )
@@ -488,7 +650,11 @@ fn coming(
                 .text_color(theme.muted)
                 // Whole, because it is what somebody agrees to.
                 .child(div().reads(("coming-from", index), from))
-                .children(note.map(|note| note.drawn(theme))),
+                .children(note.map(|note| {
+                    let heard = note.heard();
+                    let note = note.drawn(cx).id(("coming-note", index));
+                    note.role(Role::Label).aria_value(heard)
+                })),
         )
 }
 
@@ -569,6 +735,8 @@ fn first_commit(model: &Entity<Model>, state: &State) -> Option<impl IntoElement
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Note {
     said: String,
+    /// What to do about it, a sentence of the catalogue.
+    advice: String,
     /// None for what is only on the way.
     tone: Option<Tone>,
     /// What Git said, as it said it.
@@ -576,7 +744,20 @@ struct Note {
 }
 
 impl Note {
-    fn drawn(self, theme: Theme) -> Div {
+    /// All of it but what Git said.
+    fn heard(&self) -> String {
+        match self.advice.is_empty() {
+            true => self.said.clone(),
+            false => format!("{}. {}", self.said, self.advice),
+        }
+    }
+
+    fn drawn(self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let advice = (!self.advice.is_empty()).then(|| {
+            let advice = div().text_color(theme.muted);
+            advice.child(prose(&self.advice, cx))
+        });
         let details = (!self.details.is_empty()).then(|| {
             let details = div().pt_1().font_family(MONOSPACE);
             details.text_color(theme.muted).child(self.details)
@@ -584,6 +765,7 @@ impl Note {
         div()
             .text_color(self.tone.map_or(theme.muted, |tone| tone.color(&theme)))
             .child(self.said)
+            .children(advice)
             .children(details)
     }
 
@@ -656,6 +838,7 @@ impl Note {
         let details = String::new();
         Some(Self {
             said,
+            advice: String::new(),
             tone,
             details,
         })
@@ -663,20 +846,17 @@ impl Note {
 
     fn failed(error: &UiError, state: &State) -> Self {
         let text = &state.text;
-        let (said, tone) = match error.kind {
+        let nothing = String::new;
+        let (said, advice, tone) = match error.kind {
             ErrorKind::Cancelled { left_a_lock: false } => {
-                (text.get("workspace.cancelled").to_owned(), None)
+                (text.get("workspace.cancelled").to_owned(), nothing(), None)
             }
             ErrorKind::NotOwned | ErrorKind::FilesElsewhere | ErrorKind::NotARepository => {
-                (trouble(error, text), Some(Tone::Danger))
+                (trouble(error, text), nothing(), Some(Tone::Danger))
             }
             _ => {
                 let (what, advice) = state.explain(error);
-                let said = match advice.is_empty() {
-                    true => what,
-                    false => format!("{what}. {advice}"),
-                };
-                (said, Some(Tone::Danger))
+                (what, advice, Some(Tone::Danger))
             }
         };
         let details = match tone {
@@ -685,6 +865,7 @@ impl Note {
         };
         Self {
             said,
+            advice,
             tone,
             details,
         }
@@ -698,22 +879,33 @@ fn how_far(update: &ProgressUpdate) -> String {
     }
 }
 
-/// One of a row. Without a width it takes what the others leave.
-fn column(width: Option<f32>) -> Div {
+/// The width of a column. Without one it takes what the others leave.
+fn wide<E: Styled>(cell: E, width: Option<f32>) -> E {
     match width {
-        Some(width) => div().flex_none().w(px(width)).truncate(),
-        None => div().flex_1().min_w_0().truncate(),
+        Some(width) => cell.flex_none().w(px(width)),
+        None => cell.flex_1().min_w_0(),
     }
 }
 
+/// Whether a row is at an end of the table, whose corners are round.
+#[derive(Debug, Clone, Copy)]
+struct Ends {
+    is_first: bool,
+    is_last: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn row(
     model: &Entity<Model>,
     index: usize,
     member: &Member,
     name: String,
+    columns: Columns,
+    ends: Ends,
     state: &State,
-    theme: Theme,
+    cx: &App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.theme();
     let text = &state.text;
     let summary = state.summary_of(member);
     let is_unread = summary.is_none();
@@ -726,19 +918,19 @@ fn row(
         },
     );
     let say = |key: &str| text.get(key).to_owned();
-    let (cells, heard): (Vec<Div>, String) = match summary {
+    let cell = |id: &'static str, said: String, width: f32| wide(Cut::new(id, said), Some(width));
+    let instead = |said: &str, ink: Hsla| {
+        let cell = cell("instead", said.to_owned(), columns.together());
+        vec![cell.text_color(ink).into_any_element()]
+    };
+    let (cells, heard): (Vec<AnyElement>, String) = match summary {
         None => {
             let reading = say("workspace.reading");
-            let cell = column(Some(BRANCH + CHANGES + REMOTE + FETCHED + 36.));
-            (
-                vec![cell.text_color(theme.muted).child(reading.clone())],
-                reading,
-            )
+            (instead(&reading, theme.muted), reading)
         }
         Some(Err(error)) => {
-            let cell = column(Some(BRANCH + CHANGES + REMOTE + FETCHED + 36.));
             let why = trouble(&error, text);
-            (vec![cell.text_color(theme.danger).child(why.clone())], why)
+            (instead(&why, theme.danger), why)
         }
         Some(Ok(summary)) => {
             let (at, drifted) = (at(&summary, text), drift(&summary, text));
@@ -749,37 +941,37 @@ fn row(
                     .replace("{count}", &count.to_string()),
             };
             let fetched = summary.fetched.map(|then| time_ago(then, text));
-            let quiet = |cell: Div, is_quiet: bool| {
-                cell.when(is_quiet, |cell| cell.text_color(theme.muted))
-            };
             let heard = [Some(at.clone()), Some(changed.clone()), drifted.clone()];
             let heard = heard.into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let is_apart = matches!(
-                Drift::of(&summary),
-                Some(Drift::Apart { .. } | Drift::Unpublished)
-            );
-            let remote = column(Some(REMOTE));
+            let branch = cell("branch", at, columns.branch)
+                .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning));
+            // The heading says of what.
+            let count = summary.changes.to_string();
+            let changed = cell("changes", count, CHANGES).text_color(match summary.changes {
+                0 => theme.muted,
+                _ => theme.warning,
+            });
             let remote = match Drift::of(&summary) {
-                Some(Drift::Apart { ahead, behind }) => remote.child(arrows(ahead, behind, theme)),
-                _ => remote.children(drifted),
+                Some(Drift::Apart { ahead, behind }) => {
+                    wide(arrows(ahead, behind, theme), Some(REMOTE)).into_any_element()
+                }
+                drift => cell("remote", drifted.unwrap_or_default(), REMOTE)
+                    .when(drift != Some(Drift::Unpublished), |cell| {
+                        cell.text_color(theme.muted)
+                    })
+                    .into_any_element(),
             };
-            let cells = vec![
-                quiet(column(Some(BRANCH)), false)
-                    .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning))
-                    .child(at),
-                quiet(column(Some(CHANGES)), summary.changes == 0)
-                    .when(summary.changes > 0, |cell| cell.text_color(theme.warning))
-                    .child(changed),
-                quiet(remote, !is_apart),
-                quiet(column(Some(FETCHED)), true)
-                    .child(fetched.unwrap_or_else(|| say("workspace.not-known"))),
-            ];
+            let fetched = fetched.unwrap_or_else(|| say("workspace.not-known"));
+            let fetched = cell("fetched", fetched, FETCHED).text_color(theme.muted);
+            let mut cells = vec![branch.into_any_element(), changed.into_any_element()];
+            cells.extend(columns.has_remote.then_some(remote));
+            cells.extend(columns.has_fetched.then(|| fetched.into_any_element()));
             (cells, heard)
         }
     };
     let note = member.step.as_ref().and_then(|step| Note::of(step, state));
     let heard = match &note {
-        Some(note) => format!("{name}, {heard}, {}", note.said),
+        Some(note) => format!("{name}, {heard}, {}", note.heard()),
         None => format!("{name}, {heard}"),
     };
     let line = div()
@@ -791,7 +983,12 @@ fn row(
             (Some(Step::UnderWay(_)), _) | (None, true) => motion::spinner(px(16.), theme.accent),
             _ => icon(Icon::Folder, px(16.), theme.muted),
         })
-        .child(column(None).font_weight(FontWeight::MEDIUM).child(name))
+        .child(
+            wide(div(), None)
+                .debug_selector(|| format!("workspace-name-{index}"))
+                .font_weight(FontWeight::MEDIUM)
+                .child(Cut::new("name", name)),
+        )
         .children(cells);
     div()
         .id(("workspace-member", index))
@@ -799,11 +996,13 @@ fn row(
         .role(Role::Button)
         .aria_label(heard)
         .tab_index(0)
-        // As far in as the headings, whose line has no border.
-        .px(px(11.))
+        // As far in as the headings, which have neither its border nor the table's.
+        .px(px(10.))
         .border_1()
         .border_color(gpui::transparent_black())
-        .rounded_lg()
+        // What the border of the table leaves of its own corners.
+        .when(ends.is_first, |row| row.rounded_t(px(7.)))
+        .when(ends.is_last, |row| row.rounded_b(px(7.)))
         .focus_visible(move |style| style.border_color(theme.accent))
         .cursor_pointer()
         .hover(move |style| style.bg(theme.hover))
@@ -817,7 +1016,7 @@ fn row(
                 .mt(px(-6.))
                 .pb_2()
                 .text_xs()
-                .child(note.drawn(theme))
+                .child(note.drawn(cx))
         }))
 }
 

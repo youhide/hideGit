@@ -1,17 +1,10 @@
-//! The window over a made-up repository, for looking at a screen without Git.
-//!
-//! `cargo run -p hidegit-ui --features fixtures --example window` opens it.
-//! Adding `-- --shot <folder>` writes a picture of each state in each theme
-//! instead, or only of the states named after the folder, such as `history`.
+//! Every screen worth looking at, in the state it is worth it in. The pictures are drawn
+//! from these, and the rules that hold for all screens are tried on them.
 
-use std::ffi::OsString;
 use std::fmt::Display;
 use std::sync::Arc;
 
-use gpui::{
-    App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, point, prelude::*, px, size,
-};
+use gpui::{Context, Window};
 use hidegit_app::Hidegit;
 use hidegit_app::asking::Asking;
 use hidegit_app::conflicts::{OnDisk, Version};
@@ -24,25 +17,12 @@ use hidegit_app::state::{
 use hidegit_core::ask::{Question, Wanted};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
-use hidegit_core::ops::CancelToken;
-use hidegit_core::ops::ProgressUpdate;
-use hidegit_core::ops::RebaseAction;
-use hidegit_core::ops::{SearchField, SearchHit};
+use hidegit_core::ops::{CancelToken, ProgressUpdate, RebaseAction, SearchField, SearchHit};
 use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
 use hidegit_forge::DeviceCode;
-use hidegit_ui::about::{self, About};
-use hidegit_ui::bar::Bar;
-use hidegit_ui::icons::Assets;
-use hidegit_ui::layers::settings::Settings;
-use hidegit_ui::model::Model;
-use hidegit_ui::sample;
-use hidegit_ui::shell::Shell;
-use hidegit_ui::theme::{Palette, Theme};
 
-fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
-    let model = cx.new(|cx| Model::fixed(state, cx));
-    cx.new(|cx| Shell::new(model, window, cx))
-}
+use crate::bar::Bar;
+use crate::sample;
 
 /// The window with one of its layers up.
 fn over(message: Message) -> Hidegit {
@@ -64,7 +44,15 @@ fn over(message: Message) -> Hidegit {
     state
 }
 
-fn in_portuguese(mut state: Hidegit) -> Hidegit {
+/// The same while a merge is not finished, when much of it is off.
+fn merging_with(message: Message) -> Hidegit {
+    let mut state = sample::history(2_000);
+    state.app.repos[0].state = RepoState::Merging;
+    let _ = state.update(message);
+    state
+}
+
+pub fn in_portuguese(mut state: Hidegit) -> Hidegit {
     state.app.text = Catalogue::for_locale("pt-BR");
     state
 }
@@ -82,15 +70,52 @@ fn with_everything() -> Hidegit {
         prunable: false,
     };
     repo.worktrees = vec![here.clone(), here];
-    repo.submodules = vec![Submodule {
-        name: "thing".to_owned(),
-        path: "vendor/thing".into(),
+    let commits = &repo.graph.commits;
+    let (one, other) = (Some(commits[0].id), Some(commits[1].id));
+    let submodule = |name: &str, checked_out| Submodule {
+        name: name.to_owned(),
+        path: format!("vendor/{name}").into(),
         url: String::new(),
         branch: None,
-        recorded: None,
-        checked_out: None,
-    }];
+        recorded: one,
+        checked_out,
+    };
+    repo.submodules = vec![
+        submodule("api", None),
+        submodule("app", other),
+        submodule("docs", one),
+    ];
     repo.remotes[0].fetch_url = "https://github.com/youhide/hideGit".to_owned();
+    state
+}
+
+/// More branches than the selector has room for.
+fn with_many_branches() -> Hidegit {
+    let mut state = sample::repository();
+    let locals = &mut state.app.repos[0].refs.locals;
+    let main = locals[1].clone();
+    locals.extend((1..=30).map(|at| {
+        let mut branch = main.clone();
+        branch.name.short = format!("fix/{at}");
+        branch.name.full = format!("refs/heads/fix/{at}");
+        branch
+    }));
+    state
+}
+
+/// A commit with more to say and more files than there is room for.
+fn large() -> Hidegit {
+    let mut state = sample::commit();
+    if let DetailPane::Commit { detail, .. } = &mut state.app.repos[0].detail {
+        let body = detail.commit.body.take().unwrap_or_default();
+        detail.commit.body = Some(vec![body; 6].join("\n\n"));
+        let file = detail.changes[2].clone();
+        detail.changes.extend((1..40).map(|nth| {
+            let mut file = file.clone();
+            file.path = format!("docs/graph/lanes/{nth}.md").into();
+            file
+        }));
+    }
     state
 }
 
@@ -147,13 +172,13 @@ fn changed_on_disk() -> Hidegit {
     state
 }
 
-/// A rebase with the first conflict decided and the last on screen.
+/// A rebase with every conflict decided and the last on screen.
 fn resolved() -> Hidegit {
     let mut state = sample::conflicted();
     state.app.repos[0].state = RepoState::Rebasing;
     for message in [
         RepoMessage::ConflictResolved(0, Resolution::Theirs),
-        RepoMessage::ConflictStepped(2),
+        RepoMessage::ConflictResolved(1, Resolution::Theirs),
         RepoMessage::ConflictResolved(2, Resolution::Both),
     ] {
         let _ = state.update(Message::Repo(0, message));
@@ -196,9 +221,30 @@ fn actions() -> Message {
     Message::Repo(0, RepoMessage::CommitActionsRequested(commit))
 }
 
+fn dropping() -> Message {
+    let [source, target] = ["main", "feature/graph"].map(str::to_owned);
+    Message::Repo(0, RepoMessage::BranchDropped { source, target })
+}
+
 fn confirming() -> Message {
     let paths = vec!["src/graph.rs".into(), "README.md".into()];
     Message::Repo(0, RepoMessage::DiscardRequested(paths))
+}
+
+/// A question about what loses nothing.
+fn picking_a_merge() -> Message {
+    let merge = sample::history(10).app.repos[0].graph.commits[0].id;
+    Message::Repo(0, RepoMessage::CherryPickRequested(merge))
+}
+
+/// New files go with it, and Git has none of them.
+fn deleting(paths: &[&str]) -> Hidegit {
+    let mut state = sample::changed();
+    let untracked = &mut state.app.repos[0].status.untracked;
+    untracked.insert(0, "docs/drafts/".into());
+    let paths = paths.iter().map(Into::into).collect();
+    let _ = state.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+    state
 }
 
 /// The longest question there is: it names files, and some have long names.
@@ -227,6 +273,13 @@ fn noting() -> Hidegit {
     let note = state.app.note(title, body, &values);
     let page = Offer::Page("https://example.invalid".to_owned());
     note.offers = vec![page, Offer::Install];
+    state
+}
+
+/// A push that failed while a question is up.
+fn failed_meanwhile() -> Hidegit {
+    let mut state = not_let_in();
+    let _ = state.update(confirming());
     state
 }
 
@@ -323,15 +376,18 @@ fn asking() -> Message {
         confirm_label: "Create".to_owned(),
         fields: vec![
             PromptField::prefilled("Title", "Draw merges without crossing lanes"),
-            PromptField::new("Description", "What it changes, and why"),
+            PromptField::new("Description (optional)", "What it changes, and why"),
         ],
     }))
 }
 
-type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
+/// What is opened from the bar.
+pub type Pose = fn(&mut Bar, &mut Window, &mut Context<Bar>);
 
-/// Each state worth a picture: its name, the repository, and what is open.
-fn states() -> Vec<(&'static str, Hidegit, Pose)> {
+/// Its name, the repository in it, and what is open.
+pub type Screen = (&'static str, Hidegit, Pose);
+
+pub fn all() -> Vec<Screen> {
     let mut pushing = sample::repository();
     pushing.app.repos[0].pending = Some(Operation {
         id: 1,
@@ -390,6 +446,7 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
     }
     vec![
         ("commit", sample::commit(), |_, _, _| {}),
+        ("commit-large", large(), |_, _, _| {}),
         ("side-by-side", beside, |_, _, _| {}),
         ("binary", binary, |_, _, _| {}),
         ("untracked", sample::untracked(), |_, _, _| {}),
@@ -420,7 +477,15 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("whole-deleted", whole_deleted(), |_, _, _| {}),
         ("whole-renamed", whole_renamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
+        ("deleting", deleting(&["notes.txt"]), |_, _, _| {}),
+        (
+            "deleting-some",
+            deleting(&["docs/drafts/", "notes.txt", "src/graph.rs"]),
+            |_, _, _| {},
+        ),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
+        ("confirming-merge", over(picking_a_merge()), |_, _, _| {}),
+        ("confirming-failed", failed_meanwhile(), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
         ("not-updated", not_updated(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),
@@ -435,8 +500,16 @@ fn states() -> Vec<(&'static str, Hidegit, Pose)> {
         ("searching", over(searching()), |_, _, _| {}),
         ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),
         ("commit-menu", over(actions()), |_, _, _| {}),
+        ("commit-menu-off", merging_with(actions()), |_, _, _| {}),
+        ("drop-off", merging_with(dropping()), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
+        }),
+        ("branches-many", with_many_branches(), |bar, window, cx| {
+            bar.open_branches(0, window, cx);
+        }),
+        ("submodules", with_everything(), |bar, window, cx| {
+            bar.open_branches(6, window, cx);
         }),
         (
             "tags",
@@ -547,117 +620,5 @@ fn unpublished() -> Hidegit {
     state
 }
 
-fn headless(palette: &Palette) -> HeadlessAppContext {
-    let mut cx = HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
-        Arc::new(Assets),
-        gpui_platform::current_headless_renderer,
-    );
-    cx.update(|cx| {
-        hidegit_ui::init(cx);
-        cx.set_global(Theme::new(palette));
-    });
-    cx
-}
-
-fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(folder)?;
-    let wanted = |name: &str| only.is_empty() || only.iter().any(|one| one == name);
-    for (theme, palette) in [
-        ("dracula", &Palette::DRACULA),
-        ("alucard", &Palette::ALUCARD),
-    ] {
-        for (name, state, pose) in states() {
-            if !wanted(name) {
-                continue;
-            }
-            let mut cx = headless(palette);
-            let window = cx.open_window(size(px(1100.), px(560.)), |window, cx| {
-                let shell = shell(state, window, cx);
-                let bar = shell.read(cx).bar().clone();
-                bar.update(cx, |bar, cx| pose(bar, window, cx));
-                shell
-            })?;
-            cx.run_until_parked();
-            cx.capture_screenshot(window.into())?
-                .save(folder.join(format!("window-{name}-{theme}.png")))?;
-        }
-        for (section, name) in ["appearance", "tools", "window", "alerts", "diagnostics"]
-            .into_iter()
-            .enumerate()
-        {
-            if !wanted(name) {
-                continue;
-            }
-            let mut cx = headless(palette);
-            let window = cx.open_window(size(px(760.), px(560.)), |window, cx| {
-                let mut state = sample::changed();
-                state.app.alerts.quiet_hours.enabled = true;
-                let model = cx.new(|cx| Model::fixed(state, cx));
-                cx.new(|cx| {
-                    let mut settings = Settings::new(model, window, cx);
-                    settings.show(section, cx);
-                    settings
-                })
-            })?;
-            cx.run_until_parked();
-            cx.capture_screenshot(window.into())?
-                .save(folder.join(format!("settings-{name}-{theme}.png")))?;
-        }
-        for (name, state) in [
-            ("about", sample::changed()),
-            ("about-pt", in_portuguese(sample::changed())),
-        ] {
-            if !wanted(name) {
-                continue;
-            }
-            let mut cx = headless(palette);
-            let (width, height) = about::SIZE;
-            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-                let model = cx.new(|cx| Model::fixed(state, cx));
-                let licences = Some("LICENSES.txt".to_owned());
-                cx.new(|cx| About::new(model, licences, window, cx))
-            })?;
-            cx.run_until_parked();
-            cx.capture_screenshot(window.into())?
-                .save(folder.join(format!("window-{name}-{theme}.png")))?;
-        }
-    }
-    Ok(())
-}
-
-fn main() {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "--shot") {
-        let folder = args.next().unwrap_or_else(|| ".".into());
-        if let Err(error) = shoot(folder.as_ref(), &args.collect::<Vec<_>>()) {
-            eprintln!("could not draw the window: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    gpui_platform::application()
-        .with_assets(Assets)
-        .run(|cx: &mut App| {
-            hidegit_ui::init(cx);
-            cx.set_reduce_motion(false);
-            cx.set_global(Theme::new(&Palette::DRACULA));
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("hideGit".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(18.), px(19.))),
-                    }),
-                    ..Default::default()
-                },
-                |window, cx| shell(sample::changed(), window, cx),
-            )
-            .detach();
-            cx.activate(true);
-        });
-}
+#[cfg(test)]
+mod tests;
