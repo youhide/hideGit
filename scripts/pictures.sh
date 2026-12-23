@@ -107,6 +107,21 @@ member docs feature/passkey 0 0
 member infra main 0 3
 member site main 0 0 index.html
 
+# And others beside it, for the list to have something to fold.
+other() { # <folder>
+	git init --quiet --initial-branch main "$work/$1"
+	cd "$work/$1"
+	echo 'before' > README.md
+	git add .
+	git commit --quiet --message 'feat: start'
+}
+other games
+other games/engine
+echo 'after' > README.md
+other games/levels
+other notes
+echo 'after' > README.md
+
 cd "$work"
 mkdir home
 HOME="$work/home" HIDEGIT_NO_KEYCHAIN=1 "$target/debug/examples/portraits" "$work" "$out"

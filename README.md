@@ -25,7 +25,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > [several repositories](./docs/releases/0.2.0.md) that belong together: see them as one, and take a change through all
 > of them.
 > [0.2.1](./docs/releases/0.2.1.md) goes over every screen, and repairs what was wrong with the keyboard, in small
-> windows and in the questions that hideGit asks.
+> windows and in the questions that hideGit asks. [0.2.2](./docs/releases/0.2.2.md) makes a tick what goes into the
+> commit, at once, and [0.2.3](./docs/releases/0.2.3.md) folds the list of repositories and ignores a file from its menu.
 >
 > **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
 > up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it
@@ -50,7 +51,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 - Choose what goes into a commit, or discard it, by file, by hunk or by line; commit, amend, and undo the last commit
 - Commits and tags signed with your SSH or GPG key, where your Git is set up to
 - Branches, tags, stashes, remotes, worktrees and submodules
-- Several repositories open at once
+- A file, its folder or all like it added to `.gitignore` from its menu
+- Several repositories open at once, in a list that folds
 
 **Several repositories, or several packages**
 - A workspace: a repository with others in its folders, found by itself, with an overview of them all

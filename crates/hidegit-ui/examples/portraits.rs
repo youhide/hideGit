@@ -71,6 +71,11 @@ struct Portrait {
 impl Portrait {
     /// Opens the repository at `path`, and waits until it is on screen.
     fn open(path: PathBuf, theme: &str, palette: &Palette) -> Result<Self, Failure> {
+        Self::open_all(vec![path], theme, palette)
+    }
+
+    /// Opens all of `paths`, with the last of them on screen.
+    fn open_all(paths: Vec<PathBuf>, theme: &str, palette: &Palette) -> Result<Self, Failure> {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
             Arc::new(Assets),
@@ -85,7 +90,7 @@ impl Portrait {
         let mut model = None;
         let window = cx.open_window(size(px(1040.), px(660.)), |window, cx| {
             let (state, task) = Hidegit::new(
-                vec![path],
+                paths,
                 Vec::new(),
                 hidegit_forge::AlertPrefs::default(),
                 theme,
@@ -131,24 +136,29 @@ impl Portrait {
         }
     }
 
-    /// Waits until each of the `count` repositories of the workspace was read.
     fn whole_workspace(&mut self, count: usize) -> Result<(), Failure> {
+        self.whole_workspaces(&[count])
+    }
+
+    /// Waits until each of so many repositories of each workspace was read.
+    fn whole_workspaces(&mut self, counts: &[usize]) -> Result<(), Failure> {
         let give_up = Instant::now() + Duration::from_secs(20);
         loop {
             self.cx.run_until_parked();
             let model = self.model.clone();
-            let read = self.cx.update(|cx| {
-                let around = model.read(cx).state().app.workspaces.first();
-                around.map_or(0, |one| {
+            let read: Vec<usize> = self.cx.update(|cx| {
+                let all = model.read(cx).state().app.workspaces.iter();
+                all.map(|one| {
                     let members = one.members.iter();
                     members.filter(|one| one.summary.is_some()).count()
                 })
+                .collect()
             });
-            if read == count {
+            if read == counts {
                 return Ok(());
             }
             if Instant::now() > give_up {
-                return Err(format!("only {read} repositories were read").into());
+                return Err(format!("only {read:?} repositories were read").into());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -301,7 +311,13 @@ fn draw(from: &Path, to: &Path) -> Result<(), Failure> {
     let mut portrait = Portrait::open(from.join("product"), DARK, &Palette::DRACULA)?;
     portrait.whole_workspace(5)?;
     portrait.send(TaskMessage::SubjectChanged("Sign in with a passkey".to_owned()).into())?;
-    save(&portrait.picture()?, &to.join("workspace.png"))
+    save(&portrait.picture()?, &to.join("workspace.png"))?;
+
+    let all = ["games", "notes", "product"].map(|name| from.join(name));
+    let mut portrait = Portrait::open_all(all.into(), DARK, &Palette::DRACULA)?;
+    portrait.whole_workspaces(&[2, 5])?;
+    portrait.bar(|bar, window, cx| bar.open_repositories(window, cx))?;
+    save(&portrait.picture()?, &to.join("repositories.png"))
 }
 
 fn main() {
