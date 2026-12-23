@@ -56,9 +56,8 @@ Layout sketches are structural, not visual design.
 | Conflict resolver | Ours, theirs, and the result between them |
 | Rebase plan | The commits an interactive rebase would replay |
 | Pull request | One pull request, as the forge has it |
-| Settings | A window of its own: what `config.toml` keeps, except the shortcuts |
+| Settings | A window of its own: what `config.toml` keeps, except the shortcuts, and the GitHub account |
 | About | A small window of its own: the version, who makes hideGit, and where to find and support it |
-| Device-flow dialog | The code, the way to the browser, and progress |
 
 ## Application state
 
@@ -461,6 +460,11 @@ which with a filter on is only those.
 - Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
   deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
   ignores. A renamed file gets its old name back.
+- **All of it can be discarded at once**, with the bin beside the stash on the line above the files, from that line's
+  own menu, or by name. The files listed go back to the last commit: what is staged goes too, and a new file is
+  deleted. The question says so, lists them, and says that a stash would keep them. What a filter hides stays, and the
+  button says how many files it is about. There is none in a conflict, or in the middle of a merge or a rebase, where
+  what is there is not only one's own: giving that up is *Abort*.
 - A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
   several files it is left out, and the question says so.
 - Staging or committing a repository that is not a submodule asks first. Git records the commit
@@ -772,7 +776,7 @@ the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARC
 A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign in, install, or a new
 pull request, which is offered once the branch is on the remote and has none open. It goes into `main`, `master`,
 `trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
-and signing out are beside it. The description is shown as it was written, Markdown and all; the page renders it.
+and who is signed in are beside it. The description is shown as it was written, Markdown and all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee — because listing
 one you wrote *and* were assigned to under two headings would count it twice. Having already reviewed something
@@ -793,8 +797,14 @@ working in. A pull request from a branch that is pushed to another remote, a for
 `owner:branch`. If there is one between the two branches already, it is shown, and a note says that what was typed is
 not in it.
 
+**Signing in is a page of the settings, GitHub account**, and whatever asks for it opens the settings there. It has
+the browser first and a field for a personal access token under it. While GitHub waits for the code, the code, the way to
+its page and *Cancel* take their place. A refusal is said there, in GitHub's words, beside the ways to try again.
+Signed in, it says as whom and has *Sign out*, which does not ask: nothing is lost by it. The token leaves its field as
+it is sent. The main window goes on working all along.
+
 **Five states that look alike as an absence, and mean opposite things**, so each gets its own
-words and its own next action: not signed in → Connect; signed in but the app is not installed on this
+words and its own next action: not signed in → the account in the settings; signed in but the app is not installed on this
 repository → Install, with the URL; installed, but not allowed to read pull requests → its settings on GitHub, with GitHub's
 words; installed with nothing open → "no open pull requests"; the last
 poll failed → a stale marker *above the previous result*, which stays on screen. A network blip must
@@ -900,7 +910,6 @@ command palette, or from a control on screen.
 | Key | Action |
 |---|---|
 | `Cmd+O` | Open repository |
-| `Esc` | Close the device-code dialog — the sign-in continues in the background |
 | `Cmd+Shift+O` | Clone repository — checked before the unshifted `O`, or it would open a picker |
 | `Cmd+0` | The overview of the workspace, from any repository in it |
 | `Cmd+1` … `Cmd+9` | Go to an open repository. Past the last one does nothing rather than clamping to it |

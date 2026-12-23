@@ -537,7 +537,7 @@ pub enum Message {
     /// rather than being built on the UI thread, because building it reads the
     /// keychain.
     ForgeClientBuilt(Arc<GitHub>, Box<Result<Option<Identity>, UiError>>),
-    /// The Connect row: offers the device flow or a personal access token.
+    /// Opens the settings where one signs in, and out.
     ConnectRequested,
     /// Start the device flow.
     DeviceFlowRequested,
@@ -545,20 +545,15 @@ pub enum Message {
     /// afterwards — so this arrives *while* `ForgeConnected` is still pending,
     /// which is the whole reason it is a message of its own.
     DeviceCodeIssued(Box<DeviceCode>),
-    /// `Esc`, or the dialog's own button.
+    /// Back to the ways to sign in.
     ///
-    /// Does **not** cancel the flow: hideGit keeps polling and the token still
-    /// arrives, so the dialog says so rather than offering a Cancel that would
-    /// be a lie.
+    /// Does **not** cancel the flow: who approves the code after all is signed in.
     DeviceCodeDismissed,
-    /// The pasted token from the prompt.
+    /// A pasted token.
     TokenSubmitted(String),
     ForgeConnected(Box<Result<Identity, UiError>>),
-    /// Asks to sign out, which confirms rather than acting: signing back in
-    /// costs a round trip through a browser.
+    /// Signs out. Nothing is lost by it, and the button says what it does.
     DisconnectRequested,
-    /// The confirmation was accepted. Only ever sent by the dialog.
-    DisconnectConfirmed,
     ForgeSignedOut(Box<Result<(), UiError>>),
     /// Hand a URL to the platform's browser.
     OpenUrl(String),
@@ -695,6 +690,10 @@ pub enum RepoMessage {
     DiscardRequested(Vec<PathBuf>),
     /// The confirmation was accepted. Only ever sent by the dialog.
     DiscardConfirmed(Vec<PathBuf>),
+    /// Asks to put files back to the last commit, with what of them is staged: these, or
+    /// every changed one.
+    DiscardAllRequested(Option<Vec<PathBuf>>),
+    DiscardAllConfirmed(Vec<PathBuf>),
     /// The graph canvas learned how tall it is, in rows.
     ViewportChanged(usize),
 

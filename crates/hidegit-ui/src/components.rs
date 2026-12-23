@@ -271,6 +271,7 @@ pub struct IconButton {
     label: SharedString,
     disabled: bool,
     open: bool,
+    danger: bool,
     count: Option<SharedString>,
     on_click: Option<OnClick>,
     opens: Option<OnChange<Point<Pixels>>>,
@@ -284,10 +285,17 @@ impl IconButton {
             label: label.into(),
             disabled: false,
             open: false,
+            danger: false,
             count: None,
             on_click: None,
             opens: None,
         }
+    }
+
+    /// For what loses something: red under the pointer, and quiet until then.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
     }
 
     /// For a button that opens a menu: `open` is given where the menu belongs, below the
@@ -374,8 +382,13 @@ impl RenderOnce for IconButton {
             })
             .child(measured(place))
             .child(
-                icon(self.icon, px(14.), theme.muted)
-                    .group_hover(group, move |icon| icon.text_color(theme.text)),
+                icon(self.icon, px(14.), theme.muted).group_hover(group, move |icon| {
+                    icon.text_color(if self.danger {
+                        theme.danger
+                    } else {
+                        theme.text
+                    })
+                }),
             )
             .children(self.count.map(Badge::new))
     }

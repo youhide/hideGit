@@ -212,6 +212,15 @@ impl GitCommand {
         self.env("GIT_LITERAL_PATHSPECS", "1").operands(paths)
     }
 
+    /// Reads the names of files from standard input, each ended by a NUL, literally.
+    ///
+    /// For as many files as somebody has changed: Windows takes 32,767 characters of
+    /// arguments and no more. `git clean` cannot do it.
+    pub fn paths_on_stdin(self) -> Self {
+        self.env("GIT_LITERAL_PATHSPECS", "1")
+            .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+    }
+
     /// Appends `--end-of-options` followed by revisions.
     ///
     /// The counterpart to [`GitCommand::operands`] for commands that take

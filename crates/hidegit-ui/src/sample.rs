@@ -1131,3 +1131,12 @@ pub fn task_pulls() -> Hidegit {
     });
     app
 }
+
+/// What GitHub gives to type on its page.
+pub fn device_code() -> hidegit_forge::DeviceCode {
+    hidegit_forge::DeviceCode {
+        user_code: "WDJB-MJHT".to_owned(),
+        verification_uri: "https://github.com/login/device".to_owned(),
+        expires_in: std::time::Duration::from_secs(900),
+    }
+}

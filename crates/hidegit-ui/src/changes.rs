@@ -52,6 +52,8 @@ pub struct Changes {
     menu: Option<(Entity<Menu>, Subscription)>,
     /// The file that menu is about.
     menu_of: Option<PathBuf>,
+    /// It is the one of the stash button.
+    is_stashing: bool,
     _subscriptions: [Subscription; 4],
 }
 
@@ -110,6 +112,7 @@ impl Changes {
             scroll: UniformListScrollHandle::new(),
             menu: None,
             menu_of: None,
+            is_stashing: false,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
@@ -282,7 +285,7 @@ impl Changes {
         });
         let is_new = self
             .repo(cx)
-            .is_some_and(|repo| repo.status.discarded(&file.path) == Discarded::Deleted);
+            .is_some_and(|repo| repo.status.fates().of(&file.path) == Discarded::Deleted);
         let discard = match is_new {
             true => "changes.delete",
             false => "changes.discard",
@@ -361,21 +364,69 @@ impl Changes {
 
     /// Opens the ways to stash what is listed, below the button at `at`.
     fn open_stashes(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let state = &self.model.read(cx).state().app;
-        let Some(repo) = state.active_repo() else {
+        let items = self.stashes(cx);
+        let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
+        self.show_menu(menu, window, cx);
+        self.is_stashing = true;
+    }
+
+    /// What can be done to all that is listed, beside the pointer at `at`.
+    fn open_menu_of_all(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo(cx).filter(|_| !self.files.is_empty()) else {
             return;
         };
-        let items = branches::stashes_to_make(repo)
+        let text = &self.model.read(cx).state().app.text;
+        let why = match repo.status.conflicted.is_empty() {
+            true => "menu.why.in-progress",
+            false => "menu.why.conflict",
+        };
+        let why = (!repo.can_discard_all()).then(|| text.get(why).to_owned());
+        let discard = MenuItem::new(self.discards_all(text), self.discard_all(cx))
+            .icon(Icon::Trash)
+            .danger()
+            .off(why);
+        let stashes = self.stashes(cx);
+        let menu = cx.new(|cx| {
+            let has_others = !stashes.is_empty();
+            let menu = stashes.into_iter().fold(Menu::new(cx).at(at), Menu::item);
+            let menu = if has_others { menu.separator() } else { menu };
+            menu.item(discard)
+        });
+        self.show_menu(menu, window, cx);
+    }
+
+    /// What throwing all of it away is called. A filter hides files, and what it hides
+    /// stays.
+    fn discards_all(&self, text: &Catalogue) -> String {
+        let shown = self.files.len();
+        match shown < self.count {
+            true => text.fill("changes.discard-all.some", &[("shown", &shown)]),
+            false => text.get("changes.discard-all").to_owned(),
+        }
+    }
+
+    fn discard_all(&self, cx: &App) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+        let files = self.files.iter().map(|file| file.path.clone()).collect();
+        let index = self.model.read(cx).state().app.active.unwrap_or_default();
+        let asks = RepoMessage::DiscardAllRequested(Some(files));
+        sends(&self.model, Message::Repo(index, asks))
+    }
+
+    /// The ways to stash what is listed.
+    fn stashes(&self, cx: &App) -> Vec<MenuItem> {
+        let state = &self.model.read(cx).state().app;
+        let Some(repo) = state.active_repo() else {
+            return Vec::new();
+        };
+        branches::stashes_to_make(repo)
             .into_iter()
             .map(|(all, key)| {
                 let prompt = branches::new_stash(all, &state.text);
                 let asks = Message::PromptRequested(Box::new(prompt));
                 MenuItem::new(state.text.get(key).to_owned(), sends(&self.model, asks))
                     .icon(Icon::Stash)
-            });
-        let items: Vec<_> = items.collect();
-        let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx).at(at), Menu::item));
-        self.show_menu(menu, window, cx);
+            })
+            .collect()
     }
 
     fn show_menu(&mut self, menu: Entity<Menu>, window: &mut Window, cx: &mut Context<Self>) {
@@ -383,10 +434,12 @@ impl Changes {
         let closed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
             this.menu_of = None;
+            this.is_stashing = false;
             cx.notify();
         });
         self.menu = Some((menu, closed));
         self.menu_of = None;
+        self.is_stashing = false;
         cx.notify();
     }
 
@@ -560,13 +613,19 @@ impl Changes {
         let stash = stashes.then(|| {
             let label = text.get("changes.stash").to_owned();
             let button = IconButton::new("changes-stash", Icon::Stash, label);
-            let is_open = self.menu.is_some() && self.menu_of.is_none();
             let this = cx.entity();
-            button.open(is_open).opens(move |at, window, cx| {
+            button.open(self.is_stashing).opens(move |at, window, cx| {
                 this.update(cx, |this, cx| this.open_stashes(at, window, cx));
             })
         });
         let repo = state.active_repo();
+        let can_discard = !self.files.is_empty() && repo.is_some_and(OpenRepo::can_discard_all);
+        let discard = can_discard.then(|| {
+            let discard = self.discard_all(cx);
+            IconButton::new("changes-discard-all", Icon::Trash, self.discards_all(text))
+                .danger()
+                .on_click(move |_, window, cx| discard(window, cx))
+        });
         let has_areas = repo.is_some_and(|repo| !repo.areas.is_empty());
         let label = self.counted(has_areas, text);
         // With none shown there is nothing to tick.
@@ -598,16 +657,30 @@ impl Changes {
             .child(self.filter.clone())
             .child(
                 div()
+                    .debug_selector(|| "changes-heading".into())
                     .px_1()
                     .flex()
                     .items_center()
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.open_menu_of_all(event.position, window, cx);
+                        }),
+                    )
                     .children(all)
                     .child(one_line("changes-count", label).flex_1())
                     .children(has_areas.then(|| self.areas.clone()))
-                    .children(stash),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_1()
+                            .children(stash)
+                            .children(discard),
+                    ),
             )
     }
 

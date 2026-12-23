@@ -5,6 +5,7 @@
 //! to move from the CLI to gix — or back — without the rest of the application
 //! noticing. See `docs/ARCHITECTURE.md#domain-model`.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -559,6 +560,42 @@ impl RepoState {
     }
 }
 
+/// What becomes of each file when its changes are thrown away.
+///
+/// Made once for all that are asked about, because there can be thousands of them.
+#[derive(Debug, Clone, Default)]
+pub struct Fates<'a> {
+    staged: HashMap<&'a Path, &'a ChangeStatus>,
+    unstaged: HashMap<&'a Path, &'a ChangeStatus>,
+    untracked: HashSet<&'a Path>,
+}
+
+impl<'a> Fates<'a> {
+    pub fn of(&self, path: &Path) -> Discarded<'a> {
+        let staged = self.staged.get(path);
+        match staged.or_else(|| self.unstaged.get(path)) {
+            // Git has the file under the name it had before.
+            Some(ChangeStatus::Renamed { from }) => Discarded::Renamed { from },
+            Some(ChangeStatus::Copied { .. }) => Discarded::Deleted,
+            // To the index it is nothing new, and to the last commit it is.
+            Some(ChangeStatus::Added) if staged.is_some() => Discarded::Deleted,
+            Some(_) => Discarded::Restored,
+            None if self.is_new(path) => Discarded::Deleted,
+            None => Discarded::Restored,
+        }
+    }
+
+    /// A folder that is new as a whole is one entry, and `path` may be in it.
+    fn is_new(&self, path: &Path) -> bool {
+        path.ancestors().any(|above| self.untracked.contains(above))
+    }
+
+    /// Whether there is anything to throw away.
+    pub fn knows(&self, path: &Path) -> bool {
+        self.staged.contains_key(path) || self.unstaged.contains_key(path) || self.is_new(path)
+    }
+}
+
 /// The working directory as the staging view shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorktreeStatus {
@@ -586,17 +623,27 @@ pub enum Discarded<'a> {
 }
 
 impl WorktreeStatus {
-    /// What discarding `path` does to it. It is asked about with this, and done with it.
-    pub fn discarded(&self, path: &Path) -> Discarded<'_> {
-        let change = self.unstaged.iter().find(|change| change.path == path);
-        match change.map(|change| &change.status) {
-            // The index has the file under the name it had before.
-            Some(ChangeStatus::Renamed { from }) => Discarded::Renamed { from },
-            Some(ChangeStatus::Copied { .. }) => Discarded::Deleted,
-            Some(_) => Discarded::Restored,
-            // A folder that is new as a whole is one entry, and this may be in it.
-            None if self.untracked.iter().any(|new| path.starts_with(new)) => Discarded::Deleted,
-            None => Discarded::Restored,
+    /// What discarding does to files, which go back to what the index has. It is asked
+    /// about with this, and done with it.
+    pub fn fates(&self) -> Fates<'_> {
+        Fates {
+            staged: HashMap::new(),
+            ..self.fates_to_the_commit()
+        }
+    }
+
+    /// The same where what is staged goes too, and files go back to the last commit.
+    pub fn fates_to_the_commit(&self) -> Fates<'_> {
+        fn by_path(changes: &[FileChange]) -> HashMap<&Path, &ChangeStatus> {
+            let changes = changes.iter();
+            changes
+                .map(|change| (&*change.path, &change.status))
+                .collect()
+        }
+        Fates {
+            staged: by_path(&self.staged),
+            unstaged: by_path(&self.unstaged),
+            untracked: self.untracked.iter().map(PathBuf::as_path).collect(),
         }
     }
 

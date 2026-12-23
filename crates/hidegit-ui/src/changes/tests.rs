@@ -448,3 +448,46 @@ fn a_file_that_would_run_is_not_offered_to_its_program(cx: &mut TestAppContext) 
         bench.cx.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn everything_listed_can_be_discarded_from_above_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.click("changes-discard-all");
+    let discarded = |bench: &mut Bench<'_>| match bench.sent().pop() {
+        Some(RepoMessage::DiscardAllRequested(Some(paths))) => paths,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(discarded(&mut bench).len(), 3);
+    // What the filter hides stays.
+    bench.type_in(|view| &view.filter, "graph");
+    bench.click("changes-discard-all");
+    assert_eq!(discarded(&mut bench), [Path::new("src/graph.rs")]);
+}
+
+#[gpui::test]
+fn the_right_button_above_the_files_is_about_all_of_them(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.press("changes-heading", MouseButton::Right);
+    let is_stashing = bench.view.read_with(bench.cx, |view, _| view.is_stashing);
+    assert!(!is_stashing, "the button of the stash did not open this");
+    let menu = bench.menu();
+    assert!(menu.contains("Discard all changes…"), "{menu}");
+    bench.click("menu-item-3");
+    assert!(matches!(
+        bench.sent().pop(),
+        Some(RepoMessage::DiscardAllRequested(Some(_)))
+    ));
+}
+
+#[gpui::test]
+fn files_in_conflict_cannot_be_discarded_as_a_whole(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.cx.run_until_parked();
+    assert!(bench.cx.debug_bounds("changes-discard-all").is_none());
+    bench.press("changes-heading", MouseButton::Right);
+    let menu = bench.menu();
+    assert!(menu.contains("Discard all changes…"), "{menu}");
+    let before = bench.sent().len();
+    bench.click("menu-item-0");
+    assert_eq!(bench.sent().len(), before, "it is off");
+}

@@ -74,7 +74,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
 enum Layer {
     /// Git or `ssh` waits for an answer.
     Question,
-    DeviceCode,
     Confirmation,
     Prompt,
     /// What is to be in a workspace.
@@ -101,7 +100,6 @@ impl Layer {
         let searching = app.active_repo().is_some_and(|repo| repo.search.is_some());
         [
             (!app.asking.is_empty(), Self::Question),
-            (app.forge.connecting.is_some(), Self::DeviceCode),
             (app.confirming.is_some(), Self::Confirmation),
             (app.prompt.is_some(), Self::Prompt),
             (app.gathering.is_some(), Self::Gather),
@@ -297,7 +295,7 @@ impl Layers {
                 let menu = self.sheet.as_ref();
                 return menu.map_or(self.focus.clone(), |(menu, _)| menu.focus_handle(cx));
             }
-            Layer::DeviceCode | Layer::Confirmation | Layer::Shortcuts | Layer::Plan => None,
+            Layer::Confirmation | Layer::Shortcuts | Layer::Plan => None,
         };
         field.map_or(self.focus.clone(), |(field, _)| field.focus_handle(cx))
     }
@@ -333,8 +331,6 @@ impl Layers {
             let field = TextField::new(asked.placeholder.clone(), window, cx);
             let mut field = if several_lines {
                 field.multiline()
-            } else if matches!(prompt.kind, PromptKind::PersonalAccessToken) {
-                field.secret()
             } else {
                 field
             };
@@ -559,6 +555,7 @@ impl Layers {
     /// Settings are a window of their own. Asking for them opens it, or brings it
     /// to the front, and is over with that: this window goes on working.
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_account = self.model.read(cx).state().app.settings_on_account;
         let model = self.model.clone();
         window.defer(cx, move |window, cx| {
             model.update(cx, |model, cx| {
@@ -566,12 +563,17 @@ impl Layers {
             });
         });
         if let Some(open) = &self.settings {
-            let front = open.update(cx, |_, window, _| window.activate_window());
+            let front = open.update(cx, |settings, window, cx| {
+                if on_account {
+                    settings.show_account(cx);
+                }
+                window.activate_window();
+            });
             if front.is_ok() {
                 return;
             }
         }
-        let opening = settings::open(self.model.clone(), cx);
+        let opening = settings::open(self.model.clone(), on_account, cx);
         cx.spawn(async move |this, cx| match opening.await {
             Ok(open) => {
                 let _ = this.update(cx, |this, _| this.settings = Some(open));
@@ -874,70 +876,6 @@ impl Layers {
         Some(self.dialog(DIALOG, &prompt.title, body, buttons, &theme))
     }
 
-    /// The code to type, and the page to type it into. There is nothing to
-    /// accept: it closes when GitHub answers. Closing it cancels nothing, so it
-    /// does not offer to.
-    fn device_code(&self, cx: &App) -> Option<AnyElement> {
-        let theme = cx.theme();
-        let app = &self.model.read(cx).state().app;
-        let code = app.forge.connecting.as_ref()?;
-        let say = |key: &str| app.text.get(key).to_owned();
-        let typed = code.user_code.clone();
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(spoken("device-body", say("device.body")).text_color(theme.muted))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.window)
-                    // Read off the screen and typed somewhere else.
-                    .child(
-                        spoken("device-code", code.user_code.clone())
-                            .debug_selector(|| "device-code".into())
-                            .font_family(MONOSPACE)
-                            .text_2xl(),
-                    )
-                    .child(
-                        Button::new("device-copy", say("device.copy"))
-                            .icon(Icon::Copy)
-                            .quiet()
-                            .copies(say("button.copied"))
-                            .on_click(move |_, _, cx| {
-                                let code = gpui::ClipboardItem::new_string(typed.clone());
-                                cx.write_to_clipboard(code);
-                            }),
-                    ),
-            )
-            .child(
-                spoken("device-waiting", say("device.waiting"))
-                    .text_xs()
-                    .text_color(theme.muted),
-            );
-        let buttons = div()
-            .flex()
-            .gap_2()
-            .child(
-                Button::new("layer-close", say("dialog.close"))
-                    .on_click(self.sends(Message::DeviceCodeDismissed)),
-            )
-            .child(
-                Button::new("device-open", say("device.open"))
-                    .icon(Icon::External)
-                    .primary()
-                    .on_click(self.sends(Message::OpenUrl(code.verification_uri.clone()))),
-            );
-        Some(self.dialog(DIALOG, &say("device.title"), body, buttons, &theme))
-    }
-
     /// Registers the finder's box under the name `update` focuses it by.
     fn name_finder(&self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
         let id = match layer {
@@ -1022,7 +960,6 @@ impl Render for Layers {
             Layer::BeginTask => (self.begin_task(window, cx), None),
             Layer::CommitAll => (self.commit_all(cx), None),
             Layer::Propose => (self.propose(window, cx), None),
-            Layer::DeviceCode => (self.device_code(cx), None),
             Layer::Plan => (self.plan(window, cx), None),
             Layer::Palette => (self.palette(window, cx), Some(Message::PaletteDismissed)),
             Layer::Search => (

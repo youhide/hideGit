@@ -8,7 +8,8 @@ use std::sync::mpsc::Receiver;
 use hidegit_app::asking::Asking;
 use hidegit_app::fixtures::commits;
 use hidegit_app::keymap::Keymap;
-use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search};
+use hidegit_app::message::UiError;
+use hidegit_app::state::{CommandPalette, Confirmation, PromptField, Search, SignIn};
 use hidegit_core::ask::{Answer, Question};
 use hidegit_core::ops::{SearchField, SearchHit, SearchResults};
 use hidegit_core::program::Preference;
@@ -328,9 +329,8 @@ fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
 const SMALLEST: (f32, f32) = (900., 560.);
 
 /// Every layer that draws a card. A menu finds its own place.
-const CARDS: [Layer; 13] = [
+const CARDS: [Layer; 12] = [
     Layer::Question,
-    Layer::DeviceCode,
     Layer::Confirmation,
     Layer::Prompt,
     Layer::Gather,
@@ -469,23 +469,96 @@ fn a_branch_dropped_on_another_opens_a_menu_that_escape_closes(cx: &mut TestAppC
     assert!(!bench.drawn("menu"));
 }
 
-#[gpui::test]
-fn the_device_code_can_be_copied_and_closing_it_cancels_nothing(cx: &mut TestAppContext) {
+fn signed_out() -> Hidegit {
     let mut state = sample::changed();
-    state.app.forge.connecting = Some(DeviceCode {
+    state.app.forge.no_keychain = false;
+    state.app.forge.identity = None;
+    state
+}
+
+/// Where the section of the account is.
+const ACCOUNT: usize = 3;
+
+#[gpui::test]
+fn the_code_can_be_copied_and_given_up_in_the_settings(cx: &mut TestAppContext) {
+    let mut state = signed_out();
+    state.app.forge.sign_in = SignIn::Code(DeviceCode {
         user_code: "WDJB-MJHT".to_owned(),
         verification_uri: "https://example.invalid/device".to_owned(),
         expires_in: std::time::Duration::from_secs(900),
     });
-    let mut bench = bench(cx, state);
+    let mut bench = settings(cx, state, ACCOUNT);
     bench.click("device-copy");
     let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("WDJB-MJHT"));
     assert!(bench.drawn("device-copy-copied"), "and says so");
     bench.click("device-open");
     assert!(matches!(bench.last(), Message::OpenUrl(url) if url.ends_with("/device")));
-    bench.keys("escape");
+    bench.click("device-back");
     assert!(matches!(bench.last(), Message::DeviceCodeDismissed));
+    assert!(
+        bench.drawn("account-browser"),
+        "back to the ways to sign in"
+    );
+}
+
+#[gpui::test]
+fn a_token_is_sent_once_and_does_not_stay_in_its_field(cx: &mut TestAppContext) {
+    let mut bench = settings(cx, signed_out(), ACCOUNT);
+    bench.click("account-token");
+    assert!(bench.sent().is_empty(), "there is nothing to sign in with");
+    // The six sections, the button for the browser, and the field.
+    for _ in 0..8 {
+        crate::press_keys(bench.cx, "tab");
+    }
+    bench.cx.simulate_input(" ghp_pasted ");
+    bench.cx.run_until_parked();
+    bench.click("account-token");
+    assert!(matches!(bench.last(), Message::TokenSubmitted(token) if token == "ghp_pasted"));
+    let sent = bench.sent().len();
+    if bench.drawn("account-token") {
+        bench.click("account-token");
+    }
+    assert_eq!(bench.sent().len(), sent, "the field is empty");
+}
+
+#[gpui::test]
+fn a_refusal_is_said_beside_the_ways_to_sign_in(cx: &mut TestAppContext) {
+    let mut state = signed_out();
+    let error = UiError::new("GitHub does not accept this token", "");
+    state.app.forge.sign_in = SignIn::Refused(error);
+    let mut bench = settings(cx, state, ACCOUNT);
+    assert!(bench.drawn("account-refused") && bench.drawn("account-browser"));
+}
+
+#[gpui::test]
+fn who_is_signed_in_can_sign_out(cx: &mut TestAppContext) {
+    let mut state = sample::pull_requests();
+    state.app.forge.no_keychain = false;
+    assert!(state.app.forge.identity.is_some());
+    let mut bench = settings(cx, state, ACCOUNT);
+    assert!(!bench.drawn("account-browser"));
+    bench.click("account-sign-out");
+    assert!(matches!(bench.last(), Message::DisconnectRequested));
+}
+
+/// From wherever it is asked for, also when the settings are open at another page.
+#[gpui::test]
+fn signing_in_opens_the_settings_at_the_account(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, signed_out());
+    let at_account = |bench: &mut Bench<'_>| {
+        let windows = bench.cx.windows();
+        let settings = windows.iter().find_map(|open| open.downcast::<Settings>());
+        let settings = settings.expect("the settings are open");
+        settings
+            .read_with(bench.cx, |settings, _| settings.is_at_account())
+            .unwrap()
+    };
+    bench.send(Message::SettingsRequested);
+    assert!(!at_account(&mut bench));
+    bench.send(Message::ConnectRequested);
+    assert_eq!(bench.cx.windows().len(), 2, "the same one");
+    assert!(at_account(&mut bench));
 }
 
 #[gpui::test]
@@ -575,7 +648,7 @@ fn each_setting_sends_what_changes_it(cx: &mut TestAppContext) {
     window.click("remember");
     assert!(matches!(window.last(), Message::RememberGeometryToggled));
 
-    let mut diagnostics = settings(cx, sample::changed(), 4);
+    let mut diagnostics = settings(cx, sample::changed(), 5);
     diagnostics.click("reports");
     assert!(matches!(diagnostics.last(), Message::PanicReportsToggled));
     diagnostics.click("updates");
@@ -587,7 +660,7 @@ fn the_quiet_hours_go_round_the_clock(cx: &mut TestAppContext) {
     let mut state = sample::changed();
     state.app.alerts.quiet_hours.enabled = true;
     state.app.alerts.quiet_hours.from = 23;
-    let mut bench = settings(cx, state, 3);
+    let mut bench = settings(cx, state, 4);
     bench.click("quiet-from-more");
     assert_eq!(bench.app(|app| app.alerts.quiet_hours.from), 0);
     bench.click("quiet-from-less");
@@ -598,7 +671,7 @@ fn the_quiet_hours_go_round_the_clock(cx: &mut TestAppContext) {
 fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestAppContext) {
     let mut state = sample::changed();
     state.app.alerts.enabled = false;
-    let mut bench = settings(cx, state, 3);
+    let mut bench = settings(cx, state, 4);
     assert!(bench.drawn("alert-0"));
     assert!(!bench.drawn("alert-1") && !bench.drawn("quiet") && !bench.drawn("muted-0"));
     bench.click("alert-0");
@@ -608,8 +681,8 @@ fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestA
 #[gpui::test]
 fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
     let mut bench = settings(cx, sample::changed(), 0);
-    // The five sections, and then the first theme.
-    for _ in 0..6 {
+    // The six sections, and then the first theme.
+    for _ in 0..7 {
         crate::press_keys(bench.cx, "tab");
     }
     crate::press_keys(bench.cx, "space");
@@ -618,7 +691,7 @@ fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_setting_with_the_keyboard_is_in_view(cx: &mut TestAppContext) {
-    let mut bench = settings(cx, sample::changed(), 3);
+    let mut bench = settings(cx, sample::changed(), 4);
     bench.cx.simulate_resize(gpui::size(px(620.), px(400.)));
     bench.cx.run_until_parked();
     let is_in_view = |bench: &mut Bench<'_>, control| {
@@ -631,7 +704,7 @@ fn the_setting_with_the_keyboard_is_in_view(cx: &mut TestAppContext) {
     crate::press_keys(bench.cx, "tab shift-tab");
     assert!(is_in_view(&mut bench, "muted-0"));
     assert!(!is_in_view(&mut bench, "alert-0"));
-    crate::press_keys(bench.cx, "tab tab tab tab tab tab");
+    crate::press_keys(bench.cx, "tab tab tab tab tab tab tab");
     assert!(is_in_view(&mut bench, "alert-0"));
 }
 

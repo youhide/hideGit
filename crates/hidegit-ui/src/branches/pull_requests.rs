@@ -169,7 +169,7 @@ fn actions(repo: &OpenRepo, send: &Send, app: &App) -> Vec<Action> {
     }
     actions.push(refresh);
     let who = text.fill("pr.sign-out", &[("login", &identity.login)]);
-    let sign_out = send.app(Message::DisconnectRequested);
-    actions.push(Action::new(Icon::Person, who, sign_out).small());
+    let account = send.app(Message::ConnectRequested);
+    actions.push(Action::new(Icon::Person, who, account).small());
     actions
 }

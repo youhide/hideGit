@@ -19,7 +19,6 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
 use hidegit_core::ops::{CancelToken, ProgressUpdate, RebaseAction, SearchField, SearchHit};
 use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
-use hidegit_forge::DeviceCode;
 
 use crate::bar::Bar;
 use crate::sample;
@@ -359,14 +358,6 @@ fn not_signed() -> Hidegit {
     state
 }
 
-fn signing_in() -> Message {
-    Message::DeviceCodeIssued(Box::new(DeviceCode {
-        user_code: "WDJB-MJHT".to_owned(),
-        verification_uri: "https://github.com/login/device".to_owned(),
-        expires_in: std::time::Duration::from_secs(900),
-    }))
-}
-
 fn asking() -> Message {
     let head = "feature/graph".to_owned();
     let base = "main".to_owned();
@@ -495,7 +486,6 @@ pub fn all() -> Vec<Screen> {
         ("signing-key", over(signing_key()), |_, _, _| {}),
         ("not-signed", not_signed(), |_, _, _| {}),
         ("rebasing-now", under_way, |_, _, _| {}),
-        ("signing-in", over(signing_in()), |_, _, _| {}),
         ("palette", over(palette()), |_, _, _| {}),
         ("searching", over(searching()), |_, _, _| {}),
         ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),

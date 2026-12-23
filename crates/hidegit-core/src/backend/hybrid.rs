@@ -7,7 +7,7 @@
 //! `push` and because delegating gives hideGit credential helpers, hooks,
 //! submodules and LFS for free. See `docs/adr/0002-git-backend-hybrid.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -17,9 +17,9 @@ use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff, Head, LogPage,
-    ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry,
-    Stretch, Submodule, Uncommitted, Worktree, WorktreeStatus, both_names,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff,
+    Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind,
+    Stages, StashEntry, Stretch, Submodule, Uncommitted, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -56,6 +56,26 @@ pub struct HybridBackend {
     /// only the visible page is hydrated into full commits. Cleared by
     /// [`GitBackend::invalidate`].
     walks: Mutex<HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>>,
+}
+
+/// `paths` in stretches that are no longer than `limit` bytes together, but for one that
+/// is longer by itself.
+fn in_shares<'a, 'p>(paths: &'a [&'p Path], limit: usize) -> Vec<&'a [&'p Path]> {
+    let mut shares = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (at, path) in paths.iter().enumerate() {
+        // With the quotes and the space that Windows puts around it.
+        let length = path.as_os_str().len() + 3;
+        if at > start && size + length > limit {
+            shares.push(&paths[start..at]);
+            (start, size) = (at, 0);
+        }
+        size += length;
+    }
+    if start < paths.len() {
+        shares.push(&paths[start..]);
+    }
+    shares
 }
 
 /// Whether a signature of one of the kinds that `gpg.format` can name begins here.
@@ -137,6 +157,17 @@ impl HybridBackend {
         command.run_with_stdin(Some(input))?;
         self.invalidate();
         Ok(())
+    }
+
+    /// Like [`Self::write`], for a command that takes files, however many.
+    fn write_paths(&self, command: GitCommand, paths: &[&Path]) -> Result<(), GitError> {
+        let mut names = Vec::new();
+        for path in paths {
+            let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(*path));
+            names.extend_from_slice(&name);
+            names.push(0);
+        }
+        self.feed(command.paths_on_stdin(), &names)
     }
 
     /// Whether the configuration says that `name` is so.
@@ -854,7 +885,7 @@ impl GitBackend for HybridBackend {
 
         // `--all` so a path that names a deleted file records the deletion
         // rather than being skipped for not existing.
-        self.write(GitCommand::new("add").arg("--all").paths(paths))
+        self.write_paths(GitCommand::new("add").arg("--all"), paths)
     }
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
@@ -872,20 +903,14 @@ impl GitBackend for HybridBackend {
         // unborn HEAD has no commit to name. `git rm --cached` is the only way
         // to take a path back out of a first commit that does not exist yet.
         if matches!(gix_read::head(&self.repo())?, Head::Unborn { .. }) {
-            return self.write(
-                GitCommand::new("rm")
-                    // Git refuses a file that was edited again after it was
-                    // staged, and only the index is touched either way.
-                    .args(["--cached", "--quiet", "--force", "-r"])
-                    .paths(paths),
-            );
+            // Git refuses a file that was edited again after it was staged, and
+            // only the index is touched either way.
+            let forget = GitCommand::new("rm").args(["--cached", "--quiet", "--force", "-r"]);
+            return self.write_paths(forget, paths);
         }
 
-        self.write(
-            GitCommand::new("restore")
-                .args(["--staged", "--source=HEAD"])
-                .paths(paths),
-        )
+        let restore = GitCommand::new("restore").args(["--staged", "--source=HEAD"]);
+        self.write_paths(restore, paths)
     }
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError> {
@@ -902,7 +927,8 @@ impl GitBackend for HybridBackend {
         // A renamed file goes back to the name it had, and is not just deleted.
         let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
         let paths = both_names(&owned, &status.unstaged);
-        let is_new = |path: &Path| status.discarded(path) != Discarded::Restored;
+        let fates = status.fates();
+        let is_new = |path: &Path| fates.of(path) != Discarded::Restored;
         let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
             .map(PathBuf::as_path)
@@ -923,23 +949,55 @@ impl GitBackend for HybridBackend {
         let named: Vec<&Path> = untracked.iter().copied().filter(named).collect();
         if !named.is_empty() {
             let forget = GitCommand::new("rm").args(["--cached", "--quiet"]);
-            self.write(forget.paths(&named))?;
+            self.write_paths(forget, &named)?;
         }
 
-        if !untracked.is_empty() {
+        // `git clean` takes names as arguments only, and Windows takes so many of them.
+        for some in in_shares(&untracked, 16_000) {
             // `-d` because an untracked entry may be a whole directory: the
             // status walk collapses one into a single row.
             self.write(
                 GitCommand::new("clean")
                     .args(["--force", "-d", "--quiet"])
-                    .paths(&untracked),
+                    .paths(some),
             )?;
         }
         if !tracked.is_empty() {
-            self.write(GitCommand::new("restore").arg("--worktree").paths(&tracked))?;
+            self.write_paths(GitCommand::new("restore").arg("--worktree"), &tracked)?;
         }
 
         Ok(())
+    }
+
+    fn discard_all(&self, paths: &[&Path]) -> Result<(), GitError> {
+        self.guard_index()?;
+        let status = gix_read::status(&self.repo())?;
+        let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+        let owned = both_names(&owned, &status.staged);
+
+        // Out of the index first. What is in the working directory is untouched by
+        // it, so if Git stops there, nothing is lost.
+        let names = status.staged.iter().flat_map(|change| {
+            let before = match &change.status {
+                ChangeStatus::Renamed { from } => Some(from),
+                _ => None,
+            };
+            before.into_iter().chain([&change.path])
+        });
+        let staged: HashSet<&PathBuf> = names.collect();
+        let staged = owned.iter().filter(|path| staged.contains(path));
+        self.unstage(&staged.map(PathBuf::as_path).collect::<Vec<_>>())?;
+
+        // One that was only in the index is nowhere now, and Git would not know it. And
+        // a repository in this one is not reached into.
+        let status = gix_read::status(&self.repo())?;
+        let fates = status.fates();
+        let left: Vec<&Path> = owned
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(|path| fates.knows(path) && !status.is_nested(path))
+            .collect();
+        self.discard(&left)
     }
 
     fn ignore(&self, rule: &IgnoreRule) -> Result<(), GitError> {
@@ -1988,6 +2046,17 @@ fn parse_push(stderr: &str) -> PushOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_go_to_a_command_in_shares_that_fit() {
+        let names = ["aa", "bb", "a long one", "c"].map(Path::new);
+        assert_eq!(
+            in_shares(&names, 10),
+            [&names[..2], &names[2..3], &names[3..]]
+        );
+        assert_eq!(in_shares(&names, 1000), [&names[..]]);
+        assert!(in_shares(&[], 10).is_empty());
+    }
 
     /// The failure this guards against is not a crash.
     ///

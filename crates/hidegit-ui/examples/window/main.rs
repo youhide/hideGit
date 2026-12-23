@@ -16,6 +16,8 @@ use gpui::{
 };
 use hidegit_app::Hidegit;
 use hidegit_app::keymap::Keymap;
+use hidegit_app::message::UiError;
+use hidegit_app::state::SignIn;
 use hidegit_ui::about::{self, About};
 use hidegit_ui::icons::Assets;
 use hidegit_ui::keys;
@@ -43,6 +45,11 @@ fn headless(palette: &Palette) -> HeadlessAppContext {
     cx
 }
 
+fn refused() -> UiError {
+    let summary = "the code expired before it was approved";
+    UiError::new(summary, "Codes last about fifteen minutes. Try again.")
+}
+
 fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(folder)?;
     let wanted = |name: &str| only.is_empty() || only.iter().any(|one| one == name);
@@ -65,10 +72,16 @@ fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std:
             cx.capture_screenshot(window.into())?
                 .save(folder.join(format!("window-{name}-{theme}.png")))?;
         }
-        for (section, name) in ["appearance", "tools", "window", "alerts", "diagnostics"]
-            .into_iter()
-            .enumerate()
-        {
+        for (section, name, sign_in) in [
+            (0, "appearance", SignIn::Idle),
+            (1, "tools", SignIn::Idle),
+            (2, "window", SignIn::Idle),
+            (3, "account", SignIn::Idle),
+            (3, "account-code", SignIn::Code(sample::device_code())),
+            (3, "account-refused", SignIn::Refused(refused())),
+            (4, "alerts", SignIn::Idle),
+            (5, "diagnostics", SignIn::Idle),
+        ] {
             if !wanted(name) {
                 continue;
             }
@@ -76,6 +89,7 @@ fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std:
             let window = cx.open_window(size(px(760.), px(560.)), |window, cx| {
                 let mut state = sample::changed();
                 state.app.alerts.quiet_hours.enabled = true;
+                state.app.forge.sign_in = sign_in;
                 let model = cx.new(|cx| Model::fixed(state, cx));
                 cx.new(|cx| {
                     let mut settings = Settings::new(model, window, cx);
@@ -114,7 +128,7 @@ fn touch(asked: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::
     let mut asked: Vec<String> = asked.collect();
     if asked.len() < 2 {
         let names: Vec<_> = screens::all().into_iter().map(|(name, ..)| name).collect();
-        println!("{}\nsettings-0 … settings-4\nabout", names.join("\n"));
+        println!("{}\nsettings-0 … settings-5\nabout", names.join("\n"));
         return Ok(());
     }
     let (folder, name) = (asked.remove(0), asked.remove(0));

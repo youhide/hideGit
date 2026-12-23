@@ -232,7 +232,12 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError>;
 
+    /// Puts files back to what the index has, and deletes the new ones.
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError>;
+
+    /// Puts files back to what the last commit has, whether their changes are staged or
+    /// not, and deletes the ones it does not have.
+    fn discard_all(&self, paths: &[&Path]) -> Result<(), GitError>;
 
     /// Adds a line to the `.gitignore` at the top of the repository. What Git tracks
     /// already stays tracked.
