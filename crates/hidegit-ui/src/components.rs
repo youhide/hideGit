@@ -414,7 +414,7 @@ impl RenderOnce for Toggle {
         let theme = cx.theme();
         let on = self.on;
         let selector = self.id.to_string();
-        let track = div()
+        let switch = div()
             .id(self.id)
             .debug_selector(|| selector)
             .role(Role::Switch)
@@ -422,17 +422,11 @@ impl RenderOnce for Toggle {
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .flex_none()
-            .w(px(40.))
-            .h(px(22.))
-            .p(px(1.))
-            .rounded_full()
-            .border_1()
-            .border_color(gpui::transparent_black())
+            .map(|div| track(div, on, theme))
             .cursor_pointer()
-            .bg(if on { theme.accent } else { theme.control })
             .tab_index(0)
             .focus_visible(move |style| style.shadow(ring(theme)));
-        track
+        switch
             .on_click(move |_, window, cx| {
                 // The words beside it do the same, and are around it.
                 cx.stop_propagation();
@@ -441,14 +435,36 @@ impl RenderOnce for Toggle {
             .child(motion::glides(
                 "knob",
                 on,
-                div()
-                    .size(px(18.))
-                    .rounded_full()
-                    .bg(if on { theme.on_accent } else { theme.window })
-                    .shadow_sm(),
+                knob(on, theme).shadow_sm(),
                 // What the track leaves inside its border and padding.
                 |knob, at| knob.ml(px(18. * at)),
             ))
+    }
+}
+
+/// What the knob of a switch goes along. That it is off is said by its edge, and by the
+/// side the knob is on.
+pub(crate) fn track<E: Styled>(element: E, on: bool, theme: Theme) -> E {
+    let (track, edge) = match on {
+        true => (theme.accent, theme.accent),
+        false => (theme.divider, theme.control),
+    };
+    element
+        .w(px(40.))
+        .h(px(22.))
+        .p(px(1.))
+        .rounded_full()
+        .border_1()
+        .border_color(edge)
+        .bg(track)
+}
+
+/// White in both themes. On the light one's quiet track that needs an edge.
+pub(crate) fn knob(on: bool, theme: Theme) -> Div {
+    let knob = div().size(px(18.)).rounded_full().bg(gpui::white());
+    match on || !theme.is_light {
+        true => knob,
+        false => knob.border_1().border_color(theme.control),
     }
 }
 

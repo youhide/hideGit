@@ -13,7 +13,9 @@ use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 
 use crate::chrome;
-use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, prose};
+use crate::components::{
+    Accessible as _, Reads as _, Stepper, Toggle, caption, knob, prose, track,
+};
 use crate::icons::{Icon, icon};
 use crate::keys::step_with_tab;
 use crate::model::Model;
@@ -568,21 +570,11 @@ impl Settings {
 
 /// Where a switch would be, while there is nothing for it to switch.
 fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
-    let (track, knob) = match on {
-        true => (theme.accent, theme.on_accent),
-        false => (theme.control, theme.window),
-    };
-    div()
-        .w(px(40.))
-        .h(px(22.))
+    track(div(), on, *theme)
         .flex_none()
         .flex()
-        .items_center()
-        .p(px(2.))
-        .rounded_full()
-        .bg(track)
         .when(on, |track| track.justify_end())
-        .child(div().size(px(18.)).rounded_full().bg(knob))
+        .child(knob(on, *theme))
 }
 
 impl Render for Settings {
