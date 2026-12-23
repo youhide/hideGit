@@ -586,6 +586,25 @@ fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_setting_with_the_keyboard_is_in_view(cx: &mut TestAppContext) {
+    let mut bench = settings(cx, sample::changed(), 3);
+    bench.cx.simulate_resize(gpui::size(px(620.), px(400.)));
+    bench.cx.run_until_parked();
+    let is_in_view = |bench: &mut Bench<'_>, control| {
+        let view = bench.cx.debug_bounds("settings-body").unwrap();
+        let control = bench.cx.debug_bounds(control).unwrap();
+        view.top() <= control.top() && control.bottom() <= view.bottom()
+    };
+    assert!(!is_in_view(&mut bench, "muted-0"));
+    // Backwards from the first section is the last switch there is.
+    crate::press_keys(bench.cx, "tab shift-tab");
+    assert!(is_in_view(&mut bench, "muted-0"));
+    assert!(!is_in_view(&mut bench, "alert-0"));
+    crate::press_keys(bench.cx, "tab tab tab tab tab tab");
+    assert!(is_in_view(&mut bench, "alert-0"));
+}
+
+#[gpui::test]
 fn escape_closes_the_settings(cx: &mut TestAppContext) {
     let bench = settings(cx, sample::changed(), 0);
     assert_eq!(bench.cx.windows().len(), 1);

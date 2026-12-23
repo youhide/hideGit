@@ -2,9 +2,9 @@
 //! open beside them. Everything applies as it is changed.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render, Role,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, actions, div, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
+    Render, Role, ScrollHandle, SharedString, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use hidegit_app::message::{AlertToggle, Message, QuietBound};
 use hidegit_app::state::App as State;
@@ -17,9 +17,15 @@ use crate::components::{Accessible as _, Reads as _, Stepper, Toggle, caption, p
 use crate::icons::{Icon, icon};
 use crate::keys::step_with_tab;
 use crate::model::Model;
+use crate::scroll;
 use crate::theme::{ActiveTheme, Theme};
 
 const KEY_CONTEXT: &str = "Settings";
+
+/// What is kept in view above and below the setting that has the keyboard: the heading of
+/// its group, and a little air.
+const ABOVE: f32 = 48.;
+const BELOW: f32 = 16.;
 
 actions!(
     settings,
@@ -46,7 +52,7 @@ pub(super) fn open(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(760.), px(560.)),
+            size(px(760.), px(620.)),
             cx,
         ))),
         window_min_size: Some(size(px(620.), px(400.))),
@@ -106,6 +112,9 @@ pub struct Settings {
     model: Entity<Model>,
     section: Section,
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// One for each line of the section, to know which of them has the keyboard.
+    lines: Vec<FocusHandle>,
     _model: Subscription,
 }
 
@@ -126,6 +135,8 @@ impl Settings {
             model,
             section: Section::Appearance,
             focus,
+            scroll: ScrollHandle::new(),
+            lines: Vec::new(),
         }
     }
 
@@ -133,8 +144,34 @@ impl Settings {
     pub fn show(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(section) = Section::ALL.get(at) {
             self.section = *section;
+            self.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        step_with_tab(event, window, cx);
+        if event.keystroke.key == "tab" {
+            self.keep_in_view(window, cx);
+        }
+    }
+
+    /// Scrolls to the setting that has the keyboard, if it is out of view.
+    fn keep_in_view(&self, window: &Window, cx: &mut Context<Self>) {
+        let mut lines = self.lines.iter();
+        let at = lines.position(|line| line.contains_focused(window, cx));
+        // The heading is before them.
+        let Some(line) = at.and_then(|at| self.scroll.bounds_for_item(at + 1)) else {
+            return;
+        };
+        let (view, at) = (self.scroll.bounds(), self.scroll.offset());
+        // Where it is scrolled to when the line is as high, and as low, as it may be.
+        let highest = view.top() + px(ABOVE) - line.top();
+        let lowest = view.bottom() - px(BELOW) - line.bottom();
+        let to = at.y.min(lowest).max(highest);
+        let to = to.clamp(-self.scroll.max_offset().y, px(0.));
+        self.scroll.set_offset(point(at.x, to));
+        cx.notify();
     }
 
     fn sends(&self, message: Message) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
@@ -575,6 +612,13 @@ fn still(on: bool, theme: &Theme) -> impl IntoElement + use<> {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let bar = scroll::bar("settings-bar", self.scroll.clone(), theme, window, cx);
+        let body = self.body(&self.model.read(cx).state().app, &theme, cx);
+        while self.lines.len() < body.len() {
+            self.lines.push(cx.focus_handle());
+        }
+        let lines = body.into_iter().zip(&self.lines);
+        let lines = lines.map(|(line, focus)| div().flex_none().track_focus(focus).child(line));
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
         let own_frame = chrome::draws_frame(window);
@@ -593,7 +637,7 @@ impl Render for Settings {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(|_: &Close, window, _| window.remove_window())
-            .on_key_down(step_with_tab)
+            .on_key_down(cx.listener(Self::key))
             .size_full()
             .flex()
             .flex_col()
@@ -618,19 +662,25 @@ impl Render for Settings {
                             .flex_col()
                             .child(
                                 div()
-                                    .id("settings-body")
+                                    .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .overflow_y_scroll()
-                                    .p_4()
-                                    .child(super::heading(text.get(self.section.key())))
                                     .child(
                                         div()
-                                            .pt_3()
+                                            .id("settings-body")
+                                            .debug_selector(|| "settings-body".into())
+                                            .size_full()
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.scroll)
+                                            .p_4()
                                             .flex()
                                             .flex_col()
-                                            .children(self.body(app, &theme, cx)),
-                                    ),
+                                            .child(div().flex_none().pb_3().child(super::heading(
+                                                text.get(self.section.key()),
+                                            )))
+                                            .children(lines),
+                                    )
+                                    .child(bar),
                             )
                             .child(
                                 div()
