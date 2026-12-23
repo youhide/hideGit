@@ -203,7 +203,9 @@ impl Layers {
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col()
-                .px_2()
+                .pl_2()
+                // Clear of the scrollbar.
+                .pr(px(10.))
                 .pb_2()
                 .children(list);
             let bar = scroll::bar("palette-bar", self.scroll.clone(), theme, window, cx);
@@ -248,7 +250,7 @@ impl Layers {
                 .h(px((count as f32).min(MOST_HITS) * ROW))
                 .min_h_0()
                 .mb_2()
-                .child(div().size_full().px_2().child(list))
+                .child(div().size_full().pl_2().pr(px(10.)).child(list))
                 .child(bar)
         });
         let card = Self::card(680., &theme)

@@ -619,3 +619,6 @@ fn unpublished() -> Hidegit {
     }
     state
 }
+
+#[cfg(test)]
+mod tests;
