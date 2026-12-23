@@ -188,7 +188,8 @@ The banner clears **after** the repository is on screen.
 
 **The column** switches between Changes and History, and the [Overview](#workspaces) of a workspace, by selecting
 something that belongs to each, so the two sides of the window never show different things. A stash or a pull request
-belongs to neither and leaves the column where it was.
+belongs to neither and leaves the column where it was. In a column too narrow for their names the
+views are icons, with the name in a tooltip.
 
 **The two dividers can be dragged**: the column against the rest, and a commit's files against its diff.
 Each is one pixel with a wider area to take hold of. A double click puts it back where it shipped, which is

@@ -64,12 +64,17 @@ pub(crate) fn wide(word: &str, weight: FontWeight, window: &Window) -> f32 {
     f32::from(line.width)
 }
 
-/// How wide the column has to be for these words side by side.
-fn room_for(words: &[String], window: &Window) -> f32 {
+/// How wide the column has to be for these words side by side: each with a share as
+/// large as the others', and each with what it needs.
+fn room_for(words: &[String], window: &Window) -> (f32, f32) {
     // The one that is chosen has these letters, and that can be any of them.
     let wide = |word: &String| wide(word, FontWeight::SEMIBOLD, window);
+    let widest = words.iter().map(wide).fold(0., f32::max);
+    let edges = 26. + 2. * (words.len() as f32 - 1.);
     // The column's edges and the control's, and those of each word.
-    26. + words.iter().map(|word| wide(word) + 20.).sum::<f32>()
+    let equal = edges + (widest + 26.) * words.len() as f32;
+    let needed = edges + words.iter().map(|word| wide(word) + 18.).sum::<f32>();
+    (equal, needed)
 }
 
 /// What the column shows.
@@ -277,7 +282,7 @@ impl Shell {
             // The control does not get wider than that.
             false => sidebar.min(Layout::SIDEBAR),
         };
-        let is_narrow = has_overview && width < room_for(&labels, window);
+        let (equal, needed) = room_for(&labels, window);
         let chosen = views.iter().position(|view| *view == self.view);
         div()
             .debug_selector(|| "column".into())
@@ -303,9 +308,9 @@ impl Shell {
                             this.update(cx, |this, cx| this.show(view, window, cx));
                         },
                     )
-                    .when(has_overview, Segmented::by_content)
+                    .when(width < equal, Segmented::by_content)
                     .again(true)
-                    .when(is_narrow, |segmented| segmented.icons(icons))
+                    .when(width < needed, |segmented| segmented.icons(icons))
                     .full_width(),
                 ),
             )

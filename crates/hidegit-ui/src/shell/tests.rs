@@ -286,6 +286,23 @@ fn with_lines_picked_the_heading_of_a_diff_keeps_its_name_and_its_buttons(cx: &m
     }
 }
 
+/// The last one was drawn over the edge of the column.
+#[gpui::test]
+fn the_views_of_a_narrow_column_stay_inside_it(cx: &mut TestAppContext) {
+    for width in [160., 180., 200., 240., 300.] {
+        let mut state = sample::changed();
+        state.app.text = Catalogue::for_locale("pt-BR");
+        state.app.layout = Layout::restore(width, Layout::FILES);
+        let mut bench = bench(cx, state);
+        let last = bench.bounds("view-1");
+        assert!(last.right() <= px(width - 8.), "{width}: {last:?}");
+        for part in ["commit", "commit-sign-off"] {
+            let end = bench.bounds(part).right();
+            assert!(end <= px(width - 8.), "{width}: {part}");
+        }
+    }
+}
+
 #[gpui::test]
 fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut state = sample::repository();

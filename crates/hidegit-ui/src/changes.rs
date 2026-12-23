@@ -599,7 +599,9 @@ impl Changes {
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_2()
                     .px_1()
                     .child(switch(
                         "commit-amend",
