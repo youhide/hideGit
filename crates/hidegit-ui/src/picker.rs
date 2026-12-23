@@ -7,6 +7,7 @@
 //! controls and does not leave it.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -155,16 +156,19 @@ impl Row {
         self
     }
 
-    fn matches(&self, words: &[String]) -> bool {
+    fn matches(&self, words: &[String], within: Option<&SharedString>) -> bool {
+        let within = within.map(|name| name.to_lowercase()).unwrap_or_default();
         let label = self.label.to_lowercase();
         let detail = self
             .detail
             .as_ref()
             .map(|detail| detail.to_lowercase())
             .unwrap_or_default();
-        words
-            .iter()
-            .all(|word| label.contains(word) || detail.contains(word))
+        words.iter().all(|word| {
+            [&label, &detail, &within]
+                .iter()
+                .any(|said| said.contains(word))
+        })
     }
 }
 
@@ -180,6 +184,8 @@ pub struct List {
     note: Option<SharedString>,
     /// What can be done about this list, in place of the panel's own buttons.
     actions: Option<Vec<Action>>,
+    /// The sections that fold to their heading, and whether each begins open.
+    folds: BTreeMap<SharedString, bool>,
 }
 
 impl List {
@@ -194,7 +200,15 @@ impl List {
             rows,
             note: None,
             actions: None,
+            folds: BTreeMap::new(),
         }
+    }
+
+    /// Sections that fold to their heading, and whether each begins open. A search looks
+    /// into all of them, and finds one by its name too.
+    pub fn folds(mut self, folds: BTreeMap<SharedString, bool>) -> Self {
+        self.folds = folds;
+        self
     }
 
     pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
@@ -253,10 +267,22 @@ impl Action {
 }
 
 /// A line of the list as drawn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Line {
     Heading(SharedString),
+    /// The heading of a section that folds.
+    Fold(Fold),
     Row(usize),
+}
+
+#[derive(Clone, Debug)]
+struct Fold {
+    name: SharedString,
+    is_open: bool,
+    /// How many rows are in it.
+    count: usize,
+    /// What the first of them with a mark has, for while they are not seen.
+    mark: Option<Mark>,
 }
 
 /// An open picker. Drop the entity to close it; it emits [`DismissEvent`] when
@@ -267,7 +293,10 @@ pub struct Picker {
     /// Which list is shown.
     at: usize,
     lines: Vec<Line>,
-    /// The highlighted line, always a row that can be chosen or has a menu.
+    /// The sections that were folded or opened here.
+    folded: BTreeMap<SharedString, bool>,
+    /// The highlighted line: a row that can be chosen or has a menu, or a heading that
+    /// folds.
     selected: Option<usize>,
     /// Whether it was the pointer that marked it, which takes the mark along.
     is_pointed: bool,
@@ -342,6 +371,7 @@ impl Picker {
             lists,
             at: 0,
             lines: Vec::new(),
+            folded: BTreeMap::new(),
             selected: None,
             is_pointed: false,
             place: Rc::default(),
@@ -412,24 +442,68 @@ impl Picker {
             .collect();
         let mut lines = Vec::new();
         let mut section = None;
+        let mut is_open = true;
         for (i, row) in self.rows().iter().enumerate() {
-            if !row.matches(&words) {
+            let fold = row.section.as_ref().and_then(|name| self.fold(name));
+            // Only those that fold: the others are kinds of things, and not a name.
+            let within = row.section.as_ref().filter(|_| fold.is_some());
+            if !row.matches(&words, within) {
                 continue;
             }
             if row.section != section {
                 section.clone_from(&row.section);
-                lines.extend(section.clone().map(Line::Heading));
+                let fold = fold.filter(|_| words.is_empty());
+                is_open = fold.as_ref().is_none_or(|fold| fold.is_open);
+                lines.extend(match fold {
+                    Some(fold) => Some(Line::Fold(fold)),
+                    None => section.clone().map(Line::Heading),
+                });
             }
-            lines.push(Line::Row(i));
+            if is_open {
+                lines.push(Line::Row(i));
+            }
         }
         self.lines = lines;
         cx.notify();
     }
 
+    /// The section called `name` as it is now, if it is one that folds.
+    fn fold(&self, name: &SharedString) -> Option<Fold> {
+        let begins = *self.lists.get(self.at)?.folds.get(name)?;
+        let is_in = |row: &&Row| row.section.as_ref() == Some(name);
+        let rows = || self.rows().iter().filter(is_in);
+        // With nothing else in the list there is nothing to make room for.
+        if rows().count() == self.rows().len() {
+            return None;
+        }
+        Some(Fold {
+            name: name.clone(),
+            is_open: self.folded.get(name).copied().unwrap_or(begins),
+            count: rows().count(),
+            mark: rows().find_map(|row| row.marks.iter().flatten().next().cloned()),
+        })
+    }
+
+    /// What was folded or opened since the panel was.
+    pub(crate) fn folded(&self) -> &BTreeMap<SharedString, bool> {
+        &self.folded
+    }
+
+    /// Brings the row in use into view.
+    #[must_use]
+    pub fn at_current(self) -> Self {
+        let mut lines = 0..self.lines.len();
+        let current = lines.find(|line| self.row_at(*line).is_some_and(|row| row.current));
+        if let Some(line) = current {
+            self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+        }
+        self
+    }
+
     fn row_at(&self, line: usize) -> Option<&Row> {
         match self.lines.get(line)? {
             Line::Row(row) => self.rows().get(*row),
-            Line::Heading(_) => None,
+            Line::Heading(_) | Line::Fold(_) => None,
         }
     }
 
@@ -439,6 +513,9 @@ impl Picker {
 
     /// Whether there is something to do with it, if only in its menu.
     fn can_mark(&self, line: usize) -> bool {
+        if matches!(self.lines.get(line), Some(Line::Fold(_))) {
+            return true;
+        }
         let row = self.row_at(line);
         row.is_some_and(|row| !row.disabled || row.menu.is_some())
     }
@@ -476,6 +553,14 @@ impl Picker {
     /// Moves the highlight to the next row there is something to do with, wrapping.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let count = self.lines.len();
+        // The first is one to go to, and not the heading above it.
+        if self.selected.is_none() && forward {
+            let mut rows = (0..count).filter(|line| self.can_mark(*line));
+            let first = rows.find(|line| self.row_at(*line).is_some());
+            if let Some(first) = first {
+                return self.mark(first, cx);
+            }
+        }
         let start = match (self.selected, forward) {
             (Some(at), true) => at + 1,
             (Some(at), false) => at + count - 1,
@@ -497,6 +582,10 @@ impl Picker {
     }
 
     fn choose(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Line::Fold(fold)) = self.lines.get(line) {
+            self.folded.insert(fold.name.clone(), !fold.is_open);
+            return self.refresh(cx);
+        }
         let Some(row) = self.row_at(line).filter(|row| !row.disabled) else {
             return;
         };
@@ -572,6 +661,18 @@ impl Picker {
         }
     }
 
+    /// What is in the list, a line each. A heading has `v` or `>` before it when it folds.
+    #[cfg(test)]
+    pub(crate) fn said(&self) -> Vec<String> {
+        let say = |line: &Line| match line {
+            Line::Heading(name) => format!("= {name}"),
+            Line::Fold(fold) if fold.is_open => format!("v {}", fold.name),
+            Line::Fold(fold) => format!("> {}", fold.name),
+            Line::Row(row) => self.rows()[*row].label.to_string(),
+        };
+        self.lines.iter().map(say).collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
@@ -602,6 +703,66 @@ impl Picker {
         cx.notify();
     }
 
+    /// The heading of a section that folds: its name, how many are in it, and while they
+    /// are not seen, that one of them has something to say.
+    fn draw_fold(&self, line: usize, fold: &Fold, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let arrow = match fold.is_open {
+            true => Icon::ChevronDown,
+            false => Icon::ChevronRight,
+        };
+        let mark = fold.mark.clone().filter(|_| !fold.is_open);
+        div()
+            .id(("picker-row", line))
+            .debug_selector(|| format!("picker-row-{line}"))
+            .role(Role::ListBoxOption)
+            .aria_label(format!("{}, {}", fold.name, fold.count))
+            .aria_expanded(fold.is_open)
+            .w_full()
+            .h(px(ROW))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(self.selected == Some(line), |this| marked(this, theme))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.selected != Some(line) {
+                    this.selected = Some(line);
+                    this.is_pointed = true;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(line, window, cx)))
+            // As wide as the icon of a row, for the names to begin in one line.
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(14.))
+                    .flex()
+                    .justify_center()
+                    .child(icon(arrow, px(12.), theme.muted)),
+            )
+            .child(caption(fold.name.clone(), cx))
+            .child(
+                div()
+                    .debug_selector(|| format!("picker-count-{line}"))
+                    .text_xs()
+                    .text_color(theme.muted)
+                    .child(fold.count.to_string()),
+            )
+            // In the column of the marks of the rows, which their menus are after.
+            .children(mark.map(|mark| {
+                let has_menus = self.rows().iter().any(|row| row.menu.is_some());
+                div()
+                    .debug_selector(|| format!("mark-{line}"))
+                    .ml_auto()
+                    .when(has_menus, |place| place.mr(px(MORE + 8.)))
+                    .child(icon(mark.icon, px(14.), mark.tone.color(&theme)))
+            }))
+    }
+
     fn draw_line(&self, line: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.theme();
         let row = match &self.lines[line] {
@@ -615,6 +776,7 @@ impl Picker {
                     .child(caption(name.clone(), cx))
                     .into_any_element();
             }
+            Line::Fold(fold) => return self.draw_fold(line, fold, cx).into_any_element(),
             Line::Row(row) => &self.rows()[*row],
         };
         let has_menu = row.menu.is_some();
@@ -771,6 +933,7 @@ impl Render for Picker {
 
         let marked = self.selected.and_then(|line| match self.lines.get(line)? {
             Line::Row(row) => Some(heard(&self.rows()[*row])),
+            Line::Fold(fold) => Some(format!("{}, {}", fold.name, fold.count)),
             Line::Heading(_) => None,
         });
         let own = self.lists.get(self.at).and_then(|l| l.actions.as_ref());

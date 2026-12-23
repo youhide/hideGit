@@ -490,7 +490,8 @@
 # ---- Finding a repository or a branch ------------------------------------
 
 "repositories.search" = "Find a repository"
-"repositories.section.open" = "Open"
+"repositories.section.open" = "Repositories"
+"repositories.section.other" = "Other repositories"
 "repositories.section.recent" = "Recent"
 "repositories.none" = "No repository yet"
 "repositories.open" = "Open…"

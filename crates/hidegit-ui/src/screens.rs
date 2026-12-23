@@ -601,6 +601,16 @@ pub fn all() -> Vec<Screen> {
         ("workspace-list", sample::workspace(), |bar, window, cx| {
             bar.open_repositories(window, cx);
         }),
+        ("repositories-many", sample::crowded(), |bar, window, cx| {
+            bar.open_repositories(window, cx);
+        }),
+        (
+            "repositories-many-pt",
+            in_portuguese(sample::crowded()),
+            |bar, window, cx| {
+                bar.open_repositories(window, cx);
+            },
+        ),
         ("committed", sample::committed(), |_, _, _| {}),
         ("history", history, |_, _, _| {}),
         ("history-wide", wide, |_, _, _| {}),

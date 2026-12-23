@@ -133,13 +133,21 @@ close, hideGit does, and gives the settings a title bar too. On Linux it then al
 the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
 button closes.
 
-**The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or
-clones another, or begins a workspace. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
+**The first cell is the repository.** It lists the open ones under *Repositories*, then the recent ones, up to a hundred, and opens or
+clones another, or begins a workspace. An open one says its branch, how far it is from its upstream, and has a dot when
+something is not committed. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
 In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
 members under it, each with its branch, how far it is from its upstream, and a dot when something is not committed.
-The ones that are not open are there too, and open when they are chosen.
+The ones that are not open are there too, and open when they are chosen. The open ones that are in no workspace are under
+*Other repositories*.
+
+**A heading of that list folds what is under it**, with a press, or with `Enter` when the arrows are on it, and says how
+many there are. The workspace of the repository on screen begins open and the other workspaces folded, each time the
+list is opened. *Other repositories* and *Recent* stay as they were left until hideGit ends. A folded heading has the
+dot when something in it is not committed. A search looks into the folded ones too, and the name of a workspace finds
+all that is in it. With a single group in the list nothing folds.
 
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
 gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last

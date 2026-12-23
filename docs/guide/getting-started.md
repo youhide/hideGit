@@ -39,7 +39,9 @@ The first time, hideGit asks for a repository. Later it opens the one you had la
 On Windows and Linux, `Ctrl` takes the place of `Cmd` everywhere in this guide.
 
 To go to another repository, press its name at the top left. The list has the ones that are open and the recent
-ones, and `Cmd+1` to `Cmd+9` go straight to an open one.
+ones. Press a heading to fold what is under it, or type part of a name to look in all of them.
+
+Without the list, `Cmd+1` to `Cmd+9` go straight to an open one.
 
 ## The window
 

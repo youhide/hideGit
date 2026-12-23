@@ -471,7 +471,8 @@
 # ---- Encontrar um repositório ou uma branch ------------------------------
 
 "repositories.search" = "Buscar um repositório"
-"repositories.section.open" = "Abertos"
+"repositories.section.open" = "Repositórios"
+"repositories.section.other" = "Outros repositórios"
 "repositories.section.recent" = "Recentes"
 "repositories.none" = "Nenhum repositório ainda"
 "repositories.open" = "Abrir…"
