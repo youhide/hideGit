@@ -2214,6 +2214,11 @@ impl Hidegit {
             // Discarding does not act. It asks, naming what will be lost —
             // there is no undo behind this one, so a generic confirmation
             // would be the wrong shape.
+            RepoMessage::Ignored(rule) => {
+                let backend = Arc::clone(&repo.backend);
+                write_task(index, move || backend.ignore(&rule))
+            }
+
             RepoMessage::DiscardRequested(paths) => {
                 // Git leaves another repository as it is, and says nothing.
                 let status = &repo.status;

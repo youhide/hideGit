@@ -19,6 +19,8 @@ pub enum Kind {
     Terminal,
     /// The Finder, Explorer, or whatever shows folders here.
     Files,
+    /// Whatever the system opens this kind of file with.
+    System,
 }
 
 /// What showing something in the file manager is called on this platform.
@@ -232,7 +234,7 @@ impl Installed {
         match kind {
             Kind::Editor => &self.editors,
             Kind::Terminal => &self.terminals,
-            Kind::Files => &[],
+            Kind::Files | Kind::System => &[],
         }
     }
 }
@@ -250,7 +252,7 @@ impl Chosen {
         match kind {
             Kind::Editor => &self.editor,
             Kind::Terminal => &self.terminal,
-            Kind::Files => "",
+            Kind::Files | Kind::System => "",
         }
     }
 
@@ -258,7 +260,7 @@ impl Chosen {
         match kind {
             Kind::Editor => self.editor = id,
             Kind::Terminal => self.terminal = id,
-            Kind::Files => {}
+            Kind::Files | Kind::System => {}
         }
     }
 }
@@ -279,7 +281,7 @@ pub fn resolve(kind: Kind, chosen: &Chosen, installed: &Installed) -> Option<Too
     let known = match kind {
         Kind::Editor => EDITORS,
         Kind::Terminal => TERMINALS,
-        Kind::Files => return None,
+        Kind::Files | Kind::System => return None,
     };
     if known.iter().any(|known| known.id == name) {
         // Chosen, and since uninstalled.
@@ -384,6 +386,7 @@ pub fn open(
     let work = move || {
         let command = match (kind, &tool) {
             (Kind::Files, _) => return show(&folder, file.as_deref()),
+            (Kind::System, _) => return with_its_program(file.as_deref().unwrap_or(&folder)),
             (_, None) => return Err("no program was found to open it with".to_owned()),
             (Kind::Terminal, Some(tool)) => terminal(tool, &folder),
             (Kind::Editor, Some(tool)) => document(tool, file.as_deref().unwrap_or(&folder)),
@@ -530,21 +533,95 @@ fn show(folder: &Path, file: Option<&Path>) -> Result<(), String> {
             run(command)
         }
         #[cfg(not(any(target_os = "macos", windows)))]
-        Some(file) => open_folder(file.parent().unwrap_or(folder)),
-        None => open_folder(folder),
+        Some(file) => by_default(file.parent().unwrap_or(folder)),
+        None => by_default(folder),
     }
 }
 
-fn open_folder(folder: &Path) -> Result<(), String> {
+/// Endings of files that run something when they are opened, or that send whoever opens
+/// them somewhere else.
+#[rustfmt::skip]
+const RUNS: &[&str] = &[
+    // Everywhere.
+    "jar", "jnlp", "py", "pyc", "pyw", "pyz", "sh", "bash", "zsh", "fish", "csh", "ksh", "url",
+    // macOS.
+    "app", "action", "command", "dmg", "fileloc", "inetloc", "mobileconfig", "mpkg", "pkg", "prefpane",
+    "saver", "scptd", "terminal", "tool", "webloc", "workflow",
+    // Windows.
+    "appinstaller", "application", "appref-ms", "appx", "bat", "chm", "cmd", "com", "cpl", "exe", "gadget",
+    "hta", "inf", "jse", "lnk", "msc", "msi", "msix", "msp", "mst", "pif", "ps1", "psd1", "psm1", "reg",
+    "scf", "scr", "settingcontent-ms", "vb", "vbe", "vbs", "ws", "wsf", "wsh", "xll",
+    // Linux.
+    "appimage", "deb", "desktop", "flatpakref", "rpm", "run",
+];
+
+/// Whether opening a file of this name could run it. A repository may come from anybody,
+/// so its files are read with their programs and never started.
+pub fn runs(file: &Path) -> bool {
+    // Windows leaves these out at the end of a name.
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    let Some((_, ending)) = name.rsplit_once('.') else {
+        return false;
+    };
+    // There it is a script of the system, and elsewhere text.
+    RUNS.contains(&ending) || (cfg!(windows) && ending == "js")
+}
+
+/// Opens a file with the program that the system has for it.
+fn with_its_program(file: &Path) -> Result<(), String> {
+    let refused = |why: &str| Err(format!("{}: {why}", file.display()));
+    // Where a link leads is what would be opened.
+    let real = match file.canonicalize() {
+        Ok(real) => real,
+        Err(why) => return refused(&why.to_string()),
+    };
+    if runs(file) || runs(&real) || is_executable(&real) {
+        return refused("opening it could run it");
+    }
+    by_default(file)
+}
+
+/// Whether this is a program by what the system knows of it. Text can be marked as one
+/// too, on a disk from Windows all of it is, and an ending says that it is not.
+#[cfg(unix)]
+fn is_executable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let marked =
+        |about: std::fs::Metadata| about.is_file() && about.permissions().mode() & 0o111 != 0;
+    file.extension().is_none() && file.metadata().is_ok_and(marked)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    false
+}
+
+/// Opens a file or a folder with what the system has for it.
+fn by_default(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    return with_the_system(folder.as_os_str(), |command| {
+    return with_the_system(path.as_os_str(), |command| {
         use std::os::unix::process::CommandExt as _;
         let mut child = command.process_group(0).spawn()?;
         std::thread::spawn(move || child.wait());
         Ok(())
     });
-    #[cfg(not(target_os = "linux"))]
-    ::open::that_detached(folder).map_err(|why| why.to_string())
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new(OPEN);
+        command.arg(path);
+        run(command)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // As above. `start` would have `cmd` read the name.
+        let mut command = Command::new("explorer.exe");
+        command.raw_arg(format!("\"{}\"", path.display()));
+        run(command)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    ::open::that_detached(path).map_err(|why| why.to_string())
 }
 
 /// The file with the licences of what hideGit is built with, where a package puts it.
@@ -659,6 +736,47 @@ mod tests {
         assert_eq!(command.get_current_dir(), Some(folder));
         assert_eq!(args(&command)[0], "-e");
         assert!(args(&command).len() > 1, "and has a shell to run");
+    }
+
+    #[test]
+    fn a_file_that_would_run_is_not_opened() {
+        for name in [
+            "a.command",
+            "a/b.EXE",
+            "a.txt.bat",
+            "x.desktop",
+            "a.exe. .",
+            "a.app/",
+        ] {
+            assert!(runs(Path::new(name)), "{name}");
+        }
+        for name in [
+            "a.txt",
+            "photo.png",
+            "Makefile",
+            ".gitignore",
+            ".DS_Store",
+            "exe",
+            "a.rs",
+        ] {
+            assert!(!runs(Path::new(name)), "{name}");
+        }
+        assert_eq!(runs(Path::new("a.js")), cfg!(windows));
+
+        let folder = tempfile::tempdir().unwrap();
+        let refused = |name: &str| with_its_program(&folder.path().join(name)).unwrap_err();
+        assert!(!refused("gone.txt").contains("could run"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt as _, symlink};
+            let program = folder.path().join("program");
+            std::fs::write(&program, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            symlink(&program, folder.path().join("notes.txt")).unwrap();
+            for name in ["program", "notes.txt"] {
+                assert!(refused(name).contains("could run"), "{name}");
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]

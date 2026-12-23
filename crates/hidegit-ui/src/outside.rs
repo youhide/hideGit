@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Entity, Window};
+use gpui::{App, ClipboardItem, Entity, Window};
+use hidegit_app::changes::is_folder;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::App as State;
-use hidegit_app::tools::{FILES_KEY, Kind};
+use hidegit_app::tools::{FILES_KEY, Kind, runs};
 
 use crate::icons::Icon;
 use crate::menu::MenuItem;
@@ -57,6 +58,26 @@ pub(crate) fn open(
     });
 }
 
+/// Copies the whole path of a file, or its path in the repository.
+pub(crate) fn copies(model: &Entity<Model>, file: &Path, cx: &App) -> [MenuItem; 2] {
+    let state = &model.read(cx).state().app;
+    let whole = state.active_repo().map(|repo| repo.path.join(file));
+    let item = |key: &str, path: &Path| {
+        let mut said = path.display().to_string();
+        if cfg!(windows) {
+            said = said.replace('/', "\\");
+        }
+        MenuItem::new(state.text.get(key).to_owned(), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(said.clone()));
+        })
+        .icon(Icon::Copy)
+    };
+    [
+        item("diff.copy-path", whole.as_deref().unwrap_or(file)),
+        item("diff.copy-relative", file),
+    ]
+}
+
 /// The entries of a file's menu. A terminal starts in a folder, so it is not
 /// among them, and a file that is gone can only be looked for.
 pub(crate) fn file_items(
@@ -67,9 +88,17 @@ pub(crate) fn file_items(
 ) -> Vec<MenuItem> {
     let text = &model.read(cx).state().app.text;
     let missing = text.get("menu.why.deleted").to_owned();
+    let runs = runs(file).then(|| text.get("menu.why.runs").to_owned());
+    // A folder opens in what shows folders, which is there already.
+    let system = (!is_folder(file)).then(|| Way {
+        kind: Kind::System,
+        icon: Icon::External,
+        label: text.get("tools.open-default").to_owned(),
+    });
     ways(&model.read(cx).state().app)
         .into_iter()
         .filter(|way| way.kind != Kind::Terminal)
+        .chain(system)
         .map(|way| {
             let (model, file) = (model.clone(), file.to_path_buf());
             let kind = way.kind;
@@ -77,7 +106,12 @@ pub(crate) fn file_items(
                 open(&model, kind, Some(file.clone()), window, cx);
             })
             .icon(way.icon)
-            .off((gone && kind == Kind::Editor).then(|| missing.clone()))
+            .off(match kind {
+                Kind::Files => None,
+                _ if gone => Some(missing.clone()),
+                Kind::System => runs.clone(),
+                _ => None,
+            })
         })
         .collect()
 }

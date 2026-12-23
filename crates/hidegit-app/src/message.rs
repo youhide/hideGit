@@ -689,6 +689,8 @@ pub enum RepoMessage {
     /// Open the repository, or this file of it, in another program.
     OpenIn(crate::tools::Kind, Option<PathBuf>),
     CommitUndone(Box<Result<(), UiError>>),
+    /// Add a line to `.gitignore`. Not confirmed: the line is a change like any other.
+    Ignored(hidegit_core::IgnoreRule),
     /// Asks to discard, which raises a confirmation rather than acting.
     DiscardRequested(Vec<PathBuf>),
     /// The confirmation was accepted. Only ever sent by the dialog.

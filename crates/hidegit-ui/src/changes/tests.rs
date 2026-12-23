@@ -57,6 +57,15 @@ impl Bench<'_> {
         })
     }
 
+    /// The selector of the row that `path` has.
+    fn row_of(&mut self, path: &str) -> &'static str {
+        let at = self.view.read_with(self.cx, |view, _| {
+            let mut files = view.files.iter();
+            files.position(|file| file.path == Path::new(path))
+        });
+        format!("change-{}", at.expect("it is listed")).leak()
+    }
+
     /// What the open menu has in it.
     fn menu(&mut self) -> String {
         self.view.read_with(self.cx, |view, cx| {
@@ -354,4 +363,88 @@ fn the_file_that_a_menu_is_about_is_known_until_it_closes(cx: &mut TestAppContex
     assert_eq!(about(&mut bench), None);
     bench.click("changes-stash");
     assert_eq!(about(&mut bench), None);
+}
+
+/// Presses the entry of the open menu that is called `label`.
+fn choose(bench: &mut Bench<'_>, label: &str) {
+    let at = bench.view.read_with(bench.cx, |view, cx| {
+        let (menu, _) = view.menu.as_ref().expect("a menu is open");
+        menu.read(cx).place_of(label).expect("it is in the menu")
+    });
+    bench.click(format!("menu-item-{at}").leak());
+}
+
+#[gpui::test]
+fn a_new_file_can_be_ignored_alone_or_with_all_like_it(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    let new = ["notes.txt", "src/.DS_Store", "Makefile", "logs/"];
+    state.app.repos[0].status.untracked = new.map(Into::into).into();
+    state.app.repos[0].status.staged.clear();
+    state.app.repos[0].status.unstaged = vec![hidegit_app::fixtures::change(
+        "a.rs",
+        ChangeStatus::Modified,
+    )];
+    let mut bench = bench(cx, state);
+    for (row, label, line) in [
+        ("notes.txt", "Ignore file (add to .gitignore)", "/notes.txt"),
+        ("notes.txt", "Ignore all .txt files", "*.txt"),
+        ("src/.DS_Store", "Ignore every .DS_Store", ".DS_Store"),
+        ("logs/", "Ignore folder (add to .gitignore)", "/logs/"),
+    ] {
+        let row = bench.row_of(row);
+        bench.press(row, MouseButton::Right);
+        choose(&mut bench, label);
+        let sent = bench.sent();
+        let Some(RepoMessage::Ignored(rule)) = sent.last() else {
+            panic!("{label}: {sent:?}");
+        };
+        assert_eq!(rule.line(), line);
+    }
+    // Every other file called so is somebody else's.
+    let row = bench.row_of("Makefile");
+    bench.press(row, MouseButton::Right);
+    assert!(!bench.menu().contains("Ignore every"));
+    bench.cx.simulate_keystrokes("escape");
+    // Git goes on with what it has, whatever `.gitignore` says.
+    let row = bench.row_of("a.rs");
+    bench.press(row, MouseButton::Right);
+    let offered = bench.menu();
+    assert!(offered.contains("already in Git") && !offered.contains("Ignore all"));
+}
+
+#[gpui::test]
+fn a_path_is_copied_whole_or_as_it_is_in_the_repository(cx: &mut TestAppContext) {
+    let state = sample::changed();
+    let root = state.app.repos[0].path.clone();
+    let mut bench = bench(cx, state);
+    let native = |path: &Path| match cfg!(windows) {
+        true => path.display().to_string().replace('/', "\\"),
+        false => path.display().to_string(),
+    };
+    for (label, path) in [
+        ("Copy path", root.join("src/graph.rs")),
+        ("Copy relative path", "src/graph.rs".into()),
+    ] {
+        let row = bench.row_of("src/graph.rs");
+        bench.press(row, MouseButton::Right);
+        choose(&mut bench, label);
+        let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied, Some(native(&path)));
+    }
+}
+
+#[gpui::test]
+fn a_file_that_would_run_is_not_offered_to_its_program(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    state.app.repos[0].status.untracked = vec!["setup.command".into(), "notes.txt".into()];
+    let mut bench = bench(cx, state);
+    for (name, is_off) in [("setup.command", true), ("notes.txt", false)] {
+        let row = bench.row_of(name);
+        bench.press(row, MouseButton::Right);
+        let offered = bench.menu();
+        assert!(offered.contains("Open with default program"));
+        assert_eq!(offered.contains("it could run"), is_off, "{name}");
+        bench.cx.simulate_keystrokes("escape");
+        bench.cx.run_until_parked();
+    }
 }

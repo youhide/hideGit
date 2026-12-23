@@ -469,7 +469,7 @@ impl DiffView {
             }
         })
         .icon(Icon::Person);
-        let copy = copies(text.get("diff.copy-path"), path.display().to_string());
+        let copy = outside::copies(&self.model, &path, cx);
         let gone = matches!(
             self.file.as_ref().map(|file| &file.status),
             Some(ChangeStatus::Deleted)
@@ -482,7 +482,8 @@ impl DiffView {
         let blame = blame.off(blamed_at.is_none().then(|| text.get(why).to_owned()));
         let outside = outside::file_items(&self.model, &path, gone, cx);
         let menu = cx.new(|cx| {
-            let menu = Menu::new(cx).at(at).item(blame).item(copy).separator();
+            let menu = Menu::new(cx).at(at).item(blame).separator();
+            let menu = copy.into_iter().fold(menu, Menu::item).separator();
             outside.into_iter().fold(menu, Menu::item)
         });
         self.open_menu(menu, window, cx);
@@ -666,6 +667,8 @@ impl DiffView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The window would take the keyboard from the menu.
+                    window.prevent_default();
                     this.open_line_menu(place, event.position, window, cx);
                 }),
             )

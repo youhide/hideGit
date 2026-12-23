@@ -15,6 +15,7 @@ use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
+use hidegit_core::IgnoreRule;
 use hidegit_core::model::{ChangeStatus, Discarded};
 
 use crate::areas::{Areas, Of, heading};
@@ -292,10 +293,14 @@ impl Changes {
             .off(why("menu.why.staged", whole));
         let discard = (!file.nested).then_some(discard);
 
+        let ignores = self.ignores(file, cx);
+        let copies = outside::copies(&self.model, &file.path, cx);
         let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
         let outside = outside::file_items(&self.model, &file.path, gone, cx);
         let menu = cx.new(|cx| {
             let menu = Menu::new(cx).at(at).item(tick).separator();
+            let menu = ignores.into_iter().fold(menu, Menu::item).separator();
+            let menu = copies.into_iter().fold(menu, Menu::item).separator();
             let menu = outside.into_iter().fold(menu, Menu::item);
             match discard {
                 Some(discard) => menu.separator().item(discard),
@@ -304,6 +309,54 @@ impl Changes {
         });
         self.show_menu(menu, window, cx);
         self.menu_of = Some(file.path.clone());
+    }
+
+    /// The entries that add a line to `.gitignore`: for this file, and for all that are
+    /// like it. What Git has already it does not ignore.
+    fn ignores(&self, file: &ChangedFile, cx: &App) -> Vec<MenuItem> {
+        let text = &self.model.read(cx).state().app.text;
+        let item = |label: String, rule: Option<IgnoreRule>| {
+            let model = self.model.clone();
+            let run = move |window: &mut Window, cx: &mut App| {
+                let Some(rule) = rule.clone() else { return };
+                model.update(cx, |model, cx| {
+                    if let Some(index) = model.state().app.active {
+                        let message = Message::Repo(index, RepoMessage::Ignored(rule));
+                        model.send(message, window, cx);
+                    }
+                });
+            };
+            MenuItem::new(label, run).icon(Icon::Ignore)
+        };
+        let is_folder = is_folder(&file.path);
+        let only = IgnoreRule::only(&file.path);
+        let key = match is_folder {
+            true => "changes.ignore.folder",
+            false => "changes.ignore",
+        };
+        if file.what != What::Untracked || only.is_none() {
+            let why = (file.what != What::Untracked).then(|| text.get("menu.why.tracked"));
+            let off = item(text.get(key).to_owned(), None).disabled(true);
+            return vec![off.off(why.map(str::to_owned))];
+        }
+        let mut items = vec![item(text.get(key).to_owned(), only)];
+        let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+        let alike = match file.path.extension() {
+            _ if is_folder => None,
+            Some(ending) => {
+                let ending = format!(".{}", ending.to_string_lossy());
+                let label = text.fill("changes.ignore.ending", &[("ending", &ending)]);
+                Some((label, IgnoreRule::ending(&file.path)))
+            }
+            // `.DS_Store` and such, which are the same in every folder.
+            None if name.starts_with('.') => {
+                let label = text.fill("changes.ignore.named", &[("name", &name)]);
+                Some((label, IgnoreRule::named(&file.path)))
+            }
+            None => None,
+        };
+        items.extend(alike.map(|(label, rule)| item(label, rule)));
+        items
     }
 
     /// Opens the ways to stash what is listed, below the button at `at`.
@@ -447,6 +500,8 @@ impl Changes {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The column would take the keyboard from the menu.
+                    window.prevent_default();
                     if let Some(file) = this.files.get(at).cloned() {
                         this.open_menu(&file, event.position, window, cx);
                     }

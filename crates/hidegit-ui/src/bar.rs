@@ -2,6 +2,8 @@
 //! cells answer three questions: which repository, which branch, and what to do
 //! next.
 
+use std::collections::BTreeMap;
+
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, FontWeight,
     IntoElement, MouseButton, Render, Role, SharedString, Stateful, Subscription, Window, anchored,
@@ -11,8 +13,8 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
-use hidegit_app::workspaces::folder_name;
 use hidegit_app::workspaces::making::MakingMessage;
+use hidegit_app::workspaces::{folder_name, sum_of};
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::ForceMode;
 use hidegit_forge::PrRole;
@@ -26,7 +28,7 @@ use crate::menu::{Menu, MenuItem};
 use crate::menus;
 use crate::model::Model;
 use crate::motion;
-use crate::picker::{Action, List, Mark, Picker, Row};
+use crate::picker::{Action, List, Picker, Row};
 use crate::theme::{ActiveTheme, Theme};
 use crate::workspace;
 
@@ -66,6 +68,9 @@ enum Open {
 pub struct Bar {
     model: Entity<Model>,
     open: Option<(Open, Subscription)>,
+    /// Which sections of the repositories were folded or opened, for as long as hideGit
+    /// runs.
+    folded: BTreeMap<SharedString, bool>,
     _model: Subscription,
 }
 
@@ -81,6 +86,7 @@ impl Bar {
         Self {
             model,
             open: None,
+            folded: BTreeMap::new(),
             _model: changed,
         }
     }
@@ -112,6 +118,10 @@ impl Bar {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        if let Some((Open::Repositories(picker), _)) = &self.open {
+            let folded = picker.read(cx).folded().clone();
+            self.folded.extend(folded);
+        }
         self.open = None;
         cx.notify();
     }
@@ -150,6 +160,7 @@ impl Bar {
             ))
             .more(text.get("selector.more").to_owned())
             .width(px(PANEL))
+            .at_current()
         });
         self.show(picker, Open::Repositories, window, cx);
     }
@@ -314,12 +325,14 @@ impl Bar {
         let state = &self.model.read(cx).state().app;
         let text = &state.text;
         let mut rows: Vec<Row> = Vec::new();
+        let mut folds = BTreeMap::new();
+        let here = state.around();
         for workspace in &state.workspaces {
-            let section = match state.workspaces.len() {
-                1 => text.get("bar.workspace").to_owned(),
-                _ => text.fill("bar.workspace.of", &[("workspace", &workspace.name())]),
-            };
+            let section = text.fill("bar.workspace.of", &[("workspace", &workspace.name())]);
             let section = SharedString::from(section);
+            // Only the one somebody is in: the rows of all of them bury the rest.
+            let is_here = here.is_some_and(|here| here.root.path == workspace.root.path);
+            folds.insert(section.clone(), is_here);
             rows.extend(workspace.all().map(|member| {
                 let name = workspace.name_of(&member.path);
                 let summary = state.summary_of(member);
@@ -336,14 +349,24 @@ impl Bar {
             }));
         }
         let is_apart = |path: &std::path::Path| state.workspace_of(path).is_none();
-        // The place of the marks above, for what is before it to end in one line.
-        let no_mark: Vec<Option<Mark>> = state.workspaces.iter().take(1).map(|_| None).collect();
         let open = state.repos.iter().filter(|repo| is_apart(&repo.path));
+        let others = match state.workspaces.is_empty() {
+            true => "repositories.section.open",
+            false => "repositories.section.other",
+        };
+        let sections = [others, "repositories.section.recent"];
+        let [others, recent] = sections.map(|key| SharedString::from(text.get(key).to_owned()));
+        for section in [&others, &recent] {
+            let was = self.folded.get(section).copied().unwrap_or(true);
+            let is_here = section == &others && here.is_none();
+            folds.insert(section.clone(), was || is_here);
+        }
         rows.extend(open.map(|repo| {
+            let summary = sum_of(repo);
             self.repository(&repo.path, repo.name(), state)
-                .detail(repo.head_label(text))
-                .marks(no_mark.clone())
-                .section(text.get("repositories.section.open").to_owned())
+                .detail(workspace::whereabouts(&summary, text))
+                .marks([workspace::mark(&summary, text)])
+                .section(others.clone())
         }));
         let is_open = |path: &std::path::Path| state.repos.iter().any(|repo| repo.path == path);
         let recents = state.recents.iter();
@@ -352,14 +375,18 @@ impl Bar {
             let folder = path.parent().map(|parent| parent.display().to_string());
             self.repository(path, folder_name(path), state)
                 .detail(folder.unwrap_or_default())
-                .marks(no_mark.clone())
-                .section(text.get("repositories.section.recent").to_owned())
+                // An empty place, for what is before it to end in one line with the rest.
+                .marks([None])
+                .section(recent.clone())
         }));
-        vec![List::new(
-            String::new(),
-            text.get("repositories.none").to_owned(),
-            rows,
-        )]
+        vec![
+            List::new(
+                String::new(),
+                text.get("repositories.none").to_owned(),
+                rows,
+            )
+            .folds(folds),
+        ]
     }
 
     /// A repository in the list: goes to it, opening it if it is not open. Its menu

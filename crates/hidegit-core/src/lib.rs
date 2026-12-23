@@ -16,6 +16,7 @@ pub mod conflict;
 pub mod error;
 pub mod gather;
 pub mod graph;
+mod ignore;
 pub mod listed;
 pub mod model;
 pub mod ops;
@@ -35,6 +36,7 @@ pub use backend::{
 };
 pub use clone::clone_repository;
 pub use error::{AuthError, AuthProblem, GitError, SigningError, SigningProblem, Version};
+pub use ignore::IgnoreRule;
 pub use model::*;
 pub use process::MINIMUM_GIT_VERSION;
 pub use program::choose_git;

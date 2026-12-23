@@ -501,6 +501,99 @@ fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
     ));
 }
 
+impl Bench<'_> {
+    /// What the open list of repositories has in it, line by line.
+    fn listed(&mut self) -> Vec<String> {
+        self.cx.run_until_parked();
+        self.bar.read_with(self.cx, |bar, cx| match &bar.open {
+            Some((Open::Repositories(picker), _)) => picker.read(cx).said(),
+            _ => Vec::new(),
+        })
+    }
+
+    fn toggle(&mut self, name: &str) {
+        let listed = self.listed();
+        let line = listed.iter().position(|line| line.ends_with(name));
+        let line = line.unwrap_or_else(|| panic!("{name}: {listed:?}"));
+        self.click(format!("picker-row-{line}").leak());
+    }
+}
+
+#[gpui::test]
+fn only_the_workspace_somebody_is_in_is_open_in_the_list(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    let listed = bench.listed();
+    let at = |name: &str| listed.iter().position(|line| line == name);
+    let headings = [
+        "v Workspace product",
+        "> Workspace games",
+        "v Other repositories",
+    ];
+    let headings = headings.map(at);
+    assert!(
+        headings.iter().all(Option::is_some) && headings.is_sorted(),
+        "{listed:?}"
+    );
+    assert!(at("api").is_some() && at("notes").is_some() && at("one").is_none());
+    // A change in what is not seen is said on its heading.
+    let games = headings[1].unwrap();
+    assert!(bench.drawn(format!("mark-{games}").leak()));
+
+    bench.toggle("games");
+    assert!(bench.listed().contains(&"one".to_owned()) && bench.is_open());
+    bench.toggle("product");
+    assert!(!bench.listed().contains(&"api".to_owned()));
+    assert!(bench.sent().is_empty(), "nothing is opened by it");
+}
+
+#[gpui::test]
+fn a_search_looks_into_what_is_folded_and_finds_a_workspace_by_name(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    bench.cx.simulate_input("games");
+    let found = ["= Workspace games", "games", "one", "two"];
+    assert_eq!(bench.listed(), found);
+    bench.cx.simulate_input(" tw");
+    bench.cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        &bench.sent()[..],
+        [Message::OpenRepository(path)] if path.ends_with("two")
+    ));
+}
+
+#[gpui::test]
+fn what_was_folded_stays_so_the_next_time_and_a_workspace_does_not(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    // First, because the last heading is below what there is room for.
+    bench.toggle("product");
+    bench.toggle("Recent");
+    bench.toggle("games");
+    bench.cx.simulate_keystrokes("escape");
+    bench.click("bar-repository");
+    let listed = bench.listed();
+    assert!(listed.contains(&"> Recent".to_owned()), "{listed:?}");
+    assert!(listed.contains(&"> Workspace games".to_owned()));
+    assert!(listed.contains(&"v Workspace product".to_owned()));
+}
+
+/// The arrows begin at what there is to go to, and reach the headings from there.
+#[gpui::test]
+fn a_heading_folds_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    let all = bench.listed().len();
+    bench.cx.simulate_keystrokes("down up enter");
+    let listed = bench.listed();
+    assert!(
+        listed[0].starts_with("> ") && listed.len() < all,
+        "{listed:?}"
+    );
+    bench.cx.simulate_keystrokes("enter");
+    assert_eq!(bench.listed().len(), all);
+}
+
 /// The narrowest window there is. On Linux it is less the caption buttons, which a window
 /// that draws its own frame has in it and the one of a test has not. On Windows they are
 /// drawn in a test as well, and macOS has none.

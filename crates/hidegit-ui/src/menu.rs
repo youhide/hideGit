@@ -80,7 +80,12 @@ pub struct MenuItem {
 
 impl std::fmt::Debug for MenuItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("MenuItem").field(&self.label).finish()
+        let mut said = f.debug_tuple("MenuItem");
+        said.field(&self.label);
+        if self.disabled {
+            said.field(&self.keys);
+        }
+        said.finish()
     }
 }
 
@@ -222,6 +227,13 @@ impl Menu {
     pub fn separator(mut self) -> Self {
         self.entries.push(Entry::Separator);
         self
+    }
+
+    /// Where the entry of this name is.
+    #[cfg(test)]
+    pub(crate) fn place_of(&self, label: &str) -> Option<usize> {
+        let mut entries = self.entries.iter();
+        entries.position(|entry| matches!(entry, Entry::Item(item) if item.label == label))
     }
 
     /// Why every entry is off, if it is the same for all of them. It is said once then.

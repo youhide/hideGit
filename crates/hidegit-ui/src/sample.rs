@@ -689,6 +689,20 @@ pub fn workspace() -> Hidegit {
     app
 }
 
+/// Two workspaces and a repository in neither, with the first one on screen.
+pub fn crowded() -> Hidegit {
+    use hidegit_app::workspaces::Workspace;
+    let mut state = workspace();
+    let members = ["one", "two"].map(|name| format!("/work/games/{name}").into());
+    let mut games = Workspace::new("/work/games".into(), members.to_vec());
+    games.members[1].summary = state.app.workspaces[0].members[0].summary.clone();
+    state.app.workspaces.push(games);
+    let mut other = repository().app.repos.remove(0);
+    other.path = "/src/notes".into();
+    state.app.repos.push(other);
+    state
+}
+
 /// The same while all of them are pulled, or once they were.
 pub fn workspace_round(is_over: bool) -> Hidegit {
     use hidegit_app::message::UiError;

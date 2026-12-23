@@ -171,7 +171,7 @@ pub fn folder_name(path: &Path) -> String {
 }
 
 /// What an open repository would be summed up as, but for when it was fetched.
-fn sum_of(repo: &OpenRepo) -> MemberSummary {
+pub fn sum_of(repo: &OpenRepo) -> MemberSummary {
     let branch = match &repo.head {
         Head::Branch { name, .. } => Some(name.full.as_str()),
         Head::Unborn { .. } | Head::Detached { .. } => None,

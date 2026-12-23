@@ -133,13 +133,21 @@ close, hideGit does, and gives the settings a title bar too. On Linux it then al
 the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
 button closes.
 
-**The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or
-clones another, or begins a workspace. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
+**The first cell is the repository.** It lists the open ones under *Repositories*, then the recent ones, up to a hundred, and opens or
+clones another, or begins a workspace. An open one says its branch, how far it is from its upstream, and has a dot when
+something is not committed. The right button closes an open one and takes a recent one off the list. `Cmd+1` … `Cmd+9` go to
 an open one.
 
 In a [workspace](#workspaces) the cell says which one, and the list has the repository around the others first and its
 members under it, each with its branch, how far it is from its upstream, and a dot when something is not committed.
-The ones that are not open are there too, and open when they are chosen.
+The ones that are not open are there too, and open when they are chosen. The open ones that are in no workspace are under
+*Other repositories*.
+
+**A heading of that list folds what is under it**, with a press, or with `Enter` when the arrows are on it, and says how
+many there are. The workspace of the repository on screen begins open and the other workspaces folded, each time the
+list is opened. *Other repositories* and *Recent* stay as they were left until hideGit ends. A folded heading has the
+dot when something in it is not committed. A search looks into the folded ones too, and the name of a workspace finds
+all that is in it. With a single group in the list nothing folds.
 
 **hideGit opens where it was left**: the repository that was on screen last, or the one before it if its folder is
 gone or no repository any more. Paths given on the command line open one each instead, in that order, and the last
@@ -435,10 +443,15 @@ which with a filter on is only those.
 - An untracked file shows what it holds, with every line as added. One over 20 MB is not read, and a
   symbolic link is not followed.
 - Everything that scrolls here, the files, a diff and a blame, has a thin bar over its edge while the pointer is over it.
-- The right button opens the file's menu: put it in the commit or leave it out, the ways to
-  [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
-  The row it was opened for stays lit.
-  What is staged survives a discard, so a file that is in the index whole has nothing to discard.
+- The right button opens the file's menu: put it in the commit or leave it out, ignore it, copy its path, whole or as
+  it is in the repository, the ways to [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace`
+  discards the open one. The row it was opened for stays lit. What is staged survives a discard, so a file that is in
+  the index whole has nothing to discard.
+- Ignoring adds a line at the end of the `.gitignore` at the top of the repository: for this file, for all that end
+  alike (`*.log`), or for every file of the name when it begins with a dot (`.DS_Store`). A new folder that is one row
+  is ignored as a folder. The name is written as what it is and never as a pattern, nothing is added for what is
+  ignored already, and there is no question first, because the line is a change like any other. A file that Git has
+  already is not ignored whatever `.gitignore` says, so it is off there and says why.
 - Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
   deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
   ignores. A renamed file gets its old name back.
@@ -619,8 +632,8 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
   halves and the buttons are in a second line. It is there before lines are picked too, so that picking them does
   not move them
 - The right button copies a line, its hunk, or the lines that are picked
-- The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
-  version has nothing to blame
+- The `⋯` of the file header blames the file, copies its path, whole or relative, and opens it elsewhere. A file with
+  no earlier version has nothing to blame
 - Blame names a commit once for the lines in a row that came with it: its hash, who made it and how long ago. In a pane
   under 540px it is the hash alone, and the rest is in its tooltip. The `×` goes back to the diff
 - A changed line has a checkbox in the margin, and a chosen one has it ticked and its number in the colour of
@@ -665,6 +678,8 @@ the file's menu, the command palette or the suggestions for a clean working dire
   it, the installed one is used when it is 2.39 or newer. A change applies to the next command
   ([ADR-0011](./adr/0011-a-git-of-our-own-in-reserve.md)).
 - Each program is started directly, with the absolute path as one argument. No shell reads it.
+- *Open with default program* is for files. It is off for one that could run, by its ending, and refuses one that is
+  marked as a program or is a link to one: a repository may come from anybody.
 - hideTerm is offered from the version after 0.1.17, the first that can be told where to start.
 
 ## Conflict resolver
