@@ -408,6 +408,7 @@ checkbox above them all does the same for every file shown, which with a filter 
 - **Conflicts come first**, because nothing else can be finished until they are resolved. They have no
   checkbox: staging one tells Git it is resolved. Opening one opens the
   [resolver](#conflict-resolver).
+  When nothing was open, the first of them is what a repository opens at.
 - **A file is one row**, though Git may keep two entries for it. A file that is staged in part has two
   different diffs — `HEAD` against the index, and the index against the working tree — and a switch over the
   diff goes between them. It opens on what is not staged, which is the part still to be decided.

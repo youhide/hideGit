@@ -52,6 +52,10 @@ pub struct Front {
     /// The open file has changes that can be thrown away.
     pub can_discard: bool,
     pub can_push: bool,
+    /// There is a remote to ask.
+    pub can_fetch: bool,
+    /// The branch follows one of a remote.
+    pub can_pull: bool,
     /// Something is in progress, with nothing left in conflict.
     pub can_continue: bool,
     /// There is room for the two columns of a diff.
@@ -76,6 +80,8 @@ impl Front {
             can_undo: repo.undoable().is_some(),
             can_discard: matches!(open, Some(Section::Unstaged | Section::Untracked)),
             can_push: repo.push_target().is_some(),
+            can_fetch: repo.default_remote().is_some(),
+            can_pull: repo.push_target().is_some_and(|to| !to.set_upstream),
             can_continue: goes_on && repo.status.conflicted.is_empty(),
             can_split: !app.diff_is_narrow,
         }
@@ -94,6 +100,8 @@ impl From<Option<usize>> for Front {
             can_undo: is_there,
             can_discard: is_there,
             can_push: is_there,
+            can_fetch: is_there,
+            can_pull: is_there,
             can_continue: is_there,
             can_split: is_there,
         }
@@ -196,14 +204,14 @@ pub const COMMANDS: &[Command] = &[
         title: "command.fetch",
         section: "section.remotes",
         chord: Some("Cmd+Shift+F"),
-        message: |front| repo(front, RepoMessage::FetchRequested),
+        message: |front| repo_if(front.can_fetch, front, RepoMessage::FetchRequested),
     },
     Command {
         id: "pull",
         title: "command.pull",
         section: "section.remotes",
         chord: Some("Cmd+Shift+P"),
-        message: |front| repo(front, RepoMessage::PullRequested),
+        message: |front| repo_if(front.can_pull, front, RepoMessage::PullRequested),
     },
     Command {
         id: "push",
@@ -367,7 +375,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::fixtures::app_with;
+    use crate::fixtures::{app_with, origin};
     use crate::state::{DetailPane, StagingRow};
 
     fn ids(app: &App) -> Vec<&'static str> {
@@ -388,7 +396,13 @@ mod tests {
         ] {
             assert!(!offered.contains(&id), "{id} has nothing to do");
         }
+        for id in ["fetch", "pull", "push"] {
+            assert!(!offered.contains(&id), "{id} has no remote to ask");
+        }
+        app.repos[0].remotes = vec![origin()];
+        let offered = ids(&app);
         assert!(offered.contains(&"fetch"));
+        assert!(!offered.contains(&"pull"), "the branch follows none yet");
 
         let repo = &mut app.repos[0];
         repo.status.untracked = vec![PathBuf::from("notes.txt")];

@@ -2020,6 +2020,7 @@ impl Hidegit {
             }
 
             RepoMessage::StatusLoaded(result) => {
+                let mut conflict = None;
                 match *result {
                     Ok(load) => {
                         // By path, and read before the status it is an index
@@ -2061,15 +2062,25 @@ impl Hidegit {
                                 *lines = std::mem::take(picked);
                             }
                             repo.detail = detail;
+                            // The resolver of a conflict is read when its row is selected.
+                            conflict = row.filter(|row| {
+                                let now = selected_path(repo).map(|(_, path)| path);
+                                row.section == Section::Conflicted
+                                    && now != was.map(|(_, path)| path)
+                            });
                         }
                     }
                     Err(error) => repo.detail = DetailPane::Failed(error),
                 }
-                if repo.reading_status.end() {
-                    let changed = RepoMessage::RepositoryChanged(Change::Worktree);
-                    return Task::done(Message::Repo(index, changed));
+                let mut next = Vec::new();
+                if let Some(row) = conflict {
+                    next.push(RepoMessage::StagingRowSelected(row));
                 }
-                Task::none()
+                if repo.reading_status.end() {
+                    next.push(RepoMessage::RepositoryChanged(Change::Worktree));
+                }
+                let next = next.into_iter();
+                Task::batch(next.map(|message| Task::done(Message::Repo(index, message))))
             }
 
             RepoMessage::DiscardSelectedRequested => {
@@ -7811,6 +7822,7 @@ mod tests {
         // The palette runs the same message the shortcut does rather than a
         // second implementation of the action.
         let mut app = app_with(1);
+        app.app.repos[0].remotes = vec![origin()];
         let _ = app.update(Message::PaletteRequested);
         let _ = app.update(Message::PaletteQueryChanged("fetch".to_owned()));
 
@@ -8633,6 +8645,44 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// The first new file was shown, below a banner that said to resolve the conflict.
+    #[test]
+    fn a_repository_in_the_middle_of_a_merge_opens_at_its_conflict() {
+        let mut app = app_with(3);
+        let _ = app.update(Message::Repo(
+            0,
+            RepoMessage::Selected(Selection::WorkingDirectory),
+        ));
+        let mut status = crate::fixtures::conflicted();
+        status.untracked = vec![PathBuf::from("brand-new.txt")];
+        let read = |status: &WorktreeStatus| {
+            let load = StatusLoad {
+                status: status.clone(),
+                staged: Diff::default(),
+                unstaged: Diff::default(),
+            };
+            Message::Repo(0, RepoMessage::StatusLoaded(Box::new(Ok(load))))
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let sent = |task: Task<Message>| match task.into_stream() {
+            Some(stream) => runtime.block_on(stream.collect::<Vec<_>>()).len(),
+            None => 0,
+        };
+        assert_eq!(
+            sent(app.update(read(&status))),
+            1,
+            "it asks for the resolver"
+        );
+        let open = Some((Section::Conflicted, PathBuf::from("shared.txt")));
+        assert_eq!(open_file(&app), open);
+        assert_eq!(
+            sent(app.update(read(&status))),
+            0,
+            "once, and not at every read"
+        );
+        assert_eq!(open_file(&app), open);
     }
 
     #[test]
