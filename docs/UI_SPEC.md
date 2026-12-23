@@ -410,6 +410,9 @@ checkbox above them all does the same for every file shown, which with a filter 
 - The right button opens the file's menu: stage, unstage, the ways to
   [open it elsewhere](#opening-things-elsewhere), and discard. `Cmd+Backspace` discards the open one.
   What is staged survives a discard, so a file that is staged whole has nothing to discard.
+- Discarding a new file deletes it, and Git has no copy. So its menu says *Delete…*, and the question says that it is
+  deleted and that Git cannot bring it back. A new folder that is one row goes with all that is in it, except what Git
+  ignores. A renamed file gets its old name back.
 - A submodule, and any other repository inside this one, has no discard: Git does not reach into it. Among
   several files it is left out, and the question says so.
 - Staging a repository that is not a submodule asks first, by itself and in "commit all". Git records the commit
@@ -498,7 +501,8 @@ No card is higher than the window. In a low one the list in it gets shorter, and
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
 This cannot be undone."* — never a generic "are you sure?". Its accept button carries the verb
-("Discard"), not "OK". Cancel comes first and unemphasised, because the safe choice should not be
+("Discard", or "Delete" for a file that is new), not "OK". New and changed files together are counted and named
+apart. Cancel comes first and unemphasised, because the safe choice should not be
 the one that takes aim. The accept button is red, except where nothing is lost: applying or reverting a merge, and
 staging a repository inside this one, are asked about because they do something else than one may think. While it is up it owns the keyboard: `Esc` cancels, `Enter` accepts, and
 nothing else reaches the screen behind it.
@@ -837,7 +841,7 @@ command palette, or from a control on screen.
 | `PageUp` / `PageDown` | Move by twenty |
 | `Tab` / `Shift+Tab` | Go through the controls, in the order they are drawn |
 | `Cmd+F` | Search commits — also a toolbar button, since a shortcut is how you use a thing you already know exists |
-| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard the selected changes" under `push` because the letters appear in order is worse than no match, and the list is short |
+| `Cmd+P` | Command palette. Substring match over the command titles, not fuzzy: a fuzzy match that puts "Discard changes or delete a new file" under `push` because the letters appear in order is worse than no match, and the list is short |
 | `G` then `W` | Go to Changes |
 | **Working directory** | |
 | `Space` | Stage / unstage the open file |

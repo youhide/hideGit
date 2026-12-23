@@ -143,6 +143,11 @@ impl ChangedFile {
     }
 }
 
+/// Whether this is a new folder, which is one entry with all that is in it.
+pub fn is_folder(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(std::path::is_separator)
+}
+
 /// The two halves of a file that is staged in part: what is not staged, and
 /// what is. Nothing for a file that has only one.
 pub fn halves(path: &Path, status: &WorktreeStatus) -> Option<(StagingRow, StagingRow)> {

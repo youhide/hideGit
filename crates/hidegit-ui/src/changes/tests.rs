@@ -57,6 +57,14 @@ impl Bench<'_> {
         })
     }
 
+    /// What the open menu has in it.
+    fn menu(&mut self) -> String {
+        self.view.read_with(self.cx, |view, cx| {
+            let menu = view.menu.as_ref().map(|(menu, _)| menu.read(cx));
+            format!("{menu:?}")
+        })
+    }
+
     fn type_in(&mut self, field: fn(&Changes) -> &Entity<TextField>, text: &str) {
         self.view.update_in(self.cx, |view, window, cx| {
             field(view).focus_handle(cx).focus(window, cx);
@@ -216,6 +224,9 @@ fn a_repository_of_its_own_is_not_offered_to_be_discarded(cx: &mut TestAppContex
 fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::changed());
     bench.press("change-1", MouseButton::Right);
+    // It is new, and Git has no copy of it.
+    let offered = bench.menu();
+    assert!(offered.contains("Delete…") && !offered.contains("Discard"));
     bench.cx.simulate_keystrokes("up enter");
     bench.cx.run_until_parked();
     assert!(matches!(
@@ -225,6 +236,9 @@ fn the_right_button_offers_to_discard_and_it_asks_first(cx: &mut TestAppContext)
     assert!(bench.model.read_with(bench.cx, |model, _| {
         model.state().app.confirming.is_some()
     }));
+    bench.press("change-2", MouseButton::Right);
+    let offered = bench.menu();
+    assert!(offered.contains("Discard changes…") && !offered.contains("Delete…"));
 }
 
 #[gpui::test]

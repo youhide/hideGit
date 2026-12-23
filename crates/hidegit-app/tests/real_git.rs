@@ -173,9 +173,53 @@ fn a_renamed_file_is_staged_unstaged_and_discarded_as_the_one_file_it_is() {
     assert_eq!(status(), " D old\n?? new");
 
     app.send(RepoMessage::DiscardRequested(vec![PathBuf::from("new")]));
+    let asked = app.app.app.confirming.as_ref().expect("a question");
+    assert!(
+        asked.body.starts_with("new will be old again"),
+        "{}",
+        asked.body
+    );
     app.confirm();
     app.until("it is as it was", |app| app.app.repos[0].status.is_clean());
     assert_eq!(repo.sh("git status --porcelain; ls"), "old\nother");
+}
+
+/// What the question says and what is done come from the same place, for every way
+/// a file can be new.
+#[test]
+fn a_discard_deletes_the_files_that_its_question_says_it_deletes() {
+    let repo = Repo::holding("echo 1 > changed && echo 1 > let-go && echo '*.log' > .gitignore");
+    repo.sh("echo 2 > changed && echo 1 > new && echo 1 > named && git add --intent-to-add named");
+    repo.sh("git rm -q --cached let-go");
+    repo.sh("mkdir -p folder/deep && echo 1 > folder/deep/x && echo 1 > folder/kept.log");
+    // New and staged: Git has the first version of it.
+    repo.sh("echo 1 > staged && git add staged && echo 2 > staged");
+    let there = |path: &str| repo.dir.path().join(path).exists();
+    let mut app = repo.opened();
+
+    for (path, file, deletes) in [
+        ("new", "new", true),
+        ("named", "named", true),
+        ("let-go", "let-go", true),
+        ("folder/", "folder/deep/x", true),
+        ("staged", "staged", false),
+        ("changed", "changed", false),
+    ] {
+        let row = app.repo().status.clone();
+        let rows = ChangedFile::all(&row);
+        assert!(rows.iter().any(|row| row.path == Path::new(path)), "{path}");
+        assert!(there(file), "{path}");
+        app.send(RepoMessage::DiscardRequested(vec![PathBuf::from(path)]));
+        let asked = app.app.app.confirming.as_ref().expect("a question");
+        let button = if deletes { "Delete" } else { "Discard" };
+        assert_eq!(asked.confirm_label, button, "{path}");
+        assert_eq!(asked.body.contains("will be deleted"), deletes, "{path}");
+        app.confirm();
+        app.until(path, |app| app.app.repos[0].status != row);
+        assert_eq!(there(file), !deletes, "{path}");
+    }
+    assert!(there("folder/kept.log"), "Git ignores it");
+    assert_eq!(repo.sh("cat staged changed"), "1\n1");
 }
 
 #[test]

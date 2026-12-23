@@ -283,7 +283,7 @@ pub const COMMANDS: &[Command] = &[
 /// The commands a query matches, in table order.
 ///
 /// Substring, case-insensitive, over the title as it is shown. Not fuzzy: a fuzzy match that
-/// puts "Discard the selected changes" under `push` because the letters appear
+/// puts "Discard changes or delete a new file" under `push` because the letters appear
 /// in order is worse than no match at all, and this list is fifteen rows, not
 /// fifteen hundred.
 pub fn matching(query: &str, front: impl Into<Front>, text: &Catalogue) -> Vec<&'static Command> {

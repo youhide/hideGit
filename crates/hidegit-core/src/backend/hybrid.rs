@@ -16,9 +16,9 @@ use super::overwrites::Plan;
 use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::model::{
-    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head,
-    LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages,
-    StashEntry, Stretch, Submodule, Worktree, WorktreeStatus, both_names,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff, Head, LogPage,
+    ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry,
+    Stretch, Submodule, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -897,16 +897,7 @@ impl GitBackend for HybridBackend {
         // A renamed file goes back to the name it had, and is not just deleted.
         let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
         let paths = both_names(&owned, &status.unstaged);
-        let is_new = |path: &Path| {
-            let change = status.unstaged.iter().find(|change| change.path == path);
-            match change.map(|change| &change.status) {
-                // The index has the file under the name it had before.
-                Some(ChangeStatus::Renamed { .. } | ChangeStatus::Copied { .. }) => true,
-                Some(_) => false,
-                // A folder that is new as a whole is one entry, and this may be in it.
-                None => status.untracked.iter().any(|new| path.starts_with(new)),
-            }
-        };
+        let is_new = |path: &Path| status.discarded(path) != Discarded::Restored;
         let (untracked, tracked): (Vec<&Path>, Vec<&Path>) = paths
             .iter()
             .map(PathBuf::as_path)

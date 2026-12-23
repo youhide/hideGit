@@ -208,6 +208,16 @@ fn picking_a_merge() -> Message {
     Message::Repo(0, RepoMessage::CherryPickRequested(merge))
 }
 
+/// New files go with it, and Git has none of them.
+fn deleting(paths: &[&str]) -> Hidegit {
+    let mut state = sample::changed();
+    let untracked = &mut state.app.repos[0].status.untracked;
+    untracked.insert(0, "docs/drafts/".into());
+    let paths = paths.iter().map(Into::into).collect();
+    let _ = state.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+    state
+}
+
 /// The longest question there is: it names files, and some have long names.
 fn confirming_files() -> Message {
     let to = sample::history(10).app.repos[0].graph.commits[0].id;
@@ -437,6 +447,12 @@ pub fn all() -> Vec<Screen> {
         ("whole-deleted", whole_deleted(), |_, _, _| {}),
         ("whole-renamed", whole_renamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
+        ("deleting", deleting(&["notes.txt"]), |_, _, _| {}),
+        (
+            "deleting-some",
+            deleting(&["docs/drafts/", "notes.txt", "src/graph.rs"]),
+            |_, _, _| {},
+        ),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
         ("confirming-merge", over(picking_a_merge()), |_, _, _| {}),
         ("confirming-failed", failed_meanwhile(), |_, _, _| {}),

@@ -10,7 +10,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task,
     Window, div, list, prelude::*, px,
 };
-use hidegit_app::changes::halves;
+use hidegit_app::changes::{halves, is_folder};
 use hidegit_app::diff::{self, Place, Row};
 use hidegit_app::format;
 use hidegit_app::i18n::Catalogue;
@@ -22,7 +22,7 @@ use hidegit_core::model::{
     ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, ObjectId,
 };
 
-use crate::changes::{is_folder, split};
+use crate::changes::split;
 use crate::code::{self, Line};
 use crate::components::{Accessible as _, Button, IconButton, Reads as _, Segmented};
 use crate::icons::{Icon, icon};

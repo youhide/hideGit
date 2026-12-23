@@ -14,8 +14,8 @@ use hidegit_core::ask::{self, Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
-    DiffTarget, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
-    both_names,
+    DiffTarget, Discarded, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec,
+    SubmoduleState, WorktreeStatus, both_names,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
@@ -34,6 +34,7 @@ use hidegit_forge::{NewPullRequest, WebTarget};
 
 use crate::areas::Below;
 use crate::asking::{self, AtTheWindow};
+use crate::changes::is_folder;
 use crate::i18n::Catalogue;
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
@@ -2141,16 +2142,17 @@ impl Hidegit {
                     }
                     return Task::none();
                 }
-                let mut body = describe_discard(&paths, &self.app.text);
+                let text = &self.app.text;
+                let (title, mut body, confirm) = describe_discard(&paths, &repo.status, text);
                 if !left.is_empty() {
-                    let files = some_of(&left, &self.app.text);
-                    let left = (self.app.text).fill("dialog.discard.nested", &[("files", &files)]);
+                    let files = some_of(&left, text);
+                    let left = text.fill("dialog.discard.nested", &[("files", &files)]);
                     body = format!("{body}\n\n{left}");
                 }
                 self.app.confirming = Some(Confirmation {
-                    title: self.app.text.get("dialog.discard.title").to_owned(),
+                    title,
                     body,
-                    confirm_label: self.app.text.get("dialog.discard.confirm").to_owned(),
+                    confirm_label: confirm,
                     action: Box::new(Message::Repo(index, RepoMessage::DiscardConfirmed(paths))),
                 });
                 Task::none()
@@ -5329,13 +5331,56 @@ fn ask_to_overwrite(files: &[PathBuf], text: &Catalogue, go: Message) -> Confirm
     }
 }
 
-/// Names what a discard will destroy, rather than asking "are you sure?".
-fn describe_discard(paths: &[PathBuf], text: &Catalogue) -> String {
-    match paths {
-        [one] => text.fill("dialog.discard.one", &[("path", &one.display())]),
+/// The title, the words and the button of the question that a discard asks. It
+/// names what goes, and tells a file that is deleted from one that goes back to
+/// what Git has of it.
+fn describe_discard(
+    paths: &[PathBuf],
+    status: &WorktreeStatus,
+    text: &Catalogue,
+) -> (String, String, String) {
+    let is_new = |path: &PathBuf| status.discarded(path) == Discarded::Deleted;
+    let (new, changed): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(is_new);
+
+    let new = (!new.is_empty()).then(|| {
+        let folders = new.iter().any(|path| is_folder(path));
+        let key = match (&new[..], folders) {
+            ([_], false) => "dialog.delete.one",
+            ([_], true) => "dialog.delete.folder",
+            (_, false) => "dialog.delete.many",
+            (_, true) => "dialog.delete.many-folders",
+        };
+        said_of(&new, key, text)
+    });
+    let changed = (!changed.is_empty()).then(|| match &changed[..] {
+        [one] => match status.discarded(one) {
+            Discarded::Renamed { from } => {
+                let names: [(&str, &dyn std::fmt::Display); 2] =
+                    [("path", &one.display()), ("from", &from.display())];
+                text.fill("dialog.discard.renamed", &names)
+            }
+            _ => said_of(&changed, "dialog.discard.one", text),
+        },
+        _ => said_of(&changed, "dialog.discard.many", text),
+    });
+
+    let (title, confirm) = match (&new, &changed) {
+        (None, _) => ("dialog.discard.title", "dialog.discard.confirm"),
+        (Some(_), None) => ("dialog.delete.title", "dialog.delete.confirm"),
+        (Some(_), Some(_)) => ("dialog.delete.mixed.title", "dialog.delete.mixed.confirm"),
+    };
+    let body: Vec<_> = new.into_iter().chain(changed).collect();
+    let say = |key| text.get(key).to_owned();
+    (say(title), body.join("\n\n"), say(confirm))
+}
+
+/// `key` about one file, or about several with how many and which.
+fn said_of(files: &[PathBuf], key: &str, text: &Catalogue) -> String {
+    match files {
+        [one] => text.fill(key, &[("path", &one.display())]),
         many => {
-            let lost = text.fill("dialog.discard.many", &[("count", &many.len())]);
-            format!("{lost}\n\n{}", some_of(many, text))
+            let said = text.fill(key, &[("count", &many.len())]);
+            format!("{said}\n\n{}", some_of(many, text))
         }
     }
 }
@@ -9452,6 +9497,50 @@ mod tests {
             confirmation.confirm_label, "Discard",
             "the button says what it does, not OK"
         );
+    }
+
+    /// Git has no copy of a new file, and the question said only that its changes
+    /// would be lost.
+    #[test]
+    fn a_new_file_is_said_to_be_deleted_and_not_only_changed() {
+        let changed = |path: &str| hidegit_core::model::FileChange {
+            path: path.into(),
+            status: ChangeStatus::Modified,
+        };
+        let asked = |paths: &[&str]| {
+            let mut app = app_with(1);
+            let status = &mut app.app.repos[0].status;
+            status.untracked = vec!["new.txt".into(), "other.txt".into(), "folder/".into()];
+            status.unstaged = vec![changed("changed.txt"), changed("too.txt")];
+            let paths = paths.iter().map(PathBuf::from).collect();
+            let _ = app.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+            let asked = app.app.confirming.take().expect("a question");
+            (asked.title, asked.body, asked.confirm_label)
+        };
+
+        let (title, body, button) = asked(&["new.txt"]);
+        assert_eq!((&*title, &*button), ("Delete for good?", "Delete"));
+        assert_eq!(
+            body,
+            "The new file new.txt will be deleted, and Git cannot bring it back."
+        );
+        let (_, body, button) = asked(&["folder/"]);
+        assert!(body.contains("new folder folder/ will be deleted with all that is in it"));
+        assert_eq!(button, "Delete");
+        let (_, body, button) = asked(&["new.txt", "other.txt"]);
+        assert!(body.starts_with("2 new files will be deleted"), "{body}");
+        assert!(body.ends_with("new.txt\nother.txt"), "{body}");
+        assert_eq!(button, "Delete");
+        let (_, body, _) = asked(&["new.txt", "folder/"]);
+        assert!(body.starts_with("2 new files and folders will"), "{body}");
+
+        let all = ["changed.txt", "new.txt", "other.txt", "too.txt"];
+        let (title, body, button) = asked(&all);
+        let (new, old) = body.split_once("\n\nChanges to 2 files").expect(&body);
+        assert!(new.starts_with("2 new files") && new.ends_with("new.txt\nother.txt"));
+        assert!(old.ends_with("changed.txt\ntoo.txt"), "{old}");
+        assert!(title.contains("Discard") && title.contains("delete"));
+        assert_eq!(button, "Discard and delete");
     }
 
     #[test]

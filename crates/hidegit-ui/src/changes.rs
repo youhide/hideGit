@@ -10,11 +10,11 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of, by_area};
-use hidegit_app::changes::{ChangedFile, Commit, Staged, What, staged_of};
+use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_of};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
-use hidegit_core::model::ChangeStatus;
+use hidegit_core::model::{ChangeStatus, Discarded};
 
 use crate::areas::{Areas, Of, heading};
 use crate::bar::sends;
@@ -261,7 +261,14 @@ impl Changes {
         .off(why("menu.why.not-staged", file.staged == Staged::Nothing));
         // What is staged survives a discard, so a file that is staged whole has
         // nothing to lose here.
-        let discard = item("changes.discard", RepoMessage::DiscardRequested(paths))
+        let is_new = self
+            .repo(cx)
+            .is_some_and(|repo| repo.status.discarded(&file.path) == Discarded::Deleted);
+        let discard = match is_new {
+            true => "changes.delete",
+            false => "changes.discard",
+        };
+        let discard = item(discard, RepoMessage::DiscardRequested(paths))
             .icon(Icon::Trash)
             .danger()
             .off(why("menu.why.staged", whole));
@@ -713,11 +720,6 @@ pub(crate) fn what_happened(what: &What, text: &Catalogue) -> String {
         }
     };
     text.get(key).to_owned()
-}
-
-/// Whether this is a new folder, which is one entry with all that is in it.
-pub(crate) fn is_folder(path: &Path) -> bool {
-    path.to_string_lossy().ends_with(std::path::is_separator)
 }
 
 /// A path as its folder, with the slash, and its name.
