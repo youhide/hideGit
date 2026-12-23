@@ -13,7 +13,7 @@ use hidegit_app::state::{App as State, CommandPalette, Search};
 use hidegit_core::ops::SearchField;
 
 use super::{Layer, Layers, ending_in_half, off_the_corner, room};
-use crate::components::{Accessible as _, Reads as _, caption, heard, marked};
+use crate::components::{Accessible as _, Cut, Reads as _, caption, heard, marked};
 use crate::scroll;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
@@ -176,11 +176,9 @@ impl Layers {
                         }
                     }))
                     .child(
-                        div()
+                        Cut::new("title", text.get(command.title).to_owned())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(text.get(command.title).to_owned()),
+                            .min_w_0(),
                     )
                     .children(chord.map(|chord| {
                         div()
@@ -288,14 +286,11 @@ impl Layers {
         let hit = search.results.hits.get(at)?;
         let commit = &hit.commit;
         let id = commit.id;
+        let where_found = text.get(where_found(hit.field)).to_owned();
         let chosen = at == search.selected && search.marked().is_some();
-        let small = |width: f32| {
-            div()
-                .flex_none()
-                .w(px(width))
-                .truncate()
-                .text_xs()
-                .text_color(theme.muted)
+        let small = |id: &'static str, width: f32, words: String| {
+            let cell = Cut::new(id, words).flex_none().w(px(width));
+            cell.text_xs().text_color(theme.muted)
         };
         let row = div()
             .id(("hit", at))
@@ -320,18 +315,16 @@ impl Layers {
                     this.send(go, window, cx);
                 }
             }))
-            .child(small(58.).font_family(MONOSPACE).child(id.short(7)))
+            .child(small("hash", 58., id.short(7)).font_family(MONOSPACE))
             .child(
-                div()
+                Cut::new("summary", commit.summary.clone())
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(commit.summary.clone()),
+                    .min_w_0(),
             )
             // Why it is in the list, which its summary may not show.
-            .child(small(92.).child(text.get(where_found(hit.field)).to_owned()))
-            .child(small(100.).child(commit.author.name.clone()))
-            .child(small(54.).child(relative_time(commit.time, text)));
+            .child(small("field", 92., where_found))
+            .child(small("author", 100., commit.author.name.clone()))
+            .child(small("age", 54., relative_time(commit.time, text)));
         Some(row.into_any_element())
     }
 }

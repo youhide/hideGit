@@ -21,7 +21,7 @@ use hidegit_app::state::{OpenRepo, ROW_HEIGHT, Selection};
 use hidegit_core::model::{Commit, Head, ObjectId, RefKind, RefName};
 
 use crate::areas::{Areas, Of};
-use crate::components::{IconButton, Reads as _, Tooltip, caption};
+use crate::components::{Cut, IconButton, Reads as _, Tooltip, caption};
 use crate::graph::{self, Band, Columns};
 use crate::icons::{Icon, icon};
 use crate::letters::{Letters, Style};
@@ -315,7 +315,7 @@ impl History {
             .flex()
             .flex_col()
             .justify_center()
-            .child(div().truncate().child(commit.summary.clone()))
+            .child(Cut::new(("summary", at), commit.summary.clone()))
             .child(
                 div()
                     .flex()
@@ -324,7 +324,7 @@ impl History {
                     .text_xs()
                     .text_color(theme.muted)
                     .children(self.refs(at, commit, repo, form, cx))
-                    .child(div().flex_1().min_w_0().truncate().child(by)),
+                    .child(Cut::new(("by", at), by).flex_1().min_w_0()),
             )
     }
 
@@ -350,11 +350,9 @@ impl History {
                     .gap_1p5()
                     .children(self.refs(at, commit, repo, form, cx))
                     .child(
-                        div()
+                        Cut::new(("summary", at), commit.summary.clone())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(commit.summary.clone()),
+                            .min_w_0(),
                     ),
             )
             // Painted for every row at once: see `columns`.
