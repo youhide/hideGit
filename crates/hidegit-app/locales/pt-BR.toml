@@ -245,6 +245,7 @@
 "toast.submodule-stuck.body" = "O git não relatou erro, mas {path} ainda não está no commit registrado no superprojeto."
 "toast.detached.title" = "Com o HEAD detached, não há branch para merge ou rebase"
 "toast.detached.body" = "Faça checkout de uma branch primeiro."
+"toast.drop-busy.title" = "Agora não dá para fazer merge nem rebase"
 "toast.neither-branch.title" = "A branch atual não é {source} nem {target}, então não há como fazer merge ou rebase"
 "toast.neither-branch.body" = "Faça checkout de {source} ou de {target} primeiro."
 "toast.not-again.title" = "{path} não foi aberto"

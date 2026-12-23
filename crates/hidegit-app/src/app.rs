@@ -2829,15 +2829,18 @@ impl Hidegit {
             RepoMessage::CommitActionsRequested(id) => {
                 // Every one of these moves or rewrites history, and none of them
                 // is legal while an operation already owns HEAD.
-                if repo.state.is_in_progress() {
-                    return Task::none();
-                }
-                self.app.sheet = Some(commit_sheet(index, id, &self.app.text));
+                let why = "menu.why.in-progress";
+                let why = repo.state.is_in_progress().then(|| self.app.text.get(why));
+                self.app.sheet = Some(commit_sheet(index, id, &self.app.text).off(why));
                 Task::none()
             }
 
             RepoMessage::BranchDropped { source, target } => {
+                // Before the rest: a rebase has no branch checked out either, and that
+                // is not what somebody has to do something about.
                 if repo.state.is_in_progress() {
+                    self.app
+                        .note("toast.drop-busy.title", "commit.blocked.in-progress", &[]);
                     return Task::none();
                 }
 
@@ -5533,7 +5536,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_mid_operation_is_ignored() {
+    fn a_drop_mid_operation_says_what_is_in_the_way() {
         let mut app = app_with_branches();
         {
             let repo = app.app.repos.get_mut(0).unwrap();
@@ -5550,6 +5553,8 @@ mod tests {
 
         // A rebase owns HEAD until it is finished or aborted.
         assert!(app.app.sheet.is_none());
+        let said: Vec<_> = app.app.toasts.iter().map(|toast| &toast.advice).collect();
+        assert_eq!(said, [app.app.text.get("commit.blocked.in-progress")]);
     }
 
     #[test]
@@ -5740,7 +5745,7 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_mid_operation_offers_no_history_actions() {
+    fn a_commit_mid_operation_says_why_it_offers_nothing() {
         // A merge or rebase owns HEAD until it is finished or aborted, and every
         // action on the sheet moves it.
         let mut app = app_with(3);
@@ -5752,7 +5757,18 @@ mod tests {
 
         let _ = app.update(Message::Repo(0, RepoMessage::CommitActionsRequested(id)));
 
-        assert!(app.app.sheet.is_none());
+        let why = app.app.text.get("menu.why.in-progress").to_owned();
+        let sheet = sheet_of(&app);
+        assert_eq!(sheet.items.len(), 5);
+        assert!(
+            sheet
+                .items
+                .iter()
+                .all(|item| item.off.as_ref() == Some(&why))
+        );
+
+        let _ = app.update(Message::SheetStepped(1));
+        assert_eq!(sheet_of(&app).selected, None, "there is nothing to choose");
     }
 
     #[test]
@@ -8288,6 +8304,22 @@ mod tests {
 
         let _ = app.update(Message::SheetStepped(1));
         assert_eq!(sheet_of(&app).selected, Some(0));
+    }
+
+    #[test]
+    fn the_arrows_pass_over_a_row_that_is_off() {
+        let mut app = app_with(3);
+        open_sheet(&mut app);
+        let sheet = app.app.sheet.as_mut().expect("a sheet is open");
+        sheet.items[1].off = Some("not now".to_owned());
+
+        let _ = app.update(Message::SheetStepped(1));
+        let _ = app.update(Message::SheetStepped(1));
+        assert_eq!(sheet_of(&app).selected, Some(2));
+
+        let sheet = app.app.sheet.as_mut().expect("a sheet is open");
+        sheet.selected = Some(1);
+        assert!(sheet.chosen().is_none());
     }
 
     #[test]

@@ -451,7 +451,8 @@ How the lanes are laid out and drawn is in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md).
   A tag cannot be dragged: nothing merges or rebases onto one.
 - A commit's menu has cherry-pick, revert and the three resets, each under its own name: the difference
   between them is the difference between keeping work and losing it. A merge is picked or reverted against its
-  first parent, and that is asked first.
+  first parent, and that is asked first. While a merge or a rebase is in progress the menu opens with all of it off
+  and the reason beside each, because every one of them moves `HEAD`.
 
 **The scrollbar is draggable, and it takes the click before the rows do.** A strip wider than the bar it
 draws answers to a press — an 8px target is one people miss, and missing it would select a commit. Dragging
@@ -1181,3 +1182,4 @@ Three things fall out of that:
 - Dropping between two branches neither of which is checked out says so rather than checking one out
   silently. Tags are not draggable at all: no operation merges or rebases onto one, and offering the
   gesture would promise it.
+- While a merge or a rebase is in progress no menu opens, and a note says to finish or abort that first.

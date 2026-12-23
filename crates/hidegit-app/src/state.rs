@@ -326,6 +326,8 @@ pub struct SheetItem {
     /// Rendered distinctly, per `UI_SPEC.md`: destructive actions must not look
     /// like the rest.
     pub destructive: bool,
+    /// Why it cannot be chosen now. It is shown all the same, with this beside it.
+    pub off: Option<String>,
 }
 
 impl ActionSheet {
@@ -341,16 +343,20 @@ impl ActionSheet {
     ///
     /// From nothing selected, down lands on the first row and up on the last —
     /// which is what every menu does, and what a hand reaching for the arrow
-    /// keys expects.
+    /// keys expects. Only rows that can be chosen count.
     pub fn step(&mut self, delta: i32) {
-        if self.items.is_empty() {
+        let rows = self.items.iter().enumerate();
+        let on = rows.filter_map(|(at, item)| item.off.is_none().then_some(at));
+        let on: Vec<usize> = on.collect();
+        if on.is_empty() {
             return;
         }
-        let len = self.items.len() as i32;
-        self.selected = Some(match self.selected {
-            None if delta > 0 => 0,
-            None => (len - 1) as usize,
-            Some(at) => (((at as i32 + delta) % len + len) % len) as usize,
+        let len = on.len() as i32;
+        let now = on.iter().position(|at| Some(*at) == self.selected);
+        self.selected = Some(match now {
+            None if delta > 0 => on[0],
+            None => on[on.len() - 1],
+            Some(at) => on[(at as i32 + delta).rem_euclid(len) as usize],
         });
     }
 
@@ -358,7 +364,17 @@ impl ActionSheet {
     pub fn chosen(&self) -> Option<Message> {
         self.items
             .get(self.selected?)
+            .filter(|item| item.off.is_none())
             .map(|item| item.message.clone())
+    }
+
+    /// Turns every row off if there is a reason for it.
+    #[must_use]
+    pub fn off(mut self, why: Option<&str>) -> Self {
+        for item in &mut self.items {
+            item.off = why.map(str::to_owned);
+        }
+        self
     }
 
     pub fn item(mut self, label: impl Into<String>, message: Message) -> Self {
@@ -366,6 +382,7 @@ impl ActionSheet {
             label: label.into(),
             message,
             destructive: false,
+            off: None,
         });
         self
     }
@@ -375,6 +392,7 @@ impl ActionSheet {
             label: label.into(),
             message,
             destructive: true,
+            off: None,
         });
         self
     }

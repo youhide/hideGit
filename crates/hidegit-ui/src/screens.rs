@@ -44,6 +44,14 @@ fn over(message: Message) -> Hidegit {
     state
 }
 
+/// The same while a merge is not finished, when much of it is off.
+fn merging_with(message: Message) -> Hidegit {
+    let mut state = sample::history(2_000);
+    state.app.repos[0].state = RepoState::Merging;
+    let _ = state.update(message);
+    state
+}
+
 pub fn in_portuguese(mut state: Hidegit) -> Hidegit {
     state.app.text = Catalogue::for_locale("pt-BR");
     state
@@ -195,6 +203,11 @@ fn searching() -> Message {
 fn actions() -> Message {
     let commit = sample::history(10).app.repos[0].graph.commits[0].id;
     Message::Repo(0, RepoMessage::CommitActionsRequested(commit))
+}
+
+fn dropping() -> Message {
+    let [source, target] = ["main", "feature/graph"].map(str::to_owned);
+    Message::Repo(0, RepoMessage::BranchDropped { source, target })
 }
 
 fn confirming() -> Message {
@@ -470,6 +483,8 @@ pub fn all() -> Vec<Screen> {
         ("searching", over(searching()), |_, _, _| {}),
         ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),
         ("commit-menu", over(actions()), |_, _, _| {}),
+        ("commit-menu-off", merging_with(actions()), |_, _, _| {}),
+        ("drop-off", merging_with(dropping()), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
         }),

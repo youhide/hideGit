@@ -512,7 +512,8 @@ impl Layers {
             let entry = MenuItem::new(item.label, move |window, cx| {
                 let chosen = Message::SheetChosen(Box::new(item.message.clone()));
                 model.update(cx, |model, cx| model.send(chosen, window, cx));
-            });
+            })
+            .off(item.off);
             menu.item(if item.destructive {
                 entry.danger()
             } else {
