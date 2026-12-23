@@ -6,7 +6,7 @@ use std::fmt::Display;
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, FocusHandle,
     FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Stateful,
-    Subscription, TextRun, Window, div, prelude::*, px,
+    Subscription, TextRun, Window, deferred, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -31,7 +31,7 @@ use crate::diff::DiffView;
 use crate::history::History;
 use crate::icons::{Icon, icon};
 use crate::keys;
-use crate::layers::Layers;
+use crate::layers::{self, Layers};
 use crate::model::Model;
 use crate::motion;
 use crate::outside;
@@ -43,6 +43,8 @@ use crate::workspace;
 /// Twelve lines or so: enough for a refused push in full, and short of a toast
 /// that covers the window it reports on.
 const TOAST_DETAILS: f32 = 180.;
+/// How high a line of its title is.
+const TOAST_LINE: f32 = 22.;
 
 /// How wide the column has to be for these words side by side.
 fn room_for(words: &[String], window: &Window) -> f32 {
@@ -730,6 +732,7 @@ impl Shell {
             if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
+                let button = button.copies(text.get("copied").to_owned());
                 let button = button.on_click(move |_, window, cx| copy(window, cx));
                 // The one to press is the last.
                 let retry = toast.offers.contains(&Offer::Retry);
@@ -757,15 +760,26 @@ impl Shell {
                         .flex()
                         .items_start()
                         .gap_2()
-                        .child(div().pt(px(2.)).child(icon(kind, px(14.), color)))
+                        .line_height(px(TOAST_LINE))
+                        // Both are level with the first line of the title.
+                        .child(
+                            div()
+                                .h(px(TOAST_LINE))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .child(icon(kind, px(14.), color)),
+                        )
                         .child(div().flex_1().min_w_0().child(toast.summary.clone()))
                         .child(
-                            IconButton::new(
-                                ("toast-dismiss", id),
-                                Icon::Close,
-                                text.get("toast.dismiss").to_owned(),
-                            )
-                            .on_click(move |_, window, cx| dismiss(window, cx)),
+                            div().flex_none().my(px((TOAST_LINE - 28.) / 2.)).child(
+                                IconButton::new(
+                                    ("toast-dismiss", id),
+                                    Icon::Close,
+                                    text.get("toast.dismiss").to_owned(),
+                                )
+                                .on_click(move |_, window, cx| dismiss(window, cx)),
+                            ),
                         ),
                 )
                 // Under the title, both of them.
@@ -807,30 +821,35 @@ impl Shell {
                 });
             motion::arrives(("toast-shown", id), 8., card)
         };
-        Some(
-            div()
-                .absolute()
-                .top(px(crate::bar::HEIGHT + 8.))
-                .bottom_4()
-                .right_4()
-                .w(px(400.))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .text_sm()
-                // Under the bar at the most. The newest is first, so that it is what
-                // shows when they are more than the window holds.
-                .child(
-                    div()
-                        .id("toasts")
-                        .max_h_full()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(state.toasts.iter().rev().map(toast)),
-                ),
-        )
+        let is_covered = layers::covers(self.model.read(cx).state());
+        let toasts = div()
+            .absolute()
+            .top(px(crate::bar::HEIGHT + 8.))
+            .bottom_4()
+            .right_4()
+            .w(px(400.))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .text_sm()
+            // Under the bar at the most. The newest is first, so that it is what
+            // shows when they are more than the window holds.
+            .child(
+                div()
+                    .id("toasts")
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    // The keyboard stays with a question that waits for Escape.
+                    .when(is_covered, |toasts| {
+                        toasts.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    })
+                    .children(state.toasts.iter().rev().map(toast)),
+            );
+        // Also over a dialog, or nothing could be done about them until it is closed.
+        Some(deferred(toasts).priority(layers::PRIORITY + 1))
     }
 }
 

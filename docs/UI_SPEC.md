@@ -492,7 +492,8 @@ Subject and description are separate fields; `Enter` in the subject commits, as 
 ## Layers over the window
 
 A question, a prompt, a menu or a panel that finds something. The topmost one has the keyboard, `Tab` stays
-inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing.
+inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing: one that
+comes while a question is up can be read and pressed, and the question keeps the keyboard.
 No card is higher than the window. In a low one the list in it gets shorter, and its title and its buttons stay.
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
@@ -1127,6 +1128,7 @@ where there are more.
 fixes them. Unexpected errors become a toast with a **Copy details** action containing the argument
 vector and Git's own stderr — or, for a forge failure, the provider's own message. Git's error
 messages are good; hideGit shows them rather than paraphrasing. Copying does not dismiss the toast.
+A button that copies says **Copied** for two seconds, because nothing else shows it.
 
 **Empty states** carry the next action, not just an absence. With no repository open: open or clone one. The recent
 ones are in the bar. With nothing to commit: [what applies to the branch](#changes). With no pull requests: the

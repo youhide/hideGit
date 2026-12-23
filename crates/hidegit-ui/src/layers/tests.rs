@@ -451,6 +451,7 @@ fn the_device_code_can_be_copied_and_closing_it_cancels_nothing(cx: &mut TestApp
     bench.click("device-copy");
     let copied = bench.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("WDJB-MJHT"));
+    assert!(bench.drawn("device-copy-copied"), "and says so");
     bench.click("device-open");
     assert!(matches!(bench.last(), Message::OpenUrl(url) if url.ends_with("/device")));
     bench.keys("escape");

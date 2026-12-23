@@ -237,6 +237,13 @@ fn noting() -> Hidegit {
     state
 }
 
+/// A push that failed while a question is up.
+fn failed_meanwhile() -> Hidegit {
+    let mut state = not_let_in();
+    let _ = state.update(confirming());
+    state
+}
+
 /// An update that did not arrive, with as many buttons as a toast can have.
 fn not_updated() -> Hidegit {
     let mut state = in_portuguese(sample::history(2_000));
@@ -432,6 +439,7 @@ pub fn all() -> Vec<Screen> {
         ("confirming", over(confirming()), |_, _, _| {}),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
         ("confirming-merge", over(picking_a_merge()), |_, _, _| {}),
+        ("confirming-failed", failed_meanwhile(), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
         ("not-updated", not_updated(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),

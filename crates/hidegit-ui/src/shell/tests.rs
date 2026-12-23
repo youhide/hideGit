@@ -232,6 +232,22 @@ fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContex
     assert_eq!(width, px(Layout::SIDEBAR));
 }
 
+/// It was dimmed behind the question, and could be read and pressed only after that.
+#[gpui::test]
+fn a_toast_can_be_pressed_while_a_question_is_up(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    let paths = vec!["README.md".into()];
+    let _ = state.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+    state.app.note("toast.lfs.title", "toast.lfs.body", &[]).id = 1;
+    let mut bench = bench(cx, state);
+    bench.click("toast-dismiss-1");
+    assert!(!bench.drawn("toast-1"));
+    // The question has the keyboard as before.
+    assert!(bench.drawn("layer"));
+    crate::press_keys(bench.cx, "escape");
+    assert!(!bench.drawn("layer"));
+}
+
 #[gpui::test]
 fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut state = sample::repository();
@@ -246,6 +262,7 @@ fn a_toast_is_copied_and_dismissed(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     bench.click("toast-copy-7");
     assert!(matches!(bench.last(), Message::ToastCopied(7)));
+    assert!(bench.drawn("toast-copy-7-copied"), "and says so");
     bench.click("toast-dismiss-7");
     assert!(!bench.drawn("toast-7"));
 }

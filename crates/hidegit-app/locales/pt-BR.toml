@@ -658,7 +658,7 @@
 "banner.continue" = "Continuar"
 "banner.skip" = "Pular este commit"
 "banner.abort" = "Abortar…"
-"toast.copy" = "Copiar detalhes"
+"toast.copy" = "Copiar"
 "toast.dismiss" = "Fechar"
 "welcome.tagline" = "Abra um repositório para começar."
 "welcome.open" = "Abrir um repositório…"
