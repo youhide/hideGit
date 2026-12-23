@@ -46,27 +46,28 @@ const TOAST_DETAILS: f32 = 180.;
 /// How high a line of its title is.
 const TOAST_LINE: f32 = 22.;
 
-/// How wide the column has to be for these words side by side.
-fn room_for(words: &[String], window: &Window) -> f32 {
+/// How wide a word is on a control.
+pub(crate) fn wide(word: &str, weight: FontWeight, window: &Window) -> f32 {
     let style = window.text_style();
     let mut font = style.font();
-    // The one that is chosen, which can be any of them.
-    font.weight = FontWeight::SEMIBOLD;
-    let size = window.rem_size() * 0.75;
-    let wide = |word: &String| {
-        let run = TextRun {
-            len: word.len(),
-            font: font.clone(),
-            color: style.color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = window
-            .text_system()
-            .shape_line(word.clone().into(), size, &[run], None);
-        f32::from(line.width)
+    font.weight = weight;
+    let run = TextRun {
+        len: word.len(),
+        font,
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
     };
+    let (word, size) = (word.to_owned().into(), window.rem_size() * 0.75);
+    let line = window.text_system().shape_line(word, size, &[run], None);
+    f32::from(line.width)
+}
+
+/// How wide the column has to be for these words side by side.
+fn room_for(words: &[String], window: &Window) -> f32 {
+    // The one that is chosen has these letters, and that can be any of them.
+    let wide = |word: &String| wide(word, FontWeight::SEMIBOLD, window);
     // The column's edges and the control's, and those of each word.
     26. + words.iter().map(|word| wide(word) + 20.).sum::<f32>()
 }

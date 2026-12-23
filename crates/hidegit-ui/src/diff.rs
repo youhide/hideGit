@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use gpui::{
     AccessibleAction, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity,
-    Focusable as _, Hsla, Image, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful, Subscription, Task,
-    Window, div, list, prelude::*, px,
+    Focusable as _, FontWeight, Hsla, Image, IntoElement, ListAlignment, ListOffset, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Role, Stateful,
+    Subscription, Task, Window, div, list, prelude::*, px,
 };
 use hidegit_app::changes::{halves, is_folder};
 use hidegit_app::diff::{self, Place, Row};
@@ -31,7 +31,11 @@ use crate::model::Model;
 use crate::motion;
 use crate::outside;
 use crate::pictures::{framed, image};
+use crate::shell::wide;
 use crate::theme::{ActiveTheme, CODE, CODE_LINE, MONOSPACE, Theme};
+
+/// How much room the name of the file has at least beside what can be done with it.
+const NAME: f32 = 170.;
 
 /// The line numbers and the text of one side of a side-by-side diff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -635,6 +639,7 @@ impl DiffView {
         status: Option<&ChangeStatus>,
         repo: &OpenRepo,
         text: &Catalogue,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -654,11 +659,29 @@ impl DiffView {
             Some(Selection::WorkingDirectory) => halves(path, &repo.status),
             _ => None,
         };
+        let both = [text.get("diff.unstaged"), text.get("diff.staged")].map(str::to_owned);
+        let is_below = {
+            let choice = halves.map(|_| {
+                let wide = |word| wide(word, FontWeight::SEMIBOLD, window) + 26.;
+                18. + both.iter().map(|word| wide(word)).sum::<f32>()
+            });
+            let button = |word: &String| wide(word, FontWeight::NORMAL, window) + 34.;
+            // With lines picked and without, or the lines would move while they are.
+            let changed = if self.can_pick() { added + removed } else { 0 };
+            let buttons = [0, changed].map(|picked| {
+                let labels = action_labels(&repo.detail, picked, text);
+                labels.iter().map(button).sum::<f32>()
+            });
+            let buttons = buttons[0].max(buttons[1]);
+            // Its edges, and the two buttons without words.
+            let needed = 24. + NAME + 72. + choice.unwrap_or_default() + buttons;
+            buttons > 0. && self.room(repo, window, cx) < needed
+        };
         let switch = halves.map(|(unstaged, staged)| {
             let model = self.model.clone();
             Segmented::new(
                 "half",
-                [text.get("diff.unstaged"), text.get("diff.staged")].map(str::to_owned),
+                both,
                 usize::from(self.section == Some(Section::Staged)),
                 move |half, window, cx| {
                     let row = if half == 0 { unstaged } else { staged };
@@ -694,48 +717,57 @@ impl DiffView {
                 });
             });
 
-        div()
-            .debug_selector(|| "diff-header".into())
-            .flex_none()
-            .min_h(px(44.))
-            .px_3()
+        let name = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap_2()
                     .child(
                         div()
+                            .flex_shrink(1.)
                             .min_w_0()
-                            .flex()
-                            .child(
-                                div()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(theme.muted)
-                                    .child(before),
-                            )
-                            .child(div().flex_none().max_w_full().truncate().child(name))
-                            .id("diff-path")
-                            .role(Role::Heading)
-                            .aria_label(whole_path),
+                            .truncate()
+                            .text_color(theme.muted)
+                            .child(before),
                     )
-                    .when(added + removed > 0, |line| {
-                        line.child(changes(added, removed, text, theme))
-                    }),
+                    .child(div().flex_none().max_w_full().truncate().child(name))
+                    .debug_selector(|| "diff-path".into())
+                    .id("diff-path")
+                    .role(Role::Heading)
+                    .aria_label(whole_path),
             )
-            .children(switch)
-            .children(self.file_actions(path, repo, text))
-            .when(!self.rows.is_empty(), |header| header.child(mode))
-            .child(more)
+            .when(added + removed > 0, |line| {
+                line.child(changes(added, removed, text, theme))
+            });
+        let actions = self.file_actions(path, repo, text);
+        let mode = (!self.rows.is_empty()).then_some(mode);
+        let line = || div().flex().items_center().gap_2();
+        let header = div()
+            .debug_selector(|| "diff-header".into())
+            .flex_none()
+            .px_3()
+            .border_b_1()
+            .border_color(theme.border);
+        if is_below {
+            let actions = line().flex_wrap().justify_end().ml_auto().children(actions);
+            let below = line().flex_wrap().pb_2().children(switch).child(actions);
+            let first = line().h(px(40.)).child(name).children(mode).child(more);
+            return header.child(first).child(below);
+        }
+        header.min_h(px(44.)).flex().items_center().child(
+            line()
+                .w_full()
+                .child(name)
+                .children(switch)
+                .children(actions)
+                .children(mode)
+                .child(more),
+        )
     }
 
     /// Whose file it is and what it is called, and the way back to the table.
@@ -826,6 +858,16 @@ impl DiffView {
             )
     }
 
+    /// How wide it is. Worked out and not measured, so that it is right at once when
+    /// the window or a divider changes it.
+    fn room(&self, repo: &OpenRepo, window: &Window, cx: &App) -> f32 {
+        let layout = &self.model.read(cx).state().app.layout;
+        let window = f32::from(window.viewport_size().width);
+        let is_beside_files = !self.is_task && matches!(repo.detail, DetailPane::Commit { .. });
+        let files = if is_beside_files { layout.files() } else { 0. };
+        window - layout.sidebar() - files - 2.
+    }
+
     /// Stage, unstage and discard, for the lines picked or else for the file.
     fn file_actions(&self, path: &Path, repo: &OpenRepo, text: &Catalogue) -> Vec<Button> {
         let DetailPane::WorkingDirectory {
@@ -836,54 +878,55 @@ impl DiffView {
         else {
             return Vec::new();
         };
-        let button = |id: &'static str, label: String, message: RepoMessage| {
-            let model = self.model.clone();
-            Button::new(id, label)
-                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx))
-        };
-        let count = lines.len();
-        let counted = |one, other| {
-            let key = if count == 1 { one } else { other };
-            text.fill(key, &[("count", &count)])
-        };
-        let picked = RepoMessage::SelectedLinesStageRequested;
         let paths = vec![path.to_path_buf()];
-        match (row.section, count) {
-            (Section::Conflicted, _) => vec![],
-            (Section::Staged, 0) => vec![button(
-                "stage-file",
-                text.get("diff.unstage-file").to_owned(),
-                RepoMessage::UnstageRequested(paths),
-            )],
-            (_, 0) => vec![button(
-                "stage-file",
-                text.get("diff.stage-file").to_owned(),
-                RepoMessage::StageRequested(paths),
-            )],
-            (Section::Staged, _) => vec![button(
-                "stage-lines",
-                counted("diff.unstage-lines.one", "diff.unstage-lines.other"),
-                picked,
-            )],
+        let does = match (row.section, lines.len()) {
+            (Section::Staged, 0) => vec![("stage-file", RepoMessage::UnstageRequested(paths))],
+            (_, 0) => vec![("stage-file", RepoMessage::StageRequested(paths))],
+            (Section::Staged, _) => vec![("stage-lines", RepoMessage::SelectedLinesStageRequested)],
             _ => vec![
-                button(
-                    "discard-lines",
-                    counted("diff.discard-lines.one", "diff.discard-lines.other"),
-                    RepoMessage::SelectedLinesDiscardRequested,
-                )
-                .quiet(),
-                button(
-                    "stage-lines",
-                    counted("diff.stage-lines.one", "diff.stage-lines.other"),
-                    picked,
-                ),
+                ("discard-lines", RepoMessage::SelectedLinesDiscardRequested),
+                ("stage-lines", RepoMessage::SelectedLinesStageRequested),
             ],
+        };
+        let labels = action_labels(&repo.detail, lines.len(), text);
+        let buttons = labels.into_iter().zip(does).map(|(label, (id, message))| {
+            let model = self.model.clone();
+            let button = Button::new(id, label)
+                .on_click(move |_, window, cx| send(&model, message.clone(), window, cx));
+            match id {
+                "discard-lines" => button.quiet(),
+                _ => button,
+            }
+        });
+        buttons.collect()
+    }
+}
+
+/// What the buttons for the file that is open say with `picked` lines of it picked.
+fn action_labels(detail: &DetailPane, picked: usize, text: &Catalogue) -> Vec<String> {
+    let counted = |one, other| {
+        let key = if picked == 1 { one } else { other };
+        text.fill(key, &[("count", &picked)])
+    };
+    match (section(detail), picked) {
+        (None | Some(Section::Conflicted), _) => vec![],
+        (Some(Section::Staged), 0) => vec![text.get("diff.unstage-file").to_owned()],
+        (_, 0) => vec![text.get("diff.stage-file").to_owned()],
+        (Some(Section::Staged), _) => {
+            vec![counted(
+                "diff.unstage-lines.one",
+                "diff.unstage-lines.other",
+            )]
         }
+        _ => vec![
+            counted("diff.discard-lines.one", "diff.discard-lines.other"),
+            counted("diff.stage-lines.one", "diff.stage-lines.other"),
+        ],
     }
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         if theme != self.theme {
             self.colour(cx);
@@ -969,7 +1012,7 @@ impl Render for DiffView {
         };
 
         let header = self
-            .header(&path, status, repo, text, cx)
+            .header(&path, status, repo, text, window, cx)
             .into_any_element();
         base.child(header)
             .child(match (&self.pictures, instead) {

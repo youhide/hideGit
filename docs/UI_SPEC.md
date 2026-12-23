@@ -569,6 +569,9 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 - Pressing the margin of a changed line picks it out, and dragging picks a run of them. The file header then
   offers those lines instead, and their hunk offers nothing, because acting on the whole hunk would silently
   include what was left out
+- Where the file's name and all that can be done with it do not fit beside each other, the choice between the two
+  halves and the buttons are in a second line. It is there before lines are picked too, so that picking them does
+  not move them
 - The right button copies a line, or the ones that are picked
 - The `⋯` of the file header blames the file, copies its path and opens it elsewhere. A file with no earlier
   version has nothing to blame

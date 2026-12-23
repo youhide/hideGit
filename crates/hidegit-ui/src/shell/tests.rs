@@ -1,6 +1,6 @@
 //! The window, driven by the pointer, and what it sent.
 
-use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
+use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
@@ -43,6 +43,17 @@ impl Bench<'_> {
         let at = self.at(selector);
         self.cx.simulate_click(at, Modifiers::default());
         self.cx.run_until_parked();
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+        self.cx.run_until_parked();
+        let bounds = self.cx.debug_bounds(selector);
+        bounds.unwrap_or_else(|| panic!("{selector} was not drawn"))
+    }
+
+    /// Makes the window as wide, and as high as it has to be at least.
+    fn resize(&mut self, width: f32) {
+        self.cx.simulate_resize(size(px(width), px(560.)));
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -246,6 +257,33 @@ fn a_toast_can_be_pressed_while_a_question_is_up(cx: &mut TestAppContext) {
     assert!(bench.drawn("layer"));
     crate::press_keys(bench.cx, "escape");
     assert!(!bench.drawn("layer"));
+}
+
+/// The name was all that gave way, and in Portuguese the last buttons were outside the
+/// window.
+#[gpui::test]
+fn with_lines_picked_the_heading_of_a_diff_keeps_its_name_and_its_buttons(cx: &mut TestAppContext) {
+    for tag in ["en", "pt-BR"] {
+        let mut state = sample::changed();
+        state.app.text = Catalogue::for_locale(tag);
+        let mut bench = bench(cx, state);
+        for width in [900., 1040., 1600.] {
+            bench.resize(width);
+            let whole = bench.bounds("diff-path").size.width;
+            let before = bench.bounds("diff-header").size.height;
+            bench.click("diff-gutter-3");
+            let name = bench.bounds("diff-path").size.width;
+            assert_eq!(name, whole, "{tag}, {width}");
+            for button in ["discard-lines", "stage-lines", "diff-mode", "diff-more"] {
+                let end = bench.bounds(button).right();
+                assert!(end <= px(width - 8.), "{tag}, {width}: {button}");
+            }
+            // Or the lines would go from under the pointer that is picking them.
+            assert_eq!(bench.bounds("diff-header").size.height, before);
+            bench.click("diff-gutter-3");
+            assert!(!bench.drawn("stage-lines"));
+        }
+    }
 }
 
 #[gpui::test]
