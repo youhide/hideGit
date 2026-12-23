@@ -977,9 +977,7 @@ impl Render for Shell {
             })
             .children(self.toasts(state, cx))
             .child(self.layers.clone())
-            .when(chrome::draws_frame(window), |frame| {
-                frame.child(chrome::resize_edges())
-            })
+            .children(chrome::frame(window, theme))
     }
 }
 

@@ -647,6 +647,6 @@ impl Render for Settings {
                             ),
                     ),
             )
-            .when(own_frame, |frame| frame.child(chrome::resize_edges()))
+            .children(chrome::frame(window, theme))
     }
 }
