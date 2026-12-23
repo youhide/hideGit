@@ -37,6 +37,7 @@ pub mod shortcuts;
 pub mod state;
 pub mod task;
 pub mod theme;
+pub mod ticks;
 pub mod tools;
 pub mod updates;
 pub mod watcher;

@@ -5,10 +5,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, Hsla,
-    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy,
-    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, HighlightStyle,
+    Hsla, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Role, ScrollStrategy,
+    SharedString, Stateful, StyledText, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of, by_area};
 use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_of};
@@ -130,7 +130,7 @@ impl Changes {
             return;
         };
         let (subject, body) = (repo.draft.subject.clone(), repo.draft.body.clone());
-        let mut files = ChangedFile::all(&repo.status);
+        let mut files = repo.changed_files();
         self.count = files.len();
         let area = repo.narrowed();
         files.retain(|file| {
@@ -205,12 +205,7 @@ impl Changes {
         if paths.is_empty() {
             return;
         }
-        let message = if stage {
-            RepoMessage::StageRequested(paths)
-        } else {
-            RepoMessage::UnstageRequested(paths)
-        };
-        self.send(message, window, cx);
+        self.send(RepoMessage::Ticked(paths, stage), window, cx);
     }
 
     /// Opens the file `by` rows from the one that is open, or the first one.
@@ -261,7 +256,6 @@ impl Changes {
             })
         };
         let paths = vec![file.path.clone()];
-        let whole = file.staged == Staged::Everything;
         let why = |key: &str, is_off: bool| {
             let key = match file.is_conflicted() {
                 true => "menu.why.conflict",
@@ -269,17 +263,22 @@ impl Changes {
             };
             Some(text.get(key).to_owned())
         };
-        let stage = item("changes.stage", RepoMessage::StageRequested(paths.clone()))
-            .icon(Icon::Plus)
-            .off(why("menu.why.staged", whole));
-        let unstage = item(
-            "changes.unstage",
-            RepoMessage::UnstageRequested(paths.clone()),
-        )
-        .icon(Icon::Minus)
-        .off(why("menu.why.not-staged", file.staged == Staged::Nothing));
-        // What is staged survives a discard, so a file that is staged whole has
+        // What its checkbox does.
+        let takes = file.staged != Staged::Everything;
+        let (key, glyph) = match takes {
+            true => ("changes.take", Icon::Plus),
+            false => ("changes.leave", Icon::Minus),
+        };
+        let tick = item(key, RepoMessage::Ticked(paths.clone(), takes)).icon(glyph);
+        let tick = tick.off(why("menu.why.conflict", false));
+        // What is in the index survives a discard, so a file that is there whole has
         // nothing to lose here.
+        let whole = self.repo(cx).is_some_and(|repo| {
+            let is_it = |path: &PathBuf| *path == file.path;
+            let status = &repo.status;
+            !status.unstaged.iter().any(|change| is_it(&change.path))
+                && !status.untracked.iter().any(is_it)
+        });
         let is_new = self
             .repo(cx)
             .is_some_and(|repo| repo.status.discarded(&file.path) == Discarded::Deleted);
@@ -296,7 +295,7 @@ impl Changes {
         let gone = matches!(&file.what, What::Changed(ChangeStatus::Deleted));
         let outside = outside::file_items(&self.model, &file.path, gone, cx);
         let menu = cx.new(|cx| {
-            let menu = Menu::new(cx).at(at).item(stage).item(unstage).separator();
+            let menu = Menu::new(cx).at(at).item(tick).separator();
             let menu = outside.into_iter().fold(menu, Menu::item);
             match discard {
                 Some(discard) => menu.separator().item(discard),
@@ -402,15 +401,15 @@ impl Changes {
         if !file.is_conflicted() {
             heard += ", ";
             heard += text.get(match file.staged {
-                Staged::Nothing => "heard.not-staged",
-                Staged::Partly => "heard.staged-in-part",
-                Staged::Everything => "heard.staged",
+                Staged::Nothing => "heard.left",
+                Staged::Partly => "heard.taken-in-part",
+                Staged::Everything => "heard.taken",
             });
         }
 
         let ticks = text.get(match file.staged {
-            Staged::Everything => "changes.unstage",
-            Staged::Nothing | Staged::Partly => "changes.stage",
+            Staged::Everything => "changes.leave",
+            Staged::Nothing | Staged::Partly => "changes.take",
         });
         let ticks = ticks.to_owned();
 
@@ -520,7 +519,7 @@ impl Changes {
             let staged = staged_of(&self.files);
             let name = text.get("changes.all").to_owned();
             let hint = match staged {
-                Staged::Everything => text.get("changes.all.unstage").to_owned(),
+                Staged::Everything => text.get("changes.all.leave").to_owned(),
                 Staged::Nothing | Staged::Partly => name.clone(),
             };
             let tick = Checkbox::new(
@@ -706,25 +705,20 @@ fn checked(staged: Staged) -> Checked {
     }
 }
 
-/// A folder and a name in one line. The folder gives way first, because the name is what
-/// is read, and at its start: long ones begin alike.
+/// A folder and a name in one line. It is cut at its start, where long ones are alike, and
+/// the name is what is read. One text, so that what is left of it begins where the others
+/// do.
 pub(crate) fn path(folder: Option<String>, name: String, theme: Theme) -> Div {
+    let folder = folder.unwrap_or_default();
+    let muted = HighlightStyle::color(theme.muted);
+    let is_folder = (!folder.is_empty()).then_some((0..folder.len(), muted));
+    let words = StyledText::new(folder + &name).with_highlights(is_folder);
     div()
         .min_w_0()
-        .flex()
-        .children(folder.map(|folder| {
-            div()
-                .flex_shrink(1e6)
-                // The three dots. Half of them would read as a part of the name.
-                .min_w(px(14.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_start()
-                .text_right()
-                .text_color(theme.muted)
-                .child(folder)
-        }))
-        .child(div().flex_shrink(1.).min_w_0().truncate().child(name))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .child(words)
 }
 
 /// Text that is read out and is one line, with all of it in a tooltip where it is cut.
@@ -735,7 +729,7 @@ pub(crate) fn one_line(id: impl Into<ElementId>, text: impl Into<SharedString>) 
 }
 
 /// A checkbox that says what pressing it does, where no words beside it do.
-fn hinted(id: impl Into<ElementId>, hint: String, tick: Checkbox) -> impl IntoElement {
+pub(crate) fn hinted(id: impl Into<ElementId>, hint: String, tick: Checkbox) -> impl IntoElement {
     let hint = SharedString::from(hint);
     div()
         .id(id)

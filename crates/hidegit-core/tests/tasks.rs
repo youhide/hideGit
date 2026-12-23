@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use hidegit_core::backend::{Bases, Published, bases, begin_one, commit_one, published, push_one};
 use hidegit_core::fixture::Repo;
-use hidegit_core::ops::{CancelToken, CommitOpts, Done, LeftAlone, NoProgress, ToCommit};
+use hidegit_core::ops::{CancelToken, CommitOpts, Done, LeftAlone, NoProgress, Patch, ToCommit};
 use hidegit_core::{GitError, look_over, summary};
 
 /// A clone of `far.git`, whose default branch is `trunk`, both in one folder.
@@ -197,6 +197,37 @@ fn a_commit_takes_what_is_staged_or_else_everything() {
     place.commit(&what).unwrap();
     assert!(files("HEAD").ends_with("A\tc.txt"));
     assert_eq!(summary(&place.here()).unwrap().changes, 1);
+}
+
+#[test]
+fn a_commit_leaves_out_files_and_lines_and_still_notices_a_new_file() {
+    let place = Place::new();
+    place.begin("task").unwrap();
+    place.write("a.txt", "two\nthree\n");
+    place.write("b.txt", "b\n");
+    place.write("c.txt", "c\n");
+    // Without the line that says "three".
+    let text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
+    let part = Patch {
+        file: "a.txt".into(),
+        text: text.as_bytes().to_vec(),
+        reverse: false,
+    };
+    let takes = |path: &std::path::Path| path != std::path::Path::new("b.txt");
+    let what = place.what().only(takes, vec![part]).unwrap();
+    assert_eq!(what.left_out, [PathBuf::from("b.txt")]);
+
+    place.write("secret.txt", "s\n");
+    assert_eq!(
+        place.commit(&what).unwrap(),
+        Done::Left(LeftAlone::NotAsShown)
+    );
+    fs::remove_file(place.here().join("secret.txt")).unwrap();
+    assert!(matches!(place.commit(&what), Ok(Done::Committed(_))));
+    assert_eq!(place.git("here", &["show", "HEAD:a.txt"]), "two");
+    let left = place.git("here", &["status", "--porcelain"]);
+    assert_eq!(left, "M a.txt\n?? b.txt");
+    assert!(place.what().only(|_| false, Vec::new()).is_none());
 }
 
 #[test]

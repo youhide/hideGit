@@ -7,12 +7,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use hidegit_app::changes::ChangedFile;
+use hidegit_app::changes::{ChangedFile, Commit, Staged};
 use hidegit_app::state::{DetailPane, OpenRepo, Selection};
 use hidegit_app::task::Item;
 use hidegit_app::{Hidegit, Message, RepoMessage, Task};
-use hidegit_core::model::{Head, ObjectId, RepoState};
+use hidegit_core::model::{FileDiffContent, Head, ObjectId, RepoState};
 use hidegit_core::ops::{CheckoutTarget, ForceMode, ResetMode, StartPoint, StashOp};
+use hidegit_core::watch::Change;
 
 struct Repo {
     dir: tempfile::TempDir,
@@ -135,7 +136,7 @@ impl Driver {
 
     /// Presses the checkbox of a file.
     fn toggle(&mut self, path: &str) {
-        let files = ChangedFile::all(&self.repo().status);
+        let files = self.repo().changed_files();
         let file = files.iter().find(|file| file.path == Path::new(path));
         let message = file.and_then(ChangedFile::toggled);
         self.send(message.unwrap_or_else(|| panic!("no checkbox for {path}")));
@@ -163,7 +164,8 @@ fn a_renamed_file_is_staged_unstaged_and_discarded_as_the_one_file_it_is() {
     let status = || repo.sh("git status --porcelain");
     assert_eq!(app.repo().status.unstaged.len(), 1);
 
-    app.toggle("new");
+    // In the index, as a tick puts it there once anything else is.
+    app.send(RepoMessage::StageRequested(vec![PathBuf::from("new")]));
     app.until("it is staged", |app| {
         !app.app.repos[0].status.staged.is_empty()
     });
@@ -466,7 +468,7 @@ fn a_repository_inside_is_not_staged_or_discarded_without_a_word() {
     let inner = PathBuf::from("folder/inner");
     assert_eq!(app.repo().status.nested, std::slice::from_ref(&inner));
 
-    app.toggle("folder/inner");
+    app.send(RepoMessage::StageRequested(vec![inner.clone()]));
     let asked = app.app.app.confirming.take().expect("it asks");
     assert!(asked.body.contains("folder/inner"), "{}", asked.body);
     app.write("all of it");
@@ -651,4 +653,160 @@ fn what_takes_a_while_on_this_machine_says_so() {
     app.until("it is there", |app| {
         app.app.repos[0].head_label(&app.app.text) == "other"
     });
+}
+
+impl Driver {
+    /// The files of the next commit, with those that are only partly in it.
+    fn ticked(&self) -> (Vec<String>, Vec<String>) {
+        let files = self.repo().changed_files();
+        let with = |how| {
+            let files = files.iter().filter(move |file| file.staged == how);
+            files.map(|file| file.path.display().to_string()).collect()
+        };
+        (with(Staged::Everything), with(Staged::Partly))
+    }
+
+    /// The box above all of them.
+    fn tick_all(&mut self, on: bool) {
+        let files = self.repo().changed_files().into_iter();
+        let paths = files.map(|file| file.path).collect();
+        self.send(RepoMessage::Ticked(paths, on));
+    }
+
+    fn commits(&mut self, subject: &str) {
+        self.write(subject);
+        let repo = self.repo();
+        let message = Commit::of(repo).message(&repo.draft);
+        self.send(message.expect("there is something to commit"));
+        self.until("it is committed and read", |app| {
+            let repo = &app.app.repos[0];
+            repo.last_commit.is_some() && !repo.ticks.is_committing()
+        });
+    }
+
+    fn open(&mut self, path: &str) {
+        let files = self.repo().changed_files();
+        let file = files.iter().find(|file| file.path == Path::new(path));
+        self.send(RepoMessage::StagingRowSelected(file.unwrap().row));
+    }
+}
+
+/// The box above the files stayed half ticked over a folder with nothing in it for Git, and
+/// pressing it again staged everything once more.
+#[test]
+fn all_files_are_ticked_and_one_press_takes_them_all_out() {
+    let repo = Repo::holding("echo 1 > a && echo 1 > b && echo '*.log' > .gitignore");
+    repo.sh("echo 2 > a && echo 2 > b && echo 1 > c");
+    repo.sh("mkdir -p reports/empty && echo 1 > reports/x.log");
+    let mut app = repo.opened();
+    let status = repo.sh("git status --porcelain");
+    assert_eq!(app.ticked().0, ["a", "b", "c"]);
+    assert_eq!(Commit::of(app.repo()), Commit::Ticked(3));
+
+    // All of it at once, with nothing to wait for and nothing written.
+    app.tick_all(false);
+    assert!(app.ticked().0.is_empty());
+    assert_eq!(Commit::of(app.repo()), Commit::Nothing);
+    app.tick_all(true);
+    app.toggle("b");
+    assert_eq!(app.ticked().0, ["a", "c"]);
+    assert_eq!(repo.sh("git status --porcelain"), status);
+
+    app.commits("without b");
+    assert_eq!(repo.sh("git show --format= --name-only HEAD"), "a\nc");
+    assert!(app.ticked().0.is_empty(), "b was left out, and still is");
+    app.toggle("b");
+    app.commits("b");
+    assert_eq!(repo.sh("git status --porcelain"), "");
+}
+
+#[test]
+fn a_line_without_a_tick_stays_out_of_the_commit_wherever_it_moves() {
+    let repo = Repo::holding("seq 9 > f && echo 1 > g");
+    repo.sh("printf 'top\n1\n2\n3\n4\n5\n6\n7\n8\n9\nmine\n' > f && echo 2 > g");
+    let mut app = repo.opened();
+    app.open("f");
+    let mine = |app: &Driver| {
+        let DetailPane::WorkingDirectory { unstaged, .. } = &app.repo().detail else {
+            panic!("the working directory is open");
+        };
+        let FileDiffContent::Text { hunks } = &unstaged.files[0].content else {
+            panic!("it is text");
+        };
+        let lines = hunks.last().unwrap().lines.iter();
+        let at = lines.enumerate().find(|(_, line)| line.text == "mine");
+        (hunks.len() - 1, at.expect("it is there").0)
+    };
+    let place = mine(&app);
+    assert!(app.repo().is_line_ticked(place));
+    app.send(RepoMessage::LinesPicked(vec![place], false));
+    assert_eq!(app.ticked(), (vec!["g".to_owned()], vec!["f".to_owned()]));
+
+    // Lines above it are new now.
+    repo.sh("printf 'top\n1\n2\n3\n4\n5\n6\n7\n8\nnew\n9\nmine\n' > f");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    app.until("the edit is read", |app| {
+        !app.app.repos[0].is_line_ticked(place) || app.app.repos[0].lines_left_out().len() == 1
+    });
+    app.until("it has moved", |app| {
+        let left = app.app.repos[0].lines_left_out();
+        left.len() == 1 && !left.contains(&place)
+    });
+    assert!(!app.repo().is_line_ticked(mine(&app)));
+
+    app.commits("without mine");
+    assert_eq!(repo.sh("git show HEAD:f | tail -2"), "new\n9");
+    assert_eq!(repo.sh("git show HEAD:g"), "2");
+    assert_eq!(repo.sh("git status --porcelain"), " M f");
+    app.until("the rest is read", |app| {
+        !app.app.repos[0].status.unstaged.is_empty()
+    });
+    assert_eq!(
+        app.ticked(),
+        (vec![], vec![]),
+        "it is not in the next either"
+    );
+}
+
+/// A click was a `git` and a whole look at the repository, and a second one before that
+/// was over met the lock of the first.
+#[test]
+fn with_something_staged_quick_clicks_are_shown_at_once_and_all_get_there() {
+    let repo = Repo::holding("for f in 1 2 3 4 5 6; do echo 1 > f$f; done");
+    repo.sh("for f in 1 2 3 4 5 6; do echo 2 > f$f; done; git add f1");
+    let mut app = repo.opened();
+    assert_eq!(app.ticked().0, ["f1"], "somebody chose it");
+    for file in ["f2", "f3", "f4", "f2", "f5", "f1"] {
+        app.toggle(file);
+    }
+    assert_eq!(app.ticked().0, ["f3", "f4", "f5"], "before any git ran");
+    app.write("three");
+    app.send(RepoMessage::CommitRequested);
+    app.until("it is committed", |app| {
+        app.app.repos[0].last_commit.is_some()
+    });
+    assert_eq!(repo.sh("git show --format= --name-only HEAD"), "f3\nf4\nf5");
+    app.until("the rest is read", |app| {
+        app.app.repos[0].status.staged.is_empty()
+    });
+    assert!(app.ticked().0.is_empty(), "what was left out stays out");
+}
+
+#[test]
+fn a_commit_that_a_hook_refuses_leaves_the_index_and_the_ticks_as_they_were() {
+    let repo = Repo::holding("echo 1 > a && echo 1 > b");
+    repo.sh("echo 2 > a && echo 2 > b");
+    repo.sh("mkdir -p .git/hooks && printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit");
+    let mut app = repo.opened();
+    let status = repo.sh("git status --porcelain");
+    app.toggle("b");
+    app.write("no");
+    app.send(RepoMessage::CommitAllRequested);
+    app.until("it says so", |app| !app.app.toasts.is_empty());
+    app.until("it is read again", |app| {
+        !app.app.repos[0].ticks.is_committing()
+    });
+    assert_eq!(repo.sh("git status --porcelain"), status);
+    assert_eq!(app.ticked().0, ["a"]);
+    assert_eq!(app.repo().draft.subject, "no");
 }

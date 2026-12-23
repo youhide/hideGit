@@ -40,7 +40,6 @@ const DEBOUNCE: Duration = Duration::from_millis(400);
 /// this repository in the middle of" may have changed. Everything else under
 /// `.git` — objects, logs, lock files — is churn.
 const INTERESTING: &[&str] = &[
-    "index",
     "HEAD",
     "ORIG_HEAD",
     "MERGE_HEAD",
@@ -59,11 +58,11 @@ const INTERESTING: &[&str] = &[
 /// and a file save cannot move a ref.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Change {
-    /// Files in the working tree. `status` and the diffs are stale; the history
-    /// behind them cannot have moved, so a memoised walk is still correct.
+    /// Files in the working tree, or the index. `status` and the diffs are stale; the
+    /// history behind them cannot have moved, so a memoised walk is still correct.
     Worktree,
-    /// Something under `.git` that describes state: a ref moved, the index was
-    /// rewritten, an operation started or finished. Anything may be stale.
+    /// Something under `.git` that describes state: a ref moved, an operation started or
+    /// finished. Anything may be stale.
     ///
     /// Ordered above [`Change::Worktree`] so a burst containing both is
     /// reported as this one.
@@ -179,6 +178,11 @@ fn classify(path: &Path, git_dir: &Path) -> Option<Change> {
     let first = components.next()?;
     let name = first.as_os_str();
 
+    // Staging writes it, and moves no ref. What does writes one too.
+    if name == "index" {
+        return Some(Change::Worktree);
+    }
+
     // `refs/` and `packed-refs` change when a branch moves; the named state
     // files change when an operation starts or finishes.
     let interesting =
@@ -210,7 +214,7 @@ mod tests {
     fn the_index_matters_but_the_objects_it_points_at_do_not() {
         assert_eq!(
             classify(Path::new("/repo/.git/index"), &git_dir()),
-            Some(Change::Repository)
+            Some(Change::Worktree)
         );
         assert_eq!(
             classify(Path::new("/repo/.git/objects/ab/cdef1234"), &git_dir()),

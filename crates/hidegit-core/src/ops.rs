@@ -7,7 +7,7 @@
 //! [`MergeOpts`], [`RebasePlan`] and their outcomes — are still provisional and
 //! will be refined in M5** rather than treated as settled.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -226,6 +226,10 @@ pub struct ToCommit {
     pub is_staged: bool,
     /// In order, without repeating any.
     pub paths: Vec<PathBuf>,
+    /// Changed too, and not to go in.
+    pub left_out: Vec<PathBuf>,
+    /// Of these `paths` only a part goes in.
+    pub parts: Vec<Patch>,
 }
 
 impl ToCommit {
@@ -249,7 +253,34 @@ impl ToCommit {
         };
         paths.sort();
         paths.dedup();
-        (!paths.is_empty()).then_some(Self { is_staged, paths })
+        (!paths.is_empty()).then_some(Self {
+            is_staged,
+            paths,
+            left_out: Vec::new(),
+            parts: Vec::new(),
+        })
+    }
+
+    /// The same without the files that `takes` says no to, and with only `parts` of others.
+    /// `None` when nothing is left. What is staged is taken as it is.
+    pub fn only(self, takes: impl Fn(&Path) -> bool, parts: Vec<Patch>) -> Option<Self> {
+        if self.is_staged {
+            return Some(self);
+        }
+        let (paths, left_out): (Vec<_>, _) = self.paths.into_iter().partition(|path| takes(path));
+        (!paths.is_empty()).then_some(Self {
+            paths,
+            left_out,
+            parts,
+            ..self
+        })
+    }
+
+    /// Whether it was made from what `now` would take.
+    pub(crate) fn is_of(&self, now: &Self) -> bool {
+        let mut all: Vec<_> = self.paths.iter().chain(&self.left_out).collect();
+        all.sort();
+        self.is_staged == now.is_staged && all.into_iter().eq(&now.paths)
     }
 }
 

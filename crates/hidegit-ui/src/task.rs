@@ -132,7 +132,7 @@ impl TaskView {
                 name: workspace.name_of(&member.path),
                 is_chosen: workspace.doing.takes(&member.path),
                 files: status.map(ChangedFile::all).unwrap_or_default(),
-                what: status.and_then(ToCommit::of),
+                what: state.to_commit(member),
                 pull: state
                     .pull_of(workspace, &member.path, &task.branch)
                     .cloned(),
@@ -319,7 +319,7 @@ impl TaskView {
         let file = &of.files[at];
         let text = &self.model.read(cx).state().app.text;
         let is_open = self.is_open(part, at, cx);
-        // With something staged, the rest stays where it is.
+        // With something staged, or without its tick, it stays where it is.
         let what = of.what.as_ref().filter(|_| of.is_chosen);
         let is_taken = what.is_some_and(|what| what.paths.contains(&file.path));
         let (letter, color) = mark(&file.what, theme);

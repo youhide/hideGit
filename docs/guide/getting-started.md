@@ -58,7 +58,7 @@ At the top right are the command palette, your pull requests and the settings.
 ## Your first commit
 
 1. Change a file in your editor. It appears under **Changes**, and what changed is on the right.
-2. Tick the files that belong together. With none ticked, the commit takes them all.
+2. Every file is ticked, and goes into the commit. Take the tick from what should wait.
 3. Write what you did in **Summary**, and press **Commit**.
 4. Press **Push** at the top. It says how many commits will go.
 

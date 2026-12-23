@@ -273,9 +273,9 @@ pub const COMMANDS: &[Command] = &[
         title: "command.commit",
         section: "section.working-directory",
         chord: Some("Cmd+Enter"),
-        // What the button would, which takes every file when none is staged.
+        // What the button would.
         message: |front| match front.commit? {
-            Commit::All(_) => repo(front, RepoMessage::CommitAllRequested),
+            Commit::Ticked(_) => repo(front, RepoMessage::CommitAllRequested),
             _ => repo(front, RepoMessage::CommitRequested),
         },
     },
@@ -284,10 +284,9 @@ pub const COMMANDS: &[Command] = &[
         title: "command.commit-and-push",
         section: "section.working-directory",
         chord: Some("Cmd+Shift+Enter"),
-        // Of what is staged, and it does not stage anything itself.
         message: |front| {
-            let is_staged = matches!(front.commit, Some(Commit::Staged(_) | Commit::Amend));
-            repo_if(is_staged, front, RepoMessage::CommitAndPushRequested)
+            let is_ready = front.commit.is_some();
+            repo_if(is_ready, front, RepoMessage::CommitAndPushRequested)
         },
     },
     Command {
@@ -421,13 +420,13 @@ mod tests {
         };
         let offered = ids(&app);
         assert!(offered.contains(&"commit") && offered.contains(&"discard"));
-        assert!(!offered.contains(&"commit-and-push"), "nothing is staged");
+        assert!(offered.contains(&"commit-and-push"));
         assert!(
             matches!(
                 crate::menus::message("commit", app.front()),
                 Some(Message::Repo(0, RepoMessage::CommitAllRequested))
             ),
-            "it takes every file, as the button does"
+            "it takes what is ticked, as the button does"
         );
 
         app.repos[0].state = RepoState::Merging;

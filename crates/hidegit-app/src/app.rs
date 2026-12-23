@@ -15,7 +15,7 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
     DiffTarget, Discarded, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec,
-    SubmoduleState, WorktreeStatus, both_names,
+    SubmoduleState, WorktreeStatus,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
@@ -34,7 +34,7 @@ use hidegit_forge::{NewPullRequest, WebTarget};
 
 use crate::areas::Below;
 use crate::asking::{self, AtTheWindow};
-use crate::changes::is_folder;
+use crate::changes::{ChangedFile, is_folder};
 use crate::i18n::Catalogue;
 use crate::keyboard;
 use crate::keymap::tab_for_digit;
@@ -1338,6 +1338,7 @@ impl Hidegit {
             preview: None,
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
+            ticks: Default::default(),
             draft: Draft::default(),
             last_commit: None,
             prs: PrPanel {
@@ -1536,7 +1537,72 @@ impl Hidegit {
             reverse,
         };
         let backend = Arc::clone(&repo.backend);
+        if let Some(repo) = self.app.repos.get_mut(index) {
+            repo.ticks.by_hand();
+        }
         write_task(index, move || backend.stage_patch(&patch))
+    }
+
+    /// Commits what is ticked, with nothing staged. Repositories among them
+    /// that Git does not know yet are asked about, unless that is `confirmed`.
+    fn commit_ticked(&mut self, index: usize, confirmed: bool) -> Task<Message> {
+        let Some(repo) = self.app.repos.get_mut(index) else {
+            return Task::none();
+        };
+        // With something staged, or a conflict to settle, the index is what is committed.
+        if repo.state.is_in_progress()
+            || !repo.draft.is_ready()
+            || repo.ticks.is_committing()
+            || repo.commits_index()
+            || !repo.status.conflicted.is_empty()
+        {
+            return Task::none();
+        }
+        let (paths, parts) = repo.to_stage();
+        if paths.is_empty() && parts.is_empty() {
+            return Task::none();
+        }
+        let nested = repo.status.new_repositories(&paths);
+        if !confirmed && !nested.is_empty() {
+            let go = Message::Repo(index, RepoMessage::CommitAllConfirmed);
+            self.app.confirming = Some(ask_about_nested(&nested, &self.app.text, go));
+            return Task::none();
+        }
+
+        let message = repo.draft.message();
+        let opts = CommitOpts {
+            amend: false,
+            sign_off: repo.draft.sign_off,
+            allow_empty: false,
+            ..CommitOpts::default()
+        };
+        let backend = Arc::clone(&repo.backend);
+        repo.ticks.commit_begins();
+
+        // One task, so nothing is committed when staging fails. And nothing was staged
+        // before, so nothing is after a commit that was refused.
+        let work = move || {
+            let whole = borrowed(&paths);
+            let made = backend
+                .stage(&whole)
+                .and_then(|()| parts.iter().try_for_each(|part| backend.stage_patch(part)))
+                .and_then(|()| backend.create_commit(&message, opts));
+            let parts = parts.iter().map(|part| part.file.as_path());
+            let all: Vec<_> = whole.iter().copied().chain(parts).collect();
+            if made.is_err()
+                && let Err(error) = backend.unstage(&all)
+            {
+                tracing::warn!(%error, "what was staged for the commit stays so");
+            }
+            made
+        };
+        let operation = self.app.text.get("operation.commit").to_owned();
+        started(
+            operation,
+            work,
+            |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
+            index,
+        )
     }
 
     /// Asks before throwing away part of the open file. Only what is not staged
@@ -1726,7 +1792,7 @@ impl Hidegit {
         )
     }
 
-    fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
+    pub(crate) fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
         let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
@@ -2020,13 +2086,18 @@ impl Hidegit {
             }
 
             RepoMessage::StatusLoaded(result) => {
-                let mut conflict = None;
+                let is_old = repo.reading_status.end();
+                let (mut conflict, mut is_other) = (None, false);
                 match *result {
                     Ok(load) => {
                         // By path, and read before the status it is an index
                         // into is replaced: the lists move under it.
                         let was = selected_path(repo);
-                        repo.status = load.status;
+                        repo.move_ticks(&load.unstaged);
+                        repo.take_status(load.status, !is_old);
+                        repo.submodules = load.submodules;
+                        is_other = repo.areas != load.areas;
+                        repo.areas = load.areas;
                         // The same guard the commit detail uses: a status that
                         // finished after the user moved on to a commit must not
                         // replace what they are looking at now.
@@ -2076,11 +2147,16 @@ impl Hidegit {
                 if let Some(row) = conflict {
                     next.push(RepoMessage::StagingRowSelected(row));
                 }
-                if repo.reading_status.end() {
+                if is_old {
                     next.push(RepoMessage::RepositoryChanged(Change::Worktree));
                 }
                 let next = next.into_iter();
-                Task::batch(next.map(|message| Task::done(Message::Repo(index, message))))
+                let next = next.map(|message| Task::done(Message::Repo(index, message)));
+                let mut next: Vec<_> = next.collect();
+                if is_other {
+                    next.push(self.read_area_again(index));
+                }
+                Task::batch(next)
             }
 
             RepoMessage::DiscardSelectedRequested => {
@@ -2106,20 +2182,18 @@ impl Hidegit {
                     // Something is being typed into. The key belongs to it.
                     return Task::none();
                 }
-                let Some((section, path)) = selected_path(repo) else {
-                    return Task::none();
-                };
-                // Which verb it means is read from the row's section, exactly as
-                // the row's own button does — one rule, two ways to reach it.
-                let paths = vec![path];
-                let message = match section {
-                    Section::Staged => RepoMessage::UnstageRequested(paths),
-                    Section::Unstaged | Section::Untracked => RepoMessage::StageRequested(paths),
-                    // Staging one tells Git it is resolved, markers and all.
-                    Section::Conflicted => return Task::none(),
-                };
-                Task::done(Message::Repo(index, message))
+                // What the checkbox of the open file does.
+                let open = selected_path(repo).map(|(_, path)| path);
+                let files = repo.changed_files();
+                let open = files.iter().find(|file| Some(&file.path) == open.as_ref());
+                match open.and_then(ChangedFile::toggled) {
+                    Some(message) => self.update_repo(index, message),
+                    None => Task::none(),
+                }
             }
+
+            RepoMessage::Ticked(paths, on) => self.tick(index, paths, on),
+            RepoMessage::TicksWritten(result) => self.ticks_written(index, *result),
 
             RepoMessage::StageRequested(paths)
                 if !repo.status.new_repositories(&paths).is_empty() =>
@@ -2132,16 +2206,10 @@ impl Hidegit {
             }
 
             RepoMessage::StageRequested(paths) | RepoMessage::StageConfirmed(paths) => {
-                let paths = both_names(&paths, &repo.status.unstaged);
-                let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.stage(&borrowed(&paths)))
+                self.stage(index, &paths, true)
             }
 
-            RepoMessage::UnstageRequested(paths) => {
-                let paths = both_names(&paths, &repo.status.staged);
-                let backend = Arc::clone(&repo.backend);
-                write_task(index, move || backend.unstage(&borrowed(&paths)))
-            }
+            RepoMessage::UnstageRequested(paths) => self.stage(index, &paths, false),
 
             // Discarding does not act. It asks, naming what will be lost —
             // there is no undo behind this one, so a generic confirmation
@@ -3805,9 +3873,17 @@ impl Hidegit {
                 if repo.state.is_in_progress() || !repo.draft.is_ready() {
                     return Task::none();
                 }
+                if repo.ticks.is_busy() {
+                    repo.ticks.wait_with(request);
+                    return Task::none();
+                }
                 // Of this commit alone. One that did not start leaves nothing to push later.
                 repo.draft.push_after_commit =
                     matches!(request, RepoMessage::CommitAndPushRequested);
+                if !repo.commits_index() {
+                    return self.commit_ticked(index, false);
+                }
+                repo.ticks.by_hand();
 
                 let message = repo.draft.message();
                 let opts = CommitOpts {
@@ -3827,99 +3903,53 @@ impl Hidegit {
                 )
             }
 
-            commit_all @ (RepoMessage::CommitAllRequested | RepoMessage::CommitAllConfirmed) => {
-                // With something staged, or a conflict to settle, "all" is not
-                // what the index says, and the index is what is committed.
-                if repo.state.is_in_progress()
-                    || !repo.draft.is_ready()
-                    || !repo.status.staged.is_empty()
-                    || !repo.status.conflicted.is_empty()
-                {
-                    return Task::none();
-                }
-                let unstaged = repo.status.unstaged.iter().map(|change| &change.path);
-                let paths: Vec<PathBuf> = unstaged.chain(&repo.status.untracked).cloned().collect();
-                let paths = both_names(&paths, &repo.status.unstaged);
-                if paths.is_empty() {
-                    return Task::none();
-                }
-                let nested = repo.status.new_repositories(&paths);
-                if matches!(commit_all, RepoMessage::CommitAllRequested) && !nested.is_empty() {
-                    let go = Message::Repo(index, RepoMessage::CommitAllConfirmed);
-                    self.app.confirming = Some(ask_about_nested(&nested, &self.app.text, go));
-                    return Task::none();
-                }
-
-                let message = repo.draft.message();
-                let opts = CommitOpts {
-                    amend: false,
-                    sign_off: repo.draft.sign_off,
-                    allow_empty: false,
-                    ..CommitOpts::default()
-                };
-                let backend = Arc::clone(&repo.backend);
-
-                // One task, so nothing is committed when staging fails. And nothing
-                // was staged before, so nothing is after a commit that was refused.
-                let work = move || {
-                    let paths = borrowed(&paths);
-                    let made = backend
-                        .stage(&paths)
-                        .and_then(|()| backend.create_commit(&message, opts));
-                    if made.is_err()
-                        && let Err(error) = backend.unstage(&paths)
-                    {
-                        tracing::warn!(%error, "what was staged for the commit stays so");
-                    }
-                    made
-                };
-                let operation = self.app.text.get("operation.commit").to_owned();
-                started(
-                    operation,
-                    work,
-                    |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
-                    index,
-                )
+            RepoMessage::CommitAllRequested => {
+                repo.draft.push_after_commit = false;
+                self.commit_ticked(index, false)
             }
+            RepoMessage::CommitAllConfirmed => self.commit_ticked(index, true),
 
-            RepoMessage::Committed(result) => match *result {
-                Ok(id) => {
-                    let then_push = repo.draft.push_after_commit;
-                    // The draft is only cleared once the commit actually
-                    // landed. A failed hook must not cost the user the message
-                    // they wrote.
-                    let draft = std::mem::take(&mut repo.draft);
-                    // Undoing an amend would have to bring the replaced commit
-                    // back, and the first commit has nothing to go back to.
-                    let first = matches!(repo.head, Head::Unborn { .. });
-                    repo.last_commit =
-                        (!draft.amend && !then_push && !first).then_some(LastCommit { id, draft });
-                    let mut tasks = vec![Task::done(Message::Repo(
-                        index,
-                        RepoMessage::RepositoryChanged(Change::Repository),
-                    ))];
-                    if then_push {
-                        tasks.push(Task::done(Message::Repo(
+            RepoMessage::Committed(result) => {
+                repo.ticks.commit_ends();
+                match *result {
+                    Ok(id) => {
+                        let then_push = repo.draft.push_after_commit;
+                        // The draft is only cleared once the commit actually
+                        // landed. A failed hook must not cost the user the message
+                        // they wrote.
+                        let draft = std::mem::take(&mut repo.draft);
+                        // Undoing an amend would have to bring the replaced commit
+                        // back, and the first commit has nothing to go back to.
+                        let first = matches!(repo.head, Head::Unborn { .. });
+                        repo.last_commit = (!draft.amend && !then_push && !first)
+                            .then_some(LastCommit { id, draft });
+                        let mut tasks = vec![Task::done(Message::Repo(
                             index,
-                            RepoMessage::PushRequested {
-                                force: ForceMode::None,
-                            },
-                        )));
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))];
+                        if then_push {
+                            tasks.push(Task::done(Message::Repo(
+                                index,
+                                RepoMessage::PushRequested {
+                                    force: ForceMode::None,
+                                },
+                            )));
+                        }
+                        Task::batch(tasks)
                     }
-                    Task::batch(tasks)
+                    Err(error) => {
+                        // The push is abandoned with it: pushing a commit that was
+                        // never made is not what was asked for.
+                        repo.draft.push_after_commit = false;
+                        self.app.toast(&error);
+                        // It may have got part of the way.
+                        Task::done(Message::Repo(
+                            index,
+                            RepoMessage::RepositoryChanged(Change::Repository),
+                        ))
+                    }
                 }
-                Err(error) => {
-                    // The push is abandoned with it: pushing a commit that was
-                    // never made is not what was asked for.
-                    repo.draft.push_after_commit = false;
-                    self.app.toast(&error);
-                    // It may have got part of the way.
-                    Task::done(Message::Repo(
-                        index,
-                        RepoMessage::RepositoryChanged(Change::Repository),
-                    ))
-                }
-            },
+            }
 
             RepoMessage::PreviewLoaded(of, result) => {
                 // Another file may have been opened since.
@@ -3982,7 +4012,9 @@ impl Hidegit {
             },
 
             RepoMessage::LinesPicked(places, picked) => {
-                if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
+                if repo.ticks_lines() {
+                    repo.tick_lines(places, picked);
+                } else if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
                     for place in places {
                         if picked {
                             lines.insert(place);
@@ -4000,7 +4032,11 @@ impl Hidegit {
             }
 
             RepoMessage::SelectedLinesDiscardRequested => {
-                let selection = picked_lines(repo);
+                // Where a tick is for the commit, those without one.
+                let selection = match repo.ticks_lines() {
+                    true => crate::ticks::selection(repo.lines_left_out()),
+                    false => picked_lines(repo),
+                };
                 self.ask_to_discard(index, &selection);
                 Task::none()
             }
@@ -4077,7 +4113,7 @@ impl Hidegit {
                 // status and diffs together. Until then its open row is an index
                 // into the status it came with.
                 if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
-                    repo.status = refreshed.status;
+                    repo.take_status(refreshed.status, once_more.is_none());
                 }
                 repo.stashes = refreshed.stashes;
                 // A remote may have been added, removed or repointed, so which
@@ -5184,11 +5220,7 @@ fn picked_lines(repo: &OpenRepo) -> PatchSelection {
     let DetailPane::WorkingDirectory { lines, .. } = &repo.detail else {
         return PatchSelection::default();
     };
-    lines
-        .iter()
-        .fold(PatchSelection::default(), |selection, (hunk, line)| {
-            selection.with_lines(*hunk, [*line])
-        })
+    crate::ticks::selection(lines.iter().copied())
 }
 
 /// The folder name a clone of `url` should land in.
@@ -5212,7 +5244,7 @@ pub(crate) fn repository_name(url: &str) -> String {
 }
 
 /// Borrows owned paths for the `&[&Path]` the backend takes.
-fn borrowed(paths: &[PathBuf]) -> Vec<&std::path::Path> {
+pub(crate) fn borrowed(paths: &[PathBuf]) -> Vec<&std::path::Path> {
     paths.iter().map(PathBuf::as_path).collect()
 }
 
@@ -5449,10 +5481,13 @@ fn reread(backend: &dyn GitBackend) -> Result<Refreshed, GitError> {
 /// staging view is not usable until all of it has arrived, and loading the
 /// lists before the diffs would show a populated list beside an empty pane.
 fn load_status(backend: &dyn GitBackend) -> Result<StatusLoad, GitError> {
+    let read = backend.uncommitted()?;
     Ok(StatusLoad {
-        status: backend.status()?,
-        staged: backend.diff(&DiffTarget::Staged)?,
-        unstaged: backend.diff(&DiffTarget::Unstaged)?,
+        status: read.status,
+        staged: read.staged,
+        unstaged: read.unstaged,
+        submodules: backend.submodules()?,
+        areas: backend.areas()?,
     })
 }
 
@@ -8633,6 +8668,7 @@ mod tests {
                 status: dirty(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             }))),
         ));
 
@@ -8662,6 +8698,7 @@ mod tests {
                 status: status.clone(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             };
             Message::Repo(0, RepoMessage::StatusLoaded(Box::new(Ok(load))))
         };
@@ -8707,6 +8744,7 @@ mod tests {
                 status: dirty(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             }))),
         ));
 
@@ -8735,6 +8773,7 @@ mod tests {
                 status: dirty(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             }))),
         ));
         let _ = app.update(Message::Repo(
@@ -8890,6 +8929,7 @@ mod tests {
     fn space_does_not_mark_a_conflict_resolved() {
         // Staging one tells Git it is settled, with its markers still in it.
         let (mut app, sent) = (app_staging(), RepoMessage::StageToggleResolved(true));
+        app.app.repos[0].status.staged = vec![change("staged.rs", ChangeStatus::Modified)];
         let row = |section| crate::state::StagingRow { section, index: 0 };
         let stages = |app: &mut Hidegit, section| {
             if let DetailPane::WorkingDirectory { selected, .. } = &mut app.app.repos[0].detail {
@@ -8897,7 +8937,7 @@ mod tests {
             }
             let sent = tests::drive::update_and_drive(app, Message::Repo(0, sent.clone()));
             sent.iter()
-                .any(|m| matches!(m, Message::Repo(_, RepoMessage::StageRequested(_))))
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::TicksWritten(_))))
         };
         assert!(stages(&mut app, Section::Unstaged));
         assert!(!stages(&mut app, Section::Conflicted));
@@ -9312,6 +9352,7 @@ mod tests {
                 files: unstaged,
                 ..Diff::default()
             },
+            ..StatusLoad::default()
         };
         Message::Repo(0, RepoMessage::StatusLoaded(Box::new(Ok(load))))
     }
@@ -9361,7 +9402,14 @@ mod tests {
             0,
             RepoMessage::Selected(Selection::WorkingDirectory),
         ));
-        let _ = app.update(status_of(vec![], vec![edited("b.rs", &lines)]));
+        // Something is staged, or a tick would be for the commit.
+        let staged = || vec![edited("staged.rs", &lines)];
+        let _ = app.update(status_of(staged(), vec![edited("b.rs", &lines)]));
+        let open = crate::state::StagingRow {
+            section: Section::Unstaged,
+            index: 0,
+        };
+        let _ = app.update(Message::Repo(0, RepoMessage::StagingRowSelected(open)));
         let _ = app.update(Message::Repo(
             0,
             RepoMessage::LinesPicked(vec![(0, 0), (0, 1)], true),
@@ -9373,7 +9421,7 @@ mod tests {
 
         // Another file was saved, and sorts before this one.
         let _ = app.update(status_of(
-            vec![],
+            staged(),
             vec![edited("a.rs", &lines), edited("b.rs", &lines)],
         ));
         assert_eq!(open_file(&app).unwrap().1, PathBuf::from("b.rs"));
@@ -9381,7 +9429,7 @@ mod tests {
 
         // This one was, so the places mean something else.
         let _ = app.update(status_of(
-            vec![],
+            staged(),
             vec![edited("b.rs", &[(Added, "new"), (Added, "b")])],
         ));
         assert_eq!(picked(&app), 0);
@@ -9474,6 +9522,7 @@ mod tests {
                 status: dirty(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             }))),
         ));
 
@@ -11294,6 +11343,7 @@ mod tests {
                 status: dirty(),
                 staged: Diff::default(),
                 unstaged: Diff::default(),
+                ..StatusLoad::default()
             }))),
         ));
 

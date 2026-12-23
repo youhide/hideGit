@@ -247,6 +247,11 @@ fn draw(from: &Path, to: &Path) -> Result<(), Failure> {
     ] {
         let mut portrait = Portrait::open(working.clone(), theme, palette)?;
         portrait.change("components.rs")?;
+        // One file waits for the next commit, and so does the first of the changes here.
+        let waits = vec!["crates/hidegit-ui/src/diff.rs".into()];
+        portrait.ask(RepoMessage::Ticked(waits, false))?;
+        let first = (0..40).map(|line| (0, line)).collect();
+        portrait.ask(RepoMessage::LinesPicked(first, false))?;
         portrait.ask(RepoMessage::SubjectChanged(
             "Keep tooltips off open menus".to_owned(),
         ))?;

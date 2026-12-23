@@ -354,3 +354,42 @@ fn what_git_said_when_it_failed_can_be_read_to_the_end(cx: &mut TestAppContext) 
     let said = bench.cx.debug_bounds("failure-details").expect("drawn");
     assert!(said.bottom() <= pane.bottom(), "it scrolls inside the pane");
 }
+
+// ---- with nothing staged, where the boxes are for the commit ----
+
+fn nothing_staged() -> Hidegit {
+    let mut state = sample::changed();
+    let repo = &mut state.app.repos[0];
+    repo.status.staged.clear();
+    state
+}
+
+/// The boxes of the files said what goes into the commit, and those of the lines did not.
+#[gpui::test]
+fn every_line_is_ticked_until_it_is_left_out(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, nothing_staged());
+    assert!(!bench.drawn("stage-file") && !bench.drawn("stage-hunk-0"));
+    assert!(!bench.drawn("discard-lines"), "none is left out");
+    let left_out = |bench: &mut Bench<'_>| {
+        bench.model.read_with(bench.cx, |model, _| {
+            model.state().app.repos[0].lines_left_out().len()
+        })
+    };
+    bench.click("diff-gutter-3");
+    assert_eq!(left_out(&mut bench), 1);
+    assert!(bench.drawn("discard-lines"));
+    assert!(bench.picked().is_empty(), "nothing waits for a button");
+
+    // Half ticked, so the first press fills it.
+    bench.click("tick-hunk-0");
+    assert_eq!(left_out(&mut bench), 0);
+    bench.click("tick-hunk-0");
+    assert!(left_out(&mut bench) > 1);
+    bench.click("tick-hunk-1");
+    assert_eq!(left_out(&mut bench), 0, "the file as a whole is left out");
+    let files = bench.model.read_with(bench.cx, |model, _| {
+        model.state().app.repos[0].changed_files()
+    });
+    let graph = files.iter().find(|file| file.path.ends_with("graph.rs"));
+    assert_eq!(graph.unwrap().staged, hidegit_app::changes::Staged::Nothing);
+}

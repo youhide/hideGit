@@ -47,7 +47,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 **Everyday work**
 - Clone, fetch, pull and push, over HTTPS and SSH, with progress you can watch and cancel
 - Asked in a dialog for what Git would ask in a terminal: a password, a passphrase, whether to trust a server
-- Stage, unstage and discard by file, by hunk or by line; commit, amend, and undo the last commit
+- Choose what goes into a commit, or discard it, by file, by hunk or by line; commit, amend, and undo the last commit
 - Commits and tags signed with your SSH or GPG key, where your Git is set up to
 - Branches, tags, stashes, remotes, worktrees and submodules
 - Several repositories open at once

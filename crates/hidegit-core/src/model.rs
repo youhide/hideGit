@@ -675,6 +675,14 @@ pub fn both_names(paths: &[PathBuf], changes: &[FileChange]) -> Vec<PathBuf> {
     all
 }
 
+/// What is not committed: the files, what of them is staged and what is not.
+#[derive(Debug, Clone, Default)]
+pub struct Uncommitted {
+    pub status: WorktreeStatus,
+    pub staged: Diff,
+    pub unstaged: Diff,
+}
+
 /// What a diff is being computed between.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffTarget {

@@ -18,7 +18,7 @@ use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_s
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff, Head, LogPage,
     ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry,
-    Stretch, Submodule, Worktree, WorktreeStatus, both_names,
+    Stretch, Submodule, Uncommitted, Worktree, WorktreeStatus, both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -696,6 +696,10 @@ impl GitBackend for HybridBackend {
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
         gix_read::diff(&self.repo(), target)
+    }
+
+    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
+        gix_read::uncommitted(&self.repo())
     }
 
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {
