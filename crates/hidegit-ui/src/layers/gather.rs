@@ -272,30 +272,33 @@ impl Layers {
         let remove = text.fill("making.remove", &[("name", &name)]);
         div()
             .debug_selector(|| format!("gather-member-{at}"))
-            .flex()
-            .items_start()
-            .gap_2()
             .p_2()
             .pr_3()
-            .child(div().pt(px(2.)).child(icon(glyph, px(14.), theme.muted)))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(glyph, px(14.), theme.muted).flex_none())
+                    .child(one_line(("gather-name", at), name).flex_1())
+                    .child(
+                        IconButton::new(("gather-remove", at), Icon::Close, remove)
+                            .on_click(self.sends(MakingMessage::Removed(at).into())),
+                    ),
+            )
+            .child(
+                div()
+                    // Below the name.
+                    .pl(px(22.))
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(one_line(("gather-name", at), name))
                     .child(
                         spoken(("gather-said", at), said)
                             .text_xs()
                             .text_color(theme.muted),
                     )
                     .children(moving),
-            )
-            .child(
-                IconButton::new(("gather-remove", at), Icon::Close, remove)
-                    .on_click(self.sends(MakingMessage::Removed(at).into())),
             )
     }
 }

@@ -656,3 +656,28 @@ fn the_menu_of_a_task_is_below_its_button(cx: &mut TestAppContext) {
     assert!(menu.top() >= button.bottom(), "{menu:?} is over {button:?}");
     assert!(bench.heard().contains("Start another task…"));
 }
+
+#[gpui::test]
+fn the_mark_of_a_pull_request_that_is_open_is_about_the_links(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task_pulls());
+    assert!(
+        bench
+            .heard()
+            .contains("#31 is open already, and its text gets the links")
+    );
+    bench.click("pulls-join-2");
+    let heard = bench.heard();
+    assert!(heard.contains("#31 is open already, and stays out of the links"));
+    assert!(heard.contains("Open 2 pull requests"), "{heard}");
+    bench.click("pulls-linked");
+    assert!(!bench.draws("pulls-join-2"), "it decides nothing");
+}
+
+#[gpui::test]
+fn there_is_nothing_to_choose_from_before_it_is_read(cx: &mut TestAppContext) {
+    let mut state = sample::task_start();
+    let row = &mut state.app.starting.as_mut().unwrap().rows[1];
+    (row.base, row.bases) = (None, None);
+    let mut bench = bench(cx, state);
+    assert!(!bench.draws("task-base-1") && bench.draws("task-base-2"));
+}

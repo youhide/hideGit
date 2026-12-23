@@ -1122,6 +1122,8 @@
 "pulls.signed-out" = "Você não está conectado ao GitHub. Cada um pode ser aberto no seu navegador, com tudo preenchido."
 "pulls.not-pushed" = "A branch ainda não teve push"
 "pulls.there" = "#{number} já está aberto"
+"pulls.there.linked" = "#{number} já está aberto, e o texto dele recebe os links"
+"pulls.there.left-out" = "#{number} já está aberto, e fica fora dos links"
 "pulls.opening" = "Abrindo…"
 "pulls.opened" = "#{number} está aberto agora"
 "pulls.in-browser" = "O app do hideGit não pode abri-lo aqui. O GitHub diz: {said}"

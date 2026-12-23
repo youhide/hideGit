@@ -297,7 +297,8 @@ it. Without one it offers to start one.
   row for each repository: what goes into what, a pull request that is there already, commits that were not pushed, or
   that no remote is on GitHub. What hideGit may not open, or nobody is signed in for, has a button that opens the page in
   the browser with everything filled in. When all have their numbers, the text of each gets links to the others at its
-  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. The
+  end, below what is there. A switch turns that off, because a link names a repository that others may not know of. While
+  it is on, one that is open already has a mark that leaves it out of the links, and the row says which it is. The
   dialog stays, and says what came of each.
 - **Their checks and reviews** are a line under the repository's name, which opens the pull request in the browser. A
   repository that is open has them from its own polling. The others have what was read when the dialog was opened, or

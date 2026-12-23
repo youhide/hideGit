@@ -117,8 +117,16 @@ impl Layers {
                     .child(small(say("task.name")))
                     .child(fields.name.0.clone()),
             )
-            .child(small(say("task.which")).flex_none())
-            .child(listed("task-rows", LIST, rows));
+            .child(
+                div()
+                    .min_h_0()
+                    .flex_shrink(1.)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(small(say("task.which")).flex_none())
+                    .child(listed("task-rows", LIST, rows)),
+            );
         let buttons = self.two(
             text,
             TaskMessage::StartDismissed,
@@ -163,6 +171,7 @@ impl Layers {
             }
         }
         let is_chosen = row.is_chosen;
+        let small = |said: String| div().text_xs().text_color(theme.muted).child(said);
         let model = self.model.clone();
         let label = text.fill("task.choose", &[("repository", &row.name)]);
         let press = is_free.then(|| self.sends(TaskMessage::Joined(at, !is_chosen).into()));
@@ -201,7 +210,14 @@ impl Layers {
                             ))
                             // A long name of a branch leaves room for the repository's.
                             .when(is_free && !has_it, |line| {
-                                line.child(div().max_w(relative(0.6)).child(base.clone()))
+                                line.child(
+                                    div().max_w(relative(0.6)).child(match &row.bases {
+                                        Some(_) => base.clone().into_any_element(),
+                                        // There is nothing to choose from yet.
+                                        None => small(text.get("workspace.reading").to_owned())
+                                            .into_any_element(),
+                                    }),
+                                )
                             }),
                     )
                     .children(said.into_iter().enumerate().map(|(line, said)| {
@@ -296,11 +312,8 @@ impl Layers {
         let (titled, described) = (proposal.title.clone(), proposal.body.clone());
         let mut field = |label: String, before: &str, is_long: bool| {
             let field = cx.new(|cx| {
-                let field = TextField::new(label, window, cx);
-                let mut field = match is_long {
-                    true => field.multiline(),
-                    false => field.labelled(),
-                };
+                let field = TextField::new(label, window, cx).labelled();
+                let mut field = if is_long { field.multiline() } else { field };
                 field.set_text(before, cx);
                 field
             });
@@ -454,13 +467,24 @@ impl Layers {
             let number = row.pull().map_or(0, |pull| pull.number);
             text.fill(key, &[("number", &number)])
         };
+        // Of one that is open already the mark only says whether it takes part in the
+        // links, which are written into its text.
+        let is_linked = app.proposing.as_ref().is_some_and(|all| all.is_linked);
+        let decides = is_linked && app.forge.is_connected();
         let mut advice = String::new();
         let (said, tone) = match &row.state {
             State::Reading => (say("pr.none.loading"), None),
             State::Elsewhere => (say("pr.none.no-forge"), None),
             State::NotPushed => (say("pulls.not-pushed"), Some(Tone::Warning)),
             State::Ready => (goes(), None),
-            State::There(_) => (numbered("pulls.there"), None),
+            State::There(_) => {
+                let key = match (decides, row.is_chosen) {
+                    (false, _) => "pulls.there",
+                    (true, true) => "pulls.there.linked",
+                    (true, false) => "pulls.there.left-out",
+                };
+                (numbered(key), None)
+            }
             State::Opening => (say("pulls.opening"), None),
             State::Opened(_) => (numbered("pulls.opened"), Some(Tone::Success)),
             State::InBrowser(why) if why.is_empty() => (goes(), None),
@@ -485,7 +509,11 @@ impl Layers {
             }
             _ => None,
         };
-        let can_be = matches!(row.state, State::Ready | State::There(_) | State::Failed(_));
+        let can_be = match row.state {
+            State::Ready | State::Failed(_) => true,
+            State::There(_) => decides,
+            _ => false,
+        };
         let is_chosen = row.is_chosen;
         let press = can_be.then(|| self.sends(PullsMessage::Joined(at, !is_chosen).into()));
         let tick = can_be.then(|| {
@@ -655,9 +683,8 @@ fn taken(what: &ToCommit, text: &Catalogue) -> String {
 fn from(model: &Entity<Model>, at: usize, cx: &App) -> String {
     let app = &model.read(cx).state().app;
     let row = app.starting.as_ref().and_then(|one| one.rows.get(at));
-    match row.map(|row| (&row.base, &row.bases)) {
-        Some((Some(base), _)) => app.text.fill("task.from", &[("branch", base)]),
-        Some((None, None)) => app.text.get("workspace.reading").to_owned(),
+    match row.map(|row| &row.base) {
+        Some(Some(base)) => app.text.fill("task.from", &[("branch", base)]),
         _ => app.text.get("task.from.nothing").to_owned(),
     }
 }
