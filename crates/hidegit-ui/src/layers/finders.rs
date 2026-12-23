@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, App, Context, Role, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, App, Context, Role, Window, div, prelude::*, px, uniform_list};
 use hidegit_app::commands::{Command, matching};
 use hidegit_app::format::relative_time;
 use hidegit_app::i18n::Catalogue;
@@ -12,8 +12,8 @@ use hidegit_app::shortcuts::chord_label;
 use hidegit_app::state::{App as State, CommandPalette, Search};
 use hidegit_core::ops::SearchField;
 
-use super::Layers;
-use crate::components::{Accessible as _, Reads as _, caption, heard};
+use super::{Layer, Layers};
+use crate::components::{Accessible as _, Reads as _, caption, heard, marked};
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 const ROW: f32 = 35.;
@@ -91,6 +91,29 @@ fn nothing(said: &str, theme: &Theme) -> AnyElement {
 }
 
 impl Layers {
+    /// Marks the row the pointer is on: there is one mark, for it and for the arrows.
+    fn point(&mut self, at: usize, window: &mut Window, cx: &mut App) {
+        let from = |selected: usize| at as i32 - selected as i32;
+        let palette = self.model.read(cx).state().app.palette.as_ref();
+        let message = match (self.top, palette) {
+            (Some(Layer::Palette), Some(palette)) if palette.selected != at => {
+                Some(Message::PaletteStepped(from(palette.selected)))
+            }
+            (Some(Layer::Search), _) => {
+                let selected = self.searching(cx).map(|search| search.selected);
+                let selected = selected.filter(|selected| *selected != at);
+                let step = selected.map(|selected| RepoMessage::SearchStepped(from(selected)));
+                step.and_then(|step| self.on_repo(step, cx))
+            }
+            _ => None,
+        };
+        if let Some(message) = message {
+            // It is under the pointer, and is not to be moved from there.
+            self.is_pointed_at = true;
+            self.send(message, window, cx);
+        }
+    }
+
     pub(super) fn palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (field, _) = self.finder.as_ref()?;
@@ -99,7 +122,7 @@ impl Layers {
         let text = &app.text;
 
         let mut list = Vec::new();
-        let mut marked = None;
+        let mut said = None;
         for (at, (heading, command)) in lines(app, palette).into_iter().enumerate() {
             if let Some(section) = heading {
                 let section = caption(text.get(section).to_owned(), cx);
@@ -108,7 +131,7 @@ impl Layers {
             let chosen = at == palette.selected;
             let chord = app.keymap.chord_for(command).map(chord_label);
             if chosen {
-                marked = Some(heard("command-marked", text.get(command.title).to_owned()));
+                said = Some(heard("command-marked", text.get(command.title).to_owned()));
             }
             list.push(
                 div()
@@ -125,13 +148,10 @@ impl Layers {
                     .gap_3()
                     .rounded_md()
                     .cursor_pointer()
-                    .map(|row| {
-                        if chosen {
-                            row.bg(theme.selection)
-                        } else {
-                            row.hover(move |style| style.bg(theme.hover))
-                        }
-                    })
+                    .when(chosen, |row| marked(row, theme))
+                    .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                        this.point(at, window, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Closed first, as when Enter runs it.
                         this.send(Message::PaletteDismissed, window, cx);
@@ -177,7 +197,7 @@ impl Layers {
         };
         let card = Self::card(560., &theme)
             .child(div().p_2().child(field.clone()))
-            .children(marked)
+            .children(said)
             .child(list);
         Some(card.into_any_element())
     }
@@ -190,7 +210,7 @@ impl Layers {
         let count = search.results.hits.len();
         let standing = standing(search, text);
 
-        let marked = search
+        let said = search
             .marked()
             .map(|hit| heard("hit-marked", hit_heard(hit, text)));
         let hits = (count > 0).then(|| {
@@ -225,7 +245,7 @@ impl Layers {
                             .announced(),
                     ),
             )
-            .children(marked)
+            .children(said)
             .children(hits);
         Some(card.into_any_element())
     }
@@ -265,13 +285,10 @@ impl Layers {
             .gap_3()
             .rounded_md()
             .cursor_pointer()
-            .map(|row| {
-                if chosen {
-                    row.bg(theme.selection)
-                } else {
-                    row.hover(move |style| style.bg(theme.hover))
-                }
-            })
+            .when(chosen, |row| marked(row, theme))
+            .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                this.point(at, window, cx);
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(go) = this.on_repo(RepoMessage::SearchAccepted(id), cx) {
                     this.send(go, window, cx);

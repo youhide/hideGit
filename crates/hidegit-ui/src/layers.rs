@@ -149,6 +149,8 @@ pub struct Layers {
     /// The panels' lists. One is up at a time.
     scroll: ScrollHandle,
     hits: UniformListScrollHandle,
+    /// The pointer marked the row, and not a key.
+    is_pointed_at: bool,
     settings: Option<WindowHandle<Settings>>,
     theme: SharedString,
     /// Whether the settings ask for less motion.
@@ -187,6 +189,7 @@ impl Layers {
             planned: None,
             scroll: ScrollHandle::new(),
             hits: UniformListScrollHandle::new(),
+            is_pointed_at: false,
             settings: None,
             theme,
             is_still,
@@ -248,7 +251,9 @@ impl Layers {
         self.keep_finder(top, window, cx);
         self.keep_sheet(window, cx);
         self.keep_plan(window, cx);
-        self.keep_in_view(top, cx);
+        if !std::mem::take(&mut self.is_pointed_at) {
+            self.keep_in_view(top, cx);
+        }
 
         if top == self.top && !(is_next && top == Some(Layer::Question)) {
             return;

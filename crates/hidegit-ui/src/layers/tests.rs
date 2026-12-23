@@ -386,6 +386,26 @@ fn a_found_commit_is_gone_to_by_keyboard_or_pointer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_pointer_and_the_arrows_move_one_mark(cx: &mut TestAppContext) {
+    let none = Modifiers::default();
+    let mut search = bench(cx, found(30));
+    let place = search.at("hit-3");
+    search.cx.simulate_mouse_move(place, None, none);
+    search.cx.run_until_parked();
+    search.keys("down");
+    let selected = search.app(|app| app.repos[0].search.as_ref().unwrap().selected);
+    assert_eq!(selected, 4);
+
+    let mut palette = bench(cx, sample::changed());
+    palette.keys("secondary-p");
+    let place = palette.at("command-clone");
+    palette.cx.simulate_mouse_move(place, None, none);
+    palette.cx.run_until_parked();
+    let selected = palette.app(|app| app.palette.as_ref().unwrap().selected);
+    assert_eq!(selected, 1);
+}
+
+#[gpui::test]
 fn what_is_typed_in_the_search_is_searched(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::history(100));
     bench.click("history-search");
