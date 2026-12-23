@@ -606,7 +606,7 @@ fn hash(
     theme: Theme,
 ) -> Stateful<Div> {
     let what = SharedString::from(text.get("detail.copy-hash").to_owned());
-    let done = SharedString::from(text.get("about.copied").to_owned());
+    let done = SharedString::from(text.get("button.copied").to_owned());
     let label = match is_copied {
         true => done.clone(),
         false => format!("{}, {what}", id.short(8)).into(),

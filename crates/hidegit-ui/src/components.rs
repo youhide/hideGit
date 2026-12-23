@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement, StyledText, Task, Toggled, Window, canvas, div, point, prelude::*, px, ClipboardItem,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
+    FontWeight, Hsla, IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful,
+    StyleRefinement, StyledText, Task, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
@@ -1068,9 +1070,6 @@ pub fn worded(
         .child(control)
         .child(words)
 }
-
-/// How long something says that it was copied.
-const COPIED: Duration = Duration::from_secs(2);
 
 /// For a button that copies `what`: whether it did so a moment ago, for it to say, and
 /// what is to happen when it is pressed. The id must be unique in the window, and

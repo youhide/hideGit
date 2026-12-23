@@ -483,6 +483,28 @@ fn the_arrows_move_the_files_of_a_commit_from_their_list_only(cx: &mut TestAppCo
     assert_eq!(moved(&mut bench), 1);
 }
 
+/// The window gives the keyboard back to what is near when nothing has it, and that must
+/// not be the field that was just left.
+#[gpui::test]
+fn escape_leaves_the_filter_of_the_changes_in_the_whole_window(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    let first = bench.bounds("change-0");
+    let filter = point(first.center().x, first.top() - px(48.));
+    bench.cx.simulate_click(filter, gpui::Modifiers::default());
+    bench.cx.simulate_input("graph");
+    bench.cx.run_until_parked();
+    assert!(!bench.drawn("change-1"), "it was typed in the filter");
+    crate::press_keys(bench.cx, "escape");
+    assert!(bench.drawn("change-1"));
+    crate::press_keys(bench.cx, "escape");
+    bench.cx.simulate_input("graph");
+    bench.cx.run_until_parked();
+    assert!(
+        bench.drawn("change-1"),
+        "the keyboard was still in the filter"
+    );
+}
+
 #[gpui::test]
 fn escape_empties_the_filter_of_a_commit_and_then_leaves_it(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::commit());
