@@ -3,19 +3,23 @@
 //! `cargo run -p hidegit-ui --features fixtures --example window` opens it.
 //! Adding `-- --shot <folder>` writes a picture of each state in each theme
 //! instead, or only of the states named after the folder, such as `history`.
+//! `--try` draws one with the pointer and the keyboard at it, see `hands.rs`.
+
+mod hands;
 
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, point, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use hidegit_app::Hidegit;
 use hidegit_app::asking::Asking;
 use hidegit_app::conflicts::{OnDisk, Version};
 use hidegit_app::i18n::Catalogue;
+use hidegit_app::keymap::Keymap;
 use hidegit_app::message::{Message, RepoMessage, UiError};
 use hidegit_app::state::{
     DetailPane, DiffMode, Offer, Operation, PrState, Prompt, PromptField, PromptKind, Selection,
@@ -33,6 +37,7 @@ use hidegit_forge::DeviceCode;
 use hidegit_ui::about::{self, About};
 use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
+use hidegit_ui::keys;
 use hidegit_ui::layers::settings::Settings;
 use hidegit_ui::model::Model;
 use hidegit_ui::sample;
@@ -111,9 +116,9 @@ fn whole_picture() -> Hidegit {
     };
     let sides = [
         version(include_bytes!(
-            "../../../assets/generated/window-icon-256.png"
+            "../../../../assets/generated/window-icon-256.png"
         )),
-        version(include_bytes!("../../../assets/generated/icon-512.png")),
+        version(include_bytes!("../../../../assets/generated/icon-512.png")),
     ];
     let kind = ConflictKind::BothModified;
     sample::whole("assets/icon.png", kind, sides, OnDisk::Ready)
@@ -626,8 +631,79 @@ fn shoot(folder: &std::path::Path, only: &[OsString]) -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// One state in one theme, with the steps of `hands.rs`.
+fn touch(asked: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut asked: Vec<String> = asked.collect();
+    if asked.len() < 2 {
+        let names: Vec<_> = states().into_iter().map(|(name, ..)| name).collect();
+        println!("{}\nsettings-0 … settings-4\nabout", names.join("\n"));
+        return Ok(());
+    }
+    let (folder, name) = (asked.remove(0), asked.remove(0));
+    std::fs::create_dir_all(&folder)?;
+    let settings = hands::Settings::take(&mut asked)?;
+    let palette = match settings.theme.as_str() {
+        "alucard" => &Palette::ALUCARD,
+        _ => &Palette::DRACULA,
+    };
+    let mut cx = headless(palette);
+    cx.update(|cx| keys::bind(&Keymap::default(), cx));
+    let (width, height) = settings.size;
+    let size = size(px(width), px(height));
+    let window: AnyWindowHandle = if let Some(section) = name.strip_prefix("settings-") {
+        let section = section.parse()?;
+        let mut state = sample::changed();
+        state.app.alerts.quiet_hours.enabled = true;
+        settings.apply(&mut state);
+        let open = cx.open_window(size, |window, cx| {
+            let model = cx.new(|cx| Model::fixed(state, cx));
+            cx.new(|cx| {
+                let mut settings = Settings::new(model, window, cx);
+                settings.show(section, cx);
+                settings
+            })
+        });
+        open?.into()
+    } else if name == "about" {
+        let mut state = sample::changed();
+        settings.apply(&mut state);
+        let open = cx.open_window(size, |window, cx| {
+            let model = cx.new(|cx| Model::fixed(state, cx));
+            let licences = Some("LICENSES.txt".to_owned());
+            cx.new(|cx| About::new(model, licences, window, cx))
+        });
+        open?.into()
+    } else {
+        let mut all = states().into_iter();
+        let found = all.find(|(one, ..)| *one == name);
+        let (_, mut state, pose) = found.ok_or("there is no such state")?;
+        settings.apply(&mut state);
+        let open = cx.open_window(size, |window, cx| {
+            let shell = shell(state, window, cx);
+            let bar = shell.read(cx).bar().clone();
+            bar.update(cx, |bar, cx| pose(bar, window, cx));
+            shell
+        });
+        open?.into()
+    };
+    let mut hands = hands::Hands {
+        cx: &mut cx,
+        window,
+        folder: folder.as_ref(),
+    };
+    hands.follow(&settings, &asked)
+}
+
 fn main() {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--try").is_some() {
+        let asked = args.map(|arg| arg.to_string_lossy().into_owned());
+        if let Err(error) = touch(asked) {
+            eprintln!("could not try it: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.next().is_some_and(|arg| arg == "--shot") {
         let folder = args.next().unwrap_or_else(|| ".".into());
         if let Err(error) = shoot(folder.as_ref(), &args.collect::<Vec<_>>()) {
