@@ -512,7 +512,7 @@ message. It is a sibling of the confirmation rather than a variant of it, becaus
 action is fixed and an action that depends on what the user types cannot be. `Esc` dismisses, `Enter`
 accepts, and its primary button is the accent rather than the danger colour, so that creating a branch does
 not wear the red of discarding one. Every field is required except a stash's message, which Git
-will invent.
+will invent, and the description of a pull request, whose label says so.
 
 A **toast** reports a failure and keeps Git's own stderr verbatim rather than paraphrasing it,
 because that text is the most useful thing hideGit has to say when a command fails. Success is

@@ -324,7 +324,7 @@ fn asking() -> Message {
         confirm_label: "Create".to_owned(),
         fields: vec![
             PromptField::prefilled("Title", "Draw merges without crossing lanes"),
-            PromptField::new("Description", "What it changes, and why"),
+            PromptField::new("Description (optional)", "What it changes, and why"),
         ],
     }))
 }
