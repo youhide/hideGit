@@ -484,6 +484,35 @@ fn the_arrows_move_the_files_of_a_commit_from_their_list_only(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn escape_empties_the_filter_of_a_commit_and_then_leaves_it(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::commit());
+    // Into the commit, to what can be done with it, and to the filter.
+    crate::press_keys(bench.cx, "enter tab tab");
+    bench.cx.simulate_input("docs");
+    let filter = |bench: &mut Bench<'_>| {
+        let app = |model: &Model, _: &gpui::App| model.state().app.repos[0].file_filter.clone();
+        bench.model.read_with(bench.cx, app)
+    };
+    assert_eq!(filter(&mut bench), "docs");
+    crate::press_keys(bench.cx, "escape");
+    assert_eq!(filter(&mut bench), "");
+    bench.cx.simulate_input("j");
+    assert_eq!(filter(&mut bench), "j", "the keyboard is still in it");
+
+    // To the list it is for, and from there to the history.
+    crate::press_keys(bench.cx, "escape escape down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::FileSelected(1))
+    ));
+    crate::press_keys(bench.cx, "escape down");
+    assert!(matches!(
+        bench.last(),
+        Message::Repo(0, RepoMessage::SelectionMoved(1))
+    ));
+}
+
+#[gpui::test]
 fn tab_goes_from_the_hash_to_the_files_in_a_few_steps(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::commit());
     let hash = sample::commit().app.repos[0].graph.commits[0]

@@ -79,12 +79,13 @@ impl Detail {
                         let words = field.read(cx).text().to_owned();
                         this.send(RepoMessage::FileFilterChanged(words), window, cx);
                     }
-                    TextFieldEvent::Cancelled if field.read(cx).text().is_empty() => {
-                        window.blur(cx);
+                    // What was typed goes first, and then the keyboard, to the list.
+                    TextFieldEvent::Cancelled if !field.read(cx).text().is_empty() => {
+                        this.send(RepoMessage::FileFilterChanged(String::new()), window, cx);
                     }
-                    TextFieldEvent::Cancelled => {
-                        let all = RepoMessage::FileFilterChanged(String::new());
-                        this.send(all, window, cx);
+                    TextFieldEvent::Cancelled => window.focus(&this.list, cx),
+                    TextFieldEvent::Blurred => {
+                        this.send(RepoMessage::EditingChanged(false), window, cx);
                     }
                     _ => {}
                 },

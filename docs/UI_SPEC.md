@@ -470,8 +470,8 @@ opened elsewhere.
 any order and in either case. Rows address the
 commit's own list and not the filtered one: an index taken from the visible list would open whichever file
 happened to sit there. The filter is cleared when another commit is selected, since most of its files would
-be hidden with nothing on screen saying why. Nothing matching says so. The list is one stop for `Tab`, and in it the
-arrows go through the files that are shown.
+be hidden with nothing on screen saying why. Nothing matching says so. `Esc` empties the filter, and then
+goes to the list. The list is one stop for `Tab`, and in it the arrows go through the files that are shown.
 
 ### One package of several
 
