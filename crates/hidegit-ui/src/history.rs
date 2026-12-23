@@ -10,9 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FontWeight, Hsla, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role, ScrollEvent,
-    SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, Context, CursorStyle, Entity, FontWeight, Hsla,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role,
+    ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hidegit_app::format::{relative_time, timestamp};
 use hidegit_app::i18n::Catalogue;
@@ -492,8 +492,16 @@ impl History {
                     .downcast_ref::<Dragged>()
                     .is_some_and(|dragged| dragged.0.full != own)
             })
+            // An edge and not another ground, which would take another ink.
             .drag_over::<Dragged>(move |style, _, _, _| {
-                style.bg(theme.accent).text_color(theme.on_accent)
+                style.shadow(vec![BoxShadow {
+                    color: theme.accent,
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    // The badge can be seen through, and so could what is under it.
+                    inset: true,
+                }])
             })
             .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
                 let dropped = RepoMessage::BranchDropped {
@@ -650,12 +658,14 @@ struct Dragged(RefName);
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div()
+        let badge = div()
             .text_xs()
             .rounded_full()
             .bg(theme.window)
             .shadow_md()
-            .child(chip(&self.0, false, &theme))
+            .child(chip(&self.0, false, &theme));
+        // Below the pointer, or it would cover the name it is about to be dropped on.
+        div().pt(px(22.)).child(badge)
     }
 }
 

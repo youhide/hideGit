@@ -1180,8 +1180,10 @@ list and an unread one mean opposite things.
 menu opens naming both branches on every entry; nothing runs until one is chosen. The
 discoverability of the gesture is the point, but not at the cost of an unintended rebase.
 
-Three things fall out of that:
+What falls out of that:
 
+- The badge under the pointer has an accent edge, and the one that is dragged stays below it, so that both names can be
+  read before letting go.
 - A press only becomes a drag once the pointer has travelled more than two pixels, so clicking a badge still
   selects its commit. Without the threshold, a slightly unsteady click would arm a merge.
 - Both operations act on the branch that is **checked out**, so the direction of the drag does not
