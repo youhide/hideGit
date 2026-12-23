@@ -202,6 +202,12 @@ fn confirming() -> Message {
     Message::Repo(0, RepoMessage::DiscardRequested(paths))
 }
 
+/// A question about what loses nothing.
+fn picking_a_merge() -> Message {
+    let merge = sample::history(10).app.repos[0].graph.commits[0].id;
+    Message::Repo(0, RepoMessage::CherryPickRequested(merge))
+}
+
 /// The longest question there is: it names files, and some have long names.
 fn confirming_files() -> Message {
     let to = sample::history(10).app.repos[0].graph.commits[0].id;
@@ -425,6 +431,7 @@ pub fn all() -> Vec<Screen> {
         ("whole-renamed", whole_renamed(), |_, _, _| {}),
         ("confirming", over(confirming()), |_, _, _| {}),
         ("confirming-files", over(confirming_files()), |_, _, _| {}),
+        ("confirming-merge", over(picking_a_merge()), |_, _, _| {}),
         ("noting", noting(), |_, _, _| {}),
         ("not-updated", not_updated(), |_, _, _| {}),
         ("asking", over(asking()), |_, _, _| {}),

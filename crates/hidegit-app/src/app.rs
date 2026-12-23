@@ -6170,6 +6170,32 @@ mod tests {
     }
 
     #[test]
+    fn only_a_question_about_a_loss_is_marked_as_one() {
+        let mut app = app_with(3);
+        let (repo, text) = (&app.app.repos[0], &app.app.text);
+        let id = repo.graph.commits[0].id;
+        let picks = RepoMessage::MergePickConfirmed(id);
+        let reverts = RepoMessage::MergeRevertConfirmed(id);
+        let nested = [PathBuf::from("vendor/thing")];
+        let stages = RepoMessage::StageConfirmed(nested.to_vec());
+        for asked in [
+            ask_about_merge(repo, id, true, text, 0, picks),
+            ask_about_merge(repo, id, false, text, 0, reverts),
+            ask_about_nested(&nested, text, Message::Repo(0, stages)),
+            ask_about_nested(
+                &nested,
+                text,
+                Message::Repo(0, RepoMessage::CommitAllConfirmed),
+            ),
+        ] {
+            assert!(!asked.loses(), "{}", asked.title);
+        }
+        let paths = vec![PathBuf::from("changed.txt")];
+        let _ = app.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+        assert!(app.app.confirming.expect("it is asked").loses());
+    }
+
+    #[test]
     fn a_loaded_conflict_starts_undecided() {
         let app = app_resolving();
         let resolver = app.app.active_repo().unwrap().resolver.as_ref().unwrap();

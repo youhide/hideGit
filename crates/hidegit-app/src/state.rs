@@ -32,7 +32,7 @@ use hidegit_forge::{
 };
 
 use crate::i18n::Catalogue;
-use crate::message::{ErrorKind, Message, UiError};
+use crate::message::{ErrorKind, Message, RepoMessage, UiError};
 use crate::theme::Theme;
 use crate::updates::UpdateMessage;
 use crate::workspaces::making::{Gathering, Pick, why_not};
@@ -277,6 +277,23 @@ pub struct Confirmation {
     pub confirm_label: String,
     /// Dispatched if the user accepts. Nothing happens until then.
     pub action: Box<Message>,
+}
+
+impl Confirmation {
+    /// Whether something is lost by it. Some questions are only about what one may not
+    /// expect, and what is new here counts as a loss until it is named.
+    pub fn loses(&self) -> bool {
+        !matches!(
+            &*self.action,
+            Message::Repo(
+                _,
+                RepoMessage::MergePickConfirmed(_)
+                    | RepoMessage::MergeRevertConfirmed(_)
+                    | RepoMessage::StageConfirmed(_)
+                    | RepoMessage::CommitAllConfirmed
+            )
+        )
+    }
 }
 
 /// A list of things that can be done to one item.

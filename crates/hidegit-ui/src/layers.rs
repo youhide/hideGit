@@ -695,7 +695,11 @@ impl Layers {
             )
             .child(
                 Button::new("layer-confirm", asked.confirm_label.clone())
-                    .danger()
+                    // Red is for what loses something.
+                    .map(|button| match asked.loses() {
+                        true => button.danger(),
+                        false => button.primary(),
+                    })
                     .on_click(self.sends(Message::ConfirmationAccepted)),
             );
         Some(self.dialog(DIALOG, &asked.title, body, buttons, &theme))

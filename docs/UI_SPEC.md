@@ -498,7 +498,8 @@ No card is higher than the window. In a low one the list in it gets shorter, and
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
 This cannot be undone."* — never a generic "are you sure?". Its accept button carries the verb
 ("Discard"), not "OK". Cancel comes first and unemphasised, because the safe choice should not be
-the one that takes aim. While it is up it owns the keyboard: `Esc` cancels, `Enter` accepts, and
+the one that takes aim. The accept button is red, except where nothing is lost: applying or reverting a merge, and
+staging a repository inside this one, are asked about because they do something else than one may think. While it is up it owns the keyboard: `Esc` cancels, `Enter` accepts, and
 nothing else reaches the screen behind it.
 
 A **menu** is the list of things that can be done to one item, opened beside it with the right button or its
