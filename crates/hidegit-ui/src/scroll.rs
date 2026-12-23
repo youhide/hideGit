@@ -301,12 +301,35 @@ pub(crate) fn bar(
     window: &mut Window,
     cx: &mut App,
 ) -> Canvas<Hitbox> {
+    bar_of(id, what, false, theme, window, cx)
+}
+
+/// The same, there for as long as there is more than is in view: for a short list that
+/// looks complete where it ends between two rows.
+pub(crate) fn lasting_bar(
+    id: impl Into<ElementId>,
+    what: impl Scrolls,
+    theme: Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Canvas<Hitbox> {
+    bar_of(id, what, true, theme, window, cx)
+}
+
+fn bar_of(
+    id: impl Into<ElementId>,
+    what: impl Scrolls,
+    lasts: bool,
+    theme: Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Canvas<Hitbox> {
     let held = window.use_keyed_state(id, cx, |_, _| Held::default());
     let before = |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     };
     canvas(before, move |bounds, whole, window, cx| {
-        paint(&what, &held, bounds, &whole, theme, window, cx);
+        paint(&what, &held, lasts, bounds, &whole, theme, window, cx);
     })
     .absolute()
     .top_0()
@@ -323,9 +346,11 @@ fn thumb(bounds: Bounds<Pixels>, (at, most): (Pixels, Pixels)) -> (Pixels, Pixel
     (bounds.top() + (height - long) * (at / most), long)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint<S: Scrolls>(
     what: &S,
     held: &Entity<Held>,
+    lasts: bool,
     bounds: Bounds<Pixels>,
     whole: &Hitbox,
     theme: Theme,
@@ -352,7 +377,7 @@ fn paint<S: Scrolls>(
         held.is_over = is_over;
         let is_fresh = held.moved.is_some_and(|moved| moved.elapsed() < STAYS);
         (
-            is_over || is_fresh || held.from.is_some(),
+            lasts || is_over || is_fresh || held.from.is_some(),
             is_fresh,
             held.from.is_some(),
         )

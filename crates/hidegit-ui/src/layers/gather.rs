@@ -7,6 +7,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::workspaces::making::{From, Gathering, MakingMessage, Wanted, why_not};
 use hidegit_core::redact::without_passwords;
 
+use super::task::listed;
 use super::{Field, Layers};
 use crate::components::{Button, IconButton, Reads as _, Toggle, spoken};
 use crate::icons::{Icon, icon};
@@ -115,19 +116,7 @@ impl Layers {
         });
         let members = gathering.members.iter().enumerate();
         let members = members.map(|(at, one)| self.wanted(at, one, text, theme));
-        let members = div()
-            .id("gather-members")
-            .max_h(px(LIST))
-            // In a low window it gives way, and not the buttons.
-            .min_h(px(60.))
-            .flex_shrink(1.)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .children(members);
+        let members = listed("gather-members", LIST, members);
         let add = named(
             "making.url",
             div()
@@ -184,9 +173,8 @@ impl Layers {
         let picks = app.cloning.as_ref()?;
         let rows = picks.iter().enumerate().map(|(at, (place, source))| {
             div()
-                .flex_none()
                 .p_2()
-                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                .pr_3()
                 .child(div().reads(("clone-all-name", at), place.to_string()))
                 .child(
                     div()
@@ -195,18 +183,7 @@ impl Layers {
                         .reads(("clone-all-from", at), source.said(text)),
                 )
         });
-        let rows = div()
-            .id("clone-all")
-            .max_h(px(LIST * 1.4))
-            .min_h(px(60.))
-            .flex_shrink(1.)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .children(rows);
+        let rows = listed("clone-all", LIST * 1.4, rows);
         let what = [(
             "file",
             &hidegit_core::listed::NAME as &dyn std::fmt::Display,
@@ -297,11 +274,10 @@ impl Layers {
         div()
             .debug_selector(|| format!("gather-member-{at}"))
             .flex()
-            .flex_none()
             .items_start()
             .gap_2()
             .p_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+            .pr_3()
             .child(div().pt(px(2.)).child(icon(glyph, px(14.), theme.muted)))
             .child(
                 div()

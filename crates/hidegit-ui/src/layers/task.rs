@@ -1,7 +1,9 @@
 //! The dialogs of a task in several repositories: beginning one, and what a commit in all
 //! of them comes to.
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable as _, RenderOnce, Window, div, prelude::*, px,
+};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::state::App as AppState;
 use hidegit_app::workspaces::is_at_rest;
@@ -19,6 +21,7 @@ use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::motion;
 use crate::picker::Row;
+use crate::scroll;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
 
@@ -112,7 +115,7 @@ impl Layers {
                     .child(fields.name.0.clone()),
             )
             .child(small(say("task.which")).flex_none())
-            .child(listed("task-rows", theme).children(rows));
+            .child(listed("task-rows", LIST, rows));
         let buttons = self.two(
             text,
             TaskMessage::StartDismissed,
@@ -172,11 +175,10 @@ impl Layers {
         });
         div()
             .debug_selector(|| format!("task-start-{at}"))
-            .flex_none()
             .p_2()
+            .pr_3()
             .flex()
             .gap_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
             .child(div().flex_none().size(px(16.)).mt(px(3.)).children(tick))
             .child(
                 div()
@@ -212,9 +214,8 @@ impl Layers {
         let plan = app.committing.as_ref()?;
         let rows = plan.parts.iter().enumerate().map(|(at, part)| {
             div()
-                .flex_none()
                 .p_2()
-                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                .pr_3()
                 .child(div().reads(("task-plan-name", at), part.name.clone()))
                 .child(
                     div()
@@ -234,7 +235,7 @@ impl Layers {
                     .flex_none()
                     .text_color(theme.muted),
             )
-            .child(listed("task-plan", theme).children(rows));
+            .child(listed("task-plan", LIST, rows));
         let count = plan.parts.len();
         let confirm = text.plural(
             count,
@@ -382,7 +383,7 @@ impl Layers {
                             .child(small(say("pulls.links.note"))),
                     ),
             )
-            .child(listed("pulls-rows", theme).children(rows));
+            .child(listed("pulls-rows", LIST, rows));
         let count = proposal.count();
         let confirm = text.plural(count, "pulls.confirm.one", "pulls.confirm.other");
         let confirm = confirm.replace("{count}", &count.to_string());
@@ -503,11 +504,10 @@ impl Layers {
         let more = ahead.into_iter().chain(links).enumerate();
         div()
             .debug_selector(|| format!("pulls-{at}"))
-            .flex_none()
             .p_2()
+            .pr_3()
             .flex()
             .gap_2()
-            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
             .child(div().flex_none().size(px(16.)).mt(px(3.)).child(mark))
             .child(
                 div()
@@ -543,19 +543,63 @@ pub(super) fn with_why(
     line.children(why).child(buttons)
 }
 
-/// A box of rows that scrolls, and gives way in a low window.
-pub(super) fn listed(id: &'static str, theme: Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .max_h(px(LIST))
-        .min_h(px(60.))
-        .flex_shrink(1.)
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
+/// A box of rows that scrolls, and gives way in a low window, before the buttons do.
+#[derive(IntoElement)]
+pub(super) struct Listed {
+    id: &'static str,
+    most: f32,
+    rows: Vec<AnyElement>,
+}
+
+/// `most` is how high it gets.
+pub(super) fn listed(
+    id: &'static str,
+    most: f32,
+    rows: impl IntoIterator<Item = impl IntoElement>,
+) -> Listed {
+    let rows = rows.into_iter().map(IntoElement::into_any_element);
+    Listed {
+        id,
+        most,
+        rows: rows.collect(),
+    }
+}
+
+impl RenderOnce for Listed {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let scroll = scroll::handle((self.id, 0_usize), window, cx);
+        let bar = scroll::lasting_bar((self.id, 1_usize), scroll.clone(), theme, window, cx);
+        let rows = self.rows.into_iter().enumerate();
+        let rows = rows.map(|(at, row)| {
+            let row = div()
+                .flex_none()
+                .when(at > 0, |line| line.border_t_1().border_color(theme.border))
+                .child(row);
+            scroll::follows(("listed-row", at), &scroll, row)
+        });
+        let rows = div()
+            .id(self.id)
+            .debug_selector(|| self.id.into())
+            .min_h_0()
+            .track_scroll(&scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(rows);
+        div()
+            .relative()
+            .max_h(px(self.most))
+            .min_h(px(60.))
+            .flex_shrink(1.)
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .child(rows)
+            .child(bar)
+    }
 }
 
 /// `3 files: a.txt, b.txt and 1 more`, and whether only what is staged goes.

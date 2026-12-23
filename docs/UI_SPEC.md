@@ -894,10 +894,10 @@ written, and a text field keeps every bare key for itself. They are matched case
 Shift held the character is the shifted one on most layouts.
 
 **Focus.** `Tab` and `Shift+Tab` go through the controls, and the one with the keyboard has an accent edge. The
-edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. In the overview and in the
-settings what `Tab` goes to is scrolled into view. `↑` and
-`↓` move whichever list the column shows. `Space` does nothing on a file in conflict, because staging it tells
-Git it is resolved.
+edge changes only its colour, never its width: text that reflows as focus moves is worse than no ring. In the overview, the settings and
+the lists of dialogs what `Tab` goes to is scrolled into view, and such a list has a scrollbar for as long as there is
+more of it than is in view. `↑` and `↓` move whichever list the column shows. `Space` does nothing on a file in
+conflict, because staging it tells Git it is resolved.
 
 `Enter` goes from the list into what is open on the right, and `Esc` comes back out. A second `Esc`
 leaves a pull request, a stash or a file of a task for what the column shows. The two sides of a conflict, a whole file

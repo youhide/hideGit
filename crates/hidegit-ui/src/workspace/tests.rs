@@ -557,3 +557,30 @@ fn a_row_that_tab_goes_to_comes_into_view(cx: &mut TestAppContext) {
     }
     assert!(is_in_view);
 }
+
+#[gpui::test]
+fn tab_brings_the_rows_of_a_dialog_into_view(cx: &mut TestAppContext) {
+    for (state, list, last) in [
+        (sample::task_start(), "task-rows", "task-join-7"),
+        (sample::task_pulls(), "pulls-rows", "pulls-join-3"),
+        (sample::gathering(), "gather-members", "gather-remove-3"),
+    ] {
+        let bench = bench(cx, state);
+        bench.cx.simulate_resize(gpui::size(px(900.), px(420.)));
+        bench.cx.run_until_parked();
+        let end = |cx: &mut VisualTestContext, what| {
+            let bounds = cx.debug_bounds(what);
+            bounds
+                .unwrap_or_else(|| panic!("{what} is not drawn"))
+                .bottom()
+        };
+        let list = end(bench.cx, list);
+        assert!(end(bench.cx, last) > list, "{last} is in view already");
+        let mut is_in_view = false;
+        for _ in 0..30 {
+            press_keys(bench.cx, "tab");
+            is_in_view |= end(bench.cx, last) <= list;
+        }
+        assert!(is_in_view, "{last}");
+    }
+}
