@@ -148,13 +148,13 @@ fn changed_on_disk() -> Hidegit {
     state
 }
 
-/// A rebase with the first conflict decided and the last on screen.
+/// A rebase with every conflict decided and the last on screen.
 fn resolved() -> Hidegit {
     let mut state = sample::conflicted();
     state.app.repos[0].state = RepoState::Rebasing;
     for message in [
         RepoMessage::ConflictResolved(0, Resolution::Theirs),
-        RepoMessage::ConflictStepped(2),
+        RepoMessage::ConflictResolved(1, Resolution::Theirs),
         RepoMessage::ConflictResolved(2, Resolution::Both),
     ] {
         let _ = state.update(Message::Repo(0, message));

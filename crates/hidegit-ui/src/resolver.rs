@@ -18,7 +18,9 @@ use hidegit_core::conflict::Resolution;
 use hidegit_core::model::RepoState;
 
 use crate::code::{self, Line};
-use crate::components::{Accessible as _, Badge, Button, IconButton, Notice, Reads as _, Tone};
+use crate::components::{
+    Accessible as _, Badge, Button, Cut, IconButton, Notice, Reads as _, Tone, Tooltip,
+};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::scroll;
@@ -215,9 +217,8 @@ impl Resolver {
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
                     .text_color(theme.muted)
-                    .child(label.clone()),
+                    .child(Cut::new(("side-label", which), label.clone())),
             );
         let body = if lines.is_empty() {
             div()
@@ -386,11 +387,60 @@ impl Resolver {
             })
     }
 
-    /// What is left after this file, and the button that is done with it.
+    /// How many conflicts have no decision yet. While one of them is not on screen, it is
+    /// a button that goes there.
+    fn left(&self, open: &Open, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let text = &self.model.read(cx).state().app.text;
+        let remaining = open.remaining();
+        let line = div().flex_none().border_1();
+        let line = line.border_color(gpui::transparent_black());
+        if remaining == 0 {
+            let decided = text.get("resolver.decided").to_owned();
+            let line = line.text_color(theme.success);
+            return line.reads("conflicts-left", decided).into_any_element();
+        }
+        let left = text.plural(remaining, "resolver.left.one", "resolver.left.other");
+        let left = left.replace("{count}", &remaining.to_string());
+        let line = line.text_color(theme.warning);
+        if open.next_left().is_none() {
+            return line.reads("conflicts-left", left).into_any_element();
+        }
+        let goes = SharedString::from(text.get("resolver.left.next").to_owned());
+        line.reads("conflicts-left", left.clone())
+            .debug_selector(|| "conflicts-left".into())
+            .role(Role::Button)
+            .aria_label(left)
+            .aria_description(goes.clone())
+            // As wide as it is without a box, so that nothing moves.
+            .px_2()
+            .mx(px(-8.))
+            .rounded_md()
+            .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(move |style| style.border_color(theme.accent))
+            .hover(move |style| style.bg(theme.hover))
+            .active(move |style| style.bg(theme.border))
+            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(goes.clone())).into())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.send(RepoMessage::ConflictLeftRequested, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// What is missing before the button that is done with this file can be pressed, and
+    /// then what is left after it.
     fn footer(&self, repo: &OpenRepo, open: &Open, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
-        let after = after(repo, text);
+        let is_ready = open.is_resolved();
+        let standing = if is_ready {
+            format!("{} {}", text.get("resolver.ready"), after(repo, text))
+        } else {
+            let left = open.remaining();
+            text.plural(left, "resolver.more.one", "resolver.more.other")
+                .replace("{count}", &left.to_string())
+        };
         div()
             .flex()
             .flex_none()
@@ -401,13 +451,12 @@ impl Resolver {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.sidebar)
+            .children(is_ready.then(|| icon(Icon::Check, px(14.), theme.success).flex_none()))
             .child(
-                div()
+                line("resolver-after", standing)
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
                     .text_color(theme.muted)
-                    .reads("resolver-after", after),
+                    .announced(),
             )
             // A lock file is not read line by line.
             .child(
@@ -420,12 +469,20 @@ impl Resolver {
             .child(
                 Button::new("mark-resolved", text.get("resolver.mark").to_owned())
                     .primary()
-                    .disabled(!open.is_resolved())
+                    .disabled(!is_ready)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send(RepoMessage::ConflictMarkedResolved, window, cx);
                     })),
             )
     }
+}
+
+/// Words in one line, cut where there is no room, that a screen reader reads too.
+fn line(id: &'static str, words: impl Into<SharedString>) -> Stateful<Div> {
+    let words = words.into();
+    let line = div().id(id).min_w_0().role(Role::Label);
+    line.aria_value(words.clone())
+        .child(Cut::new("line", words))
 }
 
 /// What is left once this file is settled.
@@ -482,16 +539,6 @@ impl Render for Resolver {
             return div();
         };
         let text = &app.text;
-        let remaining = open.remaining();
-        let (standing, tone) = if remaining == 0 {
-            (text.get("resolver.decided").to_owned(), theme.success)
-        } else {
-            let left = text.plural(remaining, "resolver.left.one", "resolver.left.other");
-            (
-                left.replace("{count}", &remaining.to_string()),
-                theme.warning,
-            )
-        };
         let whole = div()
             .debug_selector(|| "resolver".into())
             .size_full()
@@ -547,19 +594,8 @@ impl Render for Resolver {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(icon(Icon::File, px(14.), theme.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads("resolver-path", open.path.display().to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(tone)
-                            .reads("conflicts-left", standing),
-                    ),
+                    .child(line("resolver-path", open.path.display().to_string()).flex_1())
+                    .child(self.left(open, cx)),
             )
             .children(open.changed.then(|| {
                 let again = Button::new("read-again", text.get("resolver.read-again").to_owned())

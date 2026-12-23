@@ -631,6 +631,12 @@ Rules:
 
 - Per-conflict resolution, not per-file. Files with many conflicts are the common hard case.
 - The result is directly editable — resolution is not limited to the three preset choices.
+- **Taking a side goes on to the next conflict without a decision**, and from the last of them to one further up. The
+  keyboard stays on the button, so a whole file can be decided without the pointer. With none left it stays, and
+  **Mark resolved** turns on. Until then the line beside that button says how many are missing. Choosing again for a
+  conflict that had a decision moves nothing, and neither does typing, which has no last letter.
+- `Cmd+Z` takes the last decision back and goes to its conflict. In the result it is the field's own.
+- The number of conflicts that are left, at the top, is a button that goes to the next one without a decision.
 - Continue stays disabled until every conflict in every file is resolved, and says how many remain.
 - **Abort restores the repository to exactly its prior state**, and says so before doing it.
 - Navigation between conflicts and between files never loses a partial resolution.
@@ -841,6 +847,7 @@ command palette, or from a control on screen.
 | `Cmd+D` | Toggle unified ⇄ side-by-side |
 | **Conflicts** | |
 | `Cmd+]` / `Cmd+[` | Next / previous conflict |
+| `Cmd+Z` | Take back the last decision about a conflict |
 | `Cmd+Shift+.` | Continue operation |
 | **Rebase plan** | While it is open |
 | `↑` / `↓` | Move the selection |

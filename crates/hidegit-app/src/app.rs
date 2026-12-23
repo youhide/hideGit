@@ -3337,16 +3337,26 @@ impl Hidegit {
             }
 
             RepoMessage::ConflictResolved(at, resolution) => {
+                if let Some(resolver) = &mut repo.resolver {
+                    resolver.decide(at, resolution);
+                }
+                Task::none()
+            }
+
+            RepoMessage::ConflictUndone => {
+                // The key is heard all over the window, and nothing changes out of sight.
+                let is_shown = repo.resolving().is_some();
+                if let Some(resolver) = repo.resolver.as_mut().filter(|_| is_shown) {
+                    resolver.undo();
+                }
+                Task::none()
+            }
+
+            RepoMessage::ConflictLeftRequested => {
                 if let Some(resolver) = &mut repo.resolver
-                    && let Some(slot) = resolver.resolutions.get_mut(at)
+                    && let Some(next) = resolver.next_left()
                 {
-                    *slot = resolution;
-                    // A preset supersedes whatever was typed: the editor showed
-                    // the old choice, and leaving it open would show text that
-                    // no longer describes the resolution.
-                    if at == resolver.focused {
-                        resolver.editor = None;
-                    }
+                    resolver.show(next);
                 }
                 Task::none()
             }
@@ -3384,14 +3394,12 @@ impl Hidegit {
                 // Text arriving after the pane closed belongs to a conflict that
                 // is no longer being edited.
                 if let Some(resolver) = &mut repo.resolver
-                    && let Some(editor) = &mut resolver.editor
+                    && resolver.editor.is_some()
                 {
-                    let eol = resolver.file.conflicts().nth(resolver.focused);
+                    let eol = resolver.focused_region();
                     let eol = eol.map_or("\n", |region| region.eol.as_str());
-                    if let Some(slot) = resolver.resolutions.get_mut(resolver.focused) {
-                        *slot = Resolution::Custom(split_kept(&text, eol));
-                    }
-                    *editor = text;
+                    resolver.write(split_kept(&text, eol));
+                    resolver.editor = Some(text);
                 }
                 Task::none()
             }
@@ -4838,6 +4846,10 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers, cx: KeyContext)
         // exactly when moving to the next conflict is wanted.
         Key::Character(c) if command && c.as_str() == "]" => repo(RepoMessage::ConflictStepped(1)),
         Key::Character(c) if command && c.as_str() == "[" => repo(RepoMessage::ConflictStepped(-1)),
+        // A field with the keyboard keeps it for what was typed there.
+        Key::Character(c) if command && !shift && c.as_str() == "z" => {
+            repo(RepoMessage::ConflictUndone)
+        }
         // Continue whatever is in progress. `update` reads `RepoState` to decide
         // which `git` verb that is, so one key covers all four operations.
         Key::Character(c) if command && shift && matches!(c.as_str(), "." | ">") => repo(
@@ -6186,6 +6198,122 @@ mod tests {
         assert!(resolver.is_resolved());
         assert_eq!(resolver.remaining(), 0);
         assert_eq!(resolver.rendered(), "before\ntheirs\nafter\n");
+    }
+
+    /// A file with four conflicts, and what was sent about it.
+    fn resolving_four(messages: &[RepoMessage]) -> Hidegit {
+        let mut app = app_resolving();
+        let file = hidegit_core::conflict::parse(&MARKED.repeat(4)).unwrap();
+        let loaded = Box::new(Ok((PathBuf::from("shared.txt"), file)));
+        let _ = app.update(Message::Repo(0, RepoMessage::ConflictFileLoaded(loaded)));
+        for message in messages {
+            let _ = app.update(Message::Repo(0, message.clone()));
+        }
+        app
+    }
+
+    #[test]
+    fn a_decision_goes_on_to_the_next_conflict_without_one() {
+        let take = |at| RepoMessage::ConflictResolved(at, Resolution::Ours);
+        let at = |messages: &[RepoMessage]| resolver_of(&resolving_four(messages)).focused;
+        let to = RepoMessage::ConflictStepped;
+        assert_eq!(at(&[take(0)]), 1);
+        // Over one that is decided already.
+        assert_eq!(at(&[to(1), take(1), to(-3), take(0)]), 2);
+        // From the last to one further up, and from there to the next.
+        assert_eq!(at(&[to(3), take(3)]), 0);
+        assert_eq!(at(&[to(3), take(3), take(0)]), 1);
+        // With nothing left it stays.
+        let all = [to(3), take(3), take(0), take(1), take(2)];
+        assert_eq!(at(&all), 2);
+        assert!(resolver_of(&resolving_four(&all)).is_resolved());
+    }
+
+    #[test]
+    fn another_decision_about_the_same_conflict_moves_nothing() {
+        let changed = [
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+            RepoMessage::ConflictStepped(-1),
+            RepoMessage::ConflictResolved(0, Resolution::Theirs),
+        ];
+        let app = resolving_four(&changed);
+        assert_eq!(resolver_of(&app).focused, 0);
+        assert_eq!(resolver_of(&app).resolutions[0], Resolution::Theirs);
+
+        // Neither does typing, which is not over with its first letter.
+        let typed = [
+            RepoMessage::ConflictEditToggled,
+            RepoMessage::ConflictEdited("a".to_owned()),
+        ];
+        assert_eq!(resolver_of(&resolving_four(&typed)).focused, 0);
+    }
+
+    #[test]
+    fn taking_a_decision_back_goes_to_its_conflict() {
+        let mut app = resolving_four(&[
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+            RepoMessage::ConflictResolved(1, Resolution::Theirs),
+            RepoMessage::ConflictStepped(-1),
+            RepoMessage::ConflictResolved(1, Resolution::Both),
+            RepoMessage::ConflictStepped(-1),
+            RepoMessage::ConflictEditToggled,
+            RepoMessage::ConflictEdited("a".to_owned()),
+            RepoMessage::ConflictEdited("ab".to_owned()),
+            RepoMessage::ConflictStepped(3),
+        ]);
+        let left = Resolution::Unresolved;
+        for (at, before) in [
+            (0, Resolution::Ours),
+            (1, Resolution::Theirs),
+            (1, left.clone()),
+            (0, left.clone()),
+            // There is nothing more.
+            (0, left),
+        ] {
+            let _ = app.update(Message::Repo(0, RepoMessage::ConflictUndone));
+            assert_eq!(resolver_of(&app).focused, at);
+            assert_eq!(resolver_of(&app).resolutions[at], before);
+        }
+
+        // From elsewhere, too.
+        let back = [
+            RepoMessage::ConflictResolved(0, Resolution::Ours),
+            RepoMessage::ConflictResolved(0, Resolution::Unresolved),
+        ];
+        assert_eq!(resolver_of(&resolving_four(&back)).focused, 0);
+    }
+
+    #[test]
+    fn nothing_is_taken_back_out_of_sight() {
+        let mut app = resolving_four(&[RepoMessage::ConflictResolved(0, Resolution::Ours)]);
+        let commit = app.app.repos[0].graph.commits[0].id;
+        app.app.repos[0].selection = Some(Selection::Commit(commit));
+        let _ = app.update(Message::Repo(0, RepoMessage::ConflictUndone));
+        assert_eq!(resolver_of(&app).resolutions[0], Resolution::Ours);
+    }
+
+    #[test]
+    fn the_conflicts_that_are_left_are_gone_round() {
+        let left = RepoMessage::ConflictLeftRequested;
+        let mut app = resolving_four(&[
+            RepoMessage::ConflictStepped(1),
+            RepoMessage::ConflictResolved(1, Resolution::Ours),
+        ]);
+        for expected in [3, 0, 2] {
+            let _ = app.update(Message::Repo(0, left.clone()));
+            assert_eq!(resolver_of(&app).focused, expected);
+        }
+    }
+
+    #[test]
+    fn a_conflict_is_shown_with_the_lines_around_it() {
+        let file = "one\ntwo\nthree\n<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n\
+                    <<<<<<< a\nx\n=======\ny\n>>>>>>> b\nfour\n";
+        let file = hidegit_core::conflict::parse(file).unwrap();
+        let mut open = crate::state::Resolver::new("f".into(), file);
+        assert_eq!(open.around(), [&["two\n", "three\n"][..], &[]]);
+        open.step(1);
+        assert_eq!(open.around(), [&[][..], &["four\n"]]);
     }
 
     #[test]

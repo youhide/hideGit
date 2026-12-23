@@ -15,7 +15,7 @@ use hidegit_app::state::OpenRepo;
 use hidegit_core::model::ConflictKind;
 use hidegit_core::ops::Take;
 
-use super::{after, note};
+use super::{after, line, note};
 use crate::components::{Button, Notice, Reads as _, Tone, spoken};
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -209,13 +209,7 @@ impl Render for WholeFile {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(icon(Icon::File, px(14.), theme.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .reads("whole-path", whole.path.display().to_string()),
-                    ),
+                    .child(line("whole-path", whole.path.display().to_string()).flex_1()),
             )
             .child(
                 scroll::reachable(div().id("whole-body"), self.scroll.clone(), theme)
@@ -253,12 +247,9 @@ impl Render for WholeFile {
                     .border_color(theme.border)
                     .bg(theme.sidebar)
                     .child(
-                        div()
+                        line("whole-after", after(repo, text))
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.muted)
-                            .reads("whole-after", after(repo, text)),
+                            .text_color(theme.muted),
                     )
                     .when(whole.disk == OnDisk::Parts, |row| {
                         let parts = RepoMessage::ConflictOpenRequested(whole.path.clone());

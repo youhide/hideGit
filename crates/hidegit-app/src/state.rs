@@ -14,7 +14,7 @@ use crate::areas::Below;
 use crate::asking::Asking;
 use crate::commands::Front;
 use crate::conflicts::Whole;
-use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution};
+use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution, Segment};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
     Commit, CommitDetail, Diff, Divergence, Head, ObjectId, Refs, Remote, RepoState, StashEntry,
@@ -1216,9 +1216,14 @@ pub struct Resolver {
     /// across a move between conflicts, because its content belongs to the
     /// conflict it was opened on.
     pub editor: Option<String>,
+    /// What was decided, oldest first: which conflict, and what it had before.
+    done: Vec<(usize, Resolution)>,
     /// The file changed on disk since, so what was decided was not written.
     pub changed: bool,
 }
+
+/// How many lines around a conflict are shown with it.
+const AROUND: usize = 2;
 
 impl Resolver {
     pub fn new(path: PathBuf, file: ConflictFile) -> Self {
@@ -1229,6 +1234,7 @@ impl Resolver {
             resolutions,
             focused: 0,
             editor: None,
+            done: Vec::new(),
             changed: false,
         }
     }
@@ -1269,6 +1275,92 @@ impl Resolver {
         self.file.conflicts().nth(self.focused)
     }
 
+    /// The last lines before the conflict on screen, and the first after it, which both
+    /// sides have. They say where in the file it is.
+    pub fn around(&self) -> [&[String]; 2] {
+        let mut conflicts = 0;
+        let here = self.file.segments.iter().position(|segment| {
+            let is_conflict = matches!(segment, Segment::Conflict(_));
+            conflicts += usize::from(is_conflict);
+            is_conflict && conflicts == self.focused + 1
+        });
+        let lines = |at: Option<usize>| match at.and_then(|at| self.file.segments.get(at)) {
+            Some(Segment::Context(lines)) => lines.as_slice(),
+            _ => &[],
+        };
+        let before = lines(here.and_then(|here| here.checked_sub(1)));
+        let after = lines(here.map(|here| here + 1));
+        [
+            &before[before.len().saturating_sub(AROUND)..],
+            &after[..after.len().min(AROUND)],
+        ]
+    }
+
+    /// The next conflict without a decision, from the top again after the last. Not the
+    /// one on screen.
+    pub fn next_left(&self) -> Option<usize> {
+        let count = self.conflict_count();
+        let after = (self.focused + 1..count).chain(0..self.focused);
+        let mut left =
+            after.filter(|&at| !self.resolutions.get(at).is_some_and(|r| r.is_resolved()));
+        left.next()
+    }
+
+    /// Puts the conflict at `at` on screen.
+    pub fn show(&mut self, at: usize) {
+        if at != self.focused && at < self.conflict_count() {
+            self.focused = at;
+            // The editor's content belongs to the conflict it was opened on.
+            self.editor = None;
+        }
+    }
+
+    /// Decides one conflict. The first decision about it goes on to the next that has
+    /// none. Another one, or taking it back, shows the conflict it is about.
+    pub fn decide(&mut self, at: usize, resolution: Resolution) {
+        let Some(slot) = self.resolutions.get_mut(at) else {
+            return;
+        };
+        if *slot == resolution {
+            return;
+        }
+        let is_first = !slot.is_resolved() && resolution.is_resolved();
+        let before = std::mem::replace(slot, resolution);
+        self.done.push((at, before));
+        self.show(at);
+        // It showed the choice before this one.
+        self.editor = None;
+        if is_first && let Some(next) = self.next_left() {
+            self.show(next);
+        }
+    }
+
+    /// Takes the last decision back, and shows the conflict it was about.
+    pub fn undo(&mut self) {
+        if let Some((at, before)) = self.done.pop()
+            && let Some(slot) = self.resolutions.get_mut(at)
+        {
+            *slot = before;
+            self.show(at);
+            self.editor = None;
+        }
+    }
+
+    /// Takes what was typed for the conflict on screen, which goes nowhere: there may be
+    /// more to type.
+    pub fn write(&mut self, lines: Vec<String>) {
+        let Some(slot) = self.resolutions.get_mut(self.focused) else {
+            return;
+        };
+        let before = std::mem::replace(slot, Resolution::Custom(lines));
+        // All that is typed in one go is one decision.
+        let goes_on = matches!(before, Resolution::Custom(_))
+            && self.done.last().is_some_and(|(at, _)| *at == self.focused);
+        if !goes_on {
+            self.done.push((self.focused, before));
+        }
+    }
+
     /// Moves the focus by `delta`, clamped to the conflicts that exist.
     ///
     /// Clamped rather than wrapping: wrapping past the last conflict looks
@@ -1280,11 +1372,7 @@ impl Resolver {
             return;
         }
         let target = (self.focused as i32 + delta).clamp(0, count as i32 - 1);
-        if target as usize != self.focused {
-            self.focused = target as usize;
-            // The editor's content belongs to the conflict it was opened on.
-            self.editor = None;
-        }
+        self.show(target as usize);
     }
 
     /// The file as it would be written right now.

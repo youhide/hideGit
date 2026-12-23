@@ -79,8 +79,12 @@ fn a_side_is_taken_and_can_be_given_back(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     assert!(bench.drawn("resolver.undecided"));
     assert!(!bench.drawn("start-over"));
+    bench.click("take-ours");
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+    assert!(!bench.drawn("start-over"), "on to the next one");
+    bench.click("conflict-previous");
+    // From here on it is changed, and stays where it is.
     for (button, expected) in [
-        ("take-ours", Resolution::Ours),
         ("take-theirs", Resolution::Theirs),
         ("take-both", Resolution::Both),
         ("start-over", Resolution::Unresolved),
@@ -95,6 +99,7 @@ fn a_side_is_taken_and_can_be_given_back(cx: &mut TestAppContext) {
 fn typing_in_the_result_decides_it(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     bench.click("take-ours");
+    bench.click("conflict-previous");
     bench.click("text-field-area");
     // Letters that are shortcuts elsewhere, `j` and `k` among them.
     bench.keys("secondary-a");
@@ -131,6 +136,7 @@ fn typing_in_the_result_decides_it(cx: &mut TestAppContext) {
 fn emptying_the_result_removes_the_part(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     bench.click("take-ours");
+    bench.click("conflict-previous");
     bench.click("text-field-area");
     bench.keys("secondary-a backspace");
     assert_eq!(bench.chosen(0), Resolution::Custom(Vec::new()));
@@ -139,6 +145,7 @@ fn emptying_the_result_removes_the_part(cx: &mut TestAppContext) {
     // Ours has nothing here, and taking it says the same.
     bench.keys("secondary-]");
     bench.click("take-ours");
+    bench.click("conflict-previous");
     assert!(bench.drawn("resolver.removed"));
 }
 
@@ -175,10 +182,37 @@ fn a_file_is_marked_resolved_once_everything_in_it_is_decided(cx: &mut TestAppCo
         bench.click("mark-resolved");
         assert!(!bench.marked());
         bench.click("take-theirs");
-        bench.click("conflict-next");
     }
     bench.click("mark-resolved");
     assert!(bench.marked());
+}
+
+#[gpui::test]
+fn the_conflict_that_is_left_is_a_press_away(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.click("conflict-next");
+    bench.click("take-ours");
+    assert_eq!(bench.open(|open| open.focused), 2);
+    bench.click("conflicts-left");
+    assert_eq!(bench.open(|open| open.focused), 0);
+    bench.click("conflicts-left");
+    bench.click("take-ours");
+    assert_eq!(bench.open(|open| open.focused), 0);
+    // The only one is on screen, so there is nowhere to go.
+    assert!(!bench.drawn("conflicts-left"));
+}
+
+#[gpui::test]
+fn a_decision_is_taken_back_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    bench.keys("enter tab tab tab tab tab space space");
+    bench.keys("secondary-z");
+    assert_eq!(bench.open(|open| open.focused), 1);
+    assert_eq!(bench.chosen(1), Resolution::Unresolved);
+    assert_eq!(bench.chosen(0), Resolution::Ours);
+    // And decided again from the same button.
+    bench.keys("space");
+    assert_eq!(bench.chosen(1), Resolution::Ours);
 }
 
 #[gpui::test]
@@ -392,13 +426,14 @@ fn a_file_is_resolved_without_the_pointer(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
     let has = |bench: &mut Bench<'_>| bench.cx.update(|window, cx| window.focused(cx));
     let list = has(&mut bench);
-    // Ours, the result, theirs, the next conflict, and what to take.
-    bench.keys("enter tab tab tab tab space");
-    for at in 1..3 {
-        bench.keys("secondary-] space");
+    // The conflicts that are left, ours, the result, theirs, the next conflict, and what
+    // to take. The keyboard stays there as one conflict after the other is decided.
+    bench.keys("enter tab tab tab tab tab");
+    for (at, next) in [(0, 1), (1, 2), (2, 2)] {
+        bench.keys("space");
         assert_eq!(bench.chosen(at), Resolution::Ours);
+        assert_eq!(bench.open(|open| open.focused), next);
     }
-    assert_eq!(bench.chosen(0), Resolution::Ours);
     // Theirs, both, starting over, the whole file, and being done.
     bench.keys("tab tab tab tab tab enter");
     assert!(bench.marked());
@@ -410,16 +445,16 @@ fn a_file_is_resolved_without_the_pointer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_button_that_goes_away_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::conflicted());
-    bench.keys("enter tab tab tab tab space");
+    bench.keys("enter tab tab tab tab tab space secondary-[");
     bench.keys("tab tab tab space");
     assert!(!bench.drawn("start-over"));
     assert_eq!(bench.chosen(0), Resolution::Unresolved);
-    bench.keys("tab tab");
+    bench.keys("tab tab tab");
     bench.cx.simulate_input("typed");
     let typed = Resolution::Custom(vec!["typed".to_owned()]);
-    assert_eq!(bench.chosen(0), typed, "the second control is the result");
+    assert_eq!(bench.chosen(0), typed, "the third control is the result");
     // Out of the field, and on from there.
-    bench.keys("escape tab tab tab tab tab space");
+    bench.keys("escape tab tab tab tab tab tab space");
     assert_eq!(bench.chosen(0), Resolution::Ours);
 }
 

@@ -960,6 +960,10 @@ pub enum RepoMessage {
     ConflictFileLoaded(Box<Result<(PathBuf, ConflictFile), UiError>>),
     /// A preset or a hand edit for one conflict, by index.
     ConflictResolved(usize, Resolution),
+    /// Takes the last decision back.
+    ConflictUndone,
+    /// Goes to the next conflict without a decision.
+    ConflictLeftRequested,
     /// `Cmd+]` / `Cmd+[`, or the arrows on the action bar.
     ConflictStepped(i32),
     /// The Edit button: opens the result pane for typing, seeded with whatever
