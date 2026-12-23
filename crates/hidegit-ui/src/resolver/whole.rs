@@ -36,6 +36,16 @@ fn why(whole: &Whole) -> &'static str {
     }
 }
 
+/// How a file that only one side has is kept, where it can be. Otherwise that side says
+/// what can be done.
+pub(super) fn keeps(whole: &Whole) -> Option<&'static str> {
+    match whole.kind {
+        ConflictKind::AddedByUs if whole.can_take(Take::Ours) => Some("whole.keep.ours"),
+        ConflictKind::AddedByThem if whole.can_take(Take::Theirs) => Some("whole.keep.theirs"),
+        _ => None,
+    }
+}
+
 pub struct WholeFile {
     model: Entity<Model>,
     /// What is on screen, and its pictures: made once, or they would be decoded
@@ -181,6 +191,10 @@ impl Render for WholeFile {
         };
         let text = &self.model.read(cx).state().app.text;
         let say = |key: &str| text.get(key).to_owned();
+        let why = match keeps(whole) {
+            Some(keeps) => format!("{} {}", say(why(whole)), say(keeps)),
+            None => say(why(whole)),
+        };
         let pictures = self.pictures.iter().any(Option::is_some);
         let broken = match &whole.disk {
             OnDisk::Broken(why) => Some(text.fill("whole.broken", &[("why", why)])),
@@ -223,7 +237,7 @@ impl Render for WholeFile {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(spoken("whole-why", say(why(whole))))
+                    .child(spoken("whole-why", why))
                     .children(broken.map(|broken| Notice::new(broken).tone(Tone::Danger)))
                     .children(replays.map(|key| Notice::new(say(key)).tone(Tone::Warning)))
                     .children(sides.map(|sides| {

@@ -900,7 +900,7 @@ impl Layers {
                         Button::new("device-copy", say("device.copy"))
                             .icon(Icon::Copy)
                             .quiet()
-                            .copies(say("copied"))
+                            .copies(say("button.copied"))
                             .on_click(move |_, _, cx| {
                                 let code = gpui::ClipboardItem::new_string(typed.clone());
                                 cx.write_to_clipboard(code);

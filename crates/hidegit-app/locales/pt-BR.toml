@@ -49,7 +49,7 @@
 "settings.section.muted" = "Repositórios silenciados"
 
 "settings.appearance.motion" = "Reduzir movimento"
-"settings.appearance.motion.note" = "Menus, marcas e o anel que gira já aparecem no lugar final. No macOS, também quando o sistema pede."
+"settings.appearance.motion.note" = "Nada desliza, surge aos poucos nem gira. No macOS, também quando o sistema pede."
 "settings.window.remember" = "Reabrir no último tamanho e posição"
 "settings.window.remember.off" = "Desligado, o hideGit abre no tamanho padrão, no centro da tela."
 
@@ -66,6 +66,7 @@
 "settings.quiet.empty" = "Um intervalo que começa e termina na mesma hora não silencia nada."
 
 "settings.muted.none" = "Os repositórios aparecem aqui quando um com remoto no GitHub estiver aberto, ou quando estiverem silenciados no config.toml."
+"settings.muted.note" = "Um repositório ligado aqui não manda notificações."
 
 # ---- Temas -----------------------------------------------------------------
 
@@ -755,14 +756,16 @@
 "whole.both-added" = "Os dois lados criaram algo aqui. Fique com a versão de um deles."
 "whole.deleted-by-us" = "O nosso lado apagou o arquivo, e o deles o alterou. Use o deles para manter, ou apague."
 "whole.deleted-by-them" = "O nosso lado alterou o arquivo, e o deles o apagou. Use o nosso para manter, ou apague."
-"whole.added-by-us" = "Só o nosso lado tem um arquivo com este nome. O outro renomeou ou apagou. Mantenha ou apague. Se houver um nome novo, ele aparece como outro conflito."
-"whole.added-by-them" = "Só o lado deles tem um arquivo com este nome. O nosso renomeou ou apagou. Mantenha ou apague. Se houver um nome novo, ele aparece como outro conflito."
+"whole.added-by-us" = "Só o nosso lado tem um arquivo com este nome. O outro renomeou ou apagou. Se houver um nome novo, ele aparece como outro conflito."
+"whole.added-by-them" = "Só o lado deles tem um arquivo com este nome. O nosso renomeou ou apagou. Se houver um nome novo, ele aparece como outro conflito."
+"whole.keep.ours" = "Use o nosso para manter, ou apague."
+"whole.keep.theirs" = "Use o deles para manter, ou apague."
 "whole.both-deleted" = "Nenhum dos lados tem mais um arquivo com este nome. Apagar resolve o nome antigo. Se ele foi renomeado, os nomes novos aparecem como outros conflitos."
 "whole.broken" = "Os marcadores de conflito do arquivo não batem: {why}. Corrija em um editor e selecione o arquivo de novo, ou escolha um lado."
 "whole.encoded" = "O arquivo tem marcadores de conflito e não está em UTF-8, então não dá para escolher as linhas aqui. Resolva em um editor e selecione o arquivo de novo, ou escolha um lado."
 "whole.nothing" = "O arquivo não existe deste lado."
 "whole.marked" = "O Git também pôs marcadores de conflito neste lado, então não há uma versão limpa dele."
-"whole.marked.parts" = "O Git pôs as marcas de conflito neste lado também, então não há uma versão limpa dele. Para manter o arquivo, escolha por conflito."
+"whole.marked.parts" = "O Git também pôs marcadores de conflito neste lado, então não há uma versão limpa dele. Para manter o arquivo, escolha por conflito."
 "whole.link" = "Um link para {to}"
 "whole.submodule" = "Submódulo em {commit}"
 "whole.parts" = "Escolher por conflito"
@@ -904,7 +907,7 @@
 
 "about.version" = "Versão {version}"
 "about.copies" = "Copia a versão"
-"copied" = "Copiado"
+"button.copied" = "Copiado"
 "about.what" = "Um cliente Git para macOS, Windows e Linux."
 "about.made-by" = "Feito com carinho por"
 "about.docs" = "Docs"

@@ -732,7 +732,7 @@ impl Shell {
             if !toast.is_note && !(toast.advice.is_empty() && toast.details.is_empty()) {
                 let label = text.get("toast.copy").to_owned();
                 let button = Button::new(("toast-copy", id), label).icon(Icon::Copy);
-                let button = button.copies(text.get("copied").to_owned());
+                let button = button.copies(text.get("button.copied").to_owned());
                 let button = button.on_click(move |_, window, cx| copy(window, cx));
                 // The one to press is the last.
                 let retry = toast.offers.contains(&Offer::Retry);

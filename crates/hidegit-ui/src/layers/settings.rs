@@ -52,7 +52,7 @@ pub(super) fn open(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(760.), px(620.)),
+            size(px(760.), px(640.)),
             cx,
         ))),
         window_min_size: Some(size(px(620.), px(400.))),
@@ -487,14 +487,16 @@ impl Settings {
             .collect();
         names.sort();
         names.dedup();
+        let note = |id: &'static str, key: &str| {
+            let note = div().text_xs().text_color(theme.muted);
+            note.reads(id, app.text.get(key).to_owned())
+        };
         if names.is_empty() {
-            let none = div()
-                .py_2()
-                .text_xs()
-                .text_color(theme.muted)
-                .reads("muted-none", app.text.get("settings.muted.none").to_owned());
+            let none = note("muted-none", "settings.muted.none").py_2();
             return vec![none.into_any_element()];
         }
+        // On is silence here, and a notification everywhere above.
+        let note = note("muted-note", "settings.muted.note").pt_1();
         let row = |(at, name): (usize, String)| {
             let on = app.alerts.muted.contains(&name);
             if !app.alerts.enabled {
@@ -507,7 +509,10 @@ impl Settings {
             });
             self.setting(&name, None, control, theme).into_any_element()
         };
-        names.into_iter().enumerate().map(row).collect()
+        let rows = names.into_iter().enumerate().map(row);
+        std::iter::once(note.into_any_element())
+            .chain(rows)
+            .collect()
     }
 
     fn body(&self, app: &State, theme: &Theme, cx: &App) -> Vec<AnyElement> {

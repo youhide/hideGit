@@ -57,7 +57,7 @@
 "settings.section.muted" = "Muted repositories"
 
 "settings.appearance.motion" = "Reduce motion"
-"settings.appearance.motion.note" = "Menus, marks and the turning ring are where they end up at once. On macOS also when the system asks for it."
+"settings.appearance.motion.note" = "Nothing slides, fades or turns. On macOS also when the system asks for it."
 "settings.window.remember" = "Reopen at the last size and position"
 # Says what "off" means, which is otherwise a guess: not "wherever the window
 # manager feels like", but a fixed default.
@@ -79,6 +79,7 @@
 
 # Shown when no repository can be named yet, so the list is not an empty box.
 "settings.muted.none" = "Repositories appear here once one is open with a GitHub remote, or is muted in config.toml."
+"settings.muted.note" = "A repository that is switched on here sends no notifications."
 
 # ---- Themes --------------------------------------------------------------
 #
@@ -774,8 +775,10 @@
 "whole.both-added" = "Both sides added something here. Take one of them as it is."
 "whole.deleted-by-us" = "Our side deleted this and theirs changed it. Take theirs to keep it, or delete it."
 "whole.deleted-by-them" = "Our side changed this and theirs deleted it. Take ours to keep it, or delete it."
-"whole.added-by-us" = "Only our side has a file by this name. Theirs renamed or deleted it. Keep it or delete it. If there is another name, it is a conflict of its own."
-"whole.added-by-them" = "Only their side has a file by this name. Ours renamed or deleted it. Keep it or delete it. If there is another name, it is a conflict of its own."
+"whole.added-by-us" = "Only our side has a file by this name. Theirs renamed or deleted it. If there is another name, it is a conflict of its own."
+"whole.added-by-them" = "Only their side has a file by this name. Ours renamed or deleted it. If there is another name, it is a conflict of its own."
+"whole.keep.ours" = "Take ours to keep it, or delete it."
+"whole.keep.theirs" = "Take theirs to keep it, or delete it."
 "whole.both-deleted" = "Neither side has a file by this name any more. Deleting it settles the old name. If they renamed it, the new names are conflicts of their own."
 "whole.broken" = "The conflict markers in the file do not add up: {why}. Fix them in an editor and select the file again, or take one side."
 "whole.encoded" = "The file has conflict markers and is not in UTF-8, so its lines cannot be chosen here. Settle it in an editor and select the file again, or take one side."
@@ -923,7 +926,7 @@
 
 "about.version" = "Version {version}"
 "about.copies" = "Copies the version"
-"copied" = "Copied"
+"button.copied" = "Copied"
 "about.what" = "A Git client for macOS, Windows and Linux."
 "about.made-by" = "Made with care by"
 "about.docs" = "Docs"

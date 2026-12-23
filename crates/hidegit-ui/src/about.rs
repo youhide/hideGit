@@ -13,7 +13,7 @@ use hidegit_app::message::Message;
 use hidegit_app::updates::CURRENT;
 
 use crate::chrome;
-use crate::components::{Accessible as _, Button, COPIED, Reads as _};
+use crate::components::{Accessible as _, Button, COPIED, Reads as _, Tooltip};
 use crate::icons::Icon;
 use crate::keys::step_with_tab;
 use crate::model::Model;
@@ -168,7 +168,7 @@ impl Render for About {
         let say = |key: &str| SharedString::from(text.get(key).to_owned());
 
         let version = match &self.copied {
-            Some(_) => say("copied"),
+            Some(_) => say("button.copied"),
             None => text.fill("about.version", &[("version", &CURRENT)]).into(),
         };
         let button = |id: &'static str, label: SharedString, address: &'static str| {
@@ -216,6 +216,10 @@ impl Render for About {
                 words("about-version", version, theme)
                     .role(Role::Button)
                     .aria_description(say("about.copies"))
+                    .tooltip({
+                        let copies = say("about.copies");
+                        move |_, cx| cx.new(|_| Tooltip::new(copies.clone())).into()
+                    })
                     .text_color(theme.muted)
                     .announced()
                     .on_click(cx.listener(|this, _, _, cx| this.copy_version(cx))),

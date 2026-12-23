@@ -349,6 +349,25 @@ fn every_kind_of_conflict_offers_what_git_would_do(cx: &mut TestAppContext) {
     assert_eq!(gone, ["whole-delete"]);
 }
 
+#[test]
+fn a_file_one_side_has_is_kept_by_a_button_that_is_there() {
+    let whole = |kind, ours, theirs| Whole {
+        path: "a.txt".into(),
+        kind,
+        ours,
+        theirs,
+        disk: OnDisk::Parts,
+    };
+    let keeps = |whole| super::whole::keeps(&whole);
+    let ours = whole(ConflictKind::AddedByUs, FILE, None);
+    assert_eq!(keeps(ours), Some("whole.keep.ours"));
+    let theirs = whole(ConflictKind::AddedByThem, None, FILE);
+    assert_eq!(keeps(theirs), Some("whole.keep.theirs"));
+    // It cannot be taken, and what the side itself says is the way.
+    let marked = whole(ConflictKind::AddedByUs, Some(Version::Marked), None);
+    assert_eq!(keeps(marked), None);
+}
+
 #[gpui::test]
 fn a_whole_file_is_settled_by_its_buttons(cx: &mut TestAppContext) {
     let kind = ConflictKind::DeletedByThem;
