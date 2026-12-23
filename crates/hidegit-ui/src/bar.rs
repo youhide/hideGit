@@ -33,14 +33,17 @@ use crate::workspace;
 /// How tall the bar is. The window's traffic lights are centred in it.
 pub const HEIGHT: f32 = 52.;
 
-/// Where the repository's cell ends, which is where the left column does.
+/// Where the repository's cell ends, which is where the left column does, if there is room.
 const REPOSITORY_END: f32 = 300.;
 /// The button with the menus, and as much room on one side of it as on the other: the cell
 /// beside it lights up to its edge.
 const MENUS: f32 = 44.;
 const BRANCH_WIDTH: f32 = 230.;
 const SYNC_WIDTH: f32 = 230.;
-/// What those two give up when the window has the caption buttons as well.
+/// How much each of the three gives up of what a narrow window lacks, beside how wide it
+/// is. What the third does can be read to its end where the names are cut.
+const YIELDS: [f32; 3] = [1., 0.75, 0.4];
+/// None of them gets narrower.
 const LEAST: f32 = 140.;
 /// What of the bar is left empty at the least.
 const GRIP: f32 = 48.;
@@ -608,8 +611,9 @@ impl Bar {
             0.
         };
         place()
-            .flex_none()
+            .flex_shrink(YIELDS[0])
             .w(px(REPOSITORY_END - before))
+            .min_w(px(LEAST))
             .child(
                 cell(
                     "bar-repository",
@@ -638,7 +642,7 @@ impl Bar {
             _ => (branch_caption(repo.state), repo.head_label(text)),
         };
         place()
-            .flex_shrink(1.)
+            .flex_shrink(YIELDS[1])
             .w(px(BRANCH_WIDTH))
             .min_w(px(LEAST))
             .border_l_1()
@@ -679,7 +683,7 @@ impl Bar {
                 .into_any_element(),
         };
         place()
-            .flex_shrink(1.)
+            .flex_shrink(YIELDS[2])
             .w(px(SYNC_WIDTH))
             .min_w(px(LEAST))
             .border_x_1()

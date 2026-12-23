@@ -126,8 +126,9 @@ changed", rather than each operation remembering which views it invalidated.
 ```
 
 **The bar is the title bar.** It moves the window, and a double click does what the platform does with one, and some
-of it is empty however narrow the window is. The window can be made 900 by 560 pixels small. A compositor that makes
-it narrower all the same cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
+of it is empty however narrow the window is. The window can be made 900 by 560 pixels small, and then the three cells
+are narrower: the first gives up most, and the third least. A compositor that makes the window narrower all the same
+cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
 close, hideGit does, and gives the settings a title bar too.
 
 **The first cell is the repository.** It lists the open ones, then the recent ones, up to a hundred, and opens or

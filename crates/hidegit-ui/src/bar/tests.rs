@@ -484,19 +484,27 @@ fn a_detached_head_and_an_empty_window_still_draw(cx: &mut TestAppContext) {
     assert!(!bench.drawn("bar-branch"), "nothing is open any more");
 }
 
-/// The narrowest window there is, less the caption buttons Windows has in it.
+/// The narrowest window there is, less the caption buttons Windows has in it, with two
+/// digits beside the pull requests.
 #[gpui::test]
 fn everything_in_the_bar_fits_the_smallest_window(cx: &mut TestAppContext) {
-    let bench = bench(cx, sample::repository());
+    let mut state = sample::pull_requests();
+    let prs = &mut state.app.repos[0].prs.items;
+    let waiting = prs.iter().find(|pr| pr.number == 38).unwrap().clone();
+    prs.extend(vec![waiting; 11]);
+    let bench = bench(cx, state);
     for width in [900., 900. - 3. * 46.] {
         bench.cx.simulate_resize(gpui::size(px(width), px(560.)));
         bench.cx.run_until_parked();
-        let last = bench.cx.debug_bounds("bar-settings").unwrap();
-        let sync = bench.cx.debug_bounds("bar-sync-more").unwrap();
-        assert!(last.right() <= px(width), "{width}");
+        let mut at = |selector| bench.cx.debug_bounds(selector).unwrap();
+        assert!(at("bar-settings").right() <= px(width), "{width}");
         // What is between them moves the window.
-        let search = bench.cx.debug_bounds("bar-search").unwrap();
-        assert!(sync.right() + px(GRIP) <= search.left(), "{width}");
+        let end = at("bar-sync-more").right();
+        assert!(end + px(GRIP) <= at("bar-search").left(), "{width}");
+        // Each has room for words, and not only for its icons.
+        for cell in ["bar-repository", "bar-branch", "bar-sync"] {
+            assert!(at(cell).size.width >= px(155.), "{cell} at {width}");
+        }
     }
 }
 
