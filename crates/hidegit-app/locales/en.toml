@@ -229,7 +229,7 @@
 "sheet.commit.revert" = "Revert"
 "sheet.commit.reset-soft" = "Reset to {commit}, keeping the changes staged"
 "sheet.commit.reset-mixed" = "Reset to {commit}, keeping the changes"
-"sheet.commit.reset-hard" = "Reset to {commit}, discarding the changes"
+"sheet.commit.reset-hard" = "Reset to {commit}, discarding the changes…"
 
 # ---- Things worth interrupting for: a line, and the detail behind it ----
 

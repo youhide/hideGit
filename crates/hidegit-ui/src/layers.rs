@@ -523,7 +523,8 @@ impl Layers {
             })
             .off(item.off);
             menu.item(if item.destructive {
-                entry.danger()
+                // Not by its colour alone.
+                entry.icon(Icon::Warning).danger()
             } else {
                 entry
             })

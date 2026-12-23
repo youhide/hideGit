@@ -210,7 +210,7 @@
 "sheet.commit.revert" = "Reverter"
 "sheet.commit.reset-soft" = "Fazer reset para {commit}, mantendo as alterações no stage"
 "sheet.commit.reset-mixed" = "Fazer reset para {commit}, mantendo as alterações"
-"sheet.commit.reset-hard" = "Fazer reset para {commit}, descartando as alterações"
+"sheet.commit.reset-hard" = "Fazer reset para {commit}, descartando as alterações…"
 
 # ---- O que vale uma interrupção: uma linha e o detalhe por trás dela ----
 
