@@ -143,7 +143,7 @@ TEMPLATE = """<!DOCTYPE html>
 
   <footer>
     <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
-    <p>Made with Rust by <a href="https://github.com/youhide">youhide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
     <nav aria-label="Elsewhere">
       <a href="{github}">GitHub</a>
       <a href="{sponsor}">Sponsor</a>
