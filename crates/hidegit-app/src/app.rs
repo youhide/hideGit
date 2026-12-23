@@ -3777,12 +3777,18 @@ impl Hidegit {
                 Task::none()
             }
 
-            RepoMessage::CommitRequested => {
+            // With a push it is two operations, not one: a commit that succeeds is kept
+            // even when the push fails, which is the common case since the push is the
+            // half that needs a network and a credential.
+            request @ (RepoMessage::CommitRequested | RepoMessage::CommitAndPushRequested) => {
                 // A repository mid-rebase does not offer to commit, and an
                 // empty subject is not a message Git will accept.
                 if repo.state.is_in_progress() || !repo.draft.is_ready() {
                     return Task::none();
                 }
+                // Of this commit alone. One that did not start leaves nothing to push later.
+                repo.draft.push_after_commit =
+                    matches!(request, RepoMessage::CommitAndPushRequested);
 
                 let message = repo.draft.message();
                 let opts = CommitOpts {
@@ -3855,14 +3861,6 @@ impl Hidegit {
                     |index, result| Message::Repo(index, RepoMessage::Committed(Box::new(result))),
                     index,
                 )
-            }
-
-            RepoMessage::CommitAndPushRequested => {
-                // Two operations, not one: a commit that succeeds is kept even
-                // when the push fails, which is the common case since the push
-                // is the half that needs a network and a credential.
-                repo.draft.push_after_commit = true;
-                Task::done(Message::Repo(index, RepoMessage::CommitRequested))
             }
 
             RepoMessage::Committed(result) => match *result {
@@ -8878,10 +8876,25 @@ mod tests {
         ));
     }
 
+    /// The next commit was pushed too, which nobody had asked for by then.
+    #[test]
+    fn a_commit_that_never_started_leaves_no_push_for_the_next_one() {
+        let mut app = app_with(3);
+        let wants_push = |app: &Hidegit| app.app.repos[0].draft.push_after_commit;
+        let _ = app.update(Message::Repo(0, RepoMessage::CommitAndPushRequested));
+        assert!(!wants_push(&app), "there is no message to commit with");
+
+        app.app.repos[0].draft.subject = "fix".into();
+        app.app.repos[0].draft.push_after_commit = true;
+        let _ = app.update(Message::Repo(0, RepoMessage::CommitRequested));
+        assert!(!wants_push(&app));
+    }
+
     #[test]
     fn a_failed_commit_abandons_the_push_that_was_asked_for() {
         // Pushing a commit that was never made is not what was asked for.
         let mut app = app_with(3);
+        app.app.repos[0].draft.subject = "fix".into();
         let _ = app.update(Message::Repo(0, RepoMessage::CommitAndPushRequested));
         assert!(app.app.active_repo().unwrap().draft.push_after_commit);
 
