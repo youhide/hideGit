@@ -11,8 +11,10 @@ use hidegit_app::i18n::Catalogue;
 use crate::icons::{Icon, icon};
 use crate::theme::Theme;
 
-/// The room the macOS traffic lights take, from the left edge.
-pub const TRAFFIC_LIGHTS: f32 = 78.;
+/// The room the macOS traffic lights take, from the left edge. The last one ends at 73 or
+/// at 78, by the version of macOS, and what is beside it lights up under the pointer: the
+/// two do not touch.
+pub const TRAFFIC_LIGHTS: f32 = 90.;
 
 /// The width of a caption button, as Windows draws its own.
 const CAPTION_WIDTH: f32 = 46.;
