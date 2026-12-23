@@ -194,7 +194,9 @@ belongs to neither and leaves the column where it was.
 Each is one pixel with a wider area to take hold of. A double click puts it back where it shipped, which is
 why resizing needs no settings entry. Both are pixels and not a fraction, because they hold names, and a
 name does not get longer when the window does. The defaults are 300px and 280px, and neither can be dragged
-out of existence.
+out of existence. Nor can what is beside them: the column leaves 460px of the window, and a commit's files leave 240px
+to the diff. That holds in a window that got smaller as well, where a pane is drawn narrower than it was left, and is
+as it was when there is room again.
 
 **Where they end up is written to `state.toml`, not to `config.toml`.** It is state, like the window's
 size and position — written when the drag ends, and clamped again on the way back in, so a hand-edited file

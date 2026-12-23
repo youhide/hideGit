@@ -13,10 +13,10 @@
 //! makes the arithmetic here testable without a window: nothing in this module
 //! knows where anything is on screen.
 //!
-//! `extent` is the one measurement the view has to supply, because the size of
-//! the space being divided cannot be derived from a pointer delta. It is taken
-//! at the moment of the grab, by whatever laid the window out, and it is what bounds
-//! a width.
+//! `extent` is the one measurement the view has to supply, because the width of the
+//! window cannot be derived from a pointer delta. It is what bounds a width: while a
+//! divider is dragged, and each time the panes are drawn, because a window can get
+//! smaller after the drag.
 
 /// A divider that can be dragged, named for the pane that moves when it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,7 +31,7 @@ pub enum Split {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drag {
     split: Split,
-    /// The size of the space being divided, measured when the grab happened.
+    /// The width of the window, measured when the grab happened.
     extent: f32,
     /// What the split was when it was grabbed. Every position during the drag
     /// is computed from this rather than from the previous position, so a drag
@@ -70,6 +70,10 @@ impl Layout {
     /// Narrow enough to be worth doing, wide enough to still read a branch name.
     const SIDEBAR_BOUNDS: (f32, f32) = (160.0, 520.0);
     const FILES_BOUNDS: (f32, f32) = (180.0, 620.0);
+    /// What the column leaves to the right of it, and the files to the diff beside
+    /// them. Less, and there is nothing to be read and hardly a divider to drag back.
+    const BESIDE_THE_SIDEBAR: f32 = 460.0;
+    const BESIDE_THE_FILES: f32 = 240.0;
 
     /// The layout a config file asks for, made safe to use.
     ///
@@ -93,14 +97,36 @@ impl Layout {
         self.wide_history = wide;
     }
 
-    /// The sidebar's width, in pixels.
+    /// The sidebar's width, in pixels, as somebody left it.
     pub fn sidebar(&self) -> f32 {
         self.sidebar
     }
 
-    /// The file list's width, in pixels.
+    /// The file list's width, in pixels, as somebody left it.
     pub fn files(&self) -> f32 {
         self.files
+    }
+
+    /// How wide the sidebar is drawn in a window that is `window` wide. One left in a
+    /// larger window gives way in a smaller one, and is back when there is room.
+    pub fn sidebar_in(&self, window: f32) -> f32 {
+        let (_, most) = Self::sidebar_bounds(window);
+        self.sidebar.min(most)
+    }
+
+    /// The same for the file list, which shares what the sidebar leaves.
+    pub fn files_in(&self, window: f32) -> f32 {
+        let (_, most) = self.files_bounds(window);
+        self.files.min(most)
+    }
+
+    fn sidebar_bounds(window: f32) -> (f32, f32) {
+        leaving(Self::SIDEBAR_BOUNDS, window, Self::BESIDE_THE_SIDEBAR)
+    }
+
+    fn files_bounds(&self, window: f32) -> (f32, f32) {
+        let shared = window - self.sidebar_in(window);
+        leaving(Self::FILES_BOUNDS, shared, Self::BESIDE_THE_FILES)
     }
 
     /// Is this divider the one being dragged right now?
@@ -120,20 +146,22 @@ impl Layout {
         self.drag.is_some()
     }
 
-    /// A divider was pressed. `extent` is the size of the space it divides.
+    /// A divider was pressed, in a window that is `extent` wide.
     pub fn grab(&mut self, split: Split, extent: f32) {
+        let extent = if extent.is_finite() && extent > 0.0 {
+            extent
+        } else {
+            f32::INFINITY
+        };
+        // From where it is drawn, which is what was pressed.
         let base = match split {
-            Split::Sidebar => self.sidebar,
-            Split::Files => self.files,
+            Split::Sidebar => self.sidebar_in(extent),
+            Split::Files => self.files_in(extent),
         };
 
         self.drag = Some(Drag {
             split,
-            extent: if extent.is_finite() && extent > 0.0 {
-                extent
-            } else {
-                f32::INFINITY
-            },
+            extent,
             base,
             anchor: None,
         });
@@ -159,14 +187,14 @@ impl Layout {
             Split::Sidebar => {
                 self.sidebar = clamp(
                     drag.base + (x - from),
-                    bounded_by(Self::SIDEBAR_BOUNDS, drag.extent),
+                    Self::sidebar_bounds(drag.extent),
                     Self::SIDEBAR,
                 );
             }
             Split::Files => {
                 self.files = clamp(
                     drag.base + (x - from),
-                    bounded_by(Self::FILES_BOUNDS, drag.extent),
+                    self.files_bounds(drag.extent),
                     Self::FILES,
                 );
             }
@@ -195,13 +223,9 @@ impl Layout {
     }
 }
 
-/// The bounds a pixel split gets inside a space of `extent` pixels.
-///
-/// Half the space, at most: a sidebar that can eat the window is a sidebar
-/// somebody has to drag back before they can read anything, and on a narrow
-/// window the fixed maximum is more than the whole width.
-fn bounded_by((low, high): (f32, f32), extent: f32) -> (f32, f32) {
-    (low, high.min(extent / 2.0).max(low))
+/// The bounds of a pane that shares `space` with one that keeps `rest` of it.
+fn leaving((low, high): (f32, f32), space: f32, rest: f32) -> (f32, f32) {
+    (low, high.min(space - rest).max(low))
 }
 
 /// Clamps, and refuses `NaN`.
@@ -259,11 +283,41 @@ mod tests {
 
     #[test]
     fn a_narrow_window_bounds_the_sidebar_before_the_fixed_maximum_does() {
-        // 520 of a 700-pixel window leaves 180 for the graph, the diff and the
-        // commit message together.
-        let layout = dragged(Split::Sidebar, 700.0, 230.0, 9000.0);
+        // 520 of a 900-pixel window leaves 380 for a commit's files and their diff.
+        let layout = dragged(Split::Sidebar, 900.0, 230.0, 9000.0);
 
-        assert_eq!(layout.sidebar(), 350.0, "half the window, not the maximum");
+        assert_eq!(layout.sidebar(), 440.0, "what is beside it keeps its room");
+    }
+
+    /// The files could take half of the window too, and the diff was 35 pixels.
+    #[test]
+    fn whatever_is_dragged_and_however_the_window_shrinks_there_is_a_diff() {
+        for window in [900.0, 1040.0, 1600.0] {
+            let mut layout = Layout::restore(9000.0, 9000.0);
+            for split in [Split::Files, Split::Sidebar, Split::Files] {
+                let left = window - layout.sidebar_in(window) - layout.files_in(window);
+                assert!(left >= Layout::BESIDE_THE_FILES, "{window}: {left}");
+                layout.grab(split, window);
+                layout.drag_to(500.0);
+                layout.drag_to(9000.0);
+                layout.release();
+            }
+            let left = window - layout.sidebar_in(window) - layout.files_in(window);
+            assert!(left >= Layout::BESIDE_THE_FILES, "{window}: {left}");
+        }
+    }
+
+    #[test]
+    fn a_width_left_in_a_larger_window_is_back_when_there_is_room() {
+        let mut layout = Layout::restore(520.0, 500.0);
+        assert_eq!(layout.sidebar_in(900.0), 440.0);
+        assert_eq!((layout.sidebar_in(1600.0), layout.files()), (520.0, 500.0));
+
+        // Taken where it is drawn, or the first pixels of the drag would do nothing.
+        layout.grab(Split::Sidebar, 900.0);
+        layout.drag_to(440.0);
+        layout.drag_to(430.0);
+        assert_eq!(layout.sidebar_in(900.0), 430.0);
     }
 
     #[test]

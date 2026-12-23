@@ -864,8 +864,12 @@ impl DiffView {
         let layout = &self.model.read(cx).state().app.layout;
         let window = f32::from(window.viewport_size().width);
         let is_beside_files = !self.is_task && matches!(repo.detail, DetailPane::Commit { .. });
-        let files = if is_beside_files { layout.files() } else { 0. };
-        window - layout.sidebar() - files - 2.
+        let files = if is_beside_files {
+            layout.files_in(window) + 1.
+        } else {
+            0.
+        };
+        window - layout.sidebar_in(window) - 1. - files
     }
 
     /// Stage, unstage and discard, for the lines picked or else for the file.

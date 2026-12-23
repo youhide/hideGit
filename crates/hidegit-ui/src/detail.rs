@@ -371,10 +371,12 @@ impl Detail {
         &self,
         detail: &CommitDetail,
         state: &State,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &state.text;
+        let width = f32::from(window.viewport_size().width);
         let lines = self.files.len();
         let files = self.files.iter();
         let shown = files.filter(|line| matches!(line, Line::File(_))).count();
@@ -391,7 +393,7 @@ impl Detail {
             .debug_selector(|| "commit-files".into())
             .flex_none()
             .h_full()
-            .w(px(state.layout.files()))
+            .w(px(state.layout.files_in(width)))
             .flex()
             .flex_col()
             .child(div().flex_none().p_2().child(self.filter.clone()))
@@ -503,7 +505,7 @@ impl Render for Detail {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .child(self.files(detail, state, cx))
+                        .child(self.files(detail, state, window, cx))
                         .child(divider)
                         .child(div().flex_1().min_w_0().h_full().child(reading)),
                 )

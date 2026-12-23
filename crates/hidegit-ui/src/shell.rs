@@ -269,10 +269,13 @@ impl Shell {
             icons.insert(0, Icon::Rows);
         }
         let is_wide = self.wide(state, repo);
+        let sidebar = state
+            .layout
+            .sidebar_in(f32::from(window.viewport_size().width));
         let width = match is_wide {
             true => Layout::SIDEBAR,
             // The control does not get wider than that.
-            false => state.layout.sidebar().min(Layout::SIDEBAR),
+            false => sidebar.min(Layout::SIDEBAR),
         };
         let is_narrow = has_overview && width < room_for(&labels, window);
         let chosen = views.iter().position(|view| *view == self.view);
@@ -282,7 +285,7 @@ impl Shell {
                 if is_wide {
                     column.flex_1().min_w_0()
                 } else {
-                    column.flex_none().w(px(state.layout.sidebar()))
+                    column.flex_none().w(px(sidebar))
                 }
             })
             .h_full()
