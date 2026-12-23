@@ -49,9 +49,16 @@ impl Bench<'_> {
         self.cx.debug_bounds(selector).is_some()
     }
 
+    /// But for that the list is on screen, which every way to it says.
     fn sent(&mut self) -> Vec<Message> {
-        self.model
-            .read_with(self.cx, |model, _| model.sent().to_vec())
+        let is_news = |message: &&Message| {
+            let shown = |message: &WorkspaceMessage| matches!(message, WorkspaceMessage::ListShown);
+            !matches!(message, Message::Workspace(message) if shown(message))
+        };
+        self.model.read_with(self.cx, |model, _| {
+            let sent = model.sent().iter();
+            sent.filter(is_news).cloned().collect()
+        })
     }
 
     fn is_open(&mut self) -> bool {
@@ -545,6 +552,43 @@ fn only_the_workspace_somebody_is_in_is_open_in_the_list(cx: &mut TestAppContext
     bench.toggle("product");
     assert!(!bench.listed().contains(&"api".to_owned()));
     assert!(bench.sent().is_empty(), "nothing is opened by it");
+}
+
+/// The heading has it, so that nobody has to unfold a workspace to be rid of it.
+#[gpui::test]
+fn a_workspace_that_is_not_open_is_taken_off_the_list_whole(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::crowded());
+    bench.click("bar-repository");
+    let listed = bench.listed();
+    let at = |name: &str| listed.iter().position(|line| line.ends_with(name)).unwrap();
+    let (product, games) = (at("product"), at("games"));
+    bench.press(format!("picker-row-{product}").leak(), MouseButton::Right);
+    assert!(!bench.drawn("menu-item-0"), "it is on screen");
+    bench.press(format!("picker-row-{games}").leak(), MouseButton::Right);
+    bench.cx.simulate_keystrokes("down enter");
+    bench.cx.run_until_parked();
+    let sent = bench.sent();
+    let [Message::Workspace(message)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let wanted = std::path::Path::new("/work/games");
+    assert!(matches!(&**message, WorkspaceMessage::Forgotten(root) if root == wanted));
+}
+
+#[gpui::test]
+fn two_workspaces_of_one_name_are_told_apart_by_where_they_are(cx: &mut TestAppContext) {
+    let mut state = sample::crowded();
+    let other = hidegit_app::workspaces::Workspace::new(
+        "/client/games".into(),
+        vec!["/client/games/three".into()],
+    );
+    state.app.workspaces.insert(1, other);
+    let mut bench = bench(cx, state);
+    bench.click("bar-repository");
+    let listed = bench.listed();
+    for heading in ["> Workspace client/games", "> Workspace work/games"] {
+        assert!(listed.contains(&heading.to_owned()), "{listed:?}");
+    }
 }
 
 #[gpui::test]

@@ -31,6 +31,10 @@ folded until you press them. Type the name of a workspace to find everything in 
 
 A dot means that something is not committed. On a folded group, it is in one of its repositories.
 
+A workspace stays in the list after you close it, and the next time you start hideGit. To take it off, press the right button on
+its name and choose **Remove from the list**. Nothing is deleted, and it is back when you open it again. While one of its repositories
+is open, it cannot be taken off.
+
 ## Fetch and pull them all
 
 - **Fetch all** asks every server for news, and changes none of your files.

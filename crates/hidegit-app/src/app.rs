@@ -467,6 +467,8 @@ impl Hidegit {
         // reads the keychain and a keychain can prompt.
         let mut tasks = vec![forge::boot(), tools::look()];
         tasks.push(this.open_in_order(initial));
+        // Beside it, off this thread: nothing waits for the list.
+        tasks.push(this.look_back(false));
 
         (this, Task::batch(tasks))
     }
@@ -754,6 +756,7 @@ impl Hidegit {
 
             Message::RepositoryForgotten(path) => {
                 self.app.recents.retain(|recent| *recent != path);
+                self.leave_workspaces();
                 Task::none()
             }
 

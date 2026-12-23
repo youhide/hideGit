@@ -143,6 +143,12 @@ members under it, each with its branch, how far it is from its upstream, and a d
 The ones that are not open are there too, and open when they are chosen. The open ones that are in no workspace are under
 *Other repositories*.
 
+**Every workspace that something known is in is in the list**, whether anything of it is open or not, and also the next time
+hideGit starts: a repository opened before is under its workspace and not under *Recent*. They are in the order of their names. Two
+of one name have the folder they are in before it. One that nothing is open of is taken off the list with the right
+button on its heading, and is back when something of it is opened. It is read when the list is opened, so its dots and numbers can
+come a moment after it.
+
 **A heading of that list folds what is under it**, with a press, or with `Enter` when the arrows are on it, and says how
 many there are. The workspace of the repository on screen begins open and the other workspaces folded, each time the
 list is opened. *Other repositories* and *Recent* stay as they were left until hideGit ends. A folded heading has the
