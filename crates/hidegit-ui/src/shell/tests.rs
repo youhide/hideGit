@@ -656,3 +656,18 @@ fn a_screen_reader_follows_the_selected_commit(cx: &mut TestAppContext) {
     assert!(rows.count() < 100, "only what is on screen");
     assert!(focus.starts_with("ListBoxOption"), "{focus}");
 }
+
+/// The column and the window have the keyboard of what is pressed in them.
+#[gpui::test]
+fn a_menu_of_the_right_button_has_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    for place in ["change-0", "diff-row-1"] {
+        let at = bench.at(place);
+        let (right, none) = (gpui::MouseButton::Right, Modifiers::default());
+        bench.cx.simulate_mouse_down(at, right, none);
+        bench.cx.simulate_mouse_up(at, right, none);
+        assert!(bench.drawn("menu"), "{place}");
+        bench.cx.simulate_keystrokes("escape");
+        assert!(!bench.drawn("menu"), "{place}");
+    }
+}

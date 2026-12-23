@@ -667,6 +667,8 @@ impl DiffView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The window would take the keyboard from the menu.
+                    window.prevent_default();
                     this.open_line_menu(place, event.position, window, cx);
                 }),
             )

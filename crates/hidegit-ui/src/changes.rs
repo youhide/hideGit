@@ -500,6 +500,8 @@ impl Changes {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The column would take the keyboard from the menu.
+                    window.prevent_default();
                     if let Some(file) = this.files.get(at).cloned() {
                         this.open_menu(&file, event.position, window, cx);
                     }
