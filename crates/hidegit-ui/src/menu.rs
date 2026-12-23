@@ -11,7 +11,7 @@ use gpui::{
     actions, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::components::{Accessible as _, caption, marked};
+use crate::components::{Accessible as _, Reads as _, caption, marked};
 use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::theme::ActiveTheme;
@@ -224,6 +224,19 @@ impl Menu {
         self
     }
 
+    /// Why every entry is off, if it is the same for all of them. It is said once then.
+    fn off_for(&self) -> Option<SharedString> {
+        let mut whys = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Item(item) => Some(item.keys.clone().filter(|_| item.disabled)),
+            Entry::Submenu(..) => Some(None),
+            Entry::Heading(_) | Entry::Separator => None,
+        });
+        let first = whys.next()??;
+        let mut others = whys.peekable();
+        let is_one = others.peek().is_some() && others.all(|why| why.as_ref() == Some(&first));
+        is_one.then_some(first)
+    }
+
     fn can_choose(&self, index: usize) -> bool {
         match &self.entries[index] {
             Entry::Item(item) => !item.disabled,
@@ -331,6 +344,15 @@ impl Menu {
     }
 }
 
+/// What is beside an entry is a part of one. Alone it is a sentence.
+fn sentence(why: &str) -> SharedString {
+    let mut letters = why.chars();
+    let first = letters.next().map(char::to_uppercase);
+    let end = if why.ends_with('.') { "" } else { "." };
+    let first: String = first.into_iter().flatten().collect();
+    format!("{first}{}{end}", letters.as_str()).into()
+}
+
 impl Render for Menu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -339,6 +361,11 @@ impl Render for Menu {
             Entry::Item(item) => item.icon.is_some(),
             _ => false,
         });
+        let off_for = self.off_for();
+        let is_said_once = off_for.is_some();
+        let headings = self.entries.iter();
+        let headings = headings.take_while(|entry| matches!(entry, Entry::Heading(_)));
+        let headings = headings.count();
         let rows = self.entries.iter().enumerate().map(|(i, entry)| {
             let item = match entry {
                 Entry::Separator => {
@@ -411,7 +438,7 @@ impl Render for Menu {
                         .child(item.label.clone()),
                 )
                 // Not faded with the rest: why it is off is what somebody needs then.
-                .children(item.keys.clone().map(|keys| {
+                .children(item.keys.clone().filter(|_| !is_said_once).map(|keys| {
                     let ink = match item.disabled {
                         true => theme.text,
                         false => theme.muted,
@@ -430,6 +457,18 @@ impl Render for Menu {
                 })
                 .into_any_element()
         });
+        let mut rows: Vec<_> = rows.collect();
+        if let Some(why) = off_for {
+            let why = div()
+                .reads("menu-off-for", sentence(&why))
+                .debug_selector(|| "menu-off-for".into())
+                .px_2()
+                .pt_0p5()
+                .pb_1p5()
+                .text_sm()
+                .text_color(theme.text);
+            rows.insert(headings, why.into_any_element());
+        }
 
         let panel = div()
             .id("menu")
@@ -513,5 +552,24 @@ mod tests {
         let off = item().off(Some("no remote"));
         assert!(off.disabled);
         assert_eq!(off.keys.as_deref(), Some("no remote"));
+    }
+
+    #[gpui::test]
+    fn one_reason_for_every_entry_is_said_once(cx: &mut gpui::TestAppContext) {
+        let off = |label: &'static str, why| MenuItem::new(label, |_, _| {}).off(Some(why));
+        let menu = |cx: &mut gpui::TestAppContext, items: Vec<MenuItem>| {
+            let menu = cx.new(|cx| items.into_iter().fold(Menu::new(cx), Menu::item));
+            menu.read_with(cx, |menu, _| menu.off_for())
+        };
+        let same = vec![off("Pull", "no remote"), off("Push", "no remote")];
+        assert_eq!(menu(cx, same).as_deref(), Some("no remote"));
+        let two = vec![off("Pull", "no remote"), off("Push", "deleted")];
+        assert_eq!(menu(cx, two), None);
+        let one_on = vec![off("Pull", "no remote"), MenuItem::new("Push", |_, _| {})];
+        assert_eq!(menu(cx, one_on), None);
+        assert_eq!(menu(cx, vec![off("Pull", "no remote")]), None);
+
+        assert_eq!(sentence("no remote"), "No remote.");
+        assert_eq!(sentence("Finish it first."), "Finish it first.");
     }
 }

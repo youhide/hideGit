@@ -989,6 +989,11 @@ impl Hidegit {
                 Some(message) => Task::done(Message::SheetChosen(Box::new(message))),
             },
 
+            Message::DiffFitted { is_narrow } => {
+                self.app.diff_is_narrow = is_narrow;
+                Task::none()
+            }
+
             Message::SheetDismissed => {
                 self.app.sheet = None;
                 Task::none()
@@ -1889,7 +1894,10 @@ impl Hidegit {
             }
 
             RepoMessage::DiffModeToggled => {
-                repo.diff_mode = repo.diff_mode.toggled();
+                // Nobody would see it change where only one column fits.
+                if !self.app.diff_is_narrow {
+                    repo.diff_mode = repo.diff_mode.toggled();
+                }
                 Task::none()
             }
 
@@ -2832,7 +2840,7 @@ impl Hidegit {
             RepoMessage::CommitActionsRequested(id) => {
                 // Every one of these moves or rewrites history, and none of them
                 // is legal while an operation already owns HEAD.
-                let why = "menu.why.in-progress";
+                let why = "commit.blocked.in-progress";
                 let why = repo.state.is_in_progress().then(|| self.app.text.get(why));
                 self.app.sheet = Some(commit_sheet(index, id, &self.app.text).off(why));
                 Task::none()
@@ -5758,7 +5766,7 @@ mod tests {
 
         let _ = app.update(Message::Repo(0, RepoMessage::CommitActionsRequested(id)));
 
-        let why = app.app.text.get("menu.why.in-progress").to_owned();
+        let why = app.app.text.get("commit.blocked.in-progress").to_owned();
         let sheet = sheet_of(&app);
         assert_eq!(sheet.items.len(), 5);
         assert!(
@@ -11265,6 +11273,12 @@ mod tests {
             app.app.active_repo().unwrap().diff_mode,
             crate::state::DiffMode::SideBySide
         );
+
+        let _ = app.update(Message::DiffFitted { is_narrow: true });
+        let _ = app.update(Message::Repo(0, RepoMessage::DiffModeToggled));
+        let mode = app.app.repos[0].diff_mode;
+        assert_eq!(mode, crate::state::DiffMode::SideBySide, "nobody saw it");
+        assert!(!app.app.front().can_split);
     }
 
     #[test]

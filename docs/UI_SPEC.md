@@ -580,6 +580,7 @@ Two modes, toggleable and remembered per user: **unified** and **side-by-side**.
 
 Side by side needs 700px for the diff, whatever the window has: less, and each half has under forty letters to a line.
 Below that it is drawn in one column, the button for it is off and its tooltip says why, and the choice stays as it is.
+`Cmd+D` does nothing there either, and the palette and the menu bar do not offer it.
 At 724px the two columns are back. The line at the top, the hunk and the lines that are picked stay the same.
 
 ```
@@ -982,7 +983,10 @@ What holds for all of them, and is drawn in one place:
   to be in the way.
 - **The row that `Enter` would take** in a menu or a panel has a bar in the accent at its left (`marked`). That is not the
   row that is selected, which has the selection's colour.
-- **An entry that is off says why**, in ink as strong as that of the entries that are on. Only its name is faded.
+- **An entry that is off says why**, in ink as strong as that of the entries that are on. Only its name is faded. Where
+  all of a menu is off for one reason, that is one sentence above them. A screen reader has the reason with each.
+- **A switch has a white knob**, and a track in the accent when it is on. When it is off its edge is `control`, and in the
+  light theme that of its knob too, which would not be seen otherwise.
 - **A long entry of a menu goes on in a second line.** What tells two of them apart can be at the end.
 - **A menu opens below its button**, level with it, whether the pointer or the keyboard opened it.
 - **The keyboard's ring** is an accent outline, and a ring outside what is filled, where an outline would not be seen.

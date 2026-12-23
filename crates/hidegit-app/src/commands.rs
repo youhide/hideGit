@@ -54,6 +54,8 @@ pub struct Front {
     pub can_push: bool,
     /// Something is in progress, with nothing left in conflict.
     pub can_continue: bool,
+    /// There is room for the two columns of a diff.
+    pub can_split: bool,
 }
 
 impl Front {
@@ -75,6 +77,7 @@ impl Front {
             can_discard: matches!(open, Some(Section::Unstaged | Section::Untracked)),
             can_push: repo.push_target().is_some(),
             can_continue: goes_on && repo.status.conflicted.is_empty(),
+            can_split: !app.diff_is_narrow,
         }
     }
 }
@@ -92,6 +95,7 @@ impl From<Option<usize>> for Front {
             can_discard: is_there,
             can_push: is_there,
             can_continue: is_there,
+            can_split: is_there,
         }
     }
 }
@@ -310,7 +314,7 @@ pub const COMMANDS: &[Command] = &[
         title: "command.diff-mode",
         section: "section.history",
         chord: Some("Cmd+D"),
-        message: |front| repo(front, RepoMessage::DiffModeToggled),
+        message: |front| repo_if(front.can_split, front, RepoMessage::DiffModeToggled),
     },
     Command {
         id: "continue",

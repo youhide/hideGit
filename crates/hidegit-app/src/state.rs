@@ -1807,6 +1807,8 @@ pub struct App {
     /// having no settings screen at all.
     pub settings_error: Option<String>,
     pub sheet: Option<ActionSheet>,
+    /// Where the two columns of a diff do not fit it is drawn in one.
+    pub diff_is_narrow: bool,
     /// The prompt currently on screen, if any.
     pub prompt: Option<Prompt>,
     /// The forge session: one token, every open repository.
@@ -1880,6 +1882,7 @@ impl Default for App {
             confirming: None,
             asking: VecDeque::new(),
             sheet: None,
+            diff_is_narrow: false,
             prompt: None,
             forge: ForgeSession::default(),
             notifier: Arc::new(hidegit_forge::Desktop),

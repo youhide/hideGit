@@ -1006,6 +1006,11 @@ impl Render for DiffView {
         if let Some(room) = state.active_repo().map(|repo| room(state, repo, window)) {
             self.fit(room);
         }
+        let is_narrow = self.is_narrow;
+        if self.model.read(cx).state().app.diff_is_narrow != is_narrow {
+            let model = self.model.clone();
+            cx.defer(move |cx| model.update(cx, |model, cx| model.diff_fits(is_narrow, cx)));
+        }
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
         let base = div()
