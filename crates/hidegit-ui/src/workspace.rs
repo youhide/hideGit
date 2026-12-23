@@ -287,23 +287,31 @@ fn outcome(
     let text = &state.text;
     let tally = workspace.tally();
     let (done, nothing) = match round.action {
-        Action::Fetch => ("workspace.fetched", "workspace.nothing-to-fetch"),
-        Action::Pull => ("workspace.pulled", "workspace.nothing-to-pull"),
-        Action::Bring => ("making.brought", "making.brought"),
-        Action::Begin => ("task.begun", "task.begun"),
-        Action::Commit => ("task.committed", "task.nothing-to-commit"),
-        Action::Push => ("task.pushed", "task.nothing-to-push"),
+        Action::Fetch => (text.get("workspace.fetched"), "workspace.nothing-to-fetch"),
+        Action::Pull => (text.get("workspace.pulled"), "workspace.nothing-to-pull"),
+        Action::Bring => {
+            let arrived = text.plural(tally.done, "making.brought.one", "making.brought.other");
+            (arrived, "making.brought.other")
+        }
+        Action::Begin => (text.get("task.begun"), "task.begun"),
+        Action::Commit => (text.get("task.committed"), "task.nothing-to-commit"),
+        Action::Push => (text.get("task.pushed"), "task.nothing-to-push"),
     };
     let left = text.plural(
         tally.left,
         "workspace.left-count.one",
         "workspace.left-count.other",
     );
+    let cancelled = text.plural(
+        tally.cancelled,
+        "workspace.cancelled-count.one",
+        "workspace.cancelled-count.other",
+    );
     let said: Vec<_> = [
-        (text.get(done), tally.done),
+        (done, tally.done),
         (left, tally.left),
         (text.get("workspace.failed"), tally.failed),
-        (text.get("workspace.cancelled-count"), tally.cancelled),
+        (cancelled, tally.cancelled),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)

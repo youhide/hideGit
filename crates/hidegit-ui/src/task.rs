@@ -194,13 +194,15 @@ impl TaskView {
         let item = |label: String, message: TaskMessage| {
             MenuItem::new(label, sends(&self.model, message.into()))
         };
+        let on_screen = self.branch.as_ref().map(|(branch, _)| branch);
         let tasks = state.tasks(workspace).into_iter();
         let tasks = tasks.map(|task| {
+            let is_shown = Some(&task.branch) == on_screen;
             let shown = TaskMessage::Shown(task.branch.clone());
-            item(task.branch, shown).icon(Icon::Branch)
+            item(task.branch, shown).icon(if is_shown { Icon::Check } else { Icon::Branch })
         });
         let tasks: Vec<_> = tasks.collect();
-        let start = state.text.get("command.start-task").to_owned() + "…";
+        let start = state.text.get("task.more").to_owned() + "…";
         let start = item(start, TaskMessage::StartAsked).icon(Icon::Plus);
         let is_connected = state.forge.is_connected();
         let again = state.text.get("pulls.again").to_owned();
@@ -383,10 +385,10 @@ impl TaskView {
         let count = self.parts.len();
         let many = text.fill("task.repositories", &[("count", &count)]);
         let more = match others {
-            0 => "task.more",
-            _ => "task.others",
+            0 => text.get("task.more"),
+            _ => text.plural(others, "task.others.one", "task.others.other"),
         };
-        let more = text.fill(more, &[("count", &others)]);
+        let more = more.replace("{count}", &others.to_string());
         div()
             .flex_none()
             .px_3()
@@ -411,8 +413,8 @@ impl TaskView {
             .child(
                 IconButton::new("task-more", Icon::ChevronDown, more)
                     .open(self.menu.is_some())
-                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                        this.open_menu(event.position(), window, cx);
+                    .opens(cx.processor(|this, below, window, cx| {
+                        this.open_menu(below, window, cx);
                     })),
             )
     }

@@ -644,3 +644,13 @@ fn the_words_beside_a_checkbox_do_what_it_does(cx: &mut TestAppContext) {
     task.click("task-sign-off-words");
     assert!(format!("{:?}", task.last()).contains("SignOffToggled(true)"));
 }
+
+#[gpui::test]
+fn the_menu_of_a_task_is_below_its_button(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::task());
+    let button = bench.cx.debug_bounds("task-more").unwrap();
+    bench.click("task-more");
+    let menu = bench.cx.debug_bounds("menu").expect("the menu is open");
+    assert!(menu.top() >= button.bottom(), "{menu:?} is over {button:?}");
+    assert!(bench.heard().contains("Start another task…"));
+}
