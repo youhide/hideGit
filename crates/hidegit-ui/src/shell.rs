@@ -4,9 +4,9 @@
 use std::fmt::Display;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, FocusHandle,
-    FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Stateful,
-    Subscription, TextRun, Window, deferred, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
+    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, TextRun,
+    Window, deferred, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
