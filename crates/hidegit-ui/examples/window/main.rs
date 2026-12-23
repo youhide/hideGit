@@ -8,41 +8,22 @@
 mod hands;
 
 use std::ffi::OsString;
-use std::fmt::Display;
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, HeadlessAppContext, TitlebarOptions, Window,
+    AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, TitlebarOptions, Window,
     WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use hidegit_app::Hidegit;
-use hidegit_app::asking::Asking;
-use hidegit_app::conflicts::{OnDisk, Version};
-use hidegit_app::i18n::Catalogue;
 use hidegit_app::keymap::Keymap;
-use hidegit_app::message::{Message, RepoMessage, UiError};
-use hidegit_app::state::{
-    DetailPane, DiffMode, Offer, Operation, PrState, Prompt, PromptField, PromptKind, Selection,
-    Toast,
-};
-use hidegit_core::ask::{Question, Wanted};
-use hidegit_core::conflict::Resolution;
-use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
-use hidegit_core::ops::CancelToken;
-use hidegit_core::ops::ProgressUpdate;
-use hidegit_core::ops::RebaseAction;
-use hidegit_core::ops::{SearchField, SearchHit};
-use hidegit_core::{AuthError, AuthProblem, GitError, SigningError, SigningProblem};
-use hidegit_forge::DeviceCode;
 use hidegit_ui::about::{self, About};
-use hidegit_ui::bar::Bar;
 use hidegit_ui::icons::Assets;
 use hidegit_ui::keys;
 use hidegit_ui::layers::settings::Settings;
 use hidegit_ui::model::Model;
-use hidegit_ui::sample;
 use hidegit_ui::shell::Shell;
 use hidegit_ui::theme::{Palette, Theme};
+use hidegit_ui::{sample, screens};
 
 fn shell(state: Hidegit, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let model = cx.new(|cx| Model::fixed(state, cx));

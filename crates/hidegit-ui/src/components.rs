@@ -14,8 +14,9 @@ use std::rc::Rc;
 
 use gpui::accesskit::Live;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StyledText, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla,
+    IntoElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful, StyleRefinement,
+    StyledText, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
@@ -33,6 +34,18 @@ fn keyboard_reachable(element: Stateful<Div>, theme: Theme) -> Stateful<Div> {
     element
         .tab_index(0)
         .focus_visible(move |style| style.border_color(theme.accent))
+}
+
+/// The ring of the keyboard round what is filled, where an outline of its own edge would
+/// not be seen. It takes no room.
+fn ring(theme: Theme) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: theme.text,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: false,
+    }]
 }
 
 /// What pressing a button means.
@@ -126,21 +139,16 @@ impl RenderOnce for Button {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let clear = gpui::transparent_black();
-        let (fill, hover, border, ink): (Hsla, Hsla, Hsla, Hsla) = match self.kind {
+        let filled_with = |fill: Hsla, ink| (fill, fill.opacity(0.88), fill.opacity(0.76), ink);
+        let (fill, hover, pressed, ink): (Hsla, Hsla, Hsla, Hsla) = match self.kind {
             Kind::Secondary => (theme.card, theme.hover, theme.border, theme.text),
-            Kind::Primary => (
-                theme.accent,
-                theme.accent.opacity(0.88),
-                clear,
-                theme.on_accent,
-            ),
-            Kind::Danger => (
-                theme.danger,
-                theme.danger.opacity(0.88),
-                clear,
-                theme.on_danger,
-            ),
-            Kind::Quiet => (clear, theme.hover, clear, theme.text),
+            Kind::Primary => filled_with(theme.accent, theme.on_accent),
+            Kind::Danger => filled_with(theme.danger, theme.on_danger),
+            Kind::Quiet => (clear, theme.hover, theme.border, theme.text),
+        };
+        let border = match self.kind {
+            Kind::Secondary => theme.border,
+            _ => clear,
         };
         let filled = matches!(self.kind, Kind::Primary | Kind::Danger);
         let selector = self.id.to_string();
@@ -170,23 +178,26 @@ impl RenderOnce for Button {
             .text_color(ink)
             .whitespace_nowrap()
             .when(filled, |button| button.font_weight(FontWeight::SEMIBOLD))
-            .when(self.full_width, |button| button.w_full())
+            .when(self.full_width, |button| button.w_full().min_w_0())
             .off(self.disabled)
             .when(self.disabled, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)
-                    // The accent outline would vanish against an accent fill.
                     .when(filled, |button| {
-                        button.focus_visible(move |style| style.border_color(theme.text))
+                        button.focus_visible(move |style| style.shadow(ring(theme)))
                     })
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(pressed))
                     .when_some(self.on_click, |button, on_click| {
                         button.on_click(move |event, window, cx| on_click(event, window, cx))
                     })
             })
-            .children(self.icon.map(|glyph| icon(glyph, px(14.), ink)))
-            .child(self.label)
+            .children(self.icon.map(|glyph| icon(glyph, px(14.), ink).flex_none()))
+            .map(|button| match self.full_width {
+                true => button.child(Cut::new("label", self.label).min_w_0()),
+                false => button.child(self.label),
+            })
     }
 }
 
@@ -201,6 +212,7 @@ pub struct IconButton {
     disabled: bool,
     open: bool,
     on_click: Option<OnClick>,
+    opens: Option<OnChange<Point<Pixels>>>,
 }
 
 impl IconButton {
@@ -212,7 +224,15 @@ impl IconButton {
             disabled: false,
             open: false,
             on_click: None,
+            opens: None,
         }
+    }
+
+    /// For a button that opens a menu: `open` is given where the menu belongs, below the
+    /// button and level with its left edge, wherever the pointer or the keyboard is.
+    pub fn opens(mut self, open: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.opens = Some(Rc::new(open));
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -236,9 +256,11 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let selector = self.id.to_string();
+        let place = SharedString::from(format!("{selector}-place"));
+        let place = window.use_keyed_state(place, cx, |_, _| Bounds::<Pixels>::default());
         let group = SharedString::from(format!("icon-button-{selector}"));
         let label = self.label.clone();
         div()
@@ -251,10 +273,12 @@ impl RenderOnce for IconButton {
             .flex_none()
             .items_center()
             .justify_center()
+            .relative()
             .size(px(28.))
             .rounded_md()
             .border_1()
             .border_color(gpui::transparent_black())
+            .when(self.open, |button| button.bg(theme.hover))
             .when(!self.open, |button| {
                 button.tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
             })
@@ -264,10 +288,19 @@ impl RenderOnce for IconButton {
                 keyboard_reachable(button, theme)
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.hover))
+                    .active(move |style| style.bg(theme.border))
                     .when_some(self.on_click, |button, on_click| {
                         button.on_click(move |event, window, cx| on_click(event, window, cx))
                     })
+                    .when_some(self.opens, |button, open| {
+                        let at = place.clone();
+                        button.on_click(move |_, window, cx| {
+                            let below = at.read(cx).bottom_left() + point(px(0.), px(4.));
+                            open(below, window, cx);
+                        })
+                    })
             })
+            .child(measured(place))
             .child(
                 icon(self.icon, px(14.), theme.muted)
                     .group_hover(group, move |icon| icon.text_color(theme.text)),
@@ -323,18 +356,22 @@ impl RenderOnce for Toggle {
             .border_1()
             .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .bg(if on { theme.accent } else { theme.divider })
+            .bg(if on { theme.accent } else { theme.control })
             .tab_index(0)
-            .focus_visible(move |style| style.border_color(theme.text));
+            .focus_visible(move |style| style.shadow(ring(theme)));
         track
-            .on_click(move |_, window, cx| (self.on_change)(!on, window, cx))
+            .on_click(move |_, window, cx| {
+                // The words beside it do the same, and are around it.
+                cx.stop_propagation();
+                (self.on_change)(!on, window, cx);
+            })
             .child(motion::glides(
                 "knob",
                 on,
                 div()
                     .size(px(18.))
                     .rounded_full()
-                    .bg(gpui::white())
+                    .bg(if on { theme.on_accent } else { theme.window })
                     .shadow_sm(),
                 // What the track leaves inside its border and padding.
                 |knob, at| knob.ml(px(18. * at)),
@@ -411,11 +448,14 @@ impl RenderOnce for Checkbox {
             .border_color(if mark.is_some() {
                 theme.accent
             } else {
-                theme.faint
+                theme.control
             })
             .when(mark.is_some(), |square| square.bg(theme.accent))
+            .when(mark.is_none(), |square| {
+                square.hover(move |style| style.border_color(theme.accent))
+            })
             .tab_index(0)
-            .focus_visible(move |style| style.border_color(theme.text))
+            .focus_visible(move |style| style.shadow(ring(theme)))
             .on_click(move |_, window, cx| {
                 // A row under the checkbox selects on click; this is not that.
                 cx.stop_propagation();
@@ -564,8 +604,10 @@ impl RenderOnce for Segmented {
                     .text_xs()
                     .whitespace_nowrap()
                     .tab_index(0)
-                    .focus_visible(move |style| {
-                        style.border_color(if chosen { theme.text } else { theme.accent })
+                    .focus_visible(move |style| match chosen {
+                        // The mark below it is not its own, and the ring would show through.
+                        true => style.bg(theme.accent).shadow(ring(theme)),
+                        false => style.border_color(theme.accent),
                     })
                     .when(chosen, |segment| {
                         segment
@@ -832,6 +874,124 @@ impl RenderOnce for Notice {
             .child(div().flex_1().min_w_0().reads(self.text.clone(), self.text))
             .children(self.action)
     }
+}
+
+/// Marks the row of a list or a menu that Enter would take, where the pointer or the
+/// arrows are. Not what is selected, which is in [`Theme::selection`].
+pub fn marked<E: IntoElement + Styled + ParentElement>(row: E, theme: Theme) -> E {
+    let bar = div().absolute().left(px(1.)).top(px(5.)).bottom(px(5.));
+    let bar = bar.w(px(3.)).rounded_full().bg(theme.accent);
+    row.relative().bg(theme.hover).child(bar)
+}
+
+/// Says where it is drawn, for what opens beside it.
+fn measured(place: Entity<Bounds<Pixels>>) -> impl IntoElement {
+    let keep = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+        // Nothing drawn depends on it, so nobody is told.
+        place.update(cx, |place, _| *place = bounds);
+    };
+    canvas(keep, |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// Words in one line, cut where there is no room for all of them. Then, and only then,
+/// all of them are in a tooltip.
+#[derive(IntoElement)]
+#[must_use]
+pub struct Cut {
+    id: ElementId,
+    base: Div,
+    text: SharedString,
+    drawn: Option<AnyElement>,
+}
+
+impl Cut {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            base: div(),
+            text: text.into(),
+            drawn: None,
+        }
+    }
+
+    /// Draws `element`, with the same words in more than one colour.
+    pub fn drawn(mut self, element: impl IntoElement) -> Self {
+        self.drawn = Some(element.into_any_element());
+        self
+    }
+}
+
+impl Styled for Cut {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl RenderOnce for Cut {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = ElementId::from((self.id.clone(), "is-cut"));
+        let is_cut = window.use_keyed_state(key, cx, |_, _| false);
+        let text = self.text.clone();
+        let look = {
+            let is_cut = is_cut.clone();
+            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                let line = SharedString::from(text.replace('\n', " "));
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let run = style.to_run(line.len());
+                let line = window.text_system().shape_line(line, size, &[run], None);
+                let now = line.width > bounds.size.width + px(0.5);
+                if *is_cut.read(cx) != now {
+                    let is_cut = is_cut.clone();
+                    cx.defer(move |cx| {
+                        is_cut.update(cx, |is_cut, cx| {
+                            *is_cut = now;
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+        };
+        let whole = self.text.clone();
+        self.base
+            .id(self.id)
+            .relative()
+            .truncate()
+            .when(*is_cut.read(cx), |cut| {
+                cut.tooltip(move |_, cx| cx.new(|_| Tooltip::new(whole.clone())).into())
+            })
+            .child(self.drawn.unwrap_or_else(|| self.text.into_any_element()))
+            .child(
+                canvas(look, |_, (), _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+    }
+}
+
+/// A checkbox or a switch with its words, which do the same when they are pressed. The
+/// control has the name and the keyboard, so a screen reader is not told twice.
+pub fn worded(
+    id: impl Into<ElementId>,
+    control: impl IntoElement,
+    words: impl IntoElement,
+    press: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .on_click(move |_, window, cx| press(window, cx))
+        .child(control)
+        .child(words)
 }
 
 /// The small heading above a group of rows.

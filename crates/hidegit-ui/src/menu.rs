@@ -11,12 +11,18 @@ use gpui::{
     actions, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::components::{Accessible as _, caption};
+use crate::components::{Accessible as _, caption, marked};
 use crate::icons::{Icon, icon};
 use crate::motion;
 use crate::theme::ActiveTheme;
 
 const KEY_CONTEXT: &str = "Menu";
+
+/// A long name goes on in a second line from here.
+const WIDEST: f32 = 440.;
+
+/// How much is left of an entry that is off.
+const OFF: f32 = 0.45;
 
 actions!(
     menu,
@@ -328,6 +334,11 @@ impl Menu {
 impl Render for Menu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        // Where none has an icon there is no room to keep for one.
+        let has_icons = self.entries.iter().any(|entry| match entry {
+            Entry::Item(item) => item.icon.is_some(),
+            _ => false,
+        });
         let rows = self.entries.iter().enumerate().map(|(i, entry)| {
             let item = match entry {
                 Entry::Separator => {
@@ -367,14 +378,13 @@ impl Render for Menu {
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(28.))
+                .min_h(px(28.))
+                .py_0p5()
                 .px_2()
                 .rounded_md()
                 .text_sm()
                 .text_color(ink)
-                .whitespace_nowrap()
-                .when(self.selected == Some(i), |row| row.bg(theme.hover))
-                .when(item.disabled, |row| row.opacity(0.45))
+                .when(self.selected == Some(i), |row| marked(row, theme))
                 .when(!item.disabled, |row| {
                     row.cursor_pointer()
                         .on_mouse_move(cx.listener(move |this, _, window, cx| {
@@ -384,20 +394,31 @@ impl Render for Menu {
                             this.choose(i, window, cx);
                         }))
                 })
+                .when(has_icons, |row| {
+                    let glyph = item.icon.map(|glyph| {
+                        icon(glyph, px(14.), if item.danger { ink } else { theme.muted })
+                    });
+                    let place = div().w(px(16.)).flex_none().children(glyph);
+                    row.child(place.when(item.disabled, |icon| icon.opacity(OFF)))
+                })
+                // Two lines rather than a name that is cut: what tells two entries apart
+                // can be at its end.
                 .child(
                     div()
-                        .w(px(16.))
-                        .flex_none()
-                        .children(item.icon.map(|glyph| {
-                            icon(glyph, px(14.), if item.danger { ink } else { theme.muted })
-                        })),
+                        .flex_1()
+                        .min_w_0()
+                        .when(item.disabled, |label| label.opacity(OFF))
+                        .child(item.label.clone()),
                 )
-                .child(div().flex_1().child(item.label.clone()))
-                .children(
-                    item.keys
-                        .clone()
-                        .map(|keys| div().pl_4().text_xs().text_color(theme.muted).child(keys)),
-                )
+                // Not faded with the rest: why it is off is what somebody needs then.
+                .children(item.keys.clone().map(|keys| {
+                    let ink = match item.disabled {
+                        true => theme.text,
+                        false => theme.muted,
+                    };
+                    let keys = div().flex_none().pl_4().text_xs().child(keys);
+                    keys.whitespace_nowrap().text_color(ink)
+                }))
                 .when(holds, |row| {
                     row.relative()
                         .child(icon(Icon::ChevronRight, px(12.), theme.muted))
@@ -458,6 +479,7 @@ impl Render for Menu {
             .flex()
             .flex_col()
             .min_w(px(200.))
+            .max_w(px(WIDEST))
             .p_1()
             .rounded_lg()
             .border_1()

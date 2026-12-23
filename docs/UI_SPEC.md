@@ -913,6 +913,19 @@ The controls are hideTerm's, with its measurements, and are in `crates/hidegit-u
 icon buttons, toggles, checkboxes, segmented controls, key chips, badges and tooltips. A view uses one of them
 rather than drawing its own. `cargo run -p hidegit-ui --example gallery` shows all of them.
 
+What holds for all of them, and is drawn in one place:
+
+- **Words that do not fit are cut, and then a tooltip has all of them** (`Cut`). Where nothing is cut there is no tooltip
+  to be in the way.
+- **The row that `Enter` would take** in a menu or a panel has a bar in the accent at its left (`marked`). That is not the
+  row that is selected, which has the selection's colour.
+- **An entry that is off says why**, in ink as strong as that of the entries that are on. Only its name is faded.
+- **A long entry of a menu goes on in a second line.** What tells two of them apart can be at the end.
+- **A menu opens below its button**, level with it, whether the pointer or the keyboard opened it.
+- **The keyboard's ring** is an accent outline, and a ring outside what is filled, where an outline would not be seen.
+- **What scrolls has a thin bar over its edge** while the pointer is over it or something was just scrolled
+  (`scroll::bar`). It takes no room. Lists of a fixed height end in half a row where there is more.
+
 A number that belongs to one thing is a named constant beside it: a file's row is 28px, the bar 52px, a line of
 code 20px at 12px of type. Space between things comes from GPUI's own steps of 4px.
 

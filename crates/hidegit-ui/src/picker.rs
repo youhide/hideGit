@@ -15,10 +15,12 @@ use gpui::{
 };
 
 use crate::components::{
-    Accessible as _, Button, IconButton, Reads as _, Segmented, Tone, Tooltip, caption, spoken,
+    Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, Tone, Tooltip, caption,
+    marked, spoken,
 };
 use crate::icons::{Icon, icon};
 use crate::menu::Menu;
+use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::ActiveTheme;
 
@@ -26,7 +28,8 @@ type OnChoose = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 type FillMenu = Rc<dyn Fn(Menu) -> Menu>;
 
 const ROW: f32 = 30.;
-const MOST_ROWS: f32 = 12.;
+/// The last is cut in half where there are more, which says so.
+const MOST_ROWS: f32 = 11.5;
 
 /// One thing that can be found.
 #[must_use]
@@ -463,7 +466,7 @@ impl Picker {
             .items_center()
             .gap_2()
             .rounded_md()
-            .when(self.selected == Some(line), |this| this.bg(theme.hover))
+            .when(self.selected == Some(line), |this| marked(this, theme))
             .when(!row.disabled, |this| {
                 this.cursor_pointer()
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -492,22 +495,19 @@ impl Picker {
                 },
             ))
             .child(
-                div()
+                Cut::new("label", row.label.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .when(row.disabled && !row.current, |label| {
                         label.text_color(theme.muted)
-                    })
-                    .child(row.label.clone()),
+                    }),
             )
+            // The name is what somebody looks for, so it gets more of the row.
             .children(row.detail.clone().map(|detail| {
-                div()
-                    .max_w(relative(0.55))
-                    .truncate()
+                Cut::new("detail", detail)
+                    .max_w(relative(0.42))
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(detail)
             }))
             .children(row.marks.iter().map(|mark| {
                 let place = div().flex_none().size(px(14.));
@@ -568,7 +568,7 @@ fn heard(row: &Row) -> String {
 }
 
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let this = cx.entity();
         let count = self.lines.len();
@@ -652,9 +652,11 @@ impl Render for Picker {
                     }),
             )
             .when(count > 0, |panel| {
+                let bar = scroll::bar("picker-bar", self.scroll.clone(), theme, window, cx);
                 panel.child(
                     div()
                         .id("picker-list")
+                        .relative()
                         .role(Role::ListBox)
                         .aria_size_of_set(count)
                         .child(
@@ -667,7 +669,8 @@ impl Render for Picker {
                             )
                             .track_scroll(&self.scroll)
                             .h(height),
-                        ),
+                        )
+                        .child(bar),
                 )
             })
             .when(count == 0, |panel| {

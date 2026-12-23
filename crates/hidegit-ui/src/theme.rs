@@ -202,8 +202,12 @@ pub struct Theme {
     /// Placeholders and section captions. Below AA by design: nothing the
     /// reader needs may be written in it.
     pub faint: Hsla,
+    /// The edge of what is nothing but an edge: an empty checkbox, a switch that is off.
+    pub control: Hsla,
     /// The primary action, focus and "on".
     pub accent: Hsla,
+    /// The accent where it is what words are written in.
+    pub accent_text: Hsla,
     /// Text on `accent`.
     pub on_accent: Hsla,
     pub danger: Hsla,
@@ -370,7 +374,9 @@ struct Tokens {
     text: Rgb,
     muted: Rgb,
     faint: Rgb,
+    control: Rgb,
     accent: Rgb,
+    accent_text: Rgb,
     danger: Rgb,
     success: Rgb,
     warning: Rgb,
@@ -409,7 +415,9 @@ impl Tokens {
             text: fg,
             muted: on_surface(neutral(0.62)),
             faint: neutral(0.38),
+            control: neutral(0.38).readable_on(&surfaces, GRAPHIC_CONTRAST),
             accent,
+            accent_text: on_surface(accent),
             danger,
             success,
             warning: on_surface(palette.ansi[3]),
@@ -439,7 +447,9 @@ impl From<Tokens> for Theme {
             text: tokens.text.into(),
             muted: tokens.muted.into(),
             faint: tokens.faint.into(),
+            control: tokens.control.into(),
             accent: tokens.accent.into(),
+            accent_text: tokens.accent_text.into(),
             on_accent: tokens.accent.ink().into(),
             danger: tokens.danger.into(),
             on_danger: tokens.danger.ink().into(),
@@ -484,11 +494,18 @@ mod tests {
                 ("danger", t.danger),
                 ("success", t.success),
                 ("warning", t.warning),
+                ("accent_text", t.accent_text),
             ];
             for (surface, background) in surfaces {
                 for (ink, color) in inks {
                     let ratio = color.contrast(background);
                     assert!(ratio >= 4.5, "{name}: {ink} on {surface} is {ratio:.2}:1");
+                }
+                // An empty box and a switch that is off are nothing but this, and the
+                // accent is where the keyboard is.
+                for (what, color) in [("control", t.control), ("accent", t.accent)] {
+                    let ratio = color.contrast(background);
+                    assert!(ratio >= 3., "{name}: {what} on {surface} is {ratio:.2}:1");
                 }
             }
         }

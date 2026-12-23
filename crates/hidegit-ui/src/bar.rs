@@ -35,8 +35,9 @@ pub const HEIGHT: f32 = 52.;
 
 /// Where the repository's cell ends, which is where the left column does.
 const REPOSITORY_END: f32 = 300.;
-/// The button with the menus, and the room around it.
-const MENUS: f32 = 36.;
+/// The button with the menus, and as much room on one side of it as on the other: the cell
+/// beside it lights up to its edge.
+const MENUS: f32 = 44.;
 const BRANCH_WIDTH: f32 = 230.;
 const SYNC_WIDTH: f32 = 230.;
 /// What those two give up when the window has the caption buttons as well.
@@ -528,7 +529,7 @@ impl Bar {
             .w(px(MENUS))
             .flex()
             .items_center()
-            .justify_end()
+            .justify_center()
             .child(
                 div()
                     // The field being typed in keeps the keyboard, or there
@@ -537,13 +538,20 @@ impl Bar {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         IconButton::new("bar-menus", Icon::Menu, label.to_owned())
-                            .open(self.open.is_some())
+                            .open(matches!(self.open, Some((Open::Menus(_), _))))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_menus(window, cx)),
                             ),
                     ),
             )
-            .children(self.panel(|open| matches!(open, Open::Menus(_)), window))
+            // Below the button, and not below the room around it.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px((MENUS - 28.) / 2.))
+                    .children(self.panel(|open| matches!(open, Open::Menus(_)), window)),
+            )
     }
 
     fn repository_cell(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
