@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::GitError;
+use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
     ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
@@ -232,6 +233,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError>;
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError>;
+
+    /// Adds a line to the `.gitignore` at the top of the repository. What Git tracks
+    /// already stays tracked.
+    fn ignore(&self, rule: &IgnoreRule) -> Result<(), GitError>;
 
     /// Applies a patch to the working directory and leaves the index alone:
     /// discarding part of a file, when the patch is a reversed one.

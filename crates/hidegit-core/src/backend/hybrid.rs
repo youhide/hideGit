@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 use super::overwrites::Plan;
 use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
+use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff, Head, LogPage,
     ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind, Stages, StashEntry,
@@ -939,6 +940,10 @@ impl GitBackend for HybridBackend {
         }
 
         Ok(())
+    }
+
+    fn ignore(&self, rule: &IgnoreRule) -> Result<(), GitError> {
+        crate::ignore::add(&self.workdir, rule)
     }
 
     fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {

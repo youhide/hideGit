@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::GitBackend;
 use crate::error::GitError;
+use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
     Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
@@ -74,6 +75,7 @@ pub enum WriteCall {
     StagePatch(Patch),
     Unstage(Vec<PathBuf>),
     Discard(Vec<PathBuf>),
+    Ignore(IgnoreRule),
     DiscardPatch(Patch),
     Commit {
         message: String,
@@ -591,6 +593,10 @@ impl GitBackend for FakeBackend {
 
     fn discard(&self, paths: &[&Path]) -> Result<(), GitError> {
         self.record(WriteCall::Discard(owned(paths)))
+    }
+
+    fn ignore(&self, rule: &IgnoreRule) -> Result<(), GitError> {
+        self.record(WriteCall::Ignore(rule.clone()))
     }
 
     fn discard_patch(&self, patch: &Patch) -> Result<(), GitError> {

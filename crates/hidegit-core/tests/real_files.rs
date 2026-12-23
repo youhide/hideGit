@@ -1,11 +1,13 @@
 //! What real repositories hold and tidy fixtures do not, written to with hideGit
 //! and read back with Git itself.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::error::GitError;
+use hidegit_core::fixture::fixture;
 use hidegit_core::model::{DiffTarget, FileDiff, FileDiffContent, ObjectId, RepoState};
 use hidegit_core::ops::{
     CancelToken, MergeOpts, MergeOutcome, NoProgress, Patch, PullOpts, PullOutcome, RebaseAction,
@@ -934,4 +936,80 @@ fn a_repository_nobody_declared_is_listed_when_it_moves() {
     backend.stage(&[Path::new("in")]).unwrap();
     assert_eq!(repo.sh("git status --porcelain"), "M  in");
     assert!(backend.status().unwrap().unstaged.is_empty());
+}
+
+/// What is chosen is ignored and nothing beside it, whatever its name would mean in a
+/// `.gitignore`.
+#[test]
+fn a_new_file_is_ignored_by_what_it_is_called() {
+    use hidegit_core::IgnoreRule;
+    type Make = fn(&Path) -> Option<IgnoreRule>;
+    // Names that Windows cannot have.
+    #[cfg(windows)]
+    let strange: [(&str, Make, &[&str], &[&str]); 0] = [];
+    #[cfg(not(windows))]
+    let strange: [(&str, Make, &[&str], &[&str]); 3] = [
+        ("a*b?.txt", IgnoreRule::only, &["a*b?.txt"], &["axbx.txt"]),
+        ("end  ", IgnoreRule::only, &["end  "], &["end", "end "]),
+        (
+            "back\\slash",
+            IgnoreRule::only,
+            &["back\\slash"],
+            &["backslash"],
+        ),
+    ];
+    let plain: [(&str, Make, &[&str], &[&str]); 7] = [
+        ("x.log", IgnoreRule::only, &["x.log"], &["in/x.log"]),
+        ("in/x.log", IgnoreRule::only, &["in/x.log"], &["x.log"]),
+        ("x[1].log", IgnoreRule::only, &["x[1].log"], &["x1.log"]),
+        (
+            "x.log",
+            IgnoreRule::ending,
+            &["x.log", "in/y.log"],
+            &["log"],
+        ),
+        (
+            "in/.DS_Store",
+            IgnoreRule::named,
+            &[".DS_Store", "in/.DS_Store"],
+            &["a.DS_Store"],
+        ),
+        (
+            "#notes",
+            IgnoreRule::named,
+            &["#notes", "in/#notes"],
+            &["notes"],
+        ),
+        (
+            "new/",
+            IgnoreRule::only,
+            &["new/a", "new/b/c"],
+            &["in/new/a"],
+        ),
+    ];
+    for (name, make, ignored, not) in plain.into_iter().chain(strange) {
+        let repo = fixture().commit("one").build();
+        let backend = HybridBackend::open(repo.path()).unwrap();
+        for file in ignored.iter().chain(not) {
+            let file = repo.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "x\n").unwrap();
+        }
+        let rule = make(Path::new(name)).expect("it can be written");
+        backend.ignore(&rule).unwrap();
+        let listed = repo.git(["ls-files", "--others", "--exclude-standard", "-z"]);
+        let listed: Vec<&str> = listed.trim_end_matches('\0').split('\0').collect();
+        for file in ignored {
+            assert!(!listed.contains(file), "{file} by {}", rule.line());
+        }
+        for file in not {
+            assert!(listed.contains(file), "{file} by {}", rule.line());
+        }
+        // Again there is nothing to add.
+        backend.ignore(&rule).unwrap();
+        let written = fs::read_to_string(repo.path().join(".gitignore")).unwrap();
+        assert_eq!(written, format!("{}\n", rule.line()));
+    }
+    assert_eq!(IgnoreRule::only(Path::new("two\nlines")), None);
+    assert_eq!(IgnoreRule::ending(Path::new(".DS_Store")), None);
 }

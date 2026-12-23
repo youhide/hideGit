@@ -64,6 +64,26 @@ discarded too, from the diff, and so can the lines you left out.
 **A discarded change is gone.** It was never committed, so Git cannot bring it back. hideGit always asks first, and
 what is staged in Git is kept.
 
+## Keep a file out of Git
+
+Files that your system or your tools leave behind, such as `.DS_Store` or logs, do not belong in a commit. Click one
+with the right button:
+
+- **Ignore file** ignores this one. For a new folder it is **Ignore folder**.
+- **Ignore all .log files** ignores every file with that ending. For a name that begins with a dot it is
+  **Ignore every .DS_Store**, in all folders.
+
+hideGit adds a line to `.gitignore`, which then shows up in the list. Commit it, and it is ignored for everybody.
+
+This is for new files. One that is in Git already stays there, and hideGit says so.
+
+## Open a file, or copy where it is
+
+The same menu opens the file in your editor, shows it in its folder, or opens it with the program your system has for it.
+**Copy path** copies the whole path, and **Copy relative path** the one inside the repository.
+
+Files that could run something, such as `.exe` or `.command`, are not opened from here.
+
 ## Put changes aside
 
 A stash keeps your changes for later and gives you a clean folder. Press the tray at the right of the count of

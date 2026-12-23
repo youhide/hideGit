@@ -131,6 +131,10 @@ validation is a bug worth reporting.
 Commit messages and file contents are attacker-controllable. hideGit renders them as text; it does
 not interpret them as markup and does not follow links found in them without explicit user action.
 
+*Open with default program* hands a file to the program the system has for it, which for some files means running
+them. Those are refused, by their ending, by the executable bit on a name without one, and by where a link leads. The
+list of endings cannot be complete, so a kind of file that runs when it is opened this way is worth reporting.
+
 ## Out of scope
 
 - Vulnerabilities in `git`, gitoxide, GPUI or other dependencies — report those upstream. If a

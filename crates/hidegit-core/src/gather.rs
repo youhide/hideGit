@@ -6,13 +6,14 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use gix::validate::path::component;
 
 use crate::backend::{self, HybridBackend};
 use crate::error::GitError;
+use crate::ignore::{IGNORE, add_line, literal};
 use crate::model::MemberSummary;
 use crate::ops::{CancelToken, ProgressSink};
 use crate::process::GitCommand;
@@ -106,19 +107,9 @@ pub fn make_workspace(root: &Path, places: &[Place], readme: &str) -> Result<(),
     Ok(())
 }
 
-const IGNORE: &str = ".gitignore";
-
 /// What ignores the folder at `place` and nothing else.
 fn line_for(place: &Place) -> String {
-    let mut line = String::from("/");
-    for letter in place.as_str().chars() {
-        // The others that mean something there are in no `Place`.
-        if letter == '[' {
-            line.push('\\');
-        }
-        line.push(letter);
-    }
-    line + "/"
+    format!("/{}/", literal(place.as_str()))
 }
 
 /// Has the repository at `root` ignore the member at `place`. Says whether a line was
@@ -129,7 +120,7 @@ pub fn ignore(root: &Path, place: &Place) -> Result<bool, GitError> {
     if backend::is_ignored(root, Path::new(place.as_str()), true)? {
         return Ok(false);
     }
-    add_rule(root, &line_for(place))?;
+    add_line(root, &line_for(place))?;
     Ok(true)
 }
 
@@ -137,36 +128,8 @@ pub fn ignore(root: &Path, place: &Place) -> Result<bool, GitError> {
 /// ignores it.
 pub(crate) fn unignore(root: &Path, name: &str) -> Result<(), GitError> {
     if backend::is_ignored(root, Path::new(name), false)? {
-        add_rule(root, &format!("!/{name}"))?;
+        add_line(root, &format!("!/{name}"))?;
     }
-    Ok(())
-}
-
-/// Adds a line at the end of `.gitignore`. The last rule that fits a path wins.
-fn add_rule(root: &Path, rule: &str) -> Result<(), GitError> {
-    let path = root.join(IGNORE);
-    let before = match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error.into()),
-        // Git does not follow a link there either.
-        Ok(about) if !about.is_file() => return Err(GitError::InTheWay(path)),
-        Ok(_) => fs::read(&path)?,
-    };
-    let end = match before.windows(2).any(|two| two == b"\r\n") {
-        true => "\r\n",
-        false => "\n",
-    };
-    let mut line = String::new();
-    if !before.is_empty() && !before.ends_with(b"\n") {
-        line.push_str(end);
-    }
-    line.push_str(rule);
-    line.push_str(end);
-    let mut file = fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&path)?;
-    file.write_all(line.as_bytes())?;
     Ok(())
 }
 
