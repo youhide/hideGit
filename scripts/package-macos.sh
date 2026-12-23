@@ -84,7 +84,10 @@ if [[ -n $identity && -n ${NOTARY_KEY:-} && -n ${NOTARY_KEY_ID:-} && -n ${NOTARY
 fi
 
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname hideGit -srcfolder "$stage" -ov -format ULMO "$dmg"
+# With room to spare: the size `hdiutil` works out by itself has been too small for what
+# it then copied. What stays empty is compressed away.
+size=$(($(du -sm "$stage" | cut -f 1) * 5 / 4 + 64))
+hdiutil create -volname hideGit -srcfolder "$stage" -size "${size}m" -ov -format ULMO "$dmg"
 
 if [[ -n $identity ]]; then
     codesign --force --timestamp --sign "$identity" "$dmg"
