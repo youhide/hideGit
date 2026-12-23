@@ -6,10 +6,10 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Canvas, ClipboardItem, Context, CursorStyle, Entity, FocusHandle,
+    AnyElement, App, Canvas, ClickEvent, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, FontWeight, Hitbox, IntoElement, MouseButton, MouseDownEvent, Render, Role,
-    ScrollHandle, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    ScrollHandle, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
 };
 use hidegit_app::areas::{self, Line, area_of};
 use hidegit_app::format::timestamp;
@@ -19,12 +19,14 @@ use hidegit_app::layout::Split;
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage, UiError};
 use hidegit_app::shortcuts;
 use hidegit_app::state::{App as State, DetailPane, FILE_FILTER_ID, OpenRepo, Selection};
-use hidegit_core::model::{ChangeStatus, CommitDetail};
+use hidegit_core::model::{ChangeStatus, CommitDetail, ObjectId};
 
 use crate::areas::heading;
 use crate::blame::Blame;
 use crate::changes::{mark, split, what_happened};
-use crate::components::{Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, spoken};
+use crate::components::{
+    Accessible as _, Badge, IconButton, Reads as _, Tone, Tooltip, copying, spoken,
+};
 use crate::diff::{DiffView, being_read, changes, said};
 use crate::icons::Icon;
 use crate::keys::Press;
@@ -193,7 +195,7 @@ impl Detail {
         detail: &CommitDetail,
         repo: &OpenRepo,
         text: &Catalogue,
-        bar: Canvas<Hitbox>,
+        (hash, bar): (Stateful<Div>, Canvas<Hitbox>),
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -222,29 +224,6 @@ impl Detail {
                 .child(Badge::new(format!("stash@{{{}}}", stash.index)).tone(Tone::Warning))
                 .children(on)
         });
-
-        let copy = SharedString::from(text.get("detail.copy-hash").to_owned());
-        let hash = div()
-            .id("commit-hash")
-            .debug_selector(|| "commit-hash".into())
-            .role(Role::Button)
-            .aria_label(format!("{}, {copy}", id.short(8)))
-            .tab_index(0)
-            .px_1()
-            .rounded_sm()
-            // The edge is there for the keyboard, and makes the line no higher.
-            .my(px(-1.))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |style| style.border_color(theme.accent))
-            .font_family(MONOSPACE)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.hover).text_color(theme.text))
-            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(copy.clone())).into())
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
-            })
-            .child(id.short(8));
 
         // They differ after a rebase, and that is worth saying.
         let (author, committer) = (&commit.author, &commit.committer);
@@ -557,6 +536,13 @@ impl Render for Detail {
         });
         let body_bar = scroll::bar("commit-body-bar", self.body.clone(), theme, window, cx);
         let files_bar = scroll::bar("commit-files-bar", self.scroll.clone(), theme, window, cx);
+        let id = self.repo(cx).and_then(|repo| match &repo.detail {
+            DetailPane::Commit { detail, .. } => Some(detail.commit.id.to_string()),
+            _ => None,
+        });
+        let id = id.unwrap_or_default();
+        let key = SharedString::from(format!("copied-{id}"));
+        let copied = copying(key.into(), id, window, cx);
         let model = self.model.clone();
         let state = &model.read(cx).state().app;
         let text = &state.text;
@@ -573,8 +559,9 @@ impl Render for Detail {
         };
         match &repo.detail {
             DetailPane::Commit { detail, .. } => {
+                let hash = hash(detail.commit.id, copied, text, theme);
                 let message = self
-                    .message(detail, repo, text, body_bar, cx)
+                    .message(detail, repo, text, (hash, body_bar), cx)
                     .into_any_element();
                 if detail.changes.is_empty() {
                     let none = text.get("detail.no-files").to_owned();
@@ -601,6 +588,52 @@ impl Render for Detail {
             DetailPane::Empty => base,
         }
     }
+}
+
+/// The hash, which is the button that copies it, and says so for a moment.
+fn hash(
+    id: ObjectId,
+    (is_copied, copy): (bool, impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
+    text: &Catalogue,
+    theme: Theme,
+) -> Stateful<Div> {
+    let what = SharedString::from(text.get("detail.copy-hash").to_owned());
+    let done = SharedString::from(text.get("about.copied").to_owned());
+    let label = match is_copied {
+        true => done.clone(),
+        false => format!("{}, {what}", id.short(8)).into(),
+    };
+    div()
+        .id("commit-hash")
+        .debug_selector(|| "commit-hash".into())
+        .role(Role::Button)
+        .aria_label(label)
+        .when(is_copied, |hash| hash.announced())
+        .tab_index(0)
+        .relative()
+        .px_1()
+        .rounded_sm()
+        // The edge is there for the keyboard, and makes the line no higher.
+        .my(px(-1.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(theme.accent))
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.hover).text_color(theme.text))
+        .tooltip(move |_, cx| cx.new(|_| Tooltip::new(what.clone())).into())
+        .on_click(copy)
+        // It keeps its room, so that nothing beside it moves.
+        .child(
+            div()
+                .font_family(MONOSPACE)
+                .when(is_copied, |hash| hash.invisible())
+                .child(id.short(8)),
+        )
+        .children(is_copied.then(|| {
+            let place = div().absolute().top_0().left_0().size_full();
+            let place = place.debug_selector(|| "commit-hash-copied".into());
+            place.flex().items_center().justify_center().child(done)
+        }))
 }
 
 /// What went wrong, with Git's own words under it at whatever length they are.

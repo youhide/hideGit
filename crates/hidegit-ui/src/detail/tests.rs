@@ -255,8 +255,16 @@ fn the_hash_is_copied_whole(cx: &mut TestAppContext) {
     let state = sample::commit();
     let id = state.app.repos[0].graph.commits[0].id.to_string();
     let mut bench = bench(cx, state);
+    let before = bench.at("commit-hash");
     bench.click("commit-hash");
     assert_eq!(bench.clipboard(), Some(id));
+
+    // It says so where it was pressed, for a moment, and nothing moves.
+    assert!(bench.drawn("commit-hash-copied"));
+    assert_eq!(bench.at("commit-hash"), before);
+    let moment = std::time::Duration::from_secs(3);
+    bench.cx.executor().advance_clock(moment);
+    assert!(!bench.drawn("commit-hash-copied"));
 }
 
 #[gpui::test]

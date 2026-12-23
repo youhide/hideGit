@@ -461,10 +461,10 @@ past the bottom edge keeps scrolling. Clicking the track brings the thumb under 
 from its middle. The thumb has a minimum height: at a hundred thousand commits its proportional size is
 under a pixel.
 
-**A commit** shows its message, author, date and hash, which copies when pressed, then its files beside the
-diff of one of them. The committer is named when they are not the author or committed it at another time, as after
-a rebase, and a merge names its parents. A
-file can be blamed, and opened elsewhere.
+**A commit** shows its message, author, date and hash, then its files beside the diff of one of them. The hash copies
+when pressed, and then says "Copied" in its place for two seconds. The committer is named when they are not the
+author or committed it at another time, as after a rebase, and a merge names its parents. A file can be blamed, and
+opened elsewhere.
 
 **The file list has a filter**, as the list of changes has. Every word typed has to be somewhere in the path, in
 any order and in either case. Rows address the
