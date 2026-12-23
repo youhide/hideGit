@@ -39,7 +39,10 @@ The first time, hideGit asks for a repository. Later it opens the one you had la
 On Windows and Linux, `Ctrl` takes the place of `Cmd` everywhere in this guide.
 
 To go to another repository, press its name at the top left. The list has the ones that are open and the recent
-ones. Press a heading to fold what is under it, or type part of a name to look in all of them.
+ones. Press a heading to fold what is under it, or type part of a name to look in all of them. A dot is for a
+repository, or a folded group, with something you have not committed.
+
+![The list of repositories: a workspace with its repositories, another one folded, and one more below](../../site/assets/repositories.png)
 
 Without the list, `Cmd+1` to `Cmd+9` go straight to an open one.
 

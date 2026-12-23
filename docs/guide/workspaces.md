@@ -24,6 +24,13 @@ Press a line to open that repository. `Cmd+0` brings you back from any of them.
 Above the table is what there is to do: **3 with changes**, **2 to push**, **1 to pull**. Press one to see only
 those, and again to see all.
 
+## Go from one to another
+
+Press the name at the top left. The list has each workspace as a group. The one you are in is open, and the others are
+folded until you press them. Type the name of a workspace to find everything in it.
+
+A dot means that something is not committed. On a folded group, it is in one of its repositories.
+
 ## Fetch and pull them all
 
 - **Fetch all** asks every server for news, and changes none of your files.
