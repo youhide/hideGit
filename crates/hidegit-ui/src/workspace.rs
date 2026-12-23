@@ -2,8 +2,8 @@
 //! in all of them.
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, RenderOnce, Role,
-    ScrollHandle, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, HighlightStyle, Hsla, IntoElement,
+    RenderOnce, Role, ScrollHandle, SharedString, StyledText, Window, div, prelude::*, px,
 };
 use hidegit_app::format::time_ago;
 use hidegit_app::i18n::Catalogue;
@@ -20,7 +20,7 @@ use hidegit_core::ops::{Done, LeftAlone, ProgressUpdate};
 
 use crate::bar::{branch_caption, sends};
 use crate::components::{
-    Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone, prose,
+    Accessible as _, Button, Cut, IconButton, Notice, Reads as _, Tone, Tooltip, prose,
 };
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -31,9 +31,9 @@ use crate::theme::{ActiveTheme, MONOSPACE, Theme};
 
 /// How wide each column is, but for the name, which takes the rest.
 const BRANCH: f32 = 168.;
-const CHANGES: f32 = 84.;
+const CHANGES: f32 = 64.;
 const REMOTE: f32 = 112.;
-const FETCHED: f32 = 80.;
+const FETCHED: f32 = 92.;
 /// What the name has at the least, and the branch.
 const NAME_LEAST: f32 = 112.;
 const BRANCH_LEAST: f32 = 80.;
@@ -225,6 +225,7 @@ fn actions(
     let text = &state.text;
     let say = |key: &str| text.get(key).to_owned();
     let place = div().flex().flex_none().items_center().gap_2();
+    let is_empty = workspace.members.is_empty();
     let tally = workspace.tally();
     if let Some(round) = workspace
         .round
@@ -257,16 +258,19 @@ fn actions(
     let (fetch, pull) = (begin(Action::Fetch), begin(Action::Pull));
     let add = sends(model, MakingMessage::Asked { is_new: false }.into());
     place
-        .child(
-            Button::new("workspace-fetch-all", say("workspace.fetch-all"))
-                .icon(Icon::Refresh)
-                .on_click(move |_, window, cx| fetch(window, cx)),
-        )
-        .child(
-            Button::new("workspace-pull-all", say("workspace.pull-all"))
-                .icon(Icon::ArrowDown)
-                .on_click(move |_, window, cx| pull(window, cx)),
-        )
+        .when(!is_empty, |place| {
+            place
+                .child(
+                    Button::new("workspace-fetch-all", say("workspace.fetch-all"))
+                        .icon(Icon::Refresh)
+                        .on_click(move |_, window, cx| fetch(window, cx)),
+                )
+                .child(
+                    Button::new("workspace-pull-all", say("workspace.pull-all"))
+                        .icon(Icon::ArrowDown)
+                        .on_click(move |_, window, cx| pull(window, cx)),
+                )
+        })
         .child(
             IconButton::new("workspace-add", Icon::Plus, say("command.add-repository"))
                 .on_click(move |_, window, cx| add(window, cx)),
@@ -317,10 +321,17 @@ fn outcome(
     .filter(|(_, count)| *count > 0)
     .map(|(said, count)| said.replace("{count}", &count.to_string()))
     .collect();
+    let failed = text.get("workspace.failed");
+    let failed = failed.replace("{count}", &tally.failed.to_string());
     let said = match said.is_empty() {
         true => text.get(nothing).to_owned(),
         false => said.join(" · "),
     };
+    // What went well is not red with it.
+    let failed = said.find(&failed).filter(|_| tally.failed > 0).map(|at| {
+        let failed = at..at + failed.len();
+        (failed, HighlightStyle::from(theme.danger))
+    });
     let dismiss = sends(model, WorkspaceMessage::Dismissed.into());
     Some(
         div()
@@ -335,11 +346,13 @@ fn outcome(
             .bg(theme.card)
             .child(
                 div()
+                    .id("workspace-outcome")
+                    .role(Role::Label)
+                    .aria_value(said.clone())
+                    .announced()
                     .flex_1()
                     .min_w_0()
-                    .when(tally.failed > 0, |said| said.text_color(theme.danger))
-                    .reads("workspace-outcome", said)
-                    .announced(),
+                    .child(StyledText::new(said).with_highlights(failed)),
             )
             .child(
                 IconButton::new(
@@ -424,18 +437,28 @@ fn overview(
     };
     let listed = workspace.all().enumerate();
     let listed = listed.filter(|(_, member)| state.is_listed(workspace, member));
-    let rows = listed.enumerate().map(|(line, (index, member))| {
-        let name = workspace.name_of(&member.path);
-        div()
-            .when(line > 0, |row| row.border_t_1().border_color(theme.border))
-            .child(scroll::follows(
-                ("workspace-row", index),
-                scroll,
-                row(model, index, member, name, columns, state, cx),
-            ))
-    });
+    let listed: Vec<_> = listed.collect();
+    let count = listed.len();
     // What is not there needs nothing that the table can be narrowed to.
     let is_all = state.need(workspace).is_none();
+    let has_more = is_all && !workspace.coming.is_empty();
+    let rows = listed
+        .into_iter()
+        .enumerate()
+        .map(|(line, (index, member))| {
+            let ends = Ends {
+                is_first: line == 0,
+                is_last: line + 1 == count && !has_more,
+            };
+            let name = workspace.name_of(&member.path);
+            div()
+                .when(line > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(scroll::follows(
+                    ("workspace-row", index),
+                    scroll,
+                    row(model, index, member, name, columns, ends, state, cx),
+                ))
+        });
     let is_idle = !workspace.is_under_way();
     let is_first = workspace.members.is_empty();
     let coming = workspace.coming.iter().filter(|_| is_all).enumerate();
@@ -455,6 +478,11 @@ fn overview(
         let save = Button::new("list-save", text.get("command.save-list").to_owned())
             .compact()
             .on_click(move |_, window, cx| save(window, cx));
+        let why = SharedString::from(text.fill("list.why", &[("file", &NAME)]));
+        let save = div()
+            .id("list-save-why")
+            .tooltip(move |_, cx| cx.new(|_| Tooltip::new(why.clone())).into())
+            .child(save);
         let line = div().pt_3().flex().justify_end().child(save);
         scroll::follows("workspace-save", scroll, line)
     });
@@ -501,7 +529,8 @@ fn overview(
                 .children(first_commit(model, state))
                 .child(of_the_list(model, workspace, state)),
         ))
-        .child(
+        // One that is not there yet has none of the columns.
+        .children((!is_first).then(|| {
             div()
                 .flex()
                 .items_center()
@@ -520,8 +549,8 @@ fn overview(
                 })
                 .when(columns.has_fetched, |heads| {
                     heads.child(head(Some(FETCHED), "workspace.column.fetched"))
-                }),
-        )
+                })
+        }))
         .child(
             div()
                 .flex()
@@ -593,7 +622,7 @@ fn coming(
     });
     div()
         .debug_selector(|| format!("coming-{index}"))
-        .px_3()
+        .px(px(11.))
         .child(
             div()
                 .flex()
@@ -602,7 +631,7 @@ fn coming(
                 .h(px(38.))
                 .child(match under_way {
                     true => motion::spinner(px(16.), theme.accent),
-                    false => icon(Icon::Folder, px(16.), theme.divider),
+                    false => icon(Icon::Folder, px(16.), theme.muted),
                 })
                 .child(
                     one_line(("coming-name", index), name)
@@ -858,12 +887,21 @@ fn wide<E: Styled>(cell: E, width: Option<f32>) -> E {
     }
 }
 
+/// Whether a row is at an end of the table, whose corners are round.
+#[derive(Debug, Clone, Copy)]
+struct Ends {
+    is_first: bool,
+    is_last: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn row(
     model: &Entity<Model>,
     index: usize,
     member: &Member,
     name: String,
     columns: Columns,
+    ends: Ends,
     state: &State,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -907,7 +945,9 @@ fn row(
             let heard = heard.into_iter().flatten().collect::<Vec<_>>().join(", ");
             let branch = cell("branch", at, columns.branch)
                 .when(!is_at_rest(&summary), |cell| cell.text_color(theme.warning));
-            let changed = cell("changes", changed, CHANGES).text_color(match summary.changes {
+            // The heading says of what.
+            let count = summary.changes.to_string();
+            let changed = cell("changes", count, CHANGES).text_color(match summary.changes {
                 0 => theme.muted,
                 _ => theme.warning,
             });
@@ -956,11 +996,13 @@ fn row(
         .role(Role::Button)
         .aria_label(heard)
         .tab_index(0)
-        // As far in as the headings, whose line has no border.
-        .px(px(11.))
+        // As far in as the headings, which have neither its border nor the table's.
+        .px(px(10.))
         .border_1()
         .border_color(gpui::transparent_black())
-        .rounded_lg()
+        // What the border of the table leaves of its own corners.
+        .when(ends.is_first, |row| row.rounded_t(px(7.)))
+        .when(ends.is_last, |row| row.rounded_b(px(7.)))
         .focus_visible(move |style| style.border_color(theme.accent))
         .cursor_pointer()
         .hover(move |style| style.bg(theme.hover))

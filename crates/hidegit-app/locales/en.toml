@@ -1056,6 +1056,7 @@
 # ---- The list of a workspace ----
 
 "command.save-list" = "Save the list of repositories"
+"list.why" = "Writes them to {file}, so that whoever clones the workspace can clone them all"
 "list.saved" = "{file} has the repositories of this workspace"
 "list.saved.body" = "Commit it, and whoever clones the workspace can clone them all."
 "list.saved.left-out" = "Left out, because they have no address that others can use: {names}"

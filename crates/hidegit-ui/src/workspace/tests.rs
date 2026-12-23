@@ -265,6 +265,8 @@ fn what_the_list_has_is_offered_with_its_address(cx: &mut TestAppContext) {
         assert!(heard.contains(said), "“{said}” is not in {heard}");
     }
     assert!(!bench.draws("coming-forget-0"), "it would be back");
+    // Nothing is there that these would be about.
+    assert!(!heard.contains("Fetched") && !bench.draws("workspace-fetch-all"));
     bench.click("coming-bring-1");
     let sent = format!("{:?}", bench.last());
     assert!(

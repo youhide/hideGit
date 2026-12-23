@@ -209,7 +209,7 @@ A repository with others in its folders is a [workspace](./adr/0016-workspaces-a
 and a repository without any looks as it always did.
 
 **The control at the top of the column gets a first view, *Overview*, and a workspace opens on it.** It has a row for
-each member: its branch or the operation that is not finished, how many files are not committed, commits to push and
+each member: its branch or the operation that is not finished, the number of files not committed, commits to push and
 to pull, and when it was last fetched. A click goes there. `Cmd+0` comes back from any member. The outer repository has
 no row, because it is in the bar, and its own changes are one view further. The commit box is there and not beside the
 overview, where it would be taken for one that commits to all of them. In a column that is too narrow for the three
