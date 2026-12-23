@@ -620,3 +620,25 @@ fn with_nothing_marked_the_buttons_of_a_task_say_what_is_missing(cx: &mut TestAp
     );
     assert!(heard.contains("Mark at least one repository."));
 }
+
+#[gpui::test]
+fn the_words_beside_a_checkbox_do_what_it_does(cx: &mut TestAppContext) {
+    let mut start = bench(cx, sample::task_start());
+    start.click("task-start-name-1");
+    assert!(format!("{:?}", start.last()).contains("Joined(1, false)"));
+    let before = format!("{:?}", start.last());
+    start.click("task-start-name-3");
+    assert_eq!(
+        format!("{:?}", start.last()),
+        before,
+        "it cannot go anywhere"
+    );
+
+    let mut pulls = self::bench(cx, sample::task_pulls());
+    pulls.click("pulls-name-0");
+    assert!(format!("{:?}", pulls.last()).contains("Joined(0, false)"));
+
+    let mut task = self::bench(cx, sample::task());
+    task.click("task-sign-off-words");
+    assert!(format!("{:?}", task.last()).contains("SignOffToggled(true)"));
+}

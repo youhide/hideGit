@@ -20,7 +20,9 @@ use hidegit_forge::PullRequest;
 
 use crate::bar::sends;
 use crate::changes::{mark, split, what_happened};
-use crate::components::{Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _};
+use crate::components::{
+    Accessible as _, Button, Checkbox, Checked, Cut, IconButton, Reads as _, worded,
+};
 use crate::icons::{Icon, icon};
 use crate::menu::{Menu, MenuItem};
 use crate::model::Model;
@@ -433,9 +435,24 @@ impl TaskView {
             let send = sends(&self.model, message.into());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| send(window, cx)
         };
-        let model = self.model.clone();
         let sign_off = SharedString::from(say("commit.sign-off"));
         let is_signed = workspace.doing.draft.sign_off;
+        let sign = || {
+            let toggled = TaskMessage::SignOffToggled(!is_signed);
+            sends(&self.model, toggled.into())
+        };
+        let (tick, words) = (sign(), sign());
+        let sign_off = worded(
+            "task-sign-off-words",
+            Checkbox::new(
+                "task-sign-off",
+                sign_off.clone(),
+                if is_signed { Checked::Yes } else { Checked::No },
+                move |_, window, cx| tick(window, cx),
+            ),
+            sign_off,
+            words,
+        );
         div()
             .debug_selector(|| "task-composer".into())
             .flex_none()
@@ -451,20 +468,9 @@ impl TaskView {
                 div()
                     .px_1()
                     .flex()
-                    .items_center()
-                    .gap_1p5()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(Checkbox::new(
-                        "task-sign-off",
-                        sign_off.clone(),
-                        if is_signed { Checked::Yes } else { Checked::No },
-                        move |now, window, cx| {
-                            let toggled = TaskMessage::SignOffToggled(now);
-                            sends(&model, toggled.into())(window, cx);
-                        },
-                    ))
-                    .child(sign_off),
+                    .child(sign_off.debug_selector(|| "task-sign-off-words".into())),
             )
             .children((!is_any).then(|| {
                 let said = div().px_1().text_xs().text_color(theme.muted);

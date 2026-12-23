@@ -2,8 +2,8 @@
 //! of them comes to.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, RenderOnce, Window, div, prelude::*, px,
-    relative,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, RenderOnce, Stateful,
+    Window, div, prelude::*, px, relative,
 };
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::state::App as AppState;
@@ -16,7 +16,7 @@ use super::{Field, Layers};
 use crate::bar::sends;
 use crate::choice::Choice;
 use crate::components::{
-    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken,
+    Accessible as _, Button, Checkbox, Checked, Notice, Reads as _, Toggle, Tone, spoken, worded,
 };
 use crate::icons::{Icon, icon};
 use crate::model::Model;
@@ -164,6 +164,7 @@ impl Layers {
         let is_chosen = row.is_chosen;
         let model = self.model.clone();
         let label = text.fill("task.choose", &[("repository", &row.name)]);
+        let press = is_free.then(|| self.sends(TaskMessage::Joined(at, !is_chosen).into()));
         let tick = is_free.then(|| {
             Checkbox::new(
                 ("task-join", at),
@@ -193,7 +194,10 @@ impl Layers {
                             .items_center()
                             .gap_2()
                             .min_h(px(22.))
-                            .child(one_line(("task-start-name", at), row.name.clone()).flex_1())
+                            .child(pressed(
+                                one_line(("task-start-name", at), row.name.clone()).flex_1(),
+                                press,
+                            ))
                             // A long name of a branch leaves room for the repository's.
                             .when(is_free && !has_it, |line| {
                                 line.child(div().max_w(relative(0.6)).child(base.clone()))
@@ -370,18 +374,19 @@ impl Layers {
             .child(named("suggest.pr.title", title))
             .child(named("suggest.pr.description", long.into_any_element()))
             .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(links)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(say("pulls.links"))
-                            .child(small(say("pulls.links.note"))),
+                worded(
+                    "pulls-linked-words",
+                    links,
+                    div()
+                        .min_w_0()
+                        .child(say("pulls.links"))
+                        .child(small(say("pulls.links.note"))),
+                    sends(
+                        &self.model,
+                        PullsMessage::Linked(!proposal.is_linked).into(),
                     ),
+                )
+                .flex_none(),
             )
             .child(listed("pulls-rows", LIST, rows));
         let count = proposal.count();
@@ -481,6 +486,7 @@ impl Layers {
         };
         let can_be = matches!(row.state, State::Ready | State::There(_) | State::Failed(_));
         let is_chosen = row.is_chosen;
+        let press = can_be.then(|| self.sends(PullsMessage::Joined(at, !is_chosen).into()));
         let tick = can_be.then(|| {
             let model = self.model.clone();
             Checkbox::new(
@@ -523,7 +529,10 @@ impl Layers {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(one_line(("pulls-name", at), row.name.clone()))
+                    .child(pressed(
+                        one_line(("pulls-name", at), row.name.clone()),
+                        press,
+                    ))
                     .child(
                         div()
                             .text_xs()
@@ -537,6 +546,14 @@ impl Layers {
             )
             .children(page.map(|page| div().flex_none().child(page)))
     }
+}
+
+/// The name beside a checkbox, which does the same. Not for one that has none.
+fn pressed(
+    name: Stateful<Div>,
+    press: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> Stateful<Div> {
+    name.when_some(press, |name, press| name.cursor_pointer().on_click(press))
 }
 
 /// What is still missing, beside a button that is off for it.

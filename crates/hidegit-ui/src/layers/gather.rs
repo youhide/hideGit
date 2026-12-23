@@ -9,7 +9,8 @@ use hidegit_core::redact::without_passwords;
 
 use super::task::listed;
 use super::{Field, Layers};
-use crate::components::{Button, IconButton, Reads as _, Toggle, spoken};
+use crate::bar::sends;
+use crate::components::{Button, IconButton, Reads as _, Toggle, spoken, worded};
 use crate::icons::{Icon, icon};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme};
@@ -257,8 +258,11 @@ impl Layers {
                                 model.update(cx, |model, cx| model.send(moved, window, cx));
                             },
                         );
-                        let line = div().flex().items_center().gap_2().child(toggle);
-                        line.child(quiet(label)).into_any_element()
+                        let moved = MakingMessage::Moved(at, !*is_moved).into();
+                        let press = sends(&self.model, moved);
+                        let words = ("gather-move-words", at);
+                        let line = worded(words, toggle, quiet(label), press);
+                        div().flex().child(line).into_any_element()
                     }
                 };
                 (Icon::Folder, said, Some(switch))

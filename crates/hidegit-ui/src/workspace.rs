@@ -347,9 +347,11 @@ pub(crate) fn one_line(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
 ) -> gpui::Stateful<Div> {
-    let text = text.into();
-    let line = div().min_w_0().id(id).role(Role::Label);
-    line.aria_value(text.clone()).child(Cut::new("line", text))
+    let (id, text) = (id.into(), text.into());
+    let name = id.to_string();
+    let line = div().min_w_0().id(id).debug_selector(|| name);
+    let line = line.role(Role::Label).aria_value(text.clone());
+    line.child(Cut::new("line", text))
 }
 
 /// How wide the page gets.
