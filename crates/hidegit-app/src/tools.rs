@@ -468,6 +468,8 @@ fn document(tool: &Tool, path: &Path) -> Command {
     }
     let mut command = Command::new(&tool.program);
     command.arg(path);
+    // On Windows the command of an editor can be a script, which starts it and ends.
+    hidegit_core::process::without_a_terminal(&mut command);
     command
 }
 

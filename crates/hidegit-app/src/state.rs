@@ -599,6 +599,11 @@ impl Reading {
         !std::mem::replace(&mut self.under_way, true)
     }
 
+    /// Something has changed, so what is being read now is not the last of it.
+    pub fn outdate(&mut self) {
+        self.again |= self.under_way;
+    }
+
     /// Whether what has just been read is out of date already.
     pub fn end(&mut self) -> bool {
         self.under_way = false;

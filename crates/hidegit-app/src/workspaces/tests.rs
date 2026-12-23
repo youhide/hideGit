@@ -88,13 +88,104 @@ fn what_is_open_is_known_better_than_its_summary() {
 }
 
 #[test]
-fn it_is_forgotten_with_the_last_of_it_that_is_open() {
+fn it_stays_in_the_list_once_nothing_of_it_is_open_until_it_is_taken_off() {
     let mut app = product();
     let _ = opens(&mut app, "/product/api");
     let _ = opens(&mut app, "/elsewhere");
     let _ = app.update(Message::CloseRepository(0));
     assert_eq!(app.app.workspaces.len(), 1, "a member is still open");
     let _ = app.update(Message::CloseRepository(0));
+    assert_eq!(app.app.workspaces.len(), 1, "it can be gone back to");
+    assert!(!app.app.is_open(&app.app.workspaces[0]));
+
+    let _ = app.update(WorkspaceMessage::Forgotten("/product".into()).into());
+    assert!(app.app.workspaces.is_empty());
+    assert_eq!(app.app.recents, [PathBuf::from("/elsewhere")]);
+}
+
+#[test]
+fn one_that_is_open_is_not_taken_off() {
+    let mut app = product();
+    let _ = app.update(WorkspaceMessage::Forgotten("/product".into()).into());
+    assert_eq!(app.app.workspaces.len(), 1);
+    assert_eq!(app.app.recents, [PathBuf::from("/product")]);
+}
+
+/// What another run knew is in the list as it was then: a workspace, and not some
+/// repositories that nothing is said of.
+#[test]
+fn the_workspaces_of_the_last_time_are_there_without_opening_anything() {
+    use hidegit_core::fixture::fixture;
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    let copy = |to: &str| {
+        let to = home.join(to);
+        let made = fixture().commit("a").build();
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        let cloned = std::process::Command::new("git")
+            .args(["clone", "--quiet"])
+            .args([made.path(), to.as_path()])
+            .status();
+        assert!(cloned.unwrap().success());
+        to
+    };
+    let [product, api, app_, games, one, alone] = [
+        "product",
+        "product/api",
+        "product/app",
+        "Games",
+        "Games/one",
+        "alone",
+    ]
+    .map(copy);
+
+    let mut app = Hidegit::default();
+    app.app.recents = vec![
+        product.clone(),
+        alone.clone(),
+        api.clone(),
+        games.clone(),
+        home.join("gone"),
+    ];
+    let start = app.look_back(false);
+    settle(&mut app, start);
+    let names: Vec<_> = app.app.workspaces.iter().map(Workspace::name).collect();
+    assert_eq!(
+        names,
+        ["Games", "product"],
+        "by name, whatever was found first"
+    );
+    let members = |at: usize| app.app.workspaces[at].members.iter().map(|one| &one.path);
+    assert!(members(0).eq([&one]) && members(1).eq([&api, &app_]));
+    assert!(app.app.workspace_of(&alone).is_none());
+    let read = |app: &Hidegit| {
+        let all = app.app.workspaces.iter().flat_map(Workspace::all);
+        all.filter(|member| member.summary.is_some()).count()
+    };
+    assert_eq!(read(&app), 0, "nobody is looking at them yet");
+
+    let shown = app.update(WorkspaceMessage::ListShown.into());
+    settle(&mut app, shown);
+    assert_eq!(read(&app), 5);
+    let names: Vec<_> = app.app.workspaces.iter().map(Workspace::name).collect();
+    assert_eq!(names, ["Games", "product"], "reading one does not move it");
+}
+
+#[test]
+fn one_taken_off_while_the_folders_were_looked_at_does_not_come_back() {
+    let mut app = Hidegit::default();
+    let found = vec![hidegit_core::Workspace {
+        root: "/product".into(),
+        members: vec!["/product/api".into()],
+        list: Default::default(),
+    }];
+    let _ = app.update(
+        WorkspaceMessage::Remembered {
+            found,
+            is_shown: false,
+        }
+        .into(),
+    );
     assert!(app.app.workspaces.is_empty());
 }
 

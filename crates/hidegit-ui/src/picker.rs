@@ -173,7 +173,6 @@ impl Row {
 }
 
 /// One of the lists a picker switches between.
-#[derive(Debug)]
 #[must_use]
 pub struct List {
     name: SharedString,
@@ -186,6 +185,16 @@ pub struct List {
     actions: Option<Vec<Action>>,
     /// The sections that fold to their heading, and whether each begins open.
     folds: BTreeMap<SharedString, bool>,
+    /// What can be done to a whole section, on its heading.
+    menus: BTreeMap<SharedString, FillMenu>,
+}
+
+impl std::fmt::Debug for List {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut list = f.debug_struct("List");
+        list.field("name", &self.name).field("rows", &self.rows);
+        list.finish_non_exhaustive()
+    }
 }
 
 impl List {
@@ -201,6 +210,7 @@ impl List {
             note: None,
             actions: None,
             folds: BTreeMap::new(),
+            menus: BTreeMap::new(),
         }
     }
 
@@ -208,6 +218,17 @@ impl List {
     /// into all of them, and finds one by its name too.
     pub fn folds(mut self, folds: BTreeMap<SharedString, bool>) -> Self {
         self.folds = folds;
+        self
+    }
+
+    /// What can be done to the whole of a section that folds, behind the right button on
+    /// its heading.
+    pub fn fold_menu(
+        mut self,
+        section: impl Into<SharedString>,
+        fill: impl Fn(Menu) -> Menu + 'static,
+    ) -> Self {
+        self.menus.insert(section.into(), Rc::new(fill));
         self
     }
 
@@ -507,6 +528,25 @@ impl Picker {
         }
     }
 
+    /// What can be done to a line, if anything.
+    fn menu_at(&self, line: usize) -> Option<&FillMenu> {
+        match self.lines.get(line)? {
+            Line::Row(row) => self.rows().get(*row)?.menu.as_ref(),
+            Line::Fold(fold) => self.lists.get(self.at)?.menus.get(&fold.name),
+            Line::Heading(_) => None,
+        }
+    }
+
+    /// Whether anything here has a menu, and with it a button at its end.
+    fn has_menus(&self) -> bool {
+        let has_one = self.rows().iter().any(|row| row.menu.is_some());
+        has_one
+            || self
+                .lists
+                .get(self.at)
+                .is_some_and(|list| !list.menus.is_empty())
+    }
+
     fn can_choose(&self, line: usize) -> bool {
         self.row_at(line).is_some_and(|row| !row.disabled)
     }
@@ -685,7 +725,7 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(fill) = self.row_at(line).and_then(|row| row.menu.clone()) else {
+        let Some(fill) = self.menu_at(line).cloned() else {
             return;
         };
         let menu = cx.new(|cx| fill(Menu::new(cx).at(at)));
@@ -712,9 +752,14 @@ impl Picker {
             false => Icon::ChevronRight,
         };
         let mark = fold.mark.clone().filter(|_| !fold.is_open);
+        let has_menu = self.menu_at(line).is_some();
+        let is_marked = self.selected == Some(line);
+        let has_mark = mark.is_some();
+        let group = SharedString::from(format!("row-{line}"));
         div()
             .id(("picker-row", line))
             .debug_selector(|| format!("picker-row-{line}"))
+            .group(group.clone())
             .role(Role::ListBoxOption)
             .aria_label(format!("{}, {}", fold.name, fold.count))
             .aria_expanded(fold.is_open)
@@ -726,7 +771,10 @@ impl Picker {
             .gap_2()
             .rounded_md()
             .cursor_pointer()
-            .when(self.selected == Some(line), |this| marked(this, theme))
+            .when(is_marked, |this| self.measured(marked(this, theme)))
+            .when(has_menu, |this| {
+                this.on_mouse_down(MouseButton::Right, Self::opens_menu(line, cx))
+            })
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.selected != Some(line) {
                     this.selected = Some(line);
@@ -754,13 +802,80 @@ impl Picker {
             )
             // In the column of the marks of the rows, which their menus are after.
             .children(mark.map(|mark| {
-                let has_menus = self.rows().iter().any(|row| row.menu.is_some());
+                let is_apart = !has_menu && self.has_menus();
                 div()
                     .debug_selector(|| format!("mark-{line}"))
                     .ml_auto()
-                    .when(has_menus, |place| place.mr(px(MORE + 8.)))
+                    .when(is_apart, |place| place.mr(px(MORE + 8.)))
                     .child(icon(mark.icon, px(14.), mark.tone.color(&theme)))
             }))
+            .when(has_menu, |this| {
+                let more = self.draw_more(line, group, cx);
+                this.child(div().when(!has_mark, |place| place.ml_auto()).child(more))
+            })
+    }
+
+    /// Where the marked line is, for its menu to open under it.
+    fn measured<E: ParentElement>(&self, line: E) -> E {
+        let place = self.place.clone();
+        let measured = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {});
+        line.child(measured.absolute().top_0().left_0().size_full())
+    }
+
+    /// The right button on a line that has a menu.
+    fn opens_menu(
+        line: usize,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static + use<> {
+        let this = cx.entity();
+        move |event, window, cx| {
+            // The panel would take the keyboard from the menu.
+            window.prevent_default();
+            this.update(cx, |this, cx| {
+                this.open_menu(line, event.position, window, cx);
+            });
+        }
+    }
+
+    /// The button at the end of a line that has a menu, seen while it is pointed at.
+    fn draw_more(
+        &self,
+        line: usize,
+        group: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        div()
+            .id(("picker-more", line))
+            .debug_selector(|| format!("picker-more-{line}"))
+            .role(Role::Button)
+            .aria_label(self.more.clone())
+            .when(self.menu.is_none() && !self.more.is_empty(), |more| {
+                let label = self.more.clone();
+                more.tooltip(move |_, cx| cx.new(|_| Tooltip::new(label.clone())).into())
+            })
+            .size(px(MORE))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .when(self.selected != Some(line), |more| {
+                // What is not painted takes no press, and a screen reader does press it.
+                more.opacity(0.).group_hover(group, |more| more.opacity(1.))
+            })
+            .hover(|more| more.bg(theme.divider))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    // The pointer marked it on its way here.
+                    if this.selected == Some(line) {
+                        return this.open_below(window, cx);
+                    }
+                    this.open_menu(line, event.position(), window, cx);
+                }),
+            )
+            .child(icon(Icon::More, px(14.), theme.muted))
     }
 
     fn draw_line(&self, line: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -782,7 +897,7 @@ impl Picker {
         let has_menu = row.menu.is_some();
         let is_marked = self.selected == Some(line);
         // What is at the end stays in one column when only some have one.
-        let is_apart = !has_menu && self.rows().iter().any(|row| row.menu.is_some());
+        let is_apart = !has_menu && self.has_menus();
         let group = SharedString::from(format!("row-{line}"));
 
         div()
@@ -800,11 +915,7 @@ impl Picker {
             .items_center()
             .gap_2()
             .rounded_md()
-            .when(is_marked, |this| {
-                let place = self.place.clone();
-                let measured = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {});
-                marked(this, theme).child(measured.absolute().top_0().left_0().size_full())
-            })
+            .when(is_marked, |this| self.measured(marked(this, theme)))
             .when(self.can_mark(line), |this| {
                 this.on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.selected != Some(line) {
@@ -819,14 +930,7 @@ impl Picker {
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(line, window, cx)))
             })
             .when(has_menu, |this| {
-                this.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        // The panel would take the keyboard from the menu.
-                        window.prevent_default();
-                        this.open_menu(line, event.position, window, cx);
-                    }),
-                )
+                this.on_mouse_down(MouseButton::Right, Self::opens_menu(line, cx))
             })
             .child(icon(
                 if row.current { Icon::Check } else { row.icon },
@@ -876,42 +980,7 @@ impl Picker {
                     .into_any_element()
             }))
             .when(is_apart, |this| this.child(div().flex_none().w(px(MORE))))
-            .when(has_menu, |this| {
-                this.child(
-                    div()
-                        .id(("picker-more", line))
-                        .debug_selector(|| format!("picker-more-{line}"))
-                        .role(Role::Button)
-                        .aria_label(self.more.clone())
-                        .when(self.menu.is_none() && !self.more.is_empty(), |more| {
-                            let label = self.more.clone();
-                            more.tooltip(move |_, cx| {
-                                cx.new(|_| Tooltip::new(label.clone())).into()
-                            })
-                        })
-                        .size(px(MORE))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded_sm()
-                        .when(!is_marked, |more| {
-                            more.invisible().group_hover(group, |more| more.visible())
-                        })
-                        .hover(|more| more.bg(theme.divider))
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                // The pointer marked it on its way here.
-                                if this.selected == Some(line) {
-                                    return this.open_below(window, cx);
-                                }
-                                this.open_menu(line, event.position(), window, cx);
-                            }),
-                        )
-                        .child(icon(Icon::More, px(14.), theme.muted)),
-                )
-            })
+            .when(has_menu, |this| this.child(self.draw_more(line, group, cx)))
             .into_any_element()
     }
 }

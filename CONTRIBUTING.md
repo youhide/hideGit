@@ -39,7 +39,8 @@ cargo run -- /path/to/a/repo    # opens a repository straight away
 
 Set `HIDEGIT_LOG` to change what is logged — `HIDEGIT_LOG=hidegit=debug,hidegit_core=debug` logs
 every `git` invocation with its full argument vector, which is usually what you want when
-something behaves unexpectedly.
+something behaves unexpectedly. The released program for Windows has no terminal to write to: send its log to a
+file, as in `hidegit.exe > log.txt`.
 
 ## Repository layout
 

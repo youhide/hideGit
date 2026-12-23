@@ -45,6 +45,16 @@ pub enum WorkspaceMessage {
     Read {
         root: PathBuf,
     },
+    /// The workspaces that the known repositories are in, whether anything of them is
+    /// open or not. They are read when somebody is looking at the list of them.
+    Remembered {
+        found: Vec<hidegit_core::Workspace>,
+        is_shown: bool,
+    },
+    /// The list of repositories is on screen.
+    ListShown,
+    /// Take the workspace around this repository off the list.
+    Forgotten(PathBuf),
     /// Go to the overview of the workspace that the repository on screen is in.
     Overview,
     /// Only those that need this are shown. Asked for again, all are.
@@ -199,6 +209,11 @@ impl App {
         self.workspaces.iter().find(|one| one.has(path))
     }
 
+    /// Whether any of it is open. One that is not is in the list all the same.
+    pub fn is_open(&self, workspace: &Workspace) -> bool {
+        workspace.is_opening || self.repos.iter().any(|repo| workspace.has(&repo.path))
+    }
+
     /// The one around which the repository on screen is, if it is around any.
     pub fn overview(&self) -> Option<&Workspace> {
         let path = &self.active_repo()?.path;
@@ -349,9 +364,72 @@ impl Hidegit {
         Task::perform(look, Message::from)
     }
 
+    /// Looks which workspaces the known repositories are in, for the list to have them
+    /// without anything of them being open.
+    pub(crate) fn look_back(&self, is_shown: bool) -> Task<Message> {
+        let known = self.known_repositories();
+        if known.is_empty() {
+            return Task::none();
+        }
+        let look = async move {
+            let found = tokio::task::spawn_blocking(move || workspaces_of(&known)).await;
+            let found = found.unwrap_or_else(|error| {
+                tracing::warn!(%error, "the known repositories could not be looked at");
+                Vec::new()
+            });
+            WorkspaceMessage::Remembered { found, is_shown }
+        };
+        Task::perform(look, Message::from)
+    }
+
+    /// Takes in the workspaces of [`Self::look_back`]. What is open of them is looked at
+    /// more often than this.
+    fn remembered(&mut self, found: Vec<hidegit_core::Workspace>, is_shown: bool) -> Task<Message> {
+        let mut to_read = Vec::new();
+        let mut roots = Vec::new();
+        for found in found {
+            let mut all = self.app.workspaces.iter();
+            let known = all.find(|one| one.root.path == found.root);
+            // It may have been taken off the list while the folders were looked at.
+            let is_wanted = found.members.iter().chain([&found.root]);
+            let is_wanted = is_wanted
+                .into_iter()
+                .any(|path| self.app.recents.contains(path));
+            if !is_wanted || known.is_some_and(|one| self.app.is_open(one)) {
+                continue;
+            }
+            let (root, paths) = self.take_in(found);
+            let mut all = self.app.workspaces.iter_mut();
+            if let Some(taken) = all.find(|one| one.root.path == root)
+                && !is_shown
+            {
+                taken.reading = false;
+                continue;
+            }
+            to_read.extend(paths);
+            roots.push(root);
+        }
+        read_all(to_read, roots)
+    }
+
+    /// Takes a workspace off the list that nothing is open of.
+    fn forget_workspace(&mut self, root: &Path) {
+        let mut all = self.app.workspaces.iter();
+        let Some(workspace) = all.find(|one| one.root.path == root) else {
+            return;
+        };
+        if self.app.is_open(workspace) {
+            return;
+        }
+        self.app.recents.retain(|path| !workspace.has(path));
+        self.leave_workspaces();
+    }
+
     /// Looks again at every workspace that something is open of.
     pub(crate) fn look_around_again(&self) -> Task<Message> {
-        let roots = self.app.workspaces.iter().map(|one| one.root.path.clone());
+        let open = self.app.workspaces.iter();
+        let open = open.filter(|one| self.app.is_open(one));
+        let roots = open.map(|one| one.root.path.clone());
         Task::batch(roots.map(|root| self.look_around(root)).collect::<Vec<_>>())
     }
 
@@ -364,15 +442,21 @@ impl Hidegit {
         Task::perform(sum_up(path), Message::from)
     }
 
-    /// Forgets the workspaces nothing is open of.
+    /// Forgets the workspaces that nothing is open of, and nothing known is in. What
+    /// goes on in one that is not open any more ends.
     pub(crate) fn leave_workspaces(&mut self) {
-        let repos = &self.app.repos;
-        self.app.workspaces.retain(|one| {
+        let App {
+            repos,
+            recents,
+            workspaces,
+            ..
+        } = &mut self.app;
+        workspaces.retain(|one| {
             let is_open = one.is_opening || repos.iter().any(|repo| one.has(&repo.path));
             if !is_open {
                 one.stop();
             }
-            is_open
+            is_open || recents.iter().any(|path| one.has(path))
         });
     }
 
@@ -405,6 +489,12 @@ impl Hidegit {
                 if let Some(read) = all.find(|one| one.root.path == root) {
                     read.reading = false;
                 }
+                Task::none()
+            }
+            WorkspaceMessage::Remembered { found, is_shown } => self.remembered(found, is_shown),
+            WorkspaceMessage::ListShown => self.look_back(true),
+            WorkspaceMessage::Forgotten(root) => {
+                self.forget_workspace(&root);
                 Task::none()
             }
             WorkspaceMessage::Overview => self.go_to_overview(),
@@ -511,8 +601,15 @@ impl Hidegit {
         self.leave_overview(path)
     }
 
-    /// Takes in what was found, keeps what was read before, and reads it again.
+    /// Takes in what was found, and reads it again.
     fn join(&mut self, found: hidegit_core::Workspace) -> Task<Message> {
+        let (root, paths) = self.take_in(found);
+        read_all(paths, vec![root])
+    }
+
+    /// Takes in what was found, and keeps what was read before. What is to be read of it
+    /// now comes back, with the repository around it.
+    fn take_in(&mut self, found: hidegit_core::Workspace) -> (PathBuf, Vec<PathBuf>) {
         let mut found = found;
         // Git makes the folder first, and nothing in it can be read before the clone is
         // over. Until then it is a row of its own.
@@ -575,11 +672,44 @@ impl Hidegit {
             .collect();
         now.reading = !paths.is_empty();
         let root = now.root.path.clone();
-        self.app.workspaces.push(now);
-        let summaries = stream::iter(paths).map(sum_up).buffer_unordered(AT_ONCE);
-        let done = stream::once(async { WorkspaceMessage::Read { root } });
-        Task::stream(summaries.chain(done).map(Message::from))
+        // By name, or each would go to the end of the list when it is read again.
+        let place = |one: &Workspace| (one.name().to_lowercase(), one.root.path.clone());
+        let after = place(&now);
+        let mut all = self.app.workspaces.iter();
+        let at = all.position(|one| place(one) > after);
+        let at = at.unwrap_or(self.app.workspaces.len());
+        self.app.workspaces.insert(at, now);
+        (root, paths)
     }
+}
+
+/// The workspaces that any of `known` is in, each once.
+fn workspaces_of(known: &[PathBuf]) -> Vec<hidegit_core::Workspace> {
+    let mut found: Vec<hidegit_core::Workspace> = Vec::new();
+    for path in known {
+        if found
+            .iter()
+            .any(|one| one.root == *path || one.members.contains(path))
+        {
+            continue;
+        }
+        match hidegit_core::workspace_of(path, known) {
+            Ok(Some(workspace)) => found.push(workspace),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(?path, %error, "the folders could not be looked at"),
+        }
+    }
+    found
+}
+
+/// Sums up the repositories at `paths`, a few at a time, and then says that the
+/// workspaces around `roots` were read.
+fn read_all(paths: Vec<PathBuf>, roots: Vec<PathBuf>) -> Task<Message> {
+    let summaries = stream::iter(paths).map(sum_up).buffer_unordered(AT_ONCE);
+    let done = roots
+        .into_iter()
+        .map(|root| WorkspaceMessage::Read { root });
+    Task::stream(summaries.chain(stream::iter(done)).map(Message::from))
 }
 
 async fn sum_up(path: PathBuf) -> WorkspaceMessage {

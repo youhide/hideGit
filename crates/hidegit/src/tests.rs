@@ -226,3 +226,27 @@ fn what_is_opening_is_written_down_until_it_has_been_open_for_a_moment() {
     bench.keeper.ended();
     assert!(!left(&bench), "it was asked to end");
 }
+
+/// Written at once, or it would be back the next time.
+#[test]
+fn a_workspace_taken_off_the_list_stays_off_it() {
+    let mut bench = bench();
+    for path in ["/work/api", "/work", "/notes"] {
+        bench.app.app.recents.push(path.into());
+    }
+    let members = vec!["/work/api".into()];
+    let workspace = hidegit_app::workspaces::Workspace::new("/work".into(), members);
+    bench.app.app.workspaces.push(workspace);
+    bench.send(WorkspaceMessage::Forgotten("/work".into()).into());
+    let recents = bench.state().recents.into_iter().map(|recent| recent.path);
+    assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
+}
+
+/// Without it Windows opens a terminal behind the window. A build of the tests is not one
+/// that has it, so what is written is what can be asked.
+#[test]
+fn it_is_a_program_with_windows_on_windows() {
+    let windowed =
+        r#"#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]"#;
+    assert!(include_str!("main.rs").contains(windowed));
+}

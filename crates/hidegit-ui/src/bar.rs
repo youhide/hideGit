@@ -14,7 +14,7 @@ use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
 use hidegit_app::workspaces::making::MakingMessage;
-use hidegit_app::workspaces::{folder_name, sum_of};
+use hidegit_app::workspaces::{Workspace, WorkspaceMessage, folder_name, sum_of};
 use hidegit_core::model::{Head, RepoState};
 use hidegit_core::ops::ForceMode;
 use hidegit_forge::PrRole;
@@ -163,6 +163,8 @@ impl Bar {
             .at_current()
         });
         self.show(picker, Open::Repositories, window, cx);
+        // Nobody watches the workspaces that are not open.
+        self.sends(WorkspaceMessage::ListShown.into())(window, cx);
     }
 
     /// Opens the branch selector on one of its lists, below what stands for it in the bar.
@@ -327,9 +329,15 @@ impl Bar {
         let mut rows: Vec<Row> = Vec::new();
         let mut folds = BTreeMap::new();
         let here = state.around();
+        let mut forgets = Vec::new();
         for workspace in &state.workspaces {
-            let section = text.fill("bar.workspace.of", &[("workspace", &workspace.name())]);
+            let name = called_apart(workspace, &state.workspaces);
+            let section = text.fill("bar.workspace.of", &[("workspace", &name)]);
             let section = SharedString::from(section);
+            if !state.is_open(workspace) {
+                let forget = WorkspaceMessage::Forgotten(workspace.root.path.clone());
+                forgets.push((section.clone(), Message::from(forget)));
+            }
             // Only the one somebody is in: the rows of all of them bury the rest.
             let is_here = here.is_some_and(|here| here.root.path == workspace.root.path);
             folds.insert(section.clone(), is_here);
@@ -343,7 +351,7 @@ impl Bar {
                         .marks([workspace::mark(&summary, text)]),
                     // With an empty place for the mark, or this would end further right.
                     Some(Err(error)) => row.detail(workspace::trouble(&error, text)).marks([None]),
-                    None => row,
+                    None => row.marks([None]),
                 };
                 row.section(section.clone())
             }));
@@ -379,14 +387,17 @@ impl Bar {
                 .marks([None])
                 .section(recent.clone())
         }));
-        vec![
-            List::new(
-                String::new(),
-                text.get("repositories.none").to_owned(),
-                rows,
-            )
-            .folds(folds),
-        ]
+        let none = text.get("repositories.none").to_owned();
+        let list = List::new(String::new(), none, rows).folds(folds);
+        let list = forgets.into_iter().fold(list, |list, (section, forget)| {
+            let (model, label) = (self.model.clone(), text.get("repositories.forget"));
+            let label = label.to_owned();
+            list.fold_menu(section, move |menu| {
+                let item = MenuItem::new(label.clone(), sends(&model, forget.clone()));
+                menu.item(item.icon(Icon::Close))
+            })
+        });
+        vec![list]
     }
 
     /// A repository in the list: goes to it, opening it if it is not open. Its menu
@@ -401,11 +412,13 @@ impl Bar {
                 Some(("repositories.close", Message::CloseRepository(index))),
             ),
             None => {
-                let icon = match state.workspace_of(path) {
-                    Some(_) => Icon::Folder,
-                    None => Icon::History,
+                let is_apart = state.workspace_of(path).is_none();
+                let icon = match is_apart {
+                    false => Icon::Folder,
+                    true => Icon::History,
                 };
-                let is_recent = state.recents.iter().any(|recent| recent == path);
+                // One of a workspace is in the list for as long as the workspace is.
+                let is_recent = is_apart && state.recents.iter().any(|recent| recent == path);
                 let forget = Message::RepositoryForgotten(path.to_path_buf());
                 (
                     icon,
@@ -473,6 +486,20 @@ impl Bar {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// What a workspace is called among the others: with the folder it is in, when another
+/// one has the same name.
+fn called_apart(workspace: &Workspace, all: &[Workspace]) -> String {
+    let name = workspace.name();
+    let is_other = |one: &&Workspace| one.root.path != workspace.root.path;
+    if !all.iter().filter(is_other).any(|one| one.name() == name) {
+        return name;
+    }
+    match workspace.root.path.parent() {
+        Some(folder) => format!("{}/{name}", folder_name(folder)),
+        None => name,
     }
 }
 

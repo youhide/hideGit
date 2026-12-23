@@ -40,6 +40,8 @@ one, or to add to one, it writes the line in `.gitignore` that they would.
 - **The search does not go into** a member, a link, `.git`, `node_modules` or `target`.
 - **From a member, the way up is only to a repository that hideGit knows**, because it was opened before. A home
   folder that is a repository should not turn everything below it into a workspace.
+- **The list of repositories has the workspaces of everything hideGit knows**, found again at every start and not
+  written down. Finding one reads folders and one index. Its members are only summed up when the list is on screen.
 - **A member is summed up, not opened**: what is checked out, how many files changed, how far it is from its upstream
   and when it was last fetched. No watcher, no history and no pull requests until it is chosen, and then it is a
   repository like any other. At most four are read at a time, on the blocking pool.

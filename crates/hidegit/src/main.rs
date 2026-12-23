@@ -3,6 +3,10 @@
 //! What hideGit does lives in `hidegit-app`, and the window in `hidegit-ui`.
 //! This crate is the wiring between them and the operating system.
 
+// Or Windows opens a terminal behind the window, and closing it ends hideGit. A build for
+// development keeps it, for the log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod config;
 mod crash;
 mod opening;
@@ -13,6 +17,7 @@ use std::path::PathBuf;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
+use hidegit_app::workspaces::WorkspaceMessage;
 use hidegit_app::{Hidegit, Message, Task};
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, is_repository, program};
 use hidegit_ui::model::Placement;
@@ -321,6 +326,10 @@ impl Keeper {
                 | Message::RepositorySelected(_)
                 | Message::CloseRepository(_)
                 | Message::RepositoryForgotten(_)
+        );
+        self.state |= matches!(
+            message,
+            Message::Workspace(message) if matches!(**message, WorkspaceMessage::Forgotten(_))
         );
         // The one way to say that a newer hideGit is of no interest.
         self.state |= matches!(message, Message::ToastDismissed(id) if *id != u64::MAX);
