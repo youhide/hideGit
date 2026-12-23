@@ -148,6 +148,31 @@ fn the_arrows_pass_over_headings_and_enter_leaves_the_branch_you_are_on(cx: &mut
 }
 
 #[gpui::test]
+fn the_pointer_takes_its_mark_along_when_it_leaves(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    bench.click("bar-branch");
+    assert!(bench.drawn("picker-row-2"));
+    let row = bench.cx.debug_bounds("picker-row-2").unwrap().center();
+    let field = gpui::point(row.x, px(HEIGHT + 20.));
+    for at in [row, field] {
+        bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+        bench.cx.run_until_parked();
+    }
+    bench.cx.simulate_keystrokes("enter");
+    assert!(bench.sent().is_empty(), "nobody looks at that row any more");
+
+    // With something typed there is one that Enter takes, wherever the pointer was.
+    bench.cx.simulate_input("main");
+    let row = bench.cx.debug_bounds("picker-row-1").unwrap().center();
+    for at in [row, field] {
+        bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+        bench.cx.run_until_parked();
+    }
+    bench.cx.simulate_keystrokes("enter");
+    assert_eq!(bench.sent().len(), 1);
+}
+
+#[gpui::test]
 fn no_branch_can_be_switched_to_in_the_middle_of_a_rebase(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].state = RepoState::Rebasing;

@@ -4,9 +4,9 @@
 use std::fmt::Display;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Subscription, TextRun,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, CursorStyle, Div, ElementId, Entity, FocusHandle,
+    FontWeight, IntoElement, MouseButton, MouseDownEvent, Render, Role, SharedString, Stateful,
+    Subscription, TextRun, Window, div, prelude::*, px,
 };
 use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
@@ -436,17 +436,13 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .reads(("suggestion-title", at), card.title),
+                                line(("suggestion-title", at), card.title)
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                div()
-                                    .truncate()
+                                line(("suggestion-why", at), card.why)
                                     .text_xs()
-                                    .text_color(theme.muted)
-                                    .reads(("suggestion-why", at), card.why),
+                                    .text_color(theme.muted),
                             ),
                     )
                     // The first is the strongest, and the only one filled.
@@ -570,12 +566,10 @@ impl Shell {
                         .announced(),
                 )
                 .child(
-                    div()
+                    line("banner-detail", detail)
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .text_color(theme.muted)
-                        .reads("banner-detail", detail)
                         .announced(),
                 )
                 .children(buttons),
@@ -904,6 +898,16 @@ impl Card {
             },
         }
     }
+}
+
+/// Words in one line that a screen reader reads whole, and a tooltip has when they are cut.
+fn line(id: impl Into<ElementId>, words: String) -> Stateful<Div> {
+    let words = SharedString::from(words);
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(words.clone())
+        .child(Cut::new("words", words))
 }
 
 /// A line across the window, under the bar.

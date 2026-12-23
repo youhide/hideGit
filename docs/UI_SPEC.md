@@ -383,7 +383,7 @@ one that squashes fixups rewrites more commits than the plain one. Its confirmat
 is Git's own `--autosquash`, so the result is what the same person gets in a terminal. Merge and rebase name
 both branches: "Merge" alone leaves the direction to be guessed.
 
-**A submodule offers one thing or nothing**: to be set up when it has no checkout, or to return to the
+**A submodule says its state, and offers one thing or nothing**: to be set up when it has no checkout, or to return to the
 recorded commit when it has moved. Neither is marked destructive: `git submodule update` refuses rather than
 discarding when the nested checkout has uncommitted work, and the commits it moves off stay in the nested
 repository's own reflog. **An update that succeeded and changed nothing is reported**, because

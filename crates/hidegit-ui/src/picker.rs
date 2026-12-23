@@ -269,10 +269,14 @@ pub struct Picker {
     lines: Vec<Line>,
     /// The highlighted line, always a row that can be chosen or has a menu.
     selected: Option<usize>,
+    /// Whether it was the pointer that marked it, which takes the mark along.
+    is_pointed: bool,
     /// Where that line is in the window.
     place: Rc<Cell<Bounds<Pixels>>>,
     actions: Vec<Action>,
     nothing_matches: SharedString,
+    /// What the button at the end of a row is called.
+    more: SharedString,
     width: Pixels,
     scroll: UniformListScrollHandle,
     menu: Option<(Entity<Menu>, Subscription)>,
@@ -339,9 +343,11 @@ impl Picker {
             at: 0,
             lines: Vec::new(),
             selected: None,
+            is_pointed: false,
             place: Rc::default(),
             actions: Vec::new(),
             nothing_matches: nothing_matches.into(),
+            more: SharedString::default(),
             width: px(360.),
             scroll: UniformListScrollHandle::new(),
             menu: None,
@@ -357,6 +363,13 @@ impl Picker {
     #[must_use]
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Names the button of a row that has a menu.
+    #[must_use]
+    pub fn more(mut self, label: impl Into<SharedString>) -> Self {
+        self.more = label.into();
         self
     }
 
@@ -439,8 +452,23 @@ impl Picker {
         }
     }
 
+    /// The pointer is not over the rows any more: Enter would take one that nobody
+    /// looks at. With something typed there is one to take again.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if !self.is_pointed || self.menu.is_some() {
+            return;
+        }
+        self.is_pointed = false;
+        self.selected = None;
+        if !self.filter.read(cx).text().is_empty() {
+            self.mark_first(cx);
+        }
+        cx.notify();
+    }
+
     fn mark(&mut self, line: usize, cx: &mut Context<Self>) {
         self.selected = Some(line);
+        self.is_pointed = false;
         self.scroll.scroll_to_item(line, ScrollStrategy::Center);
         cx.notify();
     }
@@ -619,6 +647,7 @@ impl Picker {
                 this.on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.selected != Some(line) {
                         this.selected = Some(line);
+                        this.is_pointed = true;
                         cx.notify();
                     }
                 }))
@@ -690,6 +719,14 @@ impl Picker {
                     div()
                         .id(("picker-more", line))
                         .debug_selector(|| format!("picker-more-{line}"))
+                        .role(Role::Button)
+                        .aria_label(self.more.clone())
+                        .when(self.menu.is_none() && !self.more.is_empty(), |more| {
+                            let label = self.more.clone();
+                            more.tooltip(move |_, cx| {
+                                cx.new(|_| Tooltip::new(label.clone())).into()
+                            })
+                        })
                         .size(px(MORE))
                         .flex()
                         .flex_none()
@@ -822,6 +859,11 @@ impl Render for Picker {
                 panel.child(
                     div()
                         .id("picker-list")
+                        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                            if !over {
+                                this.left(cx);
+                            }
+                        }))
                         .relative()
                         .role(Role::ListBox)
                         .aria_size_of_set(count)

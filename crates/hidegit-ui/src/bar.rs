@@ -148,6 +148,7 @@ impl Bar {
                 text.get("command.new-workspace").to_owned() + "…",
                 gather,
             ))
+            .more(text.get("selector.more").to_owned())
             .width(px(PANEL))
         });
         self.show(picker, Open::Repositories, window, cx);
@@ -170,6 +171,7 @@ impl Bar {
                 window,
                 cx,
             )
+            .more(text.get("selector.more").to_owned())
             .width(px(width));
             picker.show_list(list, cx);
             picker

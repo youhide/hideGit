@@ -62,15 +62,36 @@ fn with_everything() -> Hidegit {
         prunable: false,
     };
     repo.worktrees = vec![here.clone(), here];
-    repo.submodules = vec![Submodule {
-        name: "thing".to_owned(),
-        path: "vendor/thing".into(),
+    let commits = &repo.graph.commits;
+    let (one, other) = (Some(commits[0].id), Some(commits[1].id));
+    let submodule = |name: &str, checked_out| Submodule {
+        name: name.to_owned(),
+        path: format!("vendor/{name}").into(),
         url: String::new(),
         branch: None,
-        recorded: None,
-        checked_out: None,
-    }];
+        recorded: one,
+        checked_out,
+    };
+    repo.submodules = vec![
+        submodule("api", None),
+        submodule("app", other),
+        submodule("docs", one),
+    ];
     repo.remotes[0].fetch_url = "https://github.com/youhide/hideGit".to_owned();
+    state
+}
+
+/// More branches than the selector has room for.
+fn with_many_branches() -> Hidegit {
+    let mut state = sample::repository();
+    let locals = &mut state.app.repos[0].refs.locals;
+    let main = locals[1].clone();
+    locals.extend((1..=30).map(|at| {
+        let mut branch = main.clone();
+        branch.name.short = format!("fix/{at}");
+        branch.name.full = format!("refs/heads/fix/{at}");
+        branch
+    }));
     state
 }
 
@@ -420,6 +441,12 @@ pub fn all() -> Vec<Screen> {
         ("commit-menu", over(actions()), |_, _, _| {}),
         ("branches", sample::repository(), |bar, window, cx| {
             bar.open_branches(0, window, cx);
+        }),
+        ("branches-many", with_many_branches(), |bar, window, cx| {
+            bar.open_branches(0, window, cx);
+        }),
+        ("submodules", with_everything(), |bar, window, cx| {
+            bar.open_branches(6, window, cx);
         }),
         (
             "tags",

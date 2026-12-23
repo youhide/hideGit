@@ -532,11 +532,11 @@ fn worktree(worktree: &Worktree, send: &Send, text: &Catalogue) -> Row {
 /// one: it is a pointer to another repository, not a place in this one.
 fn submodule(submodule: &Submodule, send: &Send, text: &Catalogue) -> Row {
     let (state, init) = match submodule.state() {
-        SubmoduleState::Current => (None, false),
-        SubmoduleState::Uninitialised => (Some("submodule.set-up"), true),
-        SubmoduleState::Moved => (Some("submodule.return"), false),
+        SubmoduleState::Current => ("submodule.current", false),
+        SubmoduleState::Uninitialised => ("submodule.set-up", true),
+        SubmoduleState::Moved => ("submodule.return", false),
     };
-    let row = Row::new(
+    Row::new(
         Icon::Folder,
         submodule.path.display().to_string(),
         send.to(RepoMessage::SubmoduleUpdateRequested {
@@ -544,11 +544,8 @@ fn submodule(submodule: &Submodule, send: &Send, text: &Catalogue) -> Row {
             init,
         }),
     )
-    .disabled(state.is_none());
-    match state {
-        Some(key) => row.detail(text.get(key).to_owned()),
-        None => row,
-    }
+    .disabled(submodule.state() == SubmoduleState::Current)
+    .detail(text.get(state).to_owned())
 }
 
 #[cfg(test)]
