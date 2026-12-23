@@ -528,7 +528,11 @@ impl RenderOnce for Checkbox {
                 square.hover(move |style| style.border_color(theme.accent))
             })
             .tab_index(0)
-            .focus_visible(move |style| style.shadow(ring(theme)))
+            .focus_visible(move |style| match mark {
+                Some(_) => style.shadow(ring(theme)),
+                // The ring is drawn under the box too, and would fill it.
+                None => style.shadow(ring(theme)).bg(theme.window),
+            })
             .on_click(move |_, window, cx| {
                 // A row under the checkbox selects on click; this is not that.
                 cx.stop_propagation();
