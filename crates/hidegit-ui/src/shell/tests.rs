@@ -375,7 +375,7 @@ fn one_that_is_opening_is_not_asked_for(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos.clear();
     state.app.active = None;
-    let _ = state.update(Message::OpenRepository("/work/hideterm".into()));
+    let _ = state.update(Message::OpenRepository("/work/website".into()));
     let mut bench = bench(cx, state);
     assert!(!bench.drawn("welcome"));
 }

@@ -479,11 +479,11 @@ fn what_was_known_stays_when_github_does_not_answer(cx: &mut TestAppContext) {
 fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-repository");
-    bench.cx.simulate_input("term");
+    bench.cx.simulate_input("webs");
     bench.cx.simulate_keystrokes("enter");
     assert!(matches!(
         &bench.sent()[..],
-        [Message::OpenRepository(path)] if path.ends_with("hideterm")
+        [Message::OpenRepository(path)] if path.ends_with("website")
     ));
 }
 
@@ -491,13 +491,13 @@ fn a_recent_repository_opens_from_the_list(cx: &mut TestAppContext) {
 fn a_recent_repository_can_be_taken_off_the_list(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     bench.click("bar-repository");
-    bench.cx.simulate_input("term");
+    bench.cx.simulate_input("webs");
     bench.press("picker-row-1", MouseButton::Right);
     bench.cx.simulate_keystrokes("down enter");
     bench.cx.run_until_parked();
     assert!(matches!(
         &bench.sent()[..],
-        [Message::RepositoryForgotten(path)] if path.ends_with("hideterm")
+        [Message::RepositoryForgotten(path)] if path.ends_with("website")
     ));
 }
 
