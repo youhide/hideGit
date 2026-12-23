@@ -447,7 +447,8 @@ How the lanes are laid out and drawn is in [COMMIT_GRAPH.md](./COMMIT_GRAPH.md).
 
 - Which form is open is remembered. A double click on a commit of the wide one goes back to the column with
   that commit beside it.
-- A branch or a tag is a badge on its commit. **A branch dragged onto another** offers to merge or rebase.
+- A branch or a tag is a badge on its commit. The column shows one of them, the branch that is checked out before
+  any other, and how many more there are; the wide form shows four. **A branch dragged onto another** offers to merge or rebase.
   A tag cannot be dragged: nothing merges or rebases onto one.
 - A commit's menu has cherry-pick, revert and the three resets, each under its own name: the difference
   between them is the difference between keeping work and losing it. A merge is picked or reverted against its

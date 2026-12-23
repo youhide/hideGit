@@ -211,6 +211,20 @@ fn a_tag_is_neither_dragged_nor_dropped_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_column_shows_one_name_and_that_is_the_branch_checked_out(cx: &mut TestAppContext) {
+    let mut state = sample::history(100);
+    let commit = &mut state.app.repos[0].graph.commits[0];
+    let mut other = commit.refs[0].clone();
+    for name in [&mut other.full, &mut other.short] {
+        *name = name.replace("feature/graph", "an-earlier-one");
+    }
+    commit.refs.insert(0, other);
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("ref-feature/graph") && bench.drawn("more-refs-0"));
+    assert!(!bench.drawn("ref-an-earlier-one"));
+}
+
+#[gpui::test]
 fn a_press_on_a_badge_selects_its_commit(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::history(100));
     let id = bench.graph(|graph| graph.commits[3].id);

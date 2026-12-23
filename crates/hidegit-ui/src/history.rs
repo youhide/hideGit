@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, CursorStyle, Entity, FontWeight, Hsla,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role,
-    ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px, relative,
 };
 use hidegit_app::format::{relative_time, timestamp};
 use hidegit_app::i18n::Catalogue;
@@ -46,7 +46,7 @@ impl Form {
     const COLUMN: Self = Self {
         wide: false,
         row: 46.,
-        refs: 2,
+        refs: 1,
     };
     const WIDE: Self = Self {
         wide: true,
@@ -432,14 +432,16 @@ impl History {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let mut shown: Vec<_> = commit
-            .refs
+        // The branch that is checked out is never one of those that are only counted.
+        let mut refs: Vec<_> = commit.refs.iter().collect();
+        refs.sort_by_key(|name| !is_current(name, repo));
+        let mut shown: Vec<_> = refs
             .iter()
             .take(form.refs)
             .enumerate()
-            .map(|(nth, name)| self.badge(at, nth, name, repo, cx))
+            .map(|(nth, name)| self.badge(at, nth, name, repo, form, cx))
             .collect();
-        if let Some(rest) = commit.refs.get(form.refs..).filter(|rest| !rest.is_empty()) {
+        if let Some(rest) = refs.get(form.refs..).filter(|rest| !rest.is_empty()) {
             let names: Vec<_> = rest.iter().map(|name| name.short.as_str()).collect();
             let names: SharedString = names.join("\n").into();
             shown.push(
@@ -465,15 +467,17 @@ impl History {
         nth: usize,
         name: &RefName,
         repo: &OpenRepo,
+        form: Form,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let current =
-            matches!(&repo.head, Head::Branch { name: head, .. } if head.full == name.full);
+        let current = is_current(name, repo);
         let full: SharedString = name.short.clone().into();
         let badge = chip(name, current, &theme)
             .id(SharedString::from(format!("ref-{at}-{nth}")))
             .debug_selector(|| format!("ref-{}", name.short))
+            // The author and the age have a place beside it.
+            .when(!form.wide, |badge| badge.max_w(relative(0.42)))
             .tooltip(move |_, cx| cx.new(|_| Tooltip::new(full.clone())).into());
         if !matches!(name.kind, RefKind::LocalBranch | RefKind::RemoteBranch) {
             return badge.into_any_element();
@@ -695,6 +699,10 @@ const HASH: f32 = 62.;
 const DATE: f32 = 172.;
 const GAP: f32 = 16.;
 const COLUMNS: f32 = AUTHOR + HASH + DATE + 2. * GAP;
+
+fn is_current(name: &RefName, repo: &OpenRepo) -> bool {
+    matches!(&repo.head, Head::Branch { name: head, .. } if head.full == name.full)
+}
 
 fn selected(repo: &OpenRepo) -> Option<ObjectId> {
     match &repo.selection {
