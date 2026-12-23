@@ -4,17 +4,17 @@
 //! like one enormous decision. Aborting and continuing are in the banner above,
 //! which counts the files that are left: they end the operation, not this file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
-    ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription, Task,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, IntoElement, ListAlignment,
+    ListState, Pixels, Render, Role, SharedString, Stateful, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{OpenRepo, Resolver as Open};
-use hidegit_core::conflict::Resolution;
+use hidegit_core::conflict::{ConflictRegion, Resolution};
 use hidegit_core::model::RepoState;
 
 use crate::code::{self, Line};
@@ -44,19 +44,44 @@ pub struct Resolver {
     /// touched when it was changed from elsewhere.
     shown: String,
     sides: [Side; 2],
+    /// The lines before and after the conflict, which are the same on both sides.
+    around: [Vec<Line>; 2],
     theme: Theme,
-    /// Which conflict of which file is on screen.
-    at: Option<(std::path::PathBuf, usize)>,
+    /// Which conflict of which file is on screen, and what is in it.
+    at: Option<(PathBuf, usize, ConflictRegion)>,
     /// Colouring both sides, on another thread.
     colouring: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
 /// Ours or theirs.
-#[derive(Default)]
 struct Side {
     lines: Vec<Line>,
-    scroll: UniformListScrollHandle,
+    list: ListState,
+    /// How wide the list was drawn last.
+    width: Pixels,
+}
+
+impl Side {
+    /// In another width the list forgets how high its lines are, and would then take the
+    /// few that were drawn for all there is to scroll.
+    fn keep_heights(&mut self) {
+        let width = self.list.viewport_bounds().size.width;
+        if self.width != width {
+            self.width = width;
+            let _ = self.list.clone().with_uniform_item_height(px(CODE_LINE));
+        }
+    }
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        Self {
+            lines: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(200.)),
+            width: px(0.),
+        }
+    }
 }
 
 impl std::fmt::Debug for Resolver {
@@ -92,6 +117,7 @@ impl Resolver {
             result,
             shown: String::new(),
             sides: Default::default(),
+            around: Default::default(),
             theme: cx.theme(),
             at: None,
             colouring: None,
@@ -113,16 +139,21 @@ impl Resolver {
                 let chosen = open.resolutions.get(open.focused)?;
                 Some(region.resolved_lines(chosen).concat())
             });
-            let at = (open.path.clone(), open.focused);
+            let region = open.focused_region().cloned();
+            let at = region.map(|region| (open.path.clone(), open.focused, region));
             (at, text.unwrap_or_default().replace("\r\n", "\n"))
         });
         let (at, text) = now.unzip();
+        let at = at.flatten();
         let moved = at != self.at;
         self.at = at;
         if moved {
             self.paint(cx);
+            let around = self.around.iter().map(Vec::len).sum::<usize>();
             for side in &self.sides {
-                side.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                // Also where a side has nothing, one line says so.
+                let count = around + side.lines.len().max(1);
+                side.list.reset_with_uniform_height(count, px(CODE_LINE));
             }
         }
         let text = text.unwrap_or_default();
@@ -142,19 +173,22 @@ impl Resolver {
             Some((
                 open.path.clone(),
                 [region.ours.clone(), region.theirs.clone()],
+                open.around().map(<[String]>::to_vec),
             ))
         });
-        let Some((path, texts)) = open else {
+        let Some((path, texts, around)) = open else {
+            self.around = Default::default();
             self.show(Default::default());
             return;
         };
         let theme = self.theme;
-        let coloured = move |path: &Path| {
-            texts.each_ref().map(|side| {
-                let lines = side.iter().map(|line| line.trim_end_matches(['\r', '\n']));
-                code::file(path, lines, &theme)
-            })
+        let colour = move |path: &Path, lines: &[String]| {
+            let lines = lines.iter().map(|line| line.trim_end_matches(['\r', '\n']));
+            code::file(path, lines, &theme)
         };
+        // Without a language, because they are there to be told from the conflict.
+        self.around = around.map(|lines| colour(Path::new(""), &lines));
+        let coloured = move |path: &Path| texts.each_ref().map(|side| colour(path, side));
         let plain = coloured(Path::new(""));
         match code::colouring(cx, move || coloured(&path), Self::show) {
             Ok(lines) => self.show(lines),
@@ -192,7 +226,13 @@ impl Resolver {
     }
 
     /// One side, as it is in its commit.
-    fn side(&self, which: usize, open: &Open, cx: &Context<Self>) -> AnyElement {
+    fn side(
+        &self,
+        which: usize,
+        open: &Open,
+        bar: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let text = &self.model.read(cx).state().app.text;
         let Some(region) = open.focused_region() else {
@@ -203,7 +243,6 @@ impl Resolver {
         } else {
             ("resolver.theirs", "theirs", &region.theirs_label)
         };
-        let lines = &self.sides[which].lines;
         let heading = div()
             .flex()
             .items_center()
@@ -220,50 +259,63 @@ impl Resolver {
                     .text_color(theme.muted)
                     .child(Cut::new(("side-label", which), label.clone())),
             );
-        let body = if lines.is_empty() {
-            div()
-                .px_3()
-                .text_color(theme.muted)
-                .reads("side-deleted", text.get("resolver.deleted").to_owned())
-                .into_any_element()
-        } else {
-            let longest = (0..lines.len()).max_by_key(|&at| lines[at].text.len());
-            uniform_list(
-                selector,
-                lines.len(),
-                cx.processor(move |this, rows: std::ops::Range<usize>, _, _| {
-                    let lines = &this.sides[which].lines;
-                    rows.filter_map(|at| {
-                        let line = lines.get(at)?;
-                        let (said, line) = (line.text.clone(), line.draw());
-                        Some(
-                            div()
-                                .id((selector, at))
-                                .debug_selector(|| format!("{selector}-{at}"))
-                                .role(Role::Label)
-                                .aria_value(said)
-                                .h(px(CODE_LINE))
-                                .px_3()
-                                .whitespace_nowrap()
-                                .child(line),
-                        )
-                    })
-                    .collect()
-                }),
-            )
-            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-            .with_width_from_item(longest)
-            .track_scroll(&self.sides[which].scroll)
+        let list = self.sides[which].list.clone();
+        let rows = cx.processor(move |this, at, _, cx| this.row(which, selector, at, cx));
+        let body = div()
+            .relative()
             .size_full()
-            .font_family(MONOSPACE)
             .text_size(px(CODE))
             .line_height(px(CODE_LINE))
-            .into_any_element()
-        };
-        let handle = self.sides[which].scroll.0.borrow().base_handle.clone();
+            .child(gpui::list(list.clone(), rows).size_full())
+            .child(bar)
+            .into_any_element();
         let name = format!("{}, {label}", text.get(key));
         let pane = pane(selector, heading, body).aria_label(name);
-        scroll::reachable(pane, handle, theme).into_any_element()
+        scroll::reachable(pane, list, theme).into_any_element()
+    }
+
+    /// One line of a side: of the conflict, or fainter one of those around it.
+    fn row(&self, which: usize, side: &'static str, at: usize, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let row = |id: (&'static str, usize)| {
+            let row = div().id(id).debug_selector(|| format!("{}-{}", id.0, id.1));
+            row.role(Role::Label)
+                .w_full()
+                .min_h(px(CODE_LINE))
+                .pl(px(10.))
+                .pr_3()
+                // What tells the lines of the conflict from those around it.
+                .border_l_2()
+                .border_color(gpui::transparent_black())
+        };
+        let draw = |row: Stateful<Div>, line: &Line| {
+            let row = row.aria_value(line.text.clone()).font_family(MONOSPACE);
+            row.child(line.draw()).into_any_element()
+        };
+        let [before, after] = &self.around;
+        let lines = &self.sides[which].lines;
+        if let Some(line) = before.get(at) {
+            return draw(row(("before", at)).text_color(theme.muted), line);
+        }
+        let at = at - before.len();
+        if let Some(line) = lines.get(at) {
+            return draw(row((side, at)).border_color(theme.control), line);
+        }
+        if lines.is_empty() && at == 0 {
+            let app = &self.model.read(cx).state().app;
+            let deleted = app.text.get("resolver.deleted").to_owned();
+            let row = row(("deleted", which)).border_color(theme.control);
+            return row
+                .text_color(theme.muted)
+                .aria_value(deleted.clone())
+                .child(deleted)
+                .into_any_element();
+        }
+        let at = at - lines.len().max(1);
+        match after.get(at) {
+            Some(line) => draw(row(("after", at)).text_color(theme.muted), line),
+            None => div().into_any_element(),
+        }
     }
 
     /// What will be written, and where it can be typed.
@@ -302,7 +354,8 @@ impl Resolver {
         let field = div()
             .debug_selector(|| "text-field-area".into())
             .size_full()
-            .px_2()
+            // Level with its heading.
+            .px_3()
             .pb_2()
             .child(self.result.clone());
         let pane = pane("result", heading, field.into_any_element());
@@ -531,9 +584,15 @@ impl Render for Resolver {
             self.theme = theme;
             self.paint(cx);
         }
+        self.sides.iter_mut().for_each(Side::keep_heights);
         let field = self.result.focus_handle(cx);
         self.model
             .update(cx, |model, cx| model.field(RESULT, &field, window, cx));
+        let bars = [("ours-bar", 0), ("theirs-bar", 1)].map(|(id, side)| {
+            let list = self.sides[side].list.clone();
+            scroll::bar(id, list, theme, window, cx)
+        });
+        let [ours_bar, theirs_bar] = bars;
         let app = &self.model.read(cx).state().app;
         let Some((repo, open)) = self.open(cx) else {
             return div();
@@ -555,8 +614,8 @@ impl Render for Resolver {
                 line.h_full().w(px(1.))
             }
         };
-        let ours = self.side(0, open, cx);
-        let theirs = self.side(1, open, cx);
+        let ours = self.side(0, open, ours_bar, cx);
+        let theirs = self.side(1, open, theirs_bar, cx);
         let result = self.result(open, cx);
         let panes = div().flex_1().min_h_0().flex();
         let panes = if across >= THREE_ACROSS {

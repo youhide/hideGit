@@ -20,7 +20,7 @@ const LINE: f32 = 40.;
 /// `handle` while it has the keyboard. It needs a border, which shows that.
 pub(crate) fn reachable(
     element: Stateful<Div>,
-    handle: ScrollHandle,
+    handle: impl Scrolls,
     theme: Theme,
 ) -> Stateful<Div> {
     element
@@ -52,33 +52,42 @@ pub(crate) fn reachable(
 }
 
 /// Scrolls as far as `key` says, and says whether it is a key that scrolls.
-pub(crate) fn by(handle: &ScrollHandle, key: Named) -> bool {
-    let page = handle.bounds().size.height * 0.8;
-    let most = handle.max_offset();
-    let (x, y) = match key {
-        Named::ArrowDown => (px(0.), px(-LINE)),
-        Named::ArrowUp => (px(0.), px(LINE)),
-        Named::ArrowRight => (px(-LINE), px(0.)),
-        Named::ArrowLeft => (px(LINE), px(0.)),
-        Named::PageDown => (px(0.), -page),
-        Named::PageUp => (px(0.), page),
-        Named::End => (px(0.), -most.y),
-        Named::Home => (px(0.), most.y),
+pub(crate) fn by(handle: &impl Scrolls, key: Named) -> bool {
+    let page = handle.seen() * 0.8;
+    let (at, most) = handle.at();
+    let to = match key {
+        Named::ArrowDown => at + px(LINE),
+        Named::ArrowUp => at - px(LINE),
+        Named::PageDown => at + page,
+        Named::PageUp => at - page,
+        Named::Home => px(0.),
+        Named::End => {
+            handle.end();
+            return true;
+        }
+        Named::ArrowRight | Named::ArrowLeft => {
+            let is_right = key == Named::ArrowRight;
+            handle.aside(px(if is_right { LINE } else { -LINE }));
+            return true;
+        }
         _ => return false,
     };
-    let at = handle.offset();
-    handle.set_offset(point(
-        (at.x + x).clamp(-most.x, px(0.)),
-        (at.y + y).clamp(-most.y, px(0.)),
-    ));
+    handle.go(to.clamp(px(0.), most.max(px(0.))));
     true
 }
 
-/// What a scrollbar is for.
+/// What the keys and a scrollbar scroll.
 pub(crate) trait Scrolls: Clone + 'static {
     /// How far it is scrolled, and how far it can be. Both downwards from nothing.
     fn at(&self) -> (Pixels, Pixels);
     fn go(&self, to: Pixels);
+    /// How high the part of it is that is seen.
+    fn seen(&self) -> Pixels;
+    fn end(&self) {
+        self.go(self.at().1);
+    }
+    /// Scrolls to the right, where there is something.
+    fn aside(&self, _by: Pixels) {}
     /// The keeping still of its height, while somebody holds the bar.
     fn held(&self, _is_held: bool) {}
 }
@@ -91,6 +100,15 @@ impl Scrolls for ScrollHandle {
     fn go(&self, to: Pixels) {
         self.set_offset(point(self.offset().x, -to));
     }
+
+    fn seen(&self) -> Pixels {
+        self.bounds().size.height
+    }
+
+    fn aside(&self, by: Pixels) {
+        let (at, most) = (self.offset(), self.max_offset().x);
+        self.set_offset(point((at.x - by).clamp(-most, px(0.)), at.y));
+    }
 }
 
 impl Scrolls for UniformListScrollHandle {
@@ -100,6 +118,10 @@ impl Scrolls for UniformListScrollHandle {
 
     fn go(&self, to: Pixels) {
         self.0.borrow().base_handle.go(to);
+    }
+
+    fn seen(&self) -> Pixels {
+        self.0.borrow().base_handle.seen()
     }
 }
 
@@ -111,6 +133,15 @@ impl Scrolls for ListState {
 
     fn go(&self, to: Pixels) {
         self.set_offset_from_scrollbar(point(px(0.), -to));
+    }
+
+    fn seen(&self) -> Pixels {
+        self.viewport_bounds().size.height
+    }
+
+    fn end(&self) {
+        // How high the lines before it are is only known once they were drawn.
+        self.scroll_to_end();
     }
 
     fn held(&self, is_held: bool) {

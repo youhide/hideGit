@@ -253,6 +253,45 @@ fn in_a_small_window_the_result_goes_under_the_sides(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_side_is_shown_with_what_is_around_it_and_to_its_end(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    let line = |bench: &mut Bench<'_>, line| bench.cx.debug_bounds(line).unwrap();
+    assert!(line(&mut bench, "before-0").bottom() <= line(&mut bench, "ours-0").top());
+    // Only the lines next to it: the file has two more conflicts below.
+    assert!(line(&mut bench, "after-1").top() >= line(&mut bench, "ours-4").bottom());
+    assert!(!bench.drawn("after-2"));
+
+    // One that a side deleted is where it was.
+    bench.click("conflict-next");
+    let (before, gone) = (line(&mut bench, "before-1"), line(&mut bench, "deleted-0"));
+    assert_eq!(gone.top(), before.bottom());
+
+    // A long line goes on below, and not out of the pane.
+    bench.click("conflict-next");
+    let (short, long) = (line(&mut bench, "ours-0"), line(&mut bench, "theirs-0"));
+    assert_eq!(short.size.height, px(CODE_LINE));
+    assert!(long.size.height > px(CODE_LINE));
+    let pane = line(&mut bench, "pane-theirs");
+    assert!(long.right() <= pane.right());
+}
+
+#[gpui::test]
+fn a_file_read_again_shows_what_is_in_it_now(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::conflicted());
+    assert!(bench.drawn("ours-4"));
+    let file = "<<<<<<< HEAD\nshort\n=======\nother\n>>>>>>> main\n";
+    let file = hidegit_core::conflict::parse(file).unwrap();
+    let loaded = Box::new(Ok(("src/lanes.rs".into(), file)));
+    let model = bench.model.clone();
+    bench.cx.update(|window, cx| {
+        let message = Message::Repo(0, RepoMessage::ConflictFileLoaded(loaded));
+        model.update(cx, |model, cx| model.send(message, window, cx));
+    });
+    bench.cx.run_until_parked();
+    assert!(bench.drawn("ours-0") && !bench.drawn("ours-4"));
+}
+
+#[gpui::test]
 fn only_what_replays_a_commit_explains_the_sides(cx: &mut TestAppContext) {
     let mut merging = bench(cx, sample::conflicted());
     assert!(!merging.drawn("resolver-note"));
@@ -398,14 +437,15 @@ fn a_long_side_is_only_drawn_where_it_is_seen(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     assert!(bench.drawn("ours-0") && !bench.drawn("ours-60"));
     let pane = bench.cx.debug_bounds("pane-ours").unwrap();
-    let at = point(pane.center().x, pane.center().y);
-    bench.cx.simulate_event(gpui::ScrollEvent {
-        position: at,
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1200.))),
-        ..Default::default()
-    });
-    bench.cx.run_until_parked();
-    assert!(!bench.drawn("ours-0") && bench.drawn("ours-60"));
+    for by in [100., 1200.] {
+        bench.cx.simulate_event(gpui::ScrollEvent {
+            position: pane.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..Default::default()
+        });
+        bench.cx.run_until_parked();
+    }
+    assert!(!bench.drawn("ours-0") && bench.drawn("ours-66"));
 
     // Another conflict starts from its top.
     let file = hidegit_core::conflict::parse(&marked.replace("line", "row")).unwrap();

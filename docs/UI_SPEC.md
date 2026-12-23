@@ -630,6 +630,8 @@ hideGit with a rebase.
 Rules:
 
 - Per-conflict resolution, not per-file. Files with many conflicts are the common hard case.
+- Both sides show up to two lines of the file before and after the conflict, fainter than it, to say where it is. The
+  lines of the conflict have a bar at their left. A long line goes on below, as in the result.
 - The result is directly editable — resolution is not limited to the three preset choices.
 - **Taking a side goes on to the next conflict without a decision**, and from the last of them to one further up. The
   keyboard stays on the button, so a whole file can be decided without the pointer. With none left it stays, and
