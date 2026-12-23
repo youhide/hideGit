@@ -190,8 +190,9 @@ impl Layers {
         let count = search.results.hits.len();
         let standing = standing(search, text);
 
-        let marked = search.results.hits.get(search.selected);
-        let marked = marked.map(|hit| heard("hit-marked", hit_heard(hit, text)));
+        let marked = search
+            .marked()
+            .map(|hit| heard("hit-marked", hit_heard(hit, text)));
         let hits = (count > 0).then(|| {
             uniform_list(
                 "search-list",
@@ -241,7 +242,7 @@ impl Layers {
         let hit = search.results.hits.get(at)?;
         let commit = &hit.commit;
         let id = commit.id;
-        let chosen = at == search.selected;
+        let chosen = at == search.selected && search.marked().is_some();
         let small = |width: f32| {
             div()
                 .flex_none()

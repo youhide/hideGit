@@ -22,7 +22,7 @@ use hidegit_core::model::{
 };
 use hidegit_core::ops::{
     BlameLine, CancelToken, ProgressUpdate, RebaseAction, RebasePlan, RebasePreview, RebaseStep,
-    SearchResults, StartPoint,
+    SearchHit, SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
 use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
@@ -1022,7 +1022,7 @@ pub struct CommandPalette {
 pub struct Search {
     pub query: String,
     pub results: SearchResults,
-    /// A search is in flight for a query that is not `query` any more.
+    /// `query` has no answer yet: `results` are those of an earlier one.
     ///
     /// Shown as a quiet marker rather than a spinner: on most repositories the
     /// walk finishes between keystrokes, and a spinner that flashes on every
@@ -1042,8 +1042,14 @@ impl Search {
         self.selected = (self.selected as i32 + delta).clamp(0, last) as usize;
     }
 
+    /// The one `Enter` would go to. None while the list is of an earlier query.
+    pub fn marked(&self) -> Option<&SearchHit> {
+        let hit = self.results.hits.get(self.selected);
+        hit.filter(|_| !self.running)
+    }
+
     pub fn selected_commit(&self) -> Option<ObjectId> {
-        self.results.hits.get(self.selected).map(|h| h.commit.id)
+        self.marked().map(|h| h.commit.id)
     }
 }
 

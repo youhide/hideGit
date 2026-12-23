@@ -532,6 +532,10 @@ marked, so `Enter` alone does nothing: a list one of whose items may be "Delete"
 Destructive items are distinguishable by colour *and* by a sign. What a commit offers, and what a branch
 dropped on another offers, are menus too.
 
+A **finder** is the command palette or the commit search: a field over the list of what it finds. The search says
+that it is looking from the first letter. What an earlier word found stays in the list until then and is marked no
+longer, so `Enter` goes to nothing that was not asked for.
+
 A **prompt** is a modal that collects text before acting — a branch name, a remote's URL, a stash
 message. It is a sibling of the confirmation rather than a variant of it, because a confirmation's
 action is fixed and an action that depends on what the user types cannot be. `Esc` dismisses, `Enter`

@@ -2667,6 +2667,10 @@ impl Hidegit {
                     return Task::none();
                 }
 
+                // From here on what is listed answers another question, also while
+                // nothing walks yet.
+                search.running = true;
+
                 // Not searched here. Searching walks the entire history, and a
                 // ten-letter word typed at speed is one request for results, not
                 // ten — the stale-result guard on `SearchFinished` stopped the
@@ -2689,7 +2693,6 @@ impl Hidegit {
                     return Task::none();
                 }
 
-                search.running = true;
                 let backend = Arc::clone(&repo.backend);
                 let answered = query.clone();
                 blocking(move || {
@@ -6911,21 +6914,36 @@ mod tests {
     }
 
     #[test]
-    fn typing_does_not_search_on_every_letter() {
-        // A search walks the entire history. Typing a ten-letter word used to
-        // order ten walks: the guard on `SearchFinished` stopped the older
-        // answers from landing, but every one of those walks still ran.
+    fn what_was_found_before_is_no_answer_to_what_is_typed_now() {
         let mut app = app_searching();
+        let found = |query: &str| {
+            let hit = hidegit_core::ops::SearchHit {
+                commit: commits(1).remove(0),
+                field: hidegit_core::ops::SearchField::Summary,
+            };
+            let results = hidegit_core::ops::SearchResults {
+                hits: vec![hit],
+                truncated: false,
+            };
+            let query = query.to_owned();
+            let results = Box::new(Ok(results));
+            Message::Repo(0, RepoMessage::SearchFinished { query, results })
+        };
+        let enter = || Message::Repo(0, RepoMessage::SearchStepped(0));
 
-        for query in ["p", "pa", "par"] {
-            let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged(query.into())));
-            assert!(
-                !search_of(&app).running,
-                "typing {query:?} started a search rather than a timer"
-            );
-        }
+        // From the first letter, before anything has been looked at.
+        let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged("p".into())));
+        assert!(search_of(&app).running);
+        let _ = app.update(found("p"));
+        assert!(!search_of(&app).running);
 
-        assert_eq!(search_of(&app).query, "par");
+        let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged("pa".into())));
+        assert!(search_of(&app).running);
+        assert_eq!(search_of(&app).results.hits.len(), 1, "it does not blink");
+        assert!(app.update(enter()).into_stream().is_none());
+
+        let _ = app.update(found("pa"));
+        assert!(app.update(enter()).into_stream().is_some());
     }
 
     #[test]
@@ -6937,22 +6955,22 @@ mod tests {
         let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged("p".into())));
         let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged("par".into())));
 
-        let _ = app.update(Message::Repo(
+        let walk = app.update(Message::Repo(
             0,
             RepoMessage::SearchDebounceElapsed("p".into()),
         ));
         assert!(
-            !search_of(&app).running,
+            walk.into_stream().is_none(),
             "a timer for an abandoned query started a walk"
         );
 
         // The one that still describes the box does run.
-        let _ = app.update(Message::Repo(
+        let walk = app.update(Message::Repo(
             0,
             RepoMessage::SearchDebounceElapsed("par".into()),
         ));
         assert!(
-            search_of(&app).running,
+            walk.into_stream().is_some(),
             "the query actually in the box has to be searched for"
         );
     }
