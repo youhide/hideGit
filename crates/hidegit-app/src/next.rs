@@ -147,6 +147,19 @@ impl Suggestion {
         found.truncate(MOST_SUGGESTIONS);
         found
     }
+
+    /// Whether it does what the bar's sync cell does, which waits for what runs.
+    pub fn is_sync(&self) -> bool {
+        matches!(self, Self::Publish | Self::Pull { .. } | Self::Push { .. })
+    }
+}
+
+/// What runs in `repo` now, by its name. Until it is over nothing is synced beside it.
+pub fn under_way(repo: &OpenRepo) -> Option<&str> {
+    let pending = repo.pending.as_ref();
+    pending
+        .map(|operation| operation.label.as_str())
+        .or(repo.working.as_deref())
 }
 
 /// The branch checked out, and the one a pull request from it would go into.

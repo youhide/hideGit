@@ -170,7 +170,7 @@ settings. On Windows and Linux the [menus](#menu-bar) are in a button at its sta
 **A repository in the middle of something** — a merge, a rebase, a cherry-pick — has a banner across the
 window with Continue, Skip and Abort. It cannot be dismissed, because the repository genuinely is in that
 state and hiding it is how people lose work. Continue is off, with the reason, while there are conflicts. A merge
-has nothing to skip.
+has nothing to skip. While Git is at one of the three, all of them are off.
 Bisecting is named and not driven.
 
 **Opening or cloning a repository** has a banner in the same place, also when no other is open. It names the repository and the step — *"Counting commits…
@@ -410,7 +410,8 @@ checkbox above them all does the same for every file shown, which with a filter 
 
 **With nothing to commit, the window says so and suggests what applies**, at most four things: publish,
 pull or push the branch, open a pull request from it, or review one that awaits you. Under them are the ways
-to open the repository elsewhere.
+to open the repository elsewhere. While something runs in the repository, that is said in place of the button that would
+publish, pull or push.
 
 ## History
 

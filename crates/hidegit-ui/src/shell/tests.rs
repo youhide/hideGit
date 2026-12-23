@@ -111,6 +111,15 @@ fn with_nothing_to_commit_it_says_what_to_do_next(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_runs_is_said_in_place_of_the_button_that_would_do_nothing(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].working = Some("Rebasing onto main".to_owned());
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("suggestion-running"));
+    assert!(!bench.drawn("suggestion-0"));
+}
+
+#[gpui::test]
 fn the_repository_opens_in_what_is_installed(cx: &mut TestAppContext) {
     let mut bench = bench(cx, sample::repository());
     for (button, kind) in [
@@ -162,6 +171,18 @@ fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
             "{button}"
         );
     }
+}
+
+#[gpui::test]
+fn a_rebase_that_goes_on_is_not_told_to_twice(cx: &mut TestAppContext) {
+    let mut state = sample::repository();
+    state.app.repos[0].state = RepoState::Rebasing;
+    state.app.repos[0].working = Some("Going on with the rebase".to_owned());
+    let mut bench = bench(cx, state);
+    for button in ["banner-abort", "banner-skip", "banner-continue"] {
+        bench.click(button);
+    }
+    assert!(bench.sent().is_empty());
 }
 
 #[gpui::test]

@@ -12,7 +12,7 @@ use hidegit_app::changes::ChangedFile;
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
-use hidegit_app::next::{Suggestion, Sync};
+use hidegit_app::next::{Suggestion, Sync, under_way};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_app::workspaces::folder_name;
 use hidegit_app::workspaces::tasks::TaskMessage;
@@ -24,7 +24,7 @@ use crate::branches::new_pull_request;
 use crate::changes::Changes;
 use crate::chrome;
 use crate::components::{
-    Accessible as _, Button, IconButton, Reads as _, Segmented, prose, spoken,
+    Accessible as _, Button, Cut, IconButton, Reads as _, Segmented, prose, spoken,
 };
 use crate::detail::Detail;
 use crate::diff::DiffView;
@@ -398,6 +398,22 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(at, suggestion)| {
+                let running = under_way(repo).filter(|_| suggestion.is_sync());
+                let running = running.map(|what| {
+                    div()
+                        .debug_selector(|| "suggestion-running".into())
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .child(motion::spinner(px(14.), theme.accent))
+                        .child(
+                            Cut::new("suggestion-running", what.to_owned())
+                                .max_w(px(200.))
+                                .text_xs()
+                                .text_color(theme.muted),
+                        )
+                });
                 let card = Card::of(suggestion, index, repo, text);
                 let act = self.sends(card.message);
                 let button =
@@ -434,7 +450,11 @@ impl Shell {
                             ),
                     )
                     // The first is the strongest, and the only one filled.
-                    .child(if at == 0 { button.primary() } else { button })
+                    .child(match running {
+                        Some(running) => running.into_any_element(),
+                        None if at == 0 => button.primary().into_any_element(),
+                        None => button.into_any_element(),
+                    })
             })
             .collect();
         div()
@@ -511,7 +531,10 @@ impl Shell {
                 index,
                 RepoMessage::SequenceControlRequested(control),
             ));
-            Button::new(id, text.get(key).to_owned()).on_click(move |_, window, cx| act(window, cx))
+            // One of them is on its way already.
+            Button::new(id, text.get(key).to_owned())
+                .disabled(repo.working.is_some())
+                .on_click(move |_, window, cx| act(window, cx))
         };
         let buttons = (!bisecting).then(|| {
             div()
@@ -534,7 +557,7 @@ impl Shell {
                         SequenceControl::Continue,
                     )
                     .primary()
-                    .disabled(conflicts > 0),
+                    .disabled(conflicts > 0 || repo.working.is_some()),
                 )
         });
         Some(
