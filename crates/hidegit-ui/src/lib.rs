@@ -55,6 +55,8 @@ pub mod pull_request;
 pub mod resolver;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod screens;
 mod scroll;
 pub mod shell;
 mod task;
