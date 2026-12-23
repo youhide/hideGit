@@ -314,6 +314,56 @@ fn a_panel_fits_in_a_small_window(cx: &mut TestAppContext) {
     }
 }
 
+/// As small as the window can be made.
+const SMALLEST: (f32, f32) = (900., 560.);
+
+/// Every layer that draws a card. A menu finds its own place.
+const CARDS: [Layer; 13] = [
+    Layer::Question,
+    Layer::DeviceCode,
+    Layer::Confirmation,
+    Layer::Prompt,
+    Layer::Gather,
+    Layer::CloneAll,
+    Layer::BeginTask,
+    Layer::CommitAll,
+    Layer::Propose,
+    Layer::Plan,
+    Layer::Search,
+    Layer::Palette,
+    Layer::Shortcuts,
+];
+
+#[gpui::test]
+fn every_layer_fits_in_the_smallest_window(cx: &mut TestAppContext) {
+    let mut seen = Vec::new();
+    for (name, state, _) in crate::screens::all() {
+        let Some(layer) = Layer::top(&state).filter(|layer| CARDS.contains(layer)) else {
+            continue;
+        };
+        seen.push(layer);
+        let bench = bench(cx, state);
+        bench
+            .cx
+            .simulate_resize(gpui::size(px(SMALLEST.0), px(SMALLEST.1)));
+        bench.cx.run_until_parked();
+        let card = bench.cx.debug_bounds("layer-card").unwrap();
+        let room = px(16.)..=px(SMALLEST.1 - 16.);
+        assert!(
+            room.contains(&card.top()) && room.contains(&card.bottom()),
+            "{name}: {card:?}"
+        );
+        for button in ["layer-cancel", "layer-close", "layer-confirm"] {
+            if let Some(button) = bench.cx.debug_bounds(button) {
+                assert!(button.bottom() < card.bottom(), "{name}: {button:?}");
+            }
+        }
+    }
+    for layer in CARDS {
+        assert!(seen.contains(&layer), "no screen has {layer:?}");
+    }
+}
+
 #[gpui::test]
 fn a_found_commit_is_gone_to_by_keyboard_or_pointer(cx: &mut TestAppContext) {
     let ids: Vec<_> = commits(30).iter().map(|commit| commit.id).collect();

@@ -629,7 +629,8 @@ impl Layers {
             .debug_selector(|| "layer-card".into())
             .w(px(width))
             .max_w_full()
-            // A small window scrolls the list in it, not the card out of view.
+            // A small window scrolls the list in it, not the card out of view. This is a
+            // part of what the card is in, which has to have a height for it.
             .max_h_full()
             .flex()
             .flex_col()
@@ -662,9 +663,16 @@ impl Layers {
             .aria_label(title.to_owned())
             // Until a control in it has the keyboard, it is what the title says.
             .aria_active_descendant()
-            .child(heading(title))
+            .child(div().flex_none().child(heading(title)))
             .child(body)
-            .child(div().flex().justify_end().gap_2().child(buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .gap_2()
+                    .child(buttons),
+            )
             .into_any_element()
     }
 
@@ -672,7 +680,10 @@ impl Layers {
         let theme = cx.theme();
         let app = &self.model.read(cx).state().app;
         let asked = app.confirming.as_ref()?;
-        let body = spoken("dialog-body", asked.body.clone()).text_color(theme.muted);
+        let body = spoken("dialog-body", asked.body.clone())
+            .min_h_0()
+            .overflow_y_scroll()
+            .text_color(theme.muted);
         let buttons = div()
             .flex()
             .gap_2()
@@ -1016,18 +1027,14 @@ impl Render for Layers {
                     )
                 })
                 .bg(gpui::black().opacity(if panel { 0.25 } else { 0.4 }))
-                .flex()
-                .justify_center()
                 .p_4()
-                .map(|element| {
-                    if panel {
-                        element.items_start().pt(px(60.))
-                    } else {
-                        element.items_center()
-                    }
-                })
+                .when(panel, |element| element.pt(px(60.)))
                 .children(card.map(|card| {
-                    let whole = div().max_w_full().max_h_full().flex().justify_center();
+                    let whole = div().size_full().flex().justify_center();
+                    let whole = match panel {
+                        true => whole.items_start(),
+                        false => whole.items_center(),
+                    };
                     motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
                 })),
         )

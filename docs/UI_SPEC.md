@@ -493,6 +493,7 @@ Subject and description are separate fields; `Enter` in the subject commits, as 
 
 A question, a prompt, a menu or a panel that finds something. The topmost one has the keyboard, `Tab` stays
 inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing.
+No card is higher than the window. In a low one the list in it gets shorter, and its title and its buttons stay.
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
 This cannot be undone."* — never a generic "are you sure?". Its accept button carries the verb
