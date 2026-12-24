@@ -363,207 +363,6 @@ pub fn save<T: Serialize>(path: &Path, value: &T) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_file_produces_defaults_rather_than_a_failure() {
-        let config: Config = load(Path::new("/definitely/not/here/config.toml"));
-        assert_eq!(config.theme.name, "system");
-        assert!(config.window.remember_geometry);
-    }
-
-    #[test]
-    fn a_corrupt_file_produces_defaults_rather_than_a_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "this is not [ valid toml").unwrap();
-
-        let config: Config = load(&path);
-        assert_eq!(config.theme.name, "system");
-    }
-
-    #[test]
-    fn alert_preferences_default_to_the_table_in_the_spec() {
-        let config: Config = load(Path::new("/definitely/not/here/config.toml"));
-
-        assert!(config.alerts.enabled);
-        assert!(config.alerts.events.checks_failed);
-        assert!(
-            !config.alerts.events.checks_passed,
-            "the one event that fires when nothing needs doing"
-        );
-    }
-
-    #[test]
-    fn one_alert_setting_can_be_changed_without_restating_the_rest() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[alerts.quiet_hours]\nenabled = true\nfrom = 21\n").unwrap();
-
-        let config: Config = load(&path);
-        assert!(config.alerts.quiet_hours.enabled);
-        assert_eq!(config.alerts.quiet_hours.from, 21);
-        assert_eq!(config.alerts.quiet_hours.to, 8, "the default end");
-        assert!(
-            config.alerts.events.checks_failed,
-            "and the rest are untouched"
-        );
-    }
-
-    #[test]
-    fn a_partially_valid_file_keeps_what_it_can() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[window]\nremember_geometry = false\n").unwrap();
-
-        let config: Config = load(&path);
-        assert!(!config.window.remember_geometry);
-        assert_eq!(
-            config.theme.name, "system",
-            "an absent section falls back to its default"
-        );
-    }
-
-    #[test]
-    fn a_write_leaves_no_staging_file_behind() {
-        // The rename is what makes the write atomic; a staging file still on
-        // disk afterwards would mean it did not happen.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-
-        save(&path, &State::default());
-
-        assert!(path.exists(), "the state file was written");
-        assert!(
-            !path.with_extension("toml.new").exists(),
-            "the staging file was renamed, not left behind"
-        );
-        let entries: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(entries.len(), 1, "exactly one file, got {entries:?}");
-    }
-
-    #[test]
-    fn a_replaced_file_is_never_seen_half_written() {
-        // The property the rename buys: a reader either sees the whole old file
-        // or the whole new one. Checked by replacing a long file with a short
-        // one — a truncating write is exactly where a tail of the old content
-        // would survive.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-
-        let crowded = State {
-            recents: (0..10)
-                .map(|i| RecentRepository {
-                    path: PathBuf::from(format!("/a/very/long/path/number/{i}")),
-                })
-                .collect(),
-            ..State::default()
-        };
-        save(&path, &crowded);
-        assert_eq!(load::<State>(&path).recents.len(), 10);
-
-        save(&path, &State::default());
-
-        let after: State = load(&path);
-        assert!(
-            after.recents.is_empty(),
-            "the shorter file replaced the longer one whole, got {:?}",
-            after.recents
-        );
-    }
-
-    #[test]
-    fn state_round_trips_through_toml() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-
-        let state = State {
-            window: Geometry {
-                width: 1200.0,
-                height: 800.0,
-                x: Some(40.0),
-                y: Some(60.0),
-                display: None,
-            },
-            recents: vec![RecentRepository {
-                path: PathBuf::from("/src/hideGit"),
-            }],
-            announced_panic: None,
-            announced_update: None,
-            last_update_check: None,
-            panes: Panes {
-                sidebar: 310.0,
-                files: 240.0,
-                wide_history: true,
-                ..Panes::default()
-            },
-        };
-        save(&path, &state);
-
-        let read: State = load(&path);
-        assert_eq!(read.window.width, 1200.0);
-        assert_eq!(read.recents.len(), 1);
-        assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
-        assert!(hidegit_app::layout::Layout::from(read.panes).wide_history());
-        assert_eq!(
-            read.panes.sidebar, 310.0,
-            "a dragged divider survives a restart"
-        );
-    }
-
-    #[test]
-    fn a_state_file_from_before_the_dividers_existed_still_loads() {
-        // `deny_unknown_fields` cuts both ways: a *missing* table has to be
-        // fine, or the first run after an upgrade loses the whole session —
-        // recents, window position and all — over a section nobody wrote yet.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-        std::fs::write(&path, "[window]\nwidth = 1200.0\nheight = 800.0\n").unwrap();
-
-        let read: State = load(&path);
-
-        assert_eq!(read.window.width, 1200.0);
-        assert_eq!(read.panes.sidebar, hidegit_app::layout::Layout::SIDEBAR);
-    }
-
-    #[test]
-    fn a_state_file_with_the_divider_that_is_gone_still_loads() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.toml");
-        let written = "[panes]\nsidebar = 310.0\ndetail = 0.55\nfiles = 240.0\n";
-        std::fs::write(&path, written).unwrap();
-
-        let read: State = load(&path);
-        assert_eq!(read.panes.sidebar, 310.0);
-
-        save(&path, &read);
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(!written.contains("detail"), "{written}");
-    }
-
-    #[test]
-    fn an_absurd_geometry_is_clamped_to_something_usable() {
-        let geometry = Geometry {
-            width: 3.0,
-            height: -100.0,
-            x: Some(-999_999.0),
-            y: Some(f32::NAN),
-            display: None,
-        }
-        .sanitised();
-
-        assert_eq!(geometry.width, 640.0);
-        assert_eq!(geometry.height, 400.0);
-        assert_eq!(geometry.x, None, "a position off any monitor is discarded");
-        assert_eq!(geometry.y, None);
-    }
-}
-
 /// Writes the settings a user can change from the interface, **keeping the rest
 /// of the file exactly as they wrote it**.
 ///
@@ -1089,5 +888,206 @@ mod settings_tests {
             matches!(outcome, Err(SaveError::Unwritable(_))),
             "got {outcome:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_file_produces_defaults_rather_than_a_failure() {
+        let config: Config = load(Path::new("/definitely/not/here/config.toml"));
+        assert_eq!(config.theme.name, "system");
+        assert!(config.window.remember_geometry);
+    }
+
+    #[test]
+    fn a_corrupt_file_produces_defaults_rather_than_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "this is not [ valid toml").unwrap();
+
+        let config: Config = load(&path);
+        assert_eq!(config.theme.name, "system");
+    }
+
+    #[test]
+    fn alert_preferences_default_to_the_table_in_the_spec() {
+        let config: Config = load(Path::new("/definitely/not/here/config.toml"));
+
+        assert!(config.alerts.enabled);
+        assert!(config.alerts.events.checks_failed);
+        assert!(
+            !config.alerts.events.checks_passed,
+            "the one event that fires when nothing needs doing"
+        );
+    }
+
+    #[test]
+    fn one_alert_setting_can_be_changed_without_restating_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[alerts.quiet_hours]\nenabled = true\nfrom = 21\n").unwrap();
+
+        let config: Config = load(&path);
+        assert!(config.alerts.quiet_hours.enabled);
+        assert_eq!(config.alerts.quiet_hours.from, 21);
+        assert_eq!(config.alerts.quiet_hours.to, 8, "the default end");
+        assert!(
+            config.alerts.events.checks_failed,
+            "and the rest are untouched"
+        );
+    }
+
+    #[test]
+    fn a_partially_valid_file_keeps_what_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[window]\nremember_geometry = false\n").unwrap();
+
+        let config: Config = load(&path);
+        assert!(!config.window.remember_geometry);
+        assert_eq!(
+            config.theme.name, "system",
+            "an absent section falls back to its default"
+        );
+    }
+
+    #[test]
+    fn a_write_leaves_no_staging_file_behind() {
+        // The rename is what makes the write atomic; a staging file still on
+        // disk afterwards would mean it did not happen.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+
+        save(&path, &State::default());
+
+        assert!(path.exists(), "the state file was written");
+        assert!(
+            !path.with_extension("toml.new").exists(),
+            "the staging file was renamed, not left behind"
+        );
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "exactly one file, got {entries:?}");
+    }
+
+    #[test]
+    fn a_replaced_file_is_never_seen_half_written() {
+        // The property the rename buys: a reader either sees the whole old file
+        // or the whole new one. Checked by replacing a long file with a short
+        // one — a truncating write is exactly where a tail of the old content
+        // would survive.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+
+        let crowded = State {
+            recents: (0..10)
+                .map(|i| RecentRepository {
+                    path: PathBuf::from(format!("/a/very/long/path/number/{i}")),
+                })
+                .collect(),
+            ..State::default()
+        };
+        save(&path, &crowded);
+        assert_eq!(load::<State>(&path).recents.len(), 10);
+
+        save(&path, &State::default());
+
+        let after: State = load(&path);
+        assert!(
+            after.recents.is_empty(),
+            "the shorter file replaced the longer one whole, got {:?}",
+            after.recents
+        );
+    }
+
+    #[test]
+    fn state_round_trips_through_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+
+        let state = State {
+            window: Geometry {
+                width: 1200.0,
+                height: 800.0,
+                x: Some(40.0),
+                y: Some(60.0),
+                display: None,
+            },
+            recents: vec![RecentRepository {
+                path: PathBuf::from("/src/hideGit"),
+            }],
+            announced_panic: None,
+            announced_update: None,
+            last_update_check: None,
+            panes: Panes {
+                sidebar: 310.0,
+                files: 240.0,
+                wide_history: true,
+                ..Panes::default()
+            },
+        };
+        save(&path, &state);
+
+        let read: State = load(&path);
+        assert_eq!(read.window.width, 1200.0);
+        assert_eq!(read.recents.len(), 1);
+        assert_eq!(read.recents[0].path, PathBuf::from("/src/hideGit"));
+        assert!(hidegit_app::layout::Layout::from(read.panes).wide_history());
+        assert_eq!(
+            read.panes.sidebar, 310.0,
+            "a dragged divider survives a restart"
+        );
+    }
+
+    #[test]
+    fn a_state_file_from_before_the_dividers_existed_still_loads() {
+        // `deny_unknown_fields` cuts both ways: a *missing* table has to be
+        // fine, or the first run after an upgrade loses the whole session —
+        // recents, window position and all — over a section nobody wrote yet.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        std::fs::write(&path, "[window]\nwidth = 1200.0\nheight = 800.0\n").unwrap();
+
+        let read: State = load(&path);
+
+        assert_eq!(read.window.width, 1200.0);
+        assert_eq!(read.panes.sidebar, hidegit_app::layout::Layout::SIDEBAR);
+    }
+
+    #[test]
+    fn a_state_file_with_the_divider_that_is_gone_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.toml");
+        let written = "[panes]\nsidebar = 310.0\ndetail = 0.55\nfiles = 240.0\n";
+        std::fs::write(&path, written).unwrap();
+
+        let read: State = load(&path);
+        assert_eq!(read.panes.sidebar, 310.0);
+
+        save(&path, &read);
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("detail"), "{written}");
+    }
+
+    #[test]
+    fn an_absurd_geometry_is_clamped_to_something_usable() {
+        let geometry = Geometry {
+            width: 3.0,
+            height: -100.0,
+            x: Some(-999_999.0),
+            y: Some(f32::NAN),
+            display: None,
+        }
+        .sanitised();
+
+        assert_eq!(geometry.width, 640.0);
+        assert_eq!(geometry.height, 400.0);
+        assert_eq!(geometry.x, None, "a position off any monitor is discarded");
+        assert_eq!(geometry.y, None);
     }
 }

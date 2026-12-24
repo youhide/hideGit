@@ -1251,20 +1251,6 @@ fn commands(text: &str) -> (String, Vec<Range<usize>>) {
     (plain, code)
 }
 
-#[cfg(test)]
-mod prose_tests {
-    use super::commands;
-
-    #[test]
-    fn a_command_loses_its_backticks_and_nothing_else_does() {
-        let (plain, code) = commands("Execução: `git fetch` or `ssh-add`.");
-        assert_eq!(plain, "Execução: git fetch or ssh-add.");
-        let found: Vec<_> = code.into_iter().map(|range| &plain[range]).collect();
-        assert_eq!(found, ["git fetch", "ssh-add"]);
-        assert_eq!(commands("one ` only"), ("one ` only".to_owned(), vec![]));
-    }
-}
-
 /// What appears when the pointer rests on something.
 #[derive(Debug)]
 pub struct Tooltip {
@@ -1305,5 +1291,19 @@ impl gpui::Render for Tooltip {
             .text_color(theme.text)
             .child(self.text.clone())
             .children(self.keys.clone().map(KeyChip::new))
+    }
+}
+
+#[cfg(test)]
+mod prose_tests {
+    use super::commands;
+
+    #[test]
+    fn a_command_loses_its_backticks_and_nothing_else_does() {
+        let (plain, code) = commands("Execução: `git fetch` or `ssh-add`.");
+        assert_eq!(plain, "Execução: git fetch or ssh-add.");
+        let found: Vec<_> = code.into_iter().map(|range| &plain[range]).collect();
+        assert_eq!(found, ["git fetch", "ssh-add"]);
+        assert_eq!(commands("one ` only"), ("one ` only".to_owned(), vec![]));
     }
 }
