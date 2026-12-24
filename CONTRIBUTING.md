@@ -124,7 +124,7 @@ See [assets/README.md](./assets/README.md) for what that produces and why each f
 |---|---|
 | `hidegit-core` | Unit tests against fixture repositories built by a test helper. Every `GitBackend` method has coverage, including the error paths. |
 | `hidegit-forge` | HTTP interactions mocked. No test may reach the network or require a real token. |
-| `hidegit-app` | State transitions and message handling, in the test module of the file they belong to — `app.rs` for `update`. States other tests start from go in `fixtures.rs`. |
+| `hidegit-app` | State transitions and message handling, in the test module of the file they belong to. Those of `update` are in `app/tests/`, by subject. States other tests start from go in `fixtures.rs`. |
 | `hidegit-ui` | A view's tests are beside it, in `<view>/tests.rs`, and press real keys and buttons through GPUI's test context. `bridge_tests.rs` runs the application with its streams. Rendering is not asserted pixel by pixel. |
 
 A test there starts from a state in `sample.rs`, finds what it presses by its `debug_selector`, and asserts on
