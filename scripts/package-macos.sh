@@ -51,6 +51,29 @@ notarize() {
         --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
 }
 
+# Apple's timestamp service fails now and then, and asking again is all that helps. What
+# `codesign` says is passed on each time, and any other error ends this at once.
+sign() {
+    local said pause status
+    said=$(mktemp)
+    for pause in 10 20 40 80 0; do
+        status=0
+        codesign --force --timestamp --sign "$identity" "$@" 2>"$said" || status=$?
+        cat "$said" >&2
+        if [[ $status == 0 || $pause == 0 ]] || ! grep -Eq \
+            'The timestamp service is not available|A timestamp was expected but was not found' "$said"; then
+            break
+        fi
+        echo "No timestamp from Apple: trying again in $pause seconds" >&2
+        sleep "$pause"
+    done
+    rm -f "$said"
+    return "$status"
+}
+# For the shells that `xargs` starts.
+export identity
+export -f sign
+
 if [[ -n $identity ]]; then
     echo "Signing with the Developer ID certificate"
     # The hardened runtime is what notarization asks for, of every program in
@@ -60,11 +83,10 @@ if [[ -n $identity ]]; then
         | sed -n 's/^\(.*\)|.*Mach-O.*/\1/p' | grep -v ' (for architecture ' > "$stage.programs"
     managed='/git-credential-manager$'
     grep -v "$managed" "$stage.programs" | tr '\n' '\0' | xargs -0 -n 20 -P 4 \
-        codesign --force --options runtime --timestamp --sign "$identity"
+        "$BASH" -c 'sign --options runtime "$@"' sign
     grep "$managed" "$stage.programs" | tr '\n' '\0' | xargs -0 \
-        codesign --force --options runtime --timestamp --sign "$identity" \
-        --entitlements packaging/macos/dotnet.entitlements
-    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+        "$BASH" -c 'sign --options runtime --entitlements packaging/macos/dotnet.entitlements "$@"' sign
+    sign --options runtime "$app"
 else
     echo "No Developer ID certificate: an ad-hoc signature"
     codesign --force --sign - --timestamp=none "$app"
@@ -90,7 +112,7 @@ size=$(($(du -sm "$stage" | cut -f 1) * 5 / 4 + 64))
 hdiutil create -volname hideGit -srcfolder "$stage" -size "${size}m" -ov -format ULMO "$dmg"
 
 if [[ -n $identity ]]; then
-    codesign --force --timestamp --sign "$identity" "$dmg"
+    sign "$dmg"
 fi
 if $notary; then
     notarize "$dmg"

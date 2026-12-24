@@ -41,6 +41,9 @@ NOTARY_ISSUER=00000000-0000-0000-0000-000000000000
 Neither the certificate nor the key is given to GitHub, and that is the reason the macOS build is not
 a job there.
 
+A signature carries a time from Apple's timestamp service, which fails now and then. The packaging script asks again
+four times, over two and a half minutes. Any other error of `codesign` ends the release at once.
+
 The tag and the manifest version have to agree. A mismatch fails the first job, before anything
 compiles, because the macOS bundle takes its `CFBundleShortVersionString` from the manifest and
 would otherwise ship a version string that contradicts its own download URL.
