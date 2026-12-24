@@ -950,6 +950,35 @@ fn the_button_of_a_heading_opens_its_menu_and_leaves_it_folded(cx: &mut TestAppC
     assert!(bench.drawn("menu-item-0"));
 }
 
+#[gpui::test]
+fn the_list_is_not_read_again_while_it_is_being_read(cx: &mut TestAppContext) {
+    fn not_installed() -> Hidegit {
+        let mut state = sample::pull_requests();
+        state.app.repos[0].prs.state = PrState::NotInstalled {
+            install_url: String::new(),
+        };
+        state
+    }
+    // Beside "New pull request" it is an icon, and first in the row it has its words.
+    let both: [(fn() -> Hidegit, _); 2] = [
+        (sample::pull_requests, "picker-action-1"),
+        (not_installed, "picker-action-0"),
+    ];
+    for (state, refresh) in both {
+        for is_busy in [true, false] {
+            let mut state = state();
+            state.app.repos[0].prs.asked.extend(is_busy.then_some(1));
+            let mut bench = bench(cx, state);
+            bench.click("bar-pull-requests");
+            bench.click(refresh);
+            assert!(bench.is_open());
+            let asks =
+                |one: &Message| matches!(one, Message::Repo(0, RepoMessage::PrsRefreshRequested));
+            assert_eq!(bench.sent().iter().any(asks), !is_busy);
+        }
+    }
+}
+
 /// Also where hideGit is not installed, or there would be no way back from there.
 #[gpui::test]
 fn in_a_fork_the_list_says_whose_it_is_and_goes_to_the_other(cx: &mut TestAppContext) {

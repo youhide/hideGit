@@ -267,6 +267,7 @@ pub struct Action {
     icon: Icon,
     small: bool,
     stays: bool,
+    busy: bool,
     on_choose: OnChoose,
 }
 
@@ -287,6 +288,7 @@ impl Action {
             icon,
             small: false,
             stays: false,
+            busy: false,
             on_choose: Rc::new(on_choose),
         }
     }
@@ -294,6 +296,12 @@ impl Action {
     /// Only the icon, with the label where the pointer rests.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// While what it asked for is under way. It keeps the focus, and does nothing.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -1188,9 +1196,13 @@ impl Render for Picker {
                         .children(actions.iter().enumerate().map(|(i, action)| {
                             let this = this.clone();
                             let (what, stays) = (action.on_choose.clone(), action.stays);
+                            let busy = action.busy;
                             let choose =
                                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                                     let what = what.clone();
+                                    if busy {
+                                        return;
+                                    }
                                     if stays {
                                         return what(window, cx);
                                     }
@@ -1198,10 +1210,12 @@ impl Render for Picker {
                                 };
                             let (id, label) = (("picker-action", i), action.label.clone());
                             if action.small {
-                                let button = IconButton::new(id, action.icon, label);
+                                let button = IconButton::new(id, action.icon, label).busy(busy);
                                 return button.on_click(choose).into_any_element();
                             }
                             let button = Button::new(id, label).icon(action.icon).full_width();
+                            // Switched off it would lose the focus, and the panel with it.
+                            let button = button.busy(busy).disabled(false);
                             // By what each has to say, where equal shares would cut it.
                             div()
                                 .flex_auto()

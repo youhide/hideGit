@@ -284,6 +284,7 @@ pub struct IconButton {
     disabled: bool,
     open: bool,
     danger: bool,
+    busy: bool,
     count: Option<SharedString>,
     on_click: Option<OnClick>,
     opens: Option<OnChange<Point<Pixels>>>,
@@ -298,6 +299,7 @@ impl IconButton {
             disabled: false,
             open: false,
             danger: false,
+            busy: false,
             count: None,
             on_click: None,
             opens: None,
@@ -307,6 +309,12 @@ impl IconButton {
     /// For what loses something: red under the pointer, and quiet until then.
     pub fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    /// While what it asked for is under way: a ring turns where its icon is.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -393,15 +401,16 @@ impl RenderOnce for IconButton {
                     })
             })
             .child(measured(place))
-            .child(
-                icon(self.icon, px(14.), theme.muted).group_hover(group, move |icon| {
+            .child(match self.busy {
+                true => motion::spinner(px(14.), theme.accent),
+                false => icon(self.icon, px(14.), theme.muted).group_hover(group, move |icon| {
                     icon.text_color(if self.danger {
                         theme.danger
                     } else {
                         theme.text
                     })
                 }),
-            )
+            })
             .children(self.count.map(Badge::new))
     }
 }

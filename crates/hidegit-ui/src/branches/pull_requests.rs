@@ -185,6 +185,7 @@ fn actions(repo: &OpenRepo, send: &Send, app: &App) -> Vec<Action> {
     }
     let refresh = send.to(RepoMessage::PrsRefreshRequested);
     let mut refresh = Action::new(Icon::Refresh, say("pr.refresh"), refresh).stays();
+    refresh = refresh.busy(!repo.prs.asked.is_empty());
     if !actions.is_empty() {
         refresh = refresh.small();
     }

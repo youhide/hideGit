@@ -799,7 +799,8 @@ the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARC
 A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign in, install, or a new
 pull request, which is offered once the branch is on the remote and has none open. Outside a fork it goes into `main`,
 `master`, `trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
-and who is signed in are beside it. The description is shown as it was written, Markdown and all; the page renders it.
+and who is signed in are beside it. A ring turns in place of the refresh icon while the list is read, and pressing it
+then does nothing. The description is shown as it was written, Markdown and all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee — because listing
 one you wrote *and* were assigned to under two headings would count it twice. Having already reviewed something
