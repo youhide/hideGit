@@ -3,9 +3,9 @@
 //! GNOME's does not on Wayland. macOS draws its own traffic lights.
 
 use gpui::{
-    App, ClickEvent, CursorStyle, Decorations, Div, ElementId, Hsla, IntoElement, MouseButton,
-    ResizeEdge, Role, SharedString, Stateful, Tiling, Window, WindowControlArea, deferred, div,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, Decorations, Div, ElementId, Hsla,
+    IntoElement, MouseButton, Pixels, ResizeEdge, Role, SharedString, Size, Stateful, Tiling,
+    Window, WindowBackgroundAppearance, WindowControlArea, deferred, div, prelude::*, px,
 };
 use hidegit_app::i18n::Catalogue;
 
@@ -21,10 +21,30 @@ pub const TRAFFIC_LIGHTS: f32 = 90.;
 const CAPTION_WIDTH: f32 = 46.;
 
 /// Over a dialog, and over a list that was opened from one.
-const PRIORITY: usize = crate::layers::PRIORITY + 3;
+const PRIORITY: usize = crate::layers::PRIORITY + 5;
 
-/// How far from an edge a press resizes the window.
-const RESIZE_MARGIN: f32 = 5.;
+/// What a window that draws its own frame has round it: its shadow, where a press resizes
+/// it. No more than that on a side that is at the edge of the display.
+const MARGIN: f32 = 12.;
+
+/// Of the upper corners. The lower ones are square, as GTK's are: what is in them is a
+/// list and a diff.
+const RADIUS: f32 = 10.;
+
+/// How much larger than what is in it a window is opened, for its shadow.
+pub const OUTSIDE: f32 = if cfg!(target_os = "linux") {
+    2. * MARGIN
+} else {
+    0.
+};
+
+/// What is behind the window, which the shadow is drawn on.
+pub fn background() -> WindowBackgroundAppearance {
+    match cfg!(target_os = "linux") {
+        true => WindowBackgroundAppearance::Transparent,
+        false => WindowBackgroundAppearance::Opaque,
+    }
+}
 
 /// Whether the window has to draw its whole frame, resize edges included.
 pub fn draws_frame(window: &Window) -> bool {
@@ -75,13 +95,21 @@ pub fn captions(window: &Window, theme: Theme, text: &Catalogue) -> Option<impl 
                 theme,
             ))
         })
-        .child(caption(
-            Caption::Close,
-            Icon::CaptionClose,
-            label("window.close"),
-            theme,
+        .child(rounded_right(
+            caption(
+                Caption::Close,
+                Icon::CaptionClose,
+                label("window.close"),
+                theme,
+            ),
+            window,
         ));
     Some(deferred(buttons).priority(PRIORITY))
+}
+
+/// The last button is in the corner.
+fn rounded_right(button: Stateful<Div>, window: &Window) -> Stateful<Div> {
+    rounded(button, window).rounded_tl_none()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,7 +193,7 @@ pub fn title_bar(
     theme: Theme,
     text: &Catalogue,
 ) -> impl IntoElement {
-    drag_area("title-bar", div())
+    rounded(drag_area("title-bar", div()), window)
         .debug_selector(|| "title-bar".into())
         .flex_none()
         .h(px(36.))
@@ -194,8 +222,43 @@ pub fn closing_bar(window: &Window, theme: Theme, text: &Catalogue) -> Option<im
         .flex();
     let bar = bar
         .child(drag_area("closing-bar", div().flex_1().h_full()))
-        .child(caption(Caption::Close, Icon::CaptionClose, close, theme));
+        .child(rounded_right(
+            caption(Caption::Close, Icon::CaptionClose, close, theme),
+            window,
+        ));
     Some(bar.debug_selector(|| "closing-bar".into()))
+}
+
+/// How large what is inside the frame is, which is the whole window where the system
+/// draws that.
+pub fn inside(window: &Window) -> Size<Pixels> {
+    let mut size = window.viewport_size();
+    if draws_frame(window) {
+        let free = free_sides(window);
+        let taken =
+            |one: bool, other: bool| px(MARGIN * f32::from(u8::from(one) + u8::from(other)));
+        size.width -= taken(free.left, free.right);
+        size.height -= taken(free.top, free.bottom);
+    }
+    size
+}
+
+/// Where the inside begins, from the left edge of the window.
+pub fn left(window: &Window) -> Pixels {
+    let is_free = draws_frame(window) && free_sides(window).left;
+    px(if is_free { MARGIN } else { 0. })
+}
+
+/// Rounds what is drawn into the upper corners of the window as the window is.
+pub fn rounded<E: Styled>(element: E, window: &Window) -> E {
+    if !draws_frame(window) {
+        return element;
+    }
+    let free = free_sides(window);
+    let radius = |is_free| px(if is_free { RADIUS } else { 0. });
+    element
+        .rounded_tl(radius(free.top && free.left))
+        .rounded_tr(radius(free.top && free.right))
 }
 
 /// Which sides of a window that draws its own frame are free: not at the edge of the
@@ -266,25 +329,25 @@ fn handles(free: Tiling) -> Vec<(&'static str, ResizeEdge, CursorStyle)> {
     .collect()
 }
 
-/// What a window that draws its own frame has round it: a line, so that it ends somewhere
-/// on a dark background, and the edges and corners that resize it. `None` where the
-/// system draws the frame.
-pub fn frame(window: &Window, theme: Theme) -> Option<impl IntoElement> {
+/// Puts `inside` in a frame of its own where the system draws none: a shadow, a line that
+/// it ends at on a dark background, and the edges and corners that resize it.
+pub fn framed(inside: impl IntoElement, window: &mut Window, theme: Theme) -> AnyElement {
     if !draws_frame(window) {
-        return None;
+        return inside.into_any_element();
     }
+    window.set_client_inset(px(MARGIN));
     let free = free_sides(window);
-    let line = div()
-        .absolute()
-        .inset_0()
+    let margin = px(MARGIN);
+    let line = rounded(div().absolute().inset_0(), window)
         .border_color(theme.divider)
         .when(free.top, |line| line.border_t_1())
         .when(free.left, |line| line.border_l_1())
         .when(free.right, |line| line.border_r_1())
         .when(free.bottom, |line| line.border_b_1());
+    let shadow = BoxShadow::new(px(0.), px(2.), gpui::black().opacity(0.45)).blur_radius(px(8.));
     let handles = handles(free).into_iter().map(|(id, edge, cursor)| {
-        let margin = px(RESIZE_MARGIN);
-        let corner = px(RESIZE_MARGIN * 2.);
+        // Those of the corners reach a little into the window.
+        let corner = margin + px(4.);
         let handle = div().id(id).absolute().cursor(cursor).on_mouse_down(
             MouseButton::Left,
             move |_, window, cx| {
@@ -303,7 +366,21 @@ pub fn frame(window: &Window, theme: Theme) -> Option<impl IntoElement> {
             ResizeEdge::BottomRight => handle.bottom_0().right_0().size(corner),
         }
     });
-    Some(div().absolute().inset_0().child(line).children(handles))
+    let body = rounded(div().relative().size_full(), window)
+        .shadow(vec![shadow])
+        .child(inside)
+        .child(line);
+    div()
+        .debug_selector(|| "frame".into())
+        .relative()
+        .size_full()
+        .when(free.top, |frame| frame.pt(margin))
+        .when(free.left, |frame| frame.pl(margin))
+        .when(free.right, |frame| frame.pr(margin))
+        .when(free.bottom, |frame| frame.pb(margin))
+        .child(body)
+        .children(handles)
+        .into_any_element()
 }
 
 #[cfg(test)]

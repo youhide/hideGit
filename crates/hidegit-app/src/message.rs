@@ -796,8 +796,8 @@ pub enum RepoMessage {
     /// Tagged because a cancelled operation's last report can arrive after the one
     /// that replaced it has started, and it must not redraw that banner.
     OperationProgress(u64, ProgressUpdate),
-    /// What is being done on this machine, or that it is over.
-    Working(Option<String>),
+    /// What is being done has taken long enough to say so, tagged with which it is.
+    WorkNoticed(u64),
     /// The operation ended, tagged with which one.
     OperationFinished(u64, Box<Result<OperationOutcome, UiError>>),
     /// The Cancel button on the progress banner.
@@ -833,6 +833,9 @@ pub enum RepoMessage {
     SearchStepped(i32),
     /// `Enter`, or a click: select the commit and close.
     SearchAccepted(ObjectId),
+
+    /// What `HEAD` was, in place of the history.
+    Reflog(crate::reflog::ReflogMessage),
 
     /// Open the blame view for a path, at the commit being shown.
     BlameRequested {

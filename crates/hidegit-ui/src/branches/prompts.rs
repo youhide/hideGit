@@ -5,28 +5,11 @@ use hidegit_app::state::{Prompt, PromptField, PromptKind};
 use hidegit_core::model::Remote;
 use hidegit_core::ops::StartPoint;
 
-/// A new branch, checked out once it is made.
-pub fn new_branch(from: StartPoint, text: &Catalogue) -> Prompt {
-    let place = place(&from, text);
-    Prompt {
-        kind: PromptKind::NewBranch {
-            from,
-            checkout: true,
-        },
-        title: text.get("branch.new").to_owned(),
-        confirm_label: text.get("branch.new.confirm").to_owned(),
-        fields: vec![PromptField::new(
-            text.fill("branch.new.name", &[("place", &place)]),
-            "feat/something",
-        )],
-    }
-}
-
 /// A new tag. An annotated one is an object with a message of its own, so which
 /// of the two it is gets decided before the question and not by whether the
 /// message was filled in.
 pub fn new_tag(at: StartPoint, annotated: bool, text: &Catalogue) -> Prompt {
-    let place = place(&at, text);
+    let place = Prompt::place(&at, text);
     let mut fields = vec![PromptField::new(
         text.fill("tag.new.name", &[("place", &place)]),
         "v1.0.0",
@@ -82,16 +65,5 @@ pub fn edit_remote(remote: &Remote, text: &Catalogue) -> Prompt {
         title: text.fill("remote.edit.title", &[("name", name)]),
         confirm_label: text.get("remote.edit.confirm").to_owned(),
         fields: vec![PromptField::prefilled("URL", remote.fetch_url.clone())],
-    }
-}
-
-fn place(at: &StartPoint, text: &Catalogue) -> String {
-    match at {
-        StartPoint::Head => text.get("branch.new.current-commit").to_owned(),
-        StartPoint::Commit(id) => id.short(7),
-        StartPoint::Ref(name) => name
-            .trim_start_matches("refs/heads/")
-            .trim_start_matches("refs/tags/")
-            .to_owned(),
     }
 }

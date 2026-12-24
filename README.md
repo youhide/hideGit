@@ -94,7 +94,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
   SSH key with a passphrase needs an agent there.
 - **What a screen reader gets is not complete.** A text field is read as a whole and not letter by letter, the
   lines of the graph are not described, and on Linux a button that is off sounds like one that is on.
-- **There is no list of the reflog, and no way to leave changes of whitespace out of a diff.**
+- **There is no way to leave changes of whitespace out of a diff.**
 - **The Windows build is not signed.**
 
 How to use it all is in [the guide](https://youhide.github.io/hideGit/docs/). The

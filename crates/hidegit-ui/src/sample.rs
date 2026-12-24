@@ -8,6 +8,7 @@ use hidegit_app::conflicts::{self, OnDisk, Whole};
 use hidegit_app::fixtures::{app_with_branches, change, commits};
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::preview::{self, Content, Preview};
+use hidegit_app::reflog::Reflog;
 use hidegit_app::state::{
     BlameView, DetailPane, Draft, GraphView, LastCommit, PrState, Resolver, Section, Selection,
     StagingRow,
@@ -15,8 +16,8 @@ use hidegit_app::state::{
 use hidegit_core::graph::{CHECKPOINT_INTERVAL, Checkpoints};
 use hidegit_core::model::{
     Branch, ChangeStatus, CommitDetail, Conflict, ConflictKind, Diff, DiffLine, DiffStats,
-    Divergence, FileDiff, FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, Remote,
-    RepoState, StashEntry, Tag, WorktreeStatus,
+    Divergence, FileDiff, FileDiffContent, Head, Hunk, LineKind, RefKind, RefName, ReflogEntry,
+    Remote, RepoState, Signature, StashEntry, Tag, WorktreeStatus,
 };
 use hidegit_core::ops::BlameLine;
 use hidegit_core::ops::{RebaseAction, RebasePreview};
@@ -570,6 +571,69 @@ pub fn history(count: usize) -> Hidegit {
         ..GraphView::default()
     };
     repo.graph.append(commits);
+    app
+}
+
+/// The reflog, after a reset that left two commits behind and one Git cleaned away.
+pub fn reflog(lost_only: bool) -> Hidegit {
+    let mut app = commit();
+    let now = OffsetDateTime::now_utc();
+    let repo = &mut app.app.repos[0];
+    let open = match &repo.selection {
+        Some(Selection::Commit(id)) => *id,
+        _ => unreachable!("a commit is open"),
+    };
+    let known = commits(24);
+    let entry = |index: usize, id, message: &str, summary: Option<&str>, is_lost| ReflogEntry {
+        index,
+        old_id: id,
+        new_id: id,
+        who: Signature {
+            name: "Ana Reis".to_owned(),
+            email: "ana@example.com".to_owned(),
+            time: now - time::Duration::minutes(3 + 41 * index as i64),
+        },
+        message: message.to_owned(),
+        summary: summary.map(str::to_owned),
+        is_lost,
+    };
+    let lanes = "feat(ui): keep the lanes in place while a page arrives";
+    let wip = "wip: try a shorter window of rows";
+    let base = "docs: what a boundary commit looks like";
+    let mut entries = vec![
+        entry(0, known[2].id, "reset: moving to HEAD~2", Some(base), false),
+        entry(1, open, &format!("commit: {lanes}"), Some(lanes), true),
+        entry(2, known[20].id, &format!("commit: {wip}"), Some(wip), true),
+        entry(
+            3,
+            known[2].id,
+            "checkout: moving from main to feature/graph",
+            Some(base),
+            false,
+        ),
+        entry(
+            4,
+            known[21].id,
+            "rebase (finish): returning to refs/heads/main",
+            None,
+            false,
+        ),
+    ];
+    entries.extend((5..24).map(|at| {
+        let summary = &known[at % 7].summary;
+        entry(
+            at,
+            known[at % 7].id,
+            &format!("commit: {summary}"),
+            Some(summary),
+            false,
+        )
+    }));
+    repo.reflog = Some(Reflog {
+        entries: Some(entries),
+        chosen: Some(1),
+        lost_only,
+    });
     app
 }
 

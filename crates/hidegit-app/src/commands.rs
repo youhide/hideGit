@@ -330,6 +330,13 @@ pub const COMMANDS: &[Command] = &[
         message: |front| repo(front, RepoMessage::SearchRequested),
     },
     Command {
+        id: "reflog",
+        title: "command.reflog",
+        section: "section.history",
+        chord: None,
+        message: |front| repo(front, crate::reflog::ReflogMessage::Requested.into()),
+    },
+    Command {
         id: "diff-mode",
         title: "command.diff-mode",
         section: "section.history",

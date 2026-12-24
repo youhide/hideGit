@@ -1183,7 +1183,7 @@ pub(crate) fn dropped(
         .absolute()
         .child(
             deferred(anchored().position(point(px(0.), px(0.))).child(ground))
-                .with_priority(crate::layers::PRIORITY + 1),
+                .with_priority(crate::layers::PRIORITY + 3),
         )
-        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 2))
+        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 4))
 }

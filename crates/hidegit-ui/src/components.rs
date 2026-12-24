@@ -75,6 +75,7 @@ pub struct Button {
     full_width: bool,
     compact: bool,
     copied: Option<SharedString>,
+    busy: bool,
     on_click: Option<OnClick>,
 }
 
@@ -89,6 +90,7 @@ impl Button {
             full_width: false,
             compact: false,
             copied: None,
+            busy: false,
             on_click: None,
         }
     }
@@ -117,6 +119,13 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// What it is for is under way. It turns where the icon is, and is not pressed again.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self.disabled |= busy;
         self
     }
 
@@ -204,7 +213,7 @@ impl RenderOnce for Button {
             .when(filled, |button| button.font_weight(FontWeight::SEMIBOLD))
             .when(self.full_width, |button| button.w_full().min_w_0())
             .off(self.disabled)
-            .when(self.disabled, |button| button.opacity(0.45))
+            .when(self.disabled && !self.busy, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)
                     .when(filled, |button| {
@@ -224,7 +233,10 @@ impl RenderOnce for Button {
             })
             // Its own words go on taking their room, so that nothing beside it moves.
             .text_color(if copied.is_some() { clear } else { ink })
-            .children(self.icon.map(|glyph| {
+            .when(self.busy, |button| {
+                button.child(motion::spinner(px(14.), ink).flex_none())
+            })
+            .children(self.icon.filter(|_| !self.busy).map(|glyph| {
                 let ink = if copied.is_some() { clear } else { ink };
                 icon(glyph, px(14.), ink).flex_none()
             }))

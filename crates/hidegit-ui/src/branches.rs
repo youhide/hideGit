@@ -23,7 +23,7 @@ use crate::picker::{Action, List, Row};
 mod prompts;
 mod pull_requests;
 
-pub use prompts::{add_remote, new_branch, stash as new_stash};
+pub use prompts::{add_remote, stash as new_stash};
 pub use pull_requests::new_pull_request;
 
 /// Which list is which, for whoever opens the selector on one of them.
@@ -79,7 +79,7 @@ pub fn lists(model: &Entity<Model>, index: usize, repo: &OpenRepo, app: &App) ->
             .actions(vec![Action::new(
                 Icon::Plus,
                 text.get("branch.new").to_owned(),
-                send.prompt(new_branch(StartPoint::Head, text)),
+                send.prompt(Prompt::new_branch(StartPoint::Head, text)),
             )]),
         pull_requests::list(repo, &send, app),
         list(
@@ -214,7 +214,7 @@ fn local(branch: &Branch, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row
             .item(
                 MenuItem::new(
                     say("branch.new-from-here"),
-                    send.prompt(new_branch(StartPoint::Ref(full.clone()), &text)),
+                    send.prompt(Prompt::new_branch(StartPoint::Ref(full.clone()), &text)),
                 )
                 .icon(Icon::Plus),
             )
@@ -359,7 +359,7 @@ fn tag(tag: &Tag, repo: &OpenRepo, send: &Send, text: &Catalogue) -> Row {
             .item(
                 MenuItem::new(
                     say("branch.new-from-here"),
-                    send.prompt(new_branch(StartPoint::Ref(full.clone()), &text)),
+                    send.prompt(Prompt::new_branch(StartPoint::Ref(full.clone()), &text)),
                 )
                 .icon(Icon::Plus),
             );

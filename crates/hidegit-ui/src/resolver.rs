@@ -605,7 +605,7 @@ impl Render for Resolver {
             .flex_col()
             .text_sm();
 
-        let across = f32::from(window.viewport_size().width) - app.layout.sidebar();
+        let across = f32::from(crate::chrome::inside(window).width) - app.layout.sidebar();
         let rule = |across: bool| {
             let line = div().flex_none().bg(theme.border);
             if across {

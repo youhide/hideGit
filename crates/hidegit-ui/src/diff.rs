@@ -1028,7 +1028,7 @@ fn meet(one: Row, other: Row) -> bool {
 /// once when the window or a divider changes it.
 pub(crate) fn room(state: &State, repo: &OpenRepo, window: &Window) -> f32 {
     let layout = &state.layout;
-    let window = f32::from(window.viewport_size().width);
+    let window = f32::from(crate::chrome::inside(window).width);
     let is_beside_files = matches!(repo.detail, DetailPane::Commit { .. });
     let files = if is_beside_files && state.overview_shown().is_none() {
         layout.files_in(window) + 1.

@@ -9,6 +9,7 @@ use gpui::{
 use hidegit_app::{Hidegit, Message, Task};
 use hidegit_forge::notify::{Desktop, Notifier as _};
 
+use crate::chrome::{self, OUTSIDE};
 use crate::model::{Keeper, Placement};
 use crate::shell::Shell;
 use crate::{Assets, Model, Theme, keys, menus};
@@ -110,7 +111,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
         let options = WindowOptions {
             display_id,
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.0), px(560.0))),
+            window_min_size: Some(size(px(900. + OUTSIDE), px(560. + OUTSIDE))),
             titlebar: Some(TitlebarOptions {
                 title: Some(app.title().into()),
                 appears_transparent: true,
@@ -121,6 +122,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some(APPLICATION_ID.into()),
             icon: icon(),
+            window_background: chrome::background(),
             ..WindowOptions::default()
         };
 

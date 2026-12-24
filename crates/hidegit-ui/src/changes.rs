@@ -15,6 +15,7 @@ use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
+use hidegit_app::working::Kind;
 use hidegit_core::IgnoreRule;
 use hidegit_core::model::{ChangeStatus, Discarded};
 
@@ -719,6 +720,12 @@ impl Changes {
             None
         };
 
+        let is_committing = repo.working().is_some_and(|work| work.kind == Kind::Commit);
+        let said = match is_committing {
+            true => text.get("operation.commit").to_owned(),
+            false => commit.label(text),
+        };
+
         // Often meant, and often not. It is for the person to know.
         let touched = repo.touched();
         let touched = (touched.len() > 1).then(|| {
@@ -781,10 +788,11 @@ impl Changes {
                     .reads("commit-blocked", text.get(key).to_owned())
             }))
             .child(
-                Button::new("commit", commit.label(text))
+                Button::new("commit", said)
                     .primary()
                     .full_width()
                     .disabled(!ready)
+                    .busy(is_committing)
                     .on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| this.commit(window, cx));
                     }),

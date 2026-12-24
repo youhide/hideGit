@@ -12,11 +12,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, CursorStyle, Entity, FontWeight, Hsla,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role,
-    ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px, relative,
+    ScrollEvent, SharedString, Subscription, UniformListScrollHandle, Window, canvas, div,
+    prelude::*, px, relative,
 };
 use hidegit_app::format::{relative_time, timestamp};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
+use hidegit_app::reflog::ReflogMessage;
 use hidegit_app::state::{OpenRepo, ROW_HEIGHT, Selection};
 use hidegit_core::model::{Commit, Head, ObjectId, RefKind, RefName};
 
@@ -27,6 +29,8 @@ use crate::icons::{Icon, icon};
 use crate::letters::{Letters, Style};
 use crate::model::Model;
 use crate::theme::{ActiveTheme, MONOSPACE, Theme};
+
+mod reflog;
 
 /// The bar, and the wider strip that answers for it: eight pixels are a target
 /// people miss, and missing it would select a commit.
@@ -64,6 +68,10 @@ pub struct History {
     /// Where the scrollbar's thumb is held, from its top.
     held: Option<f32>,
     areas: Entity<Areas>,
+    /// The list of the reflog, and the entry it was last scrolled to: its place in the
+    /// log and its row.
+    entries: UniformListScrollHandle,
+    followed: Option<(usize, usize)>,
     _model: Subscription,
 }
 
@@ -85,6 +93,8 @@ impl History {
             letters: Rc::default(),
             held: None,
             areas,
+            entries: UniformListScrollHandle::new(),
+            followed: None,
             _model: changed,
         }
     }
@@ -181,6 +191,16 @@ impl History {
                     }))
                     .child(icon(Icon::Search, px(14.), theme.muted))
                     .child(div().truncate().child(search)),
+            )
+            .child(
+                IconButton::new(
+                    "history-reflog",
+                    Icon::History,
+                    text.get("command.reflog").to_owned(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.send_repo(ReflogMessage::Requested.into(), window, cx);
+                })),
             )
             .child(
                 IconButton::new("history-widen", glyph, text.get(label).to_owned()).on_click(
@@ -713,7 +733,8 @@ fn selected(repo: &OpenRepo) -> Option<ObjectId> {
 }
 
 impl Render for History {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_in_view(cx);
         let theme = cx.theme();
         let app = &self.model.read(cx).state().app;
         let text = &app.text;
@@ -734,6 +755,10 @@ impl Render for History {
                     .child(text.get("history.none").to_owned()),
             );
         };
+
+        if repo.reflog.is_some() {
+            return frame.children(self.reflog(window, cx));
+        }
 
         let view = repo.listed();
         // Those of one area are a list: see `hidegit_app::areas`.

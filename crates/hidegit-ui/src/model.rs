@@ -17,7 +17,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
     AppContext as _, ClipboardItem, Context, FocusHandle, PathPromptOptions, Subscription,
-    WeakFocusHandle, Window,
+    WeakFocusHandle, Window, px,
 };
 use hidegit_app::running::Running;
 use hidegit_app::state::App;
@@ -388,10 +388,15 @@ impl Model {
 fn placement(window: &Window, cx: &gpui::App) -> Placement {
     // Of a window that fills the screen, where it goes back to.
     let bounds = window.window_bounds().get_bounds();
+    let outside = match crate::chrome::draws_frame(window) {
+        true => px(crate::chrome::OUTSIDE),
+        false => px(0.),
+    };
     let display = window.display(cx).and_then(|display| display.uuid().ok());
     Placement {
-        width: bounds.size.width.into(),
-        height: bounds.size.height.into(),
+        // With the shadow, which is part of it when it is opened again.
+        width: (bounds.size.width + outside).into(),
+        height: (bounds.size.height + outside).into(),
         origin: Some((bounds.origin.x.into(), bounds.origin.y.into())),
         display: display.map(|uuid| uuid.to_string()),
     }

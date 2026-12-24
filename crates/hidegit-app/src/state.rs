@@ -517,6 +517,35 @@ pub enum PromptKind {
 }
 
 impl Prompt {
+    /// Asks for the name of a new branch, checked out once it is made.
+    pub fn new_branch(from: StartPoint, text: &Catalogue) -> Self {
+        let place = Self::place(&from, text);
+        Self {
+            kind: PromptKind::NewBranch {
+                from,
+                checkout: true,
+            },
+            title: text.get("branch.new").to_owned(),
+            confirm_label: text.get("branch.new.confirm").to_owned(),
+            fields: vec![PromptField::new(
+                text.fill("branch.new.name", &[("place", &place)]),
+                "feat/something",
+            )],
+        }
+    }
+
+    /// Where something new begins, for a sentence.
+    pub fn place(at: &StartPoint, text: &Catalogue) -> String {
+        match at {
+            StartPoint::Head => text.get("branch.new.current-commit").to_owned(),
+            StartPoint::Commit(id) => id.short(7),
+            StartPoint::Ref(name) => name
+                .trim_start_matches("refs/heads/")
+                .trim_start_matches("refs/tags/")
+                .to_owned(),
+        }
+    }
+
     /// The first field's value, trimmed. `None` when it is empty.
     ///
     /// Trimmed because a branch name with a trailing space is a name Git will
@@ -607,6 +636,10 @@ impl Reading {
     pub fn begin(&mut self) -> bool {
         self.again = self.under_way;
         !std::mem::replace(&mut self.under_way, true)
+    }
+
+    pub fn is_under_way(&self) -> bool {
+        self.under_way
     }
 
     /// Something has changed, so what is being read now is not the last of it.
@@ -925,7 +958,7 @@ pub struct OpenRepo {
     /// The network operation in flight, if any.
     pub pending: Option<Operation>,
     /// What is being done on this machine, once it has taken long enough to say so.
-    pub working: Option<String>,
+    pub work: Option<crate::working::Work>,
     pub graph: GraphView,
     /// The folders of its packages. Empty for a repository that is one thing.
     pub areas: Vec<PathBuf>,
@@ -964,6 +997,8 @@ pub struct OpenRepo {
     pub blame: Option<BlameView>,
     /// The commit search, if it is open.
     pub search: Option<Search>,
+    /// What `HEAD` was, while the history column shows that.
+    pub reflog: Option<crate::reflog::Reflog>,
     /// Narrows the file list of the commit being looked at.
     ///
     /// Cleared whenever the selection changes: a filter left over from the last

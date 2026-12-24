@@ -43,6 +43,7 @@ use crate::message::{
     PrsLoad, Refreshed, RepoMessage, StatusLoad, UiError,
 };
 use crate::preview::{self, Preview};
+use crate::reflog::ReflogMessage;
 use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
@@ -108,14 +109,11 @@ where
     )
 }
 
-/// How long something takes before the window says that it is under way.
-const NOTICED: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// The same for something that somebody has just started, on this machine.
+/// [`blocking`] for something that somebody has just started, on this machine.
 ///
 /// They are asked what the `operation` needs: the key that signs a commit can be
-/// locked, and the server of Git LFS can want a password. If it takes a while, the
-/// window says what it is doing.
+/// locked, and the server of Git LFS can want a password. That it is under
+/// way is said by [`crate::working`].
 fn started<T, F>(
     operation: String,
     f: F,
@@ -129,14 +127,12 @@ where
     // Spawned on the stream's first poll, for the reason `streaming` gives.
     let start = async move {
         let (window, questions) = mpsc::unbounded();
-        let label = operation.clone();
-        let mut worker = tokio::task::spawn_blocking(move || {
+        let worker = tokio::task::spawn_blocking(move || {
             let person = AtTheWindow { window, operation };
             ask::during(Conversation::with(person), f)
         });
-        let working = move |what| Message::Repo(index, RepoMessage::Working(what));
-        let finished = move |joined: Result<Result<T, GitError>, tokio::task::JoinError>| {
-            let result = match joined {
+        let ends = async move {
+            let result = match worker.await {
                 Ok(result) => result.map_err(UiError::from),
                 Err(join) => Err(UiError::new(
                     "a background Git operation panicked",
@@ -145,22 +141,9 @@ where
             };
             done(index, result)
         };
-        let progress = async move {
-            match tokio::time::timeout(NOTICED, &mut worker).await {
-                Ok(joined) => stream::iter([finished(joined)]).left_stream(),
-                Err(_) => {
-                    let ends = async move {
-                        let last = finished(worker.await);
-                        stream::iter([working(None), last])
-                    };
-                    let begins = stream::iter([working(Some(label))]);
-                    begins.chain(stream::once(ends).flatten()).right_stream()
-                }
-            }
-        };
         // The questions first: all of them were asked before the end.
         let first = |_: &mut ()| stream::PollNext::Left;
-        stream::select_with_strategy(questions, stream::once(progress).flatten(), first)
+        stream::select_with_strategy(questions, stream::once(ends), first)
     };
     Task::stream(stream::once(start).flatten())
 }
@@ -1297,7 +1280,7 @@ impl Hidegit {
             rereading: Default::default(),
             reading_status: Default::default(),
             pending: None,
-            working: None,
+            work: None,
             graph,
             areas: opened.areas,
             below: None,
@@ -1321,6 +1304,7 @@ impl Hidegit {
             rewords: Default::default(),
             blame: None,
             search: None,
+            reflog: None,
             file_filter: String::new(),
         });
         self.app.active = Some(index);
@@ -1761,7 +1745,8 @@ impl Hidegit {
         )
     }
 
-    pub(crate) fn update_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
+    /// What [`Self::update_repo`] does, but for saying that it is under way.
+    pub(crate) fn do_in_repo(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
         let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
@@ -1810,6 +1795,8 @@ impl Hidegit {
                     // Everything in it is read already.
                     Selection::Overview => Task::none(),
                     Selection::Commit(id) => {
+                        // One that is in no reflog was chosen elsewhere.
+                        repo.reflog = repo.reflog.take().filter(|reflog| reflog.has(id));
                         // One that is not among those of the area is still to be seen.
                         let is_in = |below: &Below| below.view.commits.iter().any(|c| c.id == id);
                         repo.below = repo.below.take().filter(is_in);
@@ -1910,7 +1897,14 @@ impl Hidegit {
                 self.load_more_task(index)
             }
 
+            RepoMessage::Reflog(message) => self.update_reflog(index, message),
+
             RepoMessage::SelectionMoved(delta) => {
+                if let Some(reflog) = &repo.reflog {
+                    return reflog.beside(delta).map_or_else(Task::none, |to| {
+                        self.update_reflog(index, ReflogMessage::Chosen(to))
+                    });
+                }
                 let view = repo.listed_mut();
                 if view.is_empty() {
                     return Task::none();
@@ -2289,7 +2283,8 @@ impl Hidegit {
                     return Task::none();
                 }
                 let backend = Arc::clone(&repo.backend);
-                let label = self.app.text.get("operation.checkout").to_owned();
+                let to = crate::working::name_of(&target);
+                let label = self.app.text.fill("operation.checkout", &[("name", &to)]);
                 started(label, move || backend.checkout(&target), written, index)
             }
 
@@ -2560,10 +2555,8 @@ impl Hidegit {
                 })
             }
 
-            RepoMessage::Working(what) => {
-                repo.working = what;
-                Task::none()
-            }
+            // Seen to by `crate::working`, around all of this.
+            RepoMessage::WorkNoticed(_) => Task::none(),
 
             RepoMessage::OperationProgress(id, update) => {
                 // Ignored unless it belongs to the operation on screen: a cancelled
@@ -4169,14 +4162,20 @@ impl Hidegit {
                 // partly-paged graph has probably just not been walked to yet,
                 // and clearing the selection then would fight the user on every
                 // refresh of a large repository.
+                //
+                // One that is open in the reflog is not in the history, and is there.
+                let is_in_reflog = |id| repo.reflog.as_ref().is_some_and(|r| r.has(id));
                 let gone = matches!(repo.selection, Some(Selection::Commit(id))
                     if !repo.graph.loading_more
+                        && !is_in_reflog(id)
                         && !repo.graph.commits.iter().any(|c| c.id == id));
                 if gone {
                     repo.selection = repo.graph.commits.first().map(|c| Selection::Commit(c.id));
                     repo.detail = DetailPane::Empty;
                 }
 
+                // What was done has an entry, and may have lost or found a commit.
+                let reflog = repo.reflog.as_ref().map(|_| repo.read_reflog(index));
                 let mut tasks = vec![
                     self.checkpoint_task(index),
                     // Refs may have moved, so ahead/behind may have changed. It
@@ -4203,6 +4202,7 @@ impl Hidegit {
                         RepoMessage::Selected(Selection::WorkingDirectory),
                     )));
                 }
+                tasks.extend(reflog);
                 tasks.extend(once_more);
                 if is_moved || is_other {
                     tasks.push(self.read_area_again(index));
@@ -4436,7 +4436,7 @@ impl Hidegit {
     pub(crate) fn is_at_work(&self) -> bool {
         let mut repos = self.app.repos.iter();
         self.cloning.is_some()
-            || repos.any(|repo| repo.pending.is_some() || repo.working.is_some())
+            || repos.any(|repo| repo.pending.is_some() || repo.is_writing())
             // Also in one that is not open.
             || self.app.workspaces.iter().any(crate::workspaces::Workspace::is_under_way)
     }
@@ -5076,7 +5076,12 @@ fn open_repository(
 /// application-level [`Message`] and the detail pane speaks [`RepoMessage`].
 fn commit_sheet(index: usize, id: ObjectId, text: &Catalogue) -> ActionSheet {
     let short = id.short(7);
+    let branch = Prompt::new_branch(StartPoint::Commit(id), text);
     ActionSheet::new(short.clone())
+        .item(
+            text.get("sheet.commit.branch"),
+            Message::PromptRequested(Box::new(branch)),
+        )
         .item(
             text.get("sheet.commit.cherry-pick"),
             Message::Repo(index, RepoMessage::CherryPickRequested(id)),
@@ -5151,7 +5156,7 @@ fn split_kept(text: &str, eol: &str) -> Vec<String> {
 ///
 /// Lowercase because every use is mid-sentence — "Abort the rebase?" — and
 /// [`RepoState`]'s own labels are title-case for the banner.
-fn operation_verb(state: RepoState) -> &'static str {
+pub(crate) fn operation_verb(state: RepoState) -> &'static str {
     match state {
         RepoState::Merging => "merge",
         RepoState::Rebasing => "rebase",
@@ -5825,7 +5830,7 @@ mod tests {
 
         let why = app.app.text.get("commit.blocked.in-progress").to_owned();
         let sheet = sheet_of(&app);
-        assert_eq!(sheet.items.len(), 5);
+        assert_eq!(sheet.items.len(), 6);
         assert!(
             sheet
                 .items

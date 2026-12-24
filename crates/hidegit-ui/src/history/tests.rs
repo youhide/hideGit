@@ -319,3 +319,54 @@ fn any_name_can_be_drawn(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     assert!(bench.drawn("commit-4"));
 }
+
+fn reflog_messages(bench: &mut Bench<'_>) -> Vec<String> {
+    let sent = bench.sent();
+    let sent = sent.iter().filter(|m| matches!(m, RepoMessage::Reflog(_)));
+    sent.map(|m| format!("{m:?}")).collect()
+}
+
+#[gpui::test]
+fn the_reflog_is_a_button_of_the_history(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::history(40));
+    let button = bench.bounds("history-reflog").center();
+    bench.cx.simulate_click(button, Modifiers::default());
+    bench.cx.run_until_parked();
+    assert_eq!(reflog_messages(&mut bench), ["Reflog(Requested)"]);
+}
+
+/// It has one form, so that the commit chosen in it can be read beside it.
+#[gpui::test]
+fn the_reflog_is_beside_the_commit_that_is_open_in_it(cx: &mut TestAppContext) {
+    let mut state = sample::reflog(false);
+    state.app.layout.widen_history(true);
+    let mut bench = bench(cx, state);
+    assert!(bench.drawn("reflog") && !bench.drawn("history-list"));
+    assert!(bench.drawn("commit-message"));
+    let entry = bench.bounds("reflog-entry-0").center();
+    bench.cx.simulate_click(entry, Modifiers::default());
+    bench.cx.run_until_parked();
+    assert_eq!(reflog_messages(&mut bench), ["Reflog(Chosen(0))"]);
+}
+
+#[gpui::test]
+fn a_press_of_the_other_button_offers_what_brings_a_commit_back(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::reflog(false));
+    let entry = bench.bounds("reflog-entry-2").center();
+    let none = Modifiers::default();
+    bench
+        .cx
+        .simulate_mouse_down(entry, MouseButton::Right, none);
+    bench.cx.run_until_parked();
+    let asked = |m: &RepoMessage| matches!(m, RepoMessage::CommitActionsRequested(_));
+    assert!(bench.sent().iter().any(asked));
+}
+
+#[gpui::test]
+fn an_entry_whose_commit_is_gone_does_nothing(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::reflog(false));
+    let entry = bench.bounds("reflog-entry-4").center();
+    bench.cx.simulate_click(entry, Modifiers::default());
+    bench.cx.run_until_parked();
+    assert!(reflog_messages(&mut bench).is_empty());
+}

@@ -13,7 +13,7 @@ use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
 use hidegit_forge::DeviceCode;
 
-use crate::chrome;
+use crate::chrome::{self, OUTSIDE};
 use crate::components::{
     Accessible as _, Button, Reads as _, Stepper, Toggle, caption, knob, prose, track,
 };
@@ -53,16 +53,17 @@ pub(super) fn open(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(760.), px(640.)),
+            size(px(760. + OUTSIDE), px(640. + OUTSIDE)),
             cx,
         ))),
-        window_min_size: Some(size(px(620.), px(400.))),
+        window_min_size: Some(size(px(620. + OUTSIDE), px(400. + OUTSIDE))),
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
             ..TitlebarOptions::default()
         }),
         app_id: Some(crate::window::APPLICATION_ID.into()),
         icon: crate::window::icon(),
+        window_background: chrome::background(),
         ..WindowOptions::default()
     };
     cx.open_window(options, move |window, cx| {
@@ -792,7 +793,7 @@ impl Render for Settings {
                 theme.warning,
             ),
         };
-        div()
+        let settings = chrome::rounded(div(), window)
             .id("settings")
             .debug_selector(|| "settings".into())
             .role(Role::Pane)
@@ -858,7 +859,7 @@ impl Render for Settings {
                                     .announced(),
                             ),
                     ),
-            )
-            .children(chrome::frame(window, theme))
+            );
+        chrome::framed(settings, window, theme)
     }
 }

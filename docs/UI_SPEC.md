@@ -108,7 +108,7 @@ changed", rather than each operation remembering which views it invalidated.
 
 ```
 ┌──────────────────┬────────────────┬────────────────┬──────────────────────────┐
-│ ☰  hidegit     ▾ │ feature/graph ▾│ Push 2 commits▾│              ⌕   ⎇ 1   ⚙ │
+│ ☰  hidegit     ▾ │ feature/graph ▾│ Push 2 commits▾│              ⌘   ⎇ 1   ⚙ │
 ├──────────────────┼────────────────┴────────────────┴──────────────────────────┤
 │[ Changes ]History│ src/graph.rs  +4 −5      [Not staged|Staged]  [Stage file] │
 │ Filter files     ├────────────────────────────────────────────────────────────┤
@@ -129,9 +129,9 @@ of it is empty however narrow the window is. The window can be made 900 by 560 p
 are narrower: the first gives up most, and the third least. A compositor that makes the window narrower all the same
 cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
 close, hideGit does, over a dialog too, and gives the settings a title bar where they have none. On Windows the system
-acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a line of one pixel round
-the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
-button closes.
+acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a shadow of 12 pixels round
+the window, a line of one pixel, and round upper corners. The shadow is where a press resizes. A side that is maximised or
+tiled has none of it, and a corner there is square, so the corner of the close button closes.
 
 **The first cell is the repository.** It lists the open ones under *Repositories*, then the recent ones, up to a hundred, and opens or
 clones another, or begins a workspace. An open one says its branch, how far it is from its upstream, and has a dot when
@@ -510,6 +510,19 @@ happened to sit there. The filter is cleared when another commit is selected, si
 be hidden with nothing on screen saying why. Nothing matching says so. `Esc` empties the filter, and then
 goes to the list. The list is one stop for `Tab`, and in it the arrows go through the files that are shown.
 
+**The reflog takes the place of the commits in the column**, from the button beside the search field, the *View* menu or
+the command palette. It is everything `HEAD` was, the newest first. An entry has the summary of the commit, what was done
+in Git's own words, and when. The commit of the one that is chosen is on the right as always, so that one can be read
+before it is brought back.
+
+- **What no branch, tag or `HEAD` leads to is marked "on no branch"**, and a switch above the list leaves only those. That
+  is what a reset, a rebase or a deleted branch left behind, and what the reflog is mostly opened for.
+- A commit's menu is the same as in the history. It begins with *New branch here…*, which brings a commit back
+  without moving anything.
+- Git deletes such commits some weeks later. Their entries stay, say so, and do nothing.
+- It has one form, the column. What was chosen stays chosen when the repository changes, and `Esc` or choosing a commit
+  elsewhere closes it.
+
 ### One package of several
 
 A repository with several packages has **areas**, which are their folders. The tracked files say which: the `members` of
@@ -551,8 +564,9 @@ Subject and description are separate fields; `Enter` in the subject commits, as 
 ## Layers over the window
 
 A question, a prompt, a menu or a panel that finds something. The topmost one has the keyboard, `Tab` stays
-inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing: one that
-comes while a question is up can be read and pressed, and the question keeps the keyboard.
+inside it, and closing it gives the keyboard back to what had it. A toast that comes while a question is up can be read
+and pressed, and the question keeps the keyboard. Where the two meet, in a small window or with a long toast, the
+question is on top: its buttons can always be pressed.
 No card is higher than the window. In a low one the list in it gets shorter, and its title and its buttons stay.
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
@@ -1194,9 +1208,11 @@ cancel button, in the third cell of the bar. Cancellation kills the subprocess a
 repository was left mid-operation — including a stale `index.lock`, which is reported rather than silently
 removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
 
-A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
+A commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
 cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
-one that is stopped half way leaves files of both sides behind.
+one that is stopped half way leaves files of both sides behind. A checkout is said by the cell of the branch, which
+names the one it goes to, and a commit by its own button. It is said until the window shows the outcome, and
+meanwhile nothing else that writes can be started.
 
 **Motion says that something is under way, or where something came from.** A ring turns while something is fetched,
 pulled, pushed or read. The mark of a row of choices and the knob of a switch glide to the new place. A menu, a

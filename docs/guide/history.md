@@ -40,6 +40,15 @@ Click the commit with the right button:
 
 The last one asks first, because uncommitted changes cannot be brought back.
 
+## Get back a commit you lost
+
+After a reset, a rebase or a deleted branch, the commits are still there for some weeks:
+
+1. Press the clock beside the search field. This is the reflog: every place your branch was, the newest first.
+2. Choose **Not on a branch**, to leave only the commits that nothing leads to any more.
+3. Choose one to see what is in it.
+4. Click it with the right button and choose **New branch here…**. The commit is in that branch now.
+
 ## Copy a commit to this branch
 
 **Cherry-pick onto this branch**, in the commit's menu, applies what it changed as a new commit here. The original

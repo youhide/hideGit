@@ -52,6 +52,7 @@ icons! {
     Close => "close",
     Code => "code",
     Collapse => "collapse",
+    Command => "command",
     Columns => "columns",
     Commit => "commit",
     Copy => "copy",

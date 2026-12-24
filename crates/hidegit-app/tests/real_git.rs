@@ -648,8 +648,8 @@ fn what_takes_a_while_on_this_machine_says_so() {
     let mut app = repo.opened();
     let other = CheckoutTarget::Branch("other".to_owned());
     app.send(RepoMessage::CheckoutRequested(other));
-    app.until("it says so", |app| app.app.repos[0].working.is_some());
-    app.until("it is over", |app| app.app.repos[0].working.is_none());
+    app.until("it says so", |app| app.app.repos[0].working().is_some());
+    app.until("it is over", |app| app.app.repos[0].working().is_none());
     app.until("it is there", |app| {
         app.app.repos[0].head_label(&app.app.text) == "other"
     });

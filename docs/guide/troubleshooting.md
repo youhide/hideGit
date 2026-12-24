@@ -54,7 +54,6 @@ If the folder picker does not open, install `xdg-desktop-portal` and the part fo
 ## What hideGit does not do yet
 
 - Pull requests on servers other than GitHub.
-- A list of the reflog. `git reflog` in a terminal has it.
 - Leaving out changes of whitespace from a diff.
 - Bisecting. hideGit shows that one is in progress, and you finish it in a terminal.
 

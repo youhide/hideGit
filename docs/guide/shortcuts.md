@@ -61,7 +61,7 @@ refresh-pull-requests = "Cmd+R"
 
 The names you can use are `open`, `clone`, `settings`, `updates`, `shortcuts`, `open-editor`, `open-terminal`,
 `show-files`, `fetch`, `pull`, `push`, `commit`, `commit-and-push`, `undo-commit`, `discard`, `discard-all`, `search`,
-`diff-mode`, `continue`, `refresh-pull-requests`, `connect`, `workspace`, `new-workspace`, `add-repository`, `save-list`,
+`reflog`, `diff-mode`, `continue`, `refresh-pull-requests`, `connect`, `workspace`, `new-workspace`, `add-repository`, `save-list`,
 `start-task`, `fetch-all` and `pull-all`.
 
 The new shortcut takes the place of the old one. The arrows, `Tab`, `Space`, `J` and `K` cannot be changed.

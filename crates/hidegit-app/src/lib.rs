@@ -32,6 +32,7 @@ pub mod menus;
 pub mod message;
 pub mod next;
 pub mod preview;
+pub mod reflog;
 pub mod running;
 pub mod shortcuts;
 pub mod state;
@@ -41,6 +42,7 @@ pub mod ticks;
 pub mod tools;
 pub mod updates;
 pub mod watcher;
+pub mod working;
 pub mod workspaces;
 
 pub use app::Hidegit;

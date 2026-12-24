@@ -259,7 +259,7 @@ fn pointer(model: Entity<Model>) -> impl gpui::IntoElement {
             let model = model.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase.capture() {
-                    let x = event.position.x.into();
+                    let x = (event.position.x - crate::chrome::left(window)).into();
                     say(&model, LayoutMessage::Dragged(x), window, cx);
                 }
             }

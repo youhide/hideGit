@@ -653,6 +653,7 @@ impl Layers {
             .shadow_lg()
             .text_sm()
             .text_color(theme.text)
+            .occlude()
             // A press on it is not a press beside it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
@@ -894,7 +895,7 @@ impl Layers {
 /// How high the list of a panel may be: `most`, or what a small window leaves for it
 /// below `above`.
 fn room(most: f32, above: f32, window: &Window) -> f32 {
-    let height = f32::from(window.viewport_size().height);
+    let height = f32::from(crate::chrome::inside(window).height);
     // The last is the space below the panel.
     (height - ABOVE - above - 16.).min(most)
 }
@@ -1024,7 +1025,13 @@ impl Render for Layers {
                         true => whole.items_start(),
                         false => whole.items_center(),
                     };
-                    motion::arrives(("layer-card", layer as usize), 8., whole.child(card))
+                    // Over the toasts too: one never covers what answers a question.
+                    deferred(motion::arrives(
+                        ("layer-card", layer as usize),
+                        8.,
+                        whole.child(card),
+                    ))
+                    .priority(PRIORITY + 2)
                 })),
         )
         .priority(PRIORITY)

@@ -14,6 +14,7 @@ use hidegit_app::state::{
     DetailPane, DiffMode, Offer, Operation, PrState, Prompt, PromptField, PromptKind, Selection,
     Toast,
 };
+use hidegit_app::working::{Kind, Work};
 use hidegit_core::ask::{Question, Wanted};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::model::{ConflictKind, RepoState, Submodule, Worktree};
@@ -391,7 +392,13 @@ pub fn all() -> Vec<Screen> {
         }),
     });
     let mut under_way = sample::repository();
-    under_way.app.repos[0].working = Some("Rebasing onto main".to_owned());
+    under_way.app.repos[0].work = Some(Work::noticed(Kind::Write, "Rebasing onto main"));
+    let mut switching = sample::repository();
+    let work = Work::switching("feature/search", &switching.app.text);
+    switching.app.repos[0].work = Some(work);
+    let mut committing = sample::changed();
+    committing.app.repos[0].draft.subject = "Read the whole answer".to_owned();
+    committing.app.repos[0].work = Some(Work::noticed(Kind::Commit, "Committing"));
     let mut history = sample::history(2_000);
     let repo = &mut history.app.repos[0];
     repo.selection = Some(Selection::Commit(repo.graph.commits[3].id));
@@ -459,6 +466,8 @@ pub fn all() -> Vec<Screen> {
         ("signed-out", signed_out(), |bar, window, cx| {
             bar.open_branches(1, window, cx);
         }),
+        ("switching", switching, |_, _, _| {}),
+        ("committing", committing, |_, _, _| {}),
         ("planning", sample::planning(), |_, _, _| {}),
         ("planning-first", refused(), |_, _, _| {}),
         ("resolving", sample::conflicted(), |_, _, _| {}),
@@ -488,6 +497,12 @@ pub fn all() -> Vec<Screen> {
         ("rebasing-now", under_way, |_, _, _| {}),
         ("palette", over(palette()), |_, _, _| {}),
         ("searching", over(searching()), |_, _, _| {}),
+        ("reflog", sample::reflog(false), |_, _, _| {}),
+        (
+            "reflog-lost",
+            in_portuguese(sample::reflog(true)),
+            |_, _, _| {},
+        ),
         ("shortcuts", over(Message::ShortcutsRequested), |_, _, _| {}),
         ("commit-menu", over(actions()), |_, _, _| {}),
         ("commit-menu-off", merging_with(actions()), |_, _, _| {}),

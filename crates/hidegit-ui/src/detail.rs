@@ -426,7 +426,7 @@ impl Detail {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &state.text;
-        let width = f32::from(window.viewport_size().width);
+        let width = f32::from(crate::chrome::inside(window).width);
         let lines = self.files.len();
         let files = self.files.iter();
         let shown = files.filter(|line| matches!(line, Line::File(_))).count();
@@ -523,7 +523,7 @@ impl Detail {
                             let message = if event.click_count == 2 {
                                 LayoutMessage::Reset(Split::Files)
                             } else {
-                                let width = f32::from(window.viewport_size().width);
+                                let width = f32::from(crate::chrome::inside(window).width);
                                 LayoutMessage::Grabbed(Split::Files, width)
                             };
                             model.update(cx, |model, cx| {

@@ -13,6 +13,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::layout::{Layout, Split};
 use hidegit_app::message::{LayoutMessage, Message, RepoMessage};
 use hidegit_app::next::{Suggestion, Sync, under_way};
+use hidegit_app::reflog::{Reflog, ReflogMessage};
 use hidegit_app::state::{App as State, Offer, OpenRepo, Selection, Toast};
 use hidegit_app::workspaces::folder_name;
 use hidegit_app::workspaces::tasks::TaskMessage;
@@ -201,6 +202,10 @@ impl Shell {
             let selection = match view {
                 View::Overview => Some(Selection::Overview),
                 View::Changes => Some(Selection::WorkingDirectory),
+                View::History if repo.reflog.is_some() => {
+                    let open = repo.reflog.as_ref().and_then(Reflog::open);
+                    open.map(|entry| Selection::Commit(entry.new_id))
+                }
                 View::History => {
                     let list = repo.listed();
                     let commit = list.commits.get(list.selected);
@@ -237,6 +242,12 @@ impl Shell {
         let selection = state.active_repo().and_then(|repo| repo.selection.as_ref());
         let around = state.overview_shown();
         let is_file = around.is_some_and(|around| around.doing.open.is_some());
+        if let Some((index, repo)) = state.active.zip(state.active_repo())
+            && repo.reflog.is_some()
+        {
+            let close = Message::Repo(index, ReflogMessage::Dismissed.into());
+            return self.sends(close)(window, cx);
+        }
         if is_file
             || matches!(
                 selection,
@@ -251,7 +262,9 @@ impl Shell {
     /// that is selected: what is selected to the right of it would be hidden.
     fn wide(&self, state: &State, repo: &OpenRepo) -> bool {
         let commit = matches!(repo.selection, Some(Selection::Commit(_)) | None);
-        self.view == View::History && commit && state.layout.wide_history()
+        // The reflog has one form, beside the commit that is chosen in it.
+        let is_list = commit && repo.reflog.is_none();
+        self.view == View::History && is_list && state.layout.wide_history()
     }
 
     fn column(
@@ -283,7 +296,7 @@ impl Shell {
         let is_wide = self.wide(state, repo);
         let sidebar = state
             .layout
-            .sidebar_in(f32::from(window.viewport_size().width));
+            .sidebar_in(f32::from(crate::chrome::inside(window).width));
         let width = match is_wide {
             true => Layout::SIDEBAR,
             // The control does not get wider than that.
@@ -362,7 +375,7 @@ impl Shell {
                             let message = if event.click_count == 2 {
                                 LayoutMessage::Reset(Split::Sidebar)
                             } else {
-                                let width = f32::from(window.viewport_size().width);
+                                let width = f32::from(crate::chrome::inside(window).width);
                                 LayoutMessage::Grabbed(Split::Sidebar, width)
                             };
                             model.update(cx, |model, cx| {
@@ -547,7 +560,7 @@ impl Shell {
             ));
             // One of them is on its way already.
             Button::new(id, text.get(key).to_owned())
-                .disabled(repo.working.is_some())
+                .disabled(repo.is_busy())
                 .on_click(move |_, window, cx| act(window, cx))
         };
         let buttons = (!bisecting).then(|| {
@@ -571,7 +584,7 @@ impl Shell {
                         SequenceControl::Continue,
                     )
                     .primary()
-                    .disabled(conflicts > 0 || repo.working.is_some()),
+                    .disabled(conflicts > 0 || repo.is_busy()),
                 )
         });
         Some(
@@ -850,7 +863,8 @@ impl Shell {
                     })
                     .children(state.toasts.iter().rev().map(toast)),
             );
-        // Also over a dialog, or nothing could be done about them until it is closed.
+        // Also over what a dialog darkens, or nothing could be done about them until it
+        // is closed. The dialog itself is over them.
         Some(deferred(toasts).priority(layers::PRIORITY + 1))
     }
 }
@@ -961,7 +975,8 @@ impl Render for Shell {
             this.update(cx, |this, cx| this.turn(turn, window, cx));
         };
 
-        keys::shell(&self.model, &self.focus, step, turn, cx)
+        let shell = keys::shell(&self.model, &self.focus, step, turn, cx);
+        let shell = chrome::rounded(shell, window)
             .debug_selector(|| "shell".into())
             .flex()
             .flex_col()
@@ -990,8 +1005,8 @@ impl Render for Shell {
                 None => self.welcome(state).into_any_element(),
             })
             .children(self.toasts(state, cx))
-            .child(self.layers.clone())
-            .children(chrome::frame(window, theme))
+            .child(self.layers.clone());
+        chrome::framed(shell, window, theme)
     }
 }
 

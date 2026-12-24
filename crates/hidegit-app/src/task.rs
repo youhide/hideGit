@@ -148,6 +148,11 @@ impl<T: Send + 'static> Task<T> {
         }))
     }
 
+    /// Whether it does anything at all.
+    pub fn does_something(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Everything the task will produce, or `None` when it does nothing.
     pub fn into_stream(self) -> Option<BoxStream<'static, Item<T>>> {
         self.0

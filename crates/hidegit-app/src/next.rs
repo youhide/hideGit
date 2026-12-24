@@ -154,12 +154,12 @@ impl Suggestion {
     }
 }
 
-/// What runs in `repo` now, by its name. Until it is over nothing is synced beside it.
+/// What runs in `repo` now, by its name, once that is worth saying. Until it is over nothing is synced beside it.
 pub fn under_way(repo: &OpenRepo) -> Option<&str> {
     let pending = repo.pending.as_ref();
     pending
         .map(|operation| operation.label.as_str())
-        .or(repo.working.as_deref())
+        .or_else(|| repo.working().map(|work| work.what.as_str()))
 }
 
 /// The branch checked out, and the one a pull request from it would go into.

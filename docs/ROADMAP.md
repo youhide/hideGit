@@ -275,7 +275,7 @@ client that cannot finish a conflicted rebase is not one you can start a rebase 
 - Correct handling of operations interrupted mid-way, including a repository left mid-rebase by an
   external tool
 - Drag-and-drop on the graph for merge and rebase, with a confirmation step
-- Reflog view, and undo for the operations that support it
+- Reflog view, and undo for the operations that support it. The view **landed** in 0.3.0
 
 **Done when:** a rebase that hits conflicts on three separate commits can be started, resolved and
 completed entirely inside hideGit — and aborting at any point restores the repository to exactly
@@ -437,7 +437,7 @@ Everything between "works" and "someone who does not write Rust can install it".
 - Accessibility: focus order, contrast, screen-reader labels. **Partly landed.** Contrast is asserted for both
   themes. `Tab` goes through every control, and the one with the keyboard has a visible edge. Every control and
   row carries a role and a name for assistive technology, and **none of it has been heard through a screen
-  reader yet**. Still to do: that, and an audit that every action has a keyboard route
+  reader yet**. That, and an audit that every action has a keyboard route, are in the [backlog](#backlog)
 - Crash reporting that is local and opt-in. **Landed**, and named **panic reports** rather than
   crash reports on purpose: every `gix` read and every `git` subprocess runs on a blocking task, and
   a panic there is caught by its join handle — the window survives it and shows a toast. A report on
@@ -450,14 +450,15 @@ Everything between "works" and "someone who does not write Rust can install it".
   before this it reached nothing at all. Ten reports are kept, oldest first out, and on the next
   start hideGit says once that something went wrong and where the file is. A report nobody knows
   about is a file found by accident, years later
-- **Packaging:** signed and notarised `.dmg` (macOS), `.msi` (Windows), AppImage and Flatpak
-  (Linux). **The AppImage has landed** — one file with the desktop entry and icons inside it, built
+- **Packaging:** a signed and notarised `.dmg` for macOS, an installer and a `.zip` for Windows, and an AppImage, a
+  `.deb`, an `.rpm` and a tarball for Linux. **All of them are in every release.** The Windows ones are not signed,
+  because that takes a paid certificate. **The AppImage has landed** — one file with the desktop entry and icons inside it, built
   by `packaging/linux/appimage.sh`, run on the runner before it is published. It carries
   the keyboard libraries and none that draws: those have to match the host's drivers, and forcing them
   in would produce a package that starts on the build machine and nowhere else. **No certificate was ever involved**, contrary to what `install.sh`
   claimed.
 
-  **Flatpak is blocked on a decision, not on effort.** Every write hideGit performs is
+  **Flatpak is in the [backlog](#backlog), blocked on a decision and not on effort.** Every write hideGit performs is
   `Command::new("git")` from `PATH`, and inside a sandbox that is the runtime's git — so credential
   helpers, hooks and Git LFS, three of the four things [ADR-0002](./adr/0002-git-backend-hybrid.md)
   chose the hybrid backend to inherit rather than reimplement, are simply absent. The escape is
@@ -484,16 +485,13 @@ Everything between "works" and "someone who does not write Rust can install it".
   (`cargo run -p xtask -- bundle-macos`), and a Linux `.desktop` entry with a hicolor icon set
   (`packaging/linux/install.sh`).
 
-  **Downloads have landed** — a universal macOS application, a Windows `.exe` and a Linux tarball,
-  published by tag. Up to 0.0.3 all of them were unsigned.
+  **Downloads have landed**, published by tag. Up to 0.0.3 all of them were unsigned.
 
   **Signing and notarisation on macOS have landed**, for the releases after 0.0.3: a `.dmg` built by
   `scripts/release.sh` on a Mac that holds the certificate, so neither it nor the notary key is given
   to GitHub. A bundle built from source is still **ad-hoc signed**, which is not optional: arm64 macOS
   will not execute a Mach-O carrying no signature at all, and `lipo` strips the one the linker
   applies.
-
-  What remains here is a Windows installer, and `.deb` and `.rpm` packages.
 - Benchmarks in CI so a performance regression fails a build rather than being noticed by a user.
   **Landed**, and what it gates is a *ratio*, not a time: `--quick` on every pull request and the
   full suite on `main` and weekly, with `xtask bench-check` failing if laying out a visible window
@@ -546,6 +544,15 @@ Breadth, once the core is solid. Not ordered.
 | **Internationalisation** | **The scaffolding has landed** ([ADR-0008](./adr/0008-translations-as-toml-catalogues.md)): keys in the code, strings in a TOML catalogue, no i18n runtime. English is `locales/en.toml`, compiled in; a translation is the same file in a `locales` directory beside `config.toml`. Everything hideGit says is in it, except the options of the command line and what it says before there is a window. **PT-BR has landed**, compiled in rather than left as a file to copy, covering every key the catalogue currently has. The language comes from the environment — `LC_ALL`, `LC_MESSAGES`, `LANG` — the way every other application on the machine decides it; there is no setting, because an application that disagrees with the system about its own language is a bug report nobody can reproduce. |
 | **Migrate operations back to `gix`** | As gitoxide lands `push` and a complete rebase workflow, methods move off the CLI one at a time, guarded by the `GitBackend` test suite. Conditions in [ADR-0002](./adr/0002-git-backend-hybrid.md). |
 | **Plugin or scripting surface** | Only if a real need appears. A plugin API is a permanent compatibility commitment. |
+
+## Backlog
+
+Nobody has asked for these yet, and somebody may:
+
+- **hideGit through a screen reader.** Every control has a role and a name, and nobody has listened to it with one.
+  With it goes an audit that every action has a keyboard route.
+- **A Flatpak.** It waits for a decision about whose Git runs inside the sandbox, which
+  [M6](#m6--polish--release) describes. The AppImage, the `.deb` and the `.rpm` do not have that question.
 
 ## What is deliberately not planned
 

@@ -13,6 +13,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::Sync;
 use hidegit_app::state::{App as State, OpenRepo, Operation};
+use hidegit_app::working::Kind;
 use hidegit_app::workspaces::making::MakingMessage;
 use hidegit_app::workspaces::{Workspace, WorkspaceMessage, folder_name, sum_of};
 use hidegit_core::model::{Head, RepoState};
@@ -540,9 +541,18 @@ fn then_push(ahead: usize) -> &'static str {
     }
 }
 
-/// What the third cell says instead of the next step. `count` is how far it is in numbers,
+/// What stands where the next step is while something is under way.
+const RUNNING: &str = "bar-running";
+
+/// What a cell says while what it is for is under way. `count` is how far it is in numbers,
 /// which stay when the words before them are cut.
-fn under_way(phase: String, count: Option<String>, what: String, theme: Theme) -> Stateful<Div> {
+fn under_way(
+    id: &'static str,
+    phase: String,
+    count: Option<String>,
+    what: String,
+    theme: Theme,
+) -> Stateful<Div> {
     let heard = match &count {
         Some(count) => format!("{phase} {count}"),
         None => phase.clone(),
@@ -558,8 +568,8 @@ fn under_way(phase: String, count: Option<String>, what: String, theme: Theme) -
             count.debug_selector(|| "bar-count".into())
         }));
     div()
-        .id("bar-running")
-        .debug_selector(|| "bar-running".into())
+        .id(id)
+        .debug_selector(|| id.into())
         // Its beginning is read out, and not every step of it.
         .role(Role::Status)
         .aria_label(what.clone())
@@ -728,14 +738,19 @@ impl Bar {
             Head::Unborn { name } => ("bar.branch.unborn", name.short.clone()),
             _ => (branch_caption(repo.state), repo.head_label(text)),
         };
+        let to = repo.working().and_then(|work| work.to.as_ref());
         place()
             .flex_shrink(YIELDS[1])
             .w(px(BRANCH_WIDTH))
             .min_w(px(LEAST))
             .border_l_1()
             .border_color(theme.border)
-            .child(
-                cell(
+            .child(match to {
+                Some(to) => {
+                    let above = text.get("operation.switch").to_owned();
+                    Self::working("bar-switching", above, to, theme).into_any_element()
+                }
+                None => cell(
                     "bar-branch",
                     Icon::Branch,
                     text.get(caption).to_owned().into(),
@@ -744,8 +759,9 @@ impl Bar {
                     theme,
                 )
                 .child(icon(Icon::ChevronDown, px(12.), theme.muted))
-                .on_click(cx.listener(|this, _, window, cx| this.open_branches(0, window, cx))),
-            )
+                .on_click(cx.listener(|this, _, window, cx| this.open_branches(0, window, cx)))
+                .into_any_element(),
+            })
             .children(self.panel(|open| matches!(open, Open::Branches(_)), window))
     }
 
@@ -762,13 +778,15 @@ impl Bar {
             Some(operation) => self
                 .running(index, operation, text, theme)
                 .into_any_element(),
-            None if repo.working.is_some() => {
-                let what = repo.working.as_deref().unwrap_or_default();
-                Self::working(what, text, theme).into_any_element()
-            }
-            None => self
-                .next_step(index, repo, text, theme, cx)
-                .into_any_element(),
+            None => match repo.working() {
+                Some(work) if work.to.is_none() => {
+                    let above = text.get("operation.working").to_owned();
+                    Self::working(RUNNING, above, &work.what, theme).into_any_element()
+                }
+                _ => self
+                    .next_step(index, repo, text, theme, cx)
+                    .into_any_element(),
+            },
         };
         place()
             .flex_shrink(YIELDS[2])
@@ -781,9 +799,13 @@ impl Bar {
     }
 
     /// Something that is done here, takes a while, and is not stopped half way.
-    fn working(what: &str, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
-        let above = text.get("operation.working").to_owned();
-        under_way(above, None, what.to_owned(), theme).child(motion::progress(
+    fn working(
+        id: &'static str,
+        above: String,
+        what: &str,
+        theme: Theme,
+    ) -> impl IntoElement + use<> {
+        under_way(id, above, None, what.to_owned(), theme).child(motion::progress(
             "bar-progress",
             None,
             theme.accent,
@@ -827,9 +849,12 @@ impl Bar {
         };
         let is_open = self.has_open(|open| matches!(open, Open::Sync(_)));
         let more = SharedString::from(text.get("sync.more").to_owned());
+        // It would be about the branch that is being left.
+        let waits = repo.is_at(Kind::Switch);
         div()
             .h_full()
             .flex()
+            .when(repo.working().is_some(), |cell| cell.opacity(0.45))
             .child(
                 cell(
                     "bar-sync",
@@ -842,7 +867,11 @@ impl Bar {
                 .flex_1()
                 // It opens nothing, so the keyboard stays where it is.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| act(window, cx)),
+                .on_click(move |_, window, cx| {
+                    if !waits {
+                        act(window, cx);
+                    }
+                }),
             )
             .child(
                 div()
@@ -883,7 +912,7 @@ impl Bar {
     ) -> impl IntoElement + use<> {
         let cancel = self.sends(Message::Repo(index, RepoMessage::OperationCancelled));
         let (phase, count) = operation.how_far(text);
-        under_way(phase, count, operation.label.clone(), theme)
+        under_way(RUNNING, phase, count, operation.label.clone(), theme)
             .child(
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -936,7 +965,7 @@ impl Bar {
             .px_2()
             .child(button(
                 "bar-search",
-                Icon::Search,
+                Icon::Command,
                 "bar.search",
                 Message::PaletteRequested,
             ))
@@ -980,7 +1009,7 @@ impl Render for Bar {
         let state = &self.model.read(cx).state().app;
         let repo = active(state);
 
-        chrome::drag_area("bar", div())
+        chrome::rounded(chrome::drag_area("bar", div()), window)
             .debug_selector(|| "bar".into())
             .flex_none()
             .w_full()
