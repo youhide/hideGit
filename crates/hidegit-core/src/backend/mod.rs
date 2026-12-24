@@ -17,7 +17,7 @@
 //! See `docs/ARCHITECTURE.md#the-gitbackend-seam`.
 
 mod areas;
-mod gix_read;
+pub(crate) mod gix_read;
 mod hybrid;
 mod members;
 mod overwrites;

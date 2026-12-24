@@ -12,7 +12,7 @@ mod crash;
 mod opening;
 
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
@@ -481,7 +481,9 @@ fn parse_arguments(given: impl Iterator<Item = String>) -> Arguments {
             // Every path is kept, not just the last: with tabs, `hidegit a b`
             // opening one of them and silently dropping the other would be a
             // worse answer than either opening both or refusing.
-            other => paths.push(PathBuf::from(other)),
+            // From the root on: the name on the tab, the list of recent repositories and
+            // the watcher all go by it, and `.` is another folder the next time.
+            other => paths.push(hidegit_core::watch::full(Path::new(other))),
         }
     }
 
