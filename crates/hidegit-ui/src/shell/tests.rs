@@ -1,6 +1,9 @@
 //! The window, driven by the pointer, and what it sent.
 
-use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
+use gpui::{
+    Bounds, InputEvent as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point,
+    size,
+};
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
 use hidegit_app::keymap::Keymap;
@@ -54,6 +57,25 @@ impl Bench<'_> {
     /// Makes the window as wide, and as high as it has to be at least.
     fn resize(&mut self, width: f32) {
         self.cx.simulate_resize(size(px(width), px(560.)));
+    }
+
+    /// Whether nothing stops a press there, so that it is the system's to act on.
+    fn leaves_a_press(&mut self, selector: &'static str) -> bool {
+        let position = self.at(selector);
+        let moved = gpui::MouseMoveEvent {
+            position,
+            ..Default::default()
+        };
+        let press = gpui::MouseDownEvent {
+            position,
+            ..Default::default()
+        };
+        self.cx.update(|window, cx| {
+            window.dispatch_event(moved.to_platform_input(), cx);
+            window
+                .dispatch_event(press.to_platform_input(), cx)
+                .propagate
+        })
     }
 
     fn drawn(&mut self, selector: &'static str) -> bool {
@@ -669,5 +691,40 @@ fn a_menu_of_the_right_button_has_the_keyboard(cx: &mut TestAppContext) {
         assert!(bench.drawn("menu"), "{place}");
         bench.cx.simulate_keystrokes("escape");
         assert!(!bench.drawn("menu"), "{place}");
+    }
+}
+
+/// Windows acts on a press on one of its buttons, if nothing here stops it. What is in the
+/// rest of the bar is pressed itself, and does not move the window.
+#[gpui::test]
+#[cfg_attr(not(target_os = "windows"), ignore = "the system draws its buttons")]
+fn a_press_on_a_caption_button_is_left_to_windows(cx: &mut TestAppContext) {
+    let mut asking = sample::changed();
+    asking.app.shortcuts_open = true;
+    for (state, covered) in [(sample::pull_requests(), false), (asking, true)] {
+        let mut bench = bench(cx, state);
+        assert_eq!(bench.drawn("layer"), covered);
+        for button in ["caption-minimize", "caption-maximize", "caption-close"] {
+            assert!(bench.leaves_a_press(button), "{button}, covered: {covered}");
+        }
+        if covered {
+            // Its cross is red under the pointer, so nothing is over it.
+            let red = gpui::Background::from(gpui::rgb(0xc42b1c));
+            let quads = bench.cx.update(|window, _| window.painted_quads());
+            assert!(quads.iter().any(|quad| quad.background == red));
+            continue;
+        }
+        for cell in [
+            "bar-menus",
+            "bar-repository",
+            "bar-branch",
+            "bar-sync",
+            "bar-sync-more",
+            "bar-search",
+            "bar-pull-requests",
+            "bar-settings",
+        ] {
+            assert!(!bench.leaves_a_press(cell), "{cell}");
+        }
     }
 }
