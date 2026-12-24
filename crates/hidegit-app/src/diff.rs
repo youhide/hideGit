@@ -208,7 +208,8 @@ pub fn instead(file: &FileDiff, text: &Catalogue) -> Option<String> {
             };
             Some(text.get(what).to_owned())
         }
-        FileDiffContent::Text { .. } => None,
+        FileDiffContent::Text { .. } | FileDiffContent::Abridged { .. } => None,
+        FileDiffContent::WhitespaceOnly => Some(text.get("diff.whitespace-only").to_owned()),
         FileDiffContent::Binary => Some(text.get("diff.binary").to_owned()),
         FileDiffContent::TooLarge { bytes } => {
             Some(text.fill("diff.too-large", &[("size", &format::bytes(*bytes))]))
@@ -271,6 +272,15 @@ mod tests {
         assert_eq!(said(ChangeStatus::Added), "This file is empty.");
         let changed = said(ChangeStatus::Modified);
         assert_eq!(changed, "Only the file's permissions changed.");
+
+        let file = FileDiff {
+            path: "b".into(),
+            status: ChangeStatus::Modified,
+            modes: Default::default(),
+            content: FileDiffContent::WhitespaceOnly,
+        };
+        let spaces = instead(&file, &text).unwrap();
+        assert_eq!(spaces, "Only whitespace changed in this file.");
     }
 
     fn hunk(lines: &[(LineKind, &str)]) -> Hunk {

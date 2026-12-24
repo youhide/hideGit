@@ -74,9 +74,13 @@ impl Part {
     fn patch(&self) -> Option<Patch> {
         let places = changed(&self.file).into_iter();
         let taken = places.filter(|place| !self.out.contains(place));
+        // `ticked_by_line` lets no file in here that hides something.
+        let text = patch::serialize(&self.file, &selection(taken))
+            .inspect_err(|error| tracing::error!(%error, "a part of a file is not committed"))
+            .ok()??;
         Some(Patch {
             file: self.file.path.clone(),
-            text: patch::serialize(&self.file, &selection(taken))?,
+            text,
             reverse: false,
         })
     }

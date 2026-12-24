@@ -688,6 +688,7 @@
 "diff.copy-only" = "Isto é uma cópia, sem nada alterado."
 "diff.empty-file" = "Este arquivo está vazio."
 "diff.mode-only" = "Só as permissões do arquivo mudaram."
+"diff.whitespace-only" = "Só espaços em branco mudaram neste arquivo."
 "diff.picture.before" = "Antes"
 "diff.picture.after" = "Depois"
 "diff.picture.added" = "Adicionada"

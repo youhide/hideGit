@@ -5,7 +5,7 @@
 //! to move from the CLI to gix — or back — without the rest of the application
 //! noticing. See `docs/ARCHITECTURE.md#domain-model`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -744,6 +744,20 @@ pub enum DiffTarget {
     Unstaged,
 }
 
+/// What a diff makes of spaces, tabs and the carriage return of a Windows line end.
+///
+/// `Ignored` is `git diff --ignore-all-space`: two lines are the same when they are once
+/// every one of these is taken out, wherever it is. So a line that was indented or
+/// wrapped in spaces has not changed, and neither has `a b` that became `ab`, nor the
+/// last line of a file that got its newline. A blank line that was added has: it is a
+/// line. Other spaces, such as the one that does not break, are letters here as in Git.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Whitespace {
+    #[default]
+    Shown,
+    Ignored,
+}
+
 /// Everything a file holds on the two sides of a diff.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sides {
@@ -772,7 +786,8 @@ impl FileDiff {
     /// Whether a part of the change can be taken on its own.
     ///
     /// Not where a file became a link or the other way round: the lines of one are
-    /// no version of the other, and a patch would leave a file holding a path.
+    /// no version of the other, and a patch would leave a file holding a path. Nor
+    /// where the diff leaves something out, see [`FileDiffContent::is_abridged`].
     pub fn is_divisible(&self) -> bool {
         matches!(self.content, FileDiffContent::Text { .. })
             && self.status != ChangeStatus::TypeChange
@@ -787,16 +802,32 @@ pub struct Modes {
     pub new: Option<u32>,
 }
 
-/// Why a file has no hunks, when it has none.
+/// The lines that changed, or why there are none to show.
 ///
 /// Binary and oversized files get a placeholder rather than an attempt to
 /// render them: the alternative is a hang, and a hang is worse than an honest
 /// "not shown".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileDiffContent {
+    /// All that changed. With no hunks the content is the same on both sides, and it is
+    /// the name or the mode that changed.
     Text {
         hunks: Vec<Hunk>,
     },
+    /// Text read with [`Whitespace::Ignored`], where that left something out. A file
+    /// where it did not is `Text`, the same as without it.
+    ///
+    /// No patch can be made of this: its context is not what the old side holds.
+    Abridged {
+        /// Every line as it is in its file. A context line is the one of the new side,
+        /// as `git diff` has it, with its number on both.
+        hunks: Vec<Hunk>,
+        /// What the old side has for a context line that is not the same there, by its
+        /// old number. For the left of two columns, see [`FileDiffContent::old_line`].
+        before: BTreeMap<u32, DiffLine>,
+    },
+    /// Read with [`Whitespace::Ignored`], and whitespace is all that changed.
+    WhitespaceOnly,
     Binary,
     TooLarge {
         bytes: u64,
@@ -819,6 +850,30 @@ pub enum FileDiffContent {
         /// every LFS object in until something fetches it.
         fetched: Option<bool>,
     },
+}
+
+impl FileDiffContent {
+    /// The lines there are to show, whether or not they are all that changed.
+    pub fn hunks(&self) -> &[Hunk] {
+        match self {
+            Self::Text { hunks } | Self::Abridged { hunks, .. } => hunks,
+            _ => &[],
+        }
+    }
+
+    /// Whether changes of whitespace were left out of this.
+    pub fn is_abridged(&self) -> bool {
+        matches!(self, Self::Abridged { .. } | Self::WhitespaceOnly)
+    }
+
+    /// `line`, one of these, as the old side has it.
+    pub fn old_line<'a>(&'a self, line: &'a DiffLine) -> &'a DiffLine {
+        let Self::Abridged { before, .. } = self else {
+            return line;
+        };
+        let differs = line.old_lineno.and_then(|number| before.get(&number));
+        differs.unwrap_or(line)
+    }
 }
 
 /// A contiguous run of changed lines with its surrounding context.

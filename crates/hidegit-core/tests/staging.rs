@@ -14,7 +14,8 @@ use hidegit_core::patch::{self, Selection};
 use hidegit_core::process::GitCommand;
 
 fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
-    patch::serialize(file, selection).map(|patch| String::from_utf8(patch).unwrap())
+    let patch = patch::serialize(file, selection).unwrap();
+    patch.map(|patch| String::from_utf8(patch).unwrap())
 }
 
 /// Applies `patch` to the index of the repository at `path`.
@@ -597,7 +598,7 @@ fn patch_for(diff: &hidegit_core::model::Diff, selection: &Selection, reverse: b
     };
     Patch {
         file: file.path.clone(),
-        text: text.expect("a patch"),
+        text: text.unwrap().expect("a patch"),
         reverse,
     }
 }

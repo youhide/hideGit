@@ -22,6 +22,7 @@ mod hybrid;
 mod members;
 mod overwrites;
 mod tasks;
+mod whitespace;
 
 #[cfg(any(test, feature = "fake"))]
 mod fake;
@@ -43,7 +44,7 @@ use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
     ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
-    Uncommitted, Worktree, WorktreeStatus,
+    Uncommitted, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -112,9 +113,19 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// One commit with the file list the detail pane shows.
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
 
-    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
+        self.diff_with(target, Whitespace::Shown)
+    }
+
+    /// The same, with changes of whitespace left out if `whitespace` says so. The files
+    /// are the same ones in the same order either way.
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
 
     /// The status and both diffs of the working directory, read together.
+    ///
+    /// Always whole. The lines that are left out of a commit are places in these, and
+    /// in a diff that hides something they would be lost. One of those is read beside
+    /// this, with [`GitBackend::diff_with`].
     fn uncommitted(&self) -> Result<Uncommitted, GitError> {
         Ok(Uncommitted {
             status: self.status()?,

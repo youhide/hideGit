@@ -707,6 +707,7 @@
 "diff.copy-only" = "This is a copy, with nothing changed in it."
 "diff.empty-file" = "This file is empty."
 "diff.mode-only" = "Only the file's permissions changed."
+"diff.whitespace-only" = "Only whitespace changed in this file."
 "diff.picture.before" = "Before"
 "diff.picture.after" = "After"
 "diff.picture.added" = "Added"
