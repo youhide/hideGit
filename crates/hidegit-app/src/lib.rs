@@ -37,6 +37,7 @@ pub mod reflog;
 mod refreshed_history;
 pub mod running;
 pub mod shortcuts;
+pub mod shown_diffs;
 pub mod state;
 pub mod task;
 pub mod theme;

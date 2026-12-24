@@ -17,9 +17,9 @@ use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff,
-    Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind,
-    Stages, StashEntry, Stretch, Submodule, Uncommitted, Whitespace, Worktree, WorktreeStatus,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileChange,
+    FileDiff, Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides,
+    StageKind, Stages, StashEntry, Stretch, Submodule, Whitespace, Worktree, WorktreeStatus,
     both_names,
 };
 use crate::ops::{
@@ -760,8 +760,13 @@ impl GitBackend for HybridBackend {
         gix_read::diff(&self.repo(), target, whitespace)
     }
 
-    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
-        gix_read::uncommitted(&self.repo())
+    fn diff_of(
+        &self,
+        target: &DiffTarget,
+        files: &[FileChange],
+        whitespace: Whitespace,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        gix_read::worktree_diff(&self.repo(), target, files, whitespace)
     }
 
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {

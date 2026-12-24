@@ -40,7 +40,7 @@ use crate::keyboard;
 use crate::keymap::tab_for_digit;
 use crate::message::{
     CommitLoad, ErrorKind, LayoutMessage, Message, OpenedRepository, OperationOutcome, Page,
-    PrsLoad, Refreshed, RepoMessage, StatusLoad, UiError,
+    PrsLoad, Refreshed, RepoMessage, UiError,
 };
 use crate::preview::{self, Preview};
 use crate::reflog::ReflogMessage;
@@ -1113,6 +1113,10 @@ impl Hidegit {
                     Some(repo) if fetched => Task::batch([task, self.sum_up_again(&repo.path)]),
                     _ => task,
                 };
+                let task = match self.diffs_task(index) {
+                    Some(read) => Task::batch([task, read]),
+                    None => task,
+                };
                 let task = match self.preview_task(index, again) {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
@@ -1306,6 +1310,7 @@ impl Hidegit {
             detail: DetailPane::Empty,
             preview: None,
             without_whitespace: crate::whitespace::Without::default(),
+            asked: crate::shown_diffs::Asked::default(),
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             ticks: Default::default(),
@@ -1906,10 +1911,7 @@ impl Hidegit {
                             return Task::none();
                         }
 
-                        let backend = Arc::clone(&repo.backend);
-                        blocking(move || load_status(backend.as_ref())).map(move |result| {
-                            Message::Repo(index, RepoMessage::StatusLoaded(Box::new(result)))
-                        })
+                        repo.read_status(index)
                     }
                     // A stash is a commit, so it needs no diff code of its own —
                     // `git stash show` is exactly a commit against its first
@@ -2156,6 +2158,7 @@ impl Hidegit {
                                 selected: row,
                                 lines: BTreeSet::new(),
                             };
+                            repo.begin_reading(&mut detail);
                             let now = crate::diff::open(&detail);
                             let same = now.is_some() && now == crate::diff::open(&repo.detail);
                             let hunks = match now.map(|file| &file.content) {
@@ -4036,6 +4039,8 @@ impl Hidegit {
             }
 
             RepoMessage::WhitespaceToggled => self.toggle_whitespace(index),
+            RepoMessage::DiffsRead(number, result) => self.diffs_read(index, number, *result),
+
             RepoMessage::WhitespaceRead(asked, result) => {
                 self.whitespace_read(index, asked, *result)
             }
@@ -4159,10 +4164,7 @@ impl Hidegit {
                 if !repo.reading_status.begin() {
                     return Task::none();
                 }
-                let backend = Arc::clone(&repo.backend);
-                blocking(move || load_status(backend.as_ref())).map(move |result| {
-                    Message::Repo(index, RepoMessage::StatusLoaded(Box::new(result)))
-                })
+                repo.read_status(index)
             }
 
             RepoMessage::RepositoryChanged(Change::Repository) => {
@@ -5580,22 +5582,6 @@ fn reread(backend: &dyn GitBackend, with_status: bool) -> Result<Refreshed, GitE
     })
 }
 
-/// Reads the working directory and both of its diffs.
-///
-/// One blocking unit of work, for the same reason `open_repository` is: the
-/// staging view is not usable until all of it has arrived, and loading the
-/// lists before the diffs would show a populated list beside an empty pane.
-fn load_status(backend: &dyn GitBackend) -> Result<StatusLoad, GitError> {
-    let read = backend.uncommitted()?;
-    Ok(StatusLoad {
-        status: read.status,
-        staged: read.staged,
-        unstaged: read.unstaged,
-        submodules: backend.submodules()?,
-        areas: backend.areas()?,
-    })
-}
-
 fn below_of(below: &mut Option<Below>) -> Option<&mut GraphView> {
     below.as_mut().map(|below| &mut below.view)
 }
@@ -5613,6 +5599,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures::*;
+    use crate::message::StatusLoad;
     use hidegit_core::FakeBackend;
     use hidegit_core::model::{
         ChangeStatus, Commit, Diff, DiffLine, FileDiff, Head, Hunk, LineKind, RefKind, RefName,

@@ -42,9 +42,9 @@ use std::path::{Path, PathBuf};
 use crate::error::GitError;
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
-    Uncommitted, Whitespace, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileChange, FileDiff, Head, LogPage,
+    ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch,
+    Submodule, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -121,17 +121,17 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// are the same ones in the same order either way.
     fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
 
-    /// The status and both diffs of the working directory, read together.
-    ///
-    /// Always whole. The lines that are left out of a commit are places in these, and
-    /// in a diff that hides something they would be lost. One of those is read beside
-    /// this, with [`GitBackend::diff_with`].
-    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
-        Ok(Uncommitted {
-            status: self.status()?,
-            staged: self.diff(&DiffTarget::Staged)?,
-            unstaged: self.diff(&DiffTarget::Unstaged)?,
-        })
+    /// The diffs of some files of the working directory, out of a [`GitBackend::status`],
+    /// in the same order. `target` says whether what is staged of them or what is not.
+    fn diff_of(
+        &self,
+        target: &DiffTarget,
+        files: &[FileChange],
+        whitespace: Whitespace,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        let mut all = self.diff_with(target, whitespace)?.files;
+        all.retain(|file| files.iter().any(|one| one.path == file.path));
+        Ok(all)
     }
 
     /// The whole of a file on both sides of `target`, for what is not shown as

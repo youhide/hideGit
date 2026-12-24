@@ -157,3 +157,35 @@ fn a_saved_file_is_read_again_and_an_answer_that_was_overtaken_is_not_taken() {
     answer(&mut app, 2, abridged());
     assert!(shown(&app).is_abridged());
 }
+
+#[test]
+fn of_the_working_directory_the_open_file_is_read_and_those_beside_it() {
+    let mut app = working();
+    let repo = &mut app.app.repos[0];
+    let DetailPane::WorkingDirectory { unstaged, .. } = &mut repo.detail else {
+        panic!("it is open");
+    };
+    unstaged.files = ["a.rs", "b.rs", "c.rs", "d.rs"]
+        .map(|name| FileDiff {
+            path: name.into(),
+            ..file(FileDiffContent::Text { hunks: Vec::new() })
+        })
+        .into();
+    let asked = |app: &Hidegit| {
+        let without = &app.app.repos[0].without_whitespace;
+        let files = without.files.iter().map(|path| path.display().to_string());
+        (without.asked, files.collect::<Vec<_>>())
+    };
+    send(&mut app, RepoMessage::WhitespaceToggled);
+    assert_eq!(asked(&app), (1, vec!["a.rs".to_owned(), "b.rs".to_owned()]));
+    answer(&mut app, 1, abridged());
+
+    let row = |index| StagingRow {
+        section: Section::Unstaged,
+        index,
+    };
+    send(&mut app, RepoMessage::StagingRowSelected(row(3)));
+    assert_eq!(asked(&app).1, ["d.rs", "c.rs"]);
+    send(&mut app, RepoMessage::StagingRowSelected(row(0)));
+    assert!(shown(&app).is_abridged(), "it was read before");
+}

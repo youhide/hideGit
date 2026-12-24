@@ -678,11 +678,13 @@ pub enum RepoMessage {
     ///
     /// Not confirmed: nothing is lost, and committing again redoes it.
     UndoCommitRequested,
-    /// What the open file's diff has no lines for was read.
+    /// Diffs of the working directory that were missing, and which question they answer.
+    DiffsRead(u64, Box<Result<crate::shown_diffs::Files, UiError>>),
     /// Leaves changes of whitespace out of the diffs, or shows them again.
     WhitespaceToggled,
     /// The diff without them, and which question it answers.
     WhitespaceRead(u64, Box<Result<Diff, UiError>>),
+    /// What the open file's diff has no lines for was read.
     PreviewLoaded(
         Box<crate::preview::Of>,
         Box<Result<Option<crate::preview::Content>, UiError>>,
