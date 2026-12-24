@@ -1859,6 +1859,15 @@ pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
     }
 }
 
+/// The file that says what is ignored in all repositories of a user, whether it is there or
+/// not.
+pub(crate) fn ignored_everywhere(workdir: &Path) -> Option<PathBuf> {
+    let repo = open(workdir).ok()?.to_thread_local();
+    let said = repo.config_snapshot().trusted_path("core.excludesFile");
+    let usual = || gix::path::env::xdg_config("ignore", &mut |name| std::env::var_os(name));
+    said.ok()?.or_else(usual)
+}
+
 /// The index, with every file as an entry of its own.
 ///
 /// A sparse one has a folder that is not checked out as a single entry, which

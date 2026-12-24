@@ -272,10 +272,20 @@ put in order again between the two, and it is read from the top.
 
 **The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
 of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
-to files that are ignored is not a change, because a build writes hundreds a second. On Linux every
-folder of the working tree takes one of the watches that the system gives a user, ignored folders
-too. When there are not enough, only what Git keeps is watched: a commit made elsewhere is noticed,
-an edited file is not until something else is done, and the log says so.
+to files that are ignored is not a change, because a build writes hundreds a second.
+
+On Linux every folder takes one of the watches that the system gives a user. So the folders of the
+working tree are watched one by one there, without the ignored ones that Git has no file in, and
+without the objects of a repository inside this one. New folders are added before the change that
+told of them is passed on, so a file made in one meanwhile is read with it. All are gone through
+again when a file that says what is ignored changes, when Git gets a file in an ignored folder, or
+when the system says that it lost events. When there are not enough watches at the start, only what
+Git keeps is watched: a commit made elsewhere is noticed, an edited file is not until something else
+is done, and the log says so. When they run out later, the folders that came last are without one,
+and the log says that too.
+
+Two limits on Linux: a rule in `core.excludesFile` is noticed only if the folder of that file was
+there when the repository was opened, and another value of that setting only when it is opened again.
 
 **Both locks around those caches recover from poisoning rather than honouring it.** A `Mutex` is
 poisoned when a thread panics while holding it, and every later `lock()` fails from then on. Every
