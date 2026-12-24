@@ -111,6 +111,11 @@ impl Detail {
         self.model.read(cx).state().app.active_repo()
     }
 
+    /// What has the keyboard while lines of the open file are taken with it.
+    pub(crate) fn lines(&self, cx: &App) -> Option<FocusHandle> {
+        self.diff.read(cx).takes_lines()
+    }
+
     fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
         self.model.update(cx, |model, cx| {
             if let Some(index) = model.state().app.active {
@@ -593,7 +598,7 @@ impl Render for Detail {
             }
             DetailPane::Failed(error) => base.child(failure(error, theme)),
             DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
-            DetailPane::Empty => base,
+            DetailPane::Empty => base.child(said(text.get("detail.empty").to_owned(), theme)),
         }
     }
 }

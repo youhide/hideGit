@@ -228,6 +228,10 @@ impl Shell {
     /// or a file of a task there is one step more, to what the column shows.
     fn turn(&mut self, turn: keys::Turn, window: &mut Window, cx: &mut Context<Self>) {
         if turn == keys::Turn::In {
+            // Where there are lines to take, they are what somebody goes in for.
+            if let Some(lines) = self.detail.read(cx).lines(cx) {
+                return window.focus(&lines, cx);
+            }
             window.focus(&self.side, cx);
             window.focus_next(cx);
             if !self.side.contains_focused(window, cx) {
@@ -918,7 +922,9 @@ impl Card {
                     title: say("suggest.pr"),
                     why: text.fill("suggest.pr.why", names),
                     action: say("suggest.pr.action"),
-                    message: Message::PromptRequested(Box::new(new_pull_request(head, base, text))),
+                    message: Message::PromptRequested(Box::new(new_pull_request(
+                        head, base, &repo.prs, text,
+                    ))),
                 }
             }
             Suggestion::Review { number, title } => Self {

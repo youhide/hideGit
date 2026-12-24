@@ -562,9 +562,9 @@ fn a_fork_shows_the_pull_requests_of_the_project_until_its_own_are_chosen() {
 
     let choice = app.app.repos[at].prs.fork().unwrap();
     assert!(!choice.shows_own);
-    let said = "Of team/api, which this is a fork of";
+    let said = "Of team/api, the project";
     assert_eq!(choice.said(&app.app.text), said);
-    assert_eq!(choice.offer(&app.app.text), "Show those of ana/api");
+    assert_eq!(choice.offer(&app.app.text), "Show the fork's");
     let own = ("ana/api".to_owned(), vec![3]);
     assert_eq!(tell(&mut app, choice.other()), own);
     // The one that was open has a number of the project.

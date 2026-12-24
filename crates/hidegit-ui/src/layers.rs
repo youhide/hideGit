@@ -975,8 +975,9 @@ impl Render for Layers {
         let panel = beside.is_some();
         let steps = |up: bool| if up { Named::ArrowUp } else { Named::ArrowDown };
 
+        let ground = crate::chrome::rounded(div(), window);
         deferred(
-            div()
+            ground
                 .id("layer")
                 .debug_selector(|| "layer".into())
                 .role(Role::Pane)

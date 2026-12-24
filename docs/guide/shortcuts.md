@@ -30,6 +30,10 @@
 | `Cmd+F` | Search the commits |
 | `G`, then `W` | Go to your changes |
 | `J` `K` | Go to the next or the previous change in a diff |
+| `Enter` | Go from the files into the lines of the diff |
+| `↑` `↓`, in the diff | Go to the next or the previous changed line |
+| `Space`, in the diff | Put the line in the commit, or leave it out |
+| `Shift+↑` `Shift+↓`, in the diff | Do the same to the next lines |
 | `Cmd+D` | Show the diff in one column or side by side |
 
 ## Syncing

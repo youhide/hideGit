@@ -231,7 +231,24 @@ fn with_margin(data: &RenderImage, at: usize) -> Option<Frame> {
     Some(Frame::from_parts(outer, 0, 0, data.delay(at)))
 }
 
-/// What [`decode`] makes of a picture, kept by GPUI for as long as it runs.
+/// Gives back the memory of a picture that is not shown any more. GPUI keeps all it was
+/// given until then, and a photograph takes 100 MB once it is decoded.
+pub fn release(picture: &Arc<Image>, cx: &mut App) {
+    if !cx.has_asset::<Decoded>(picture) {
+        return;
+    }
+    if let Some(Ok(pixels)) = cx.fetch_asset::<Decoded>(picture) {
+        cx.drop_image(pixels.data.clone(), None);
+    }
+    cx.remove_asset::<Decoded>(picture);
+}
+
+#[cfg(test)]
+pub(crate) fn is_kept(picture: &Arc<Image>, cx: &App) -> bool {
+    cx.has_asset::<Decoded>(picture)
+}
+
+/// What [`decode`] makes of a picture, kept by GPUI until [`release`].
 ///
 /// GPUI has a decoder of its own that does the same, and a panic in it closes the
 /// window.

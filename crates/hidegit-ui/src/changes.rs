@@ -139,9 +139,12 @@ impl Changes {
         self.count = files.len();
         let area = repo.narrowed();
         files.retain(|file| {
-            let path = file.path.to_string_lossy().to_lowercase();
             let is_in = area.is_none_or(|area| area_of(&repo.areas, &file.path) == Some(area));
-            is_in && words.split_whitespace().all(|word| path.contains(word))
+            if !is_in || words.is_empty() {
+                return is_in;
+            }
+            let path = file.path.to_string_lossy().to_lowercase();
+            words.split_whitespace().all(|word| path.contains(word))
         });
         // The button names the one that is left.
         let headed = if area.is_some() { &[][..] } else { &repo.areas };

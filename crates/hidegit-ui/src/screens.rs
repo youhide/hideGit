@@ -460,6 +460,10 @@ pub fn all() -> Vec<Screen> {
                 bar.open_branches(1, window, cx);
             },
         ),
+        ("pull-requests-fork", sample::fork(), |bar, window, cx| {
+            bar.open_branches(1, window, cx);
+        }),
+        ("whitespace", sample::abridged(), |_, _, _| {}),
         ("pull-requests-stale", stale(), |bar, window, cx| {
             bar.open_branches(1, window, cx);
         }),

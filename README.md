@@ -30,6 +30,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 > [0.2.4](./docs/releases/0.2.4.md) keeps every workspace in that list, and opens no terminal on Windows.
 > [0.2.5](./docs/releases/0.2.5.md) discards all changes at once, and signs in to GitHub from the settings.
 > [0.2.6](./docs/releases/0.2.6.md) repairs the buttons of the windows on Windows.
+> [0.3.0](./docs/releases/0.3.0.md) finds lost commits in the reflog, hides changes of whitespace, takes lines with the
+> keyboard, shows the pull requests of the project from a fork, and says what it is doing while it does it.
 >
 > **If you have 0.0.3, update.** Showing the diff of some files there stops the window from answering and uses
 > up memory: a block comment after an expression in JavaScript, as in `a = b /* c */`, is enough. On Linux it
@@ -93,7 +95,6 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
   Windows that is not up to date may not, if you told Git to use that one.
 - **What a screen reader gets is not complete.** A text field is read as a whole and not letter by letter, the
   lines of the graph are not described, and on Linux a button that is off sounds like one that is on.
-- **There is no way to leave changes of whitespace out of a diff.**
 - **The Windows build is not signed.**
 
 How to use it all is in [the guide](https://youhide.github.io/hideGit/docs/). The

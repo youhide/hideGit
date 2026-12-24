@@ -873,7 +873,8 @@ impl Element for TextElement {
 
         let caret_width = px(1.5);
         let caret = if empty {
-            Point::default()
+            // Beside the first letter of what the field asks for, and not on it.
+            point(px(-1.5), px(0.))
         } else {
             drawn.position(field.caret())
         };

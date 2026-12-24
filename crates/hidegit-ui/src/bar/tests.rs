@@ -949,3 +949,28 @@ fn the_button_of_a_heading_opens_its_menu_and_leaves_it_folded(cx: &mut TestAppC
     assert_eq!(bench.listed(), listed);
     assert!(bench.drawn("menu-item-0"));
 }
+
+/// Also where hideGit is not installed, or there would be no way back from there.
+#[gpui::test]
+fn in_a_fork_the_list_says_whose_it_is_and_goes_to_the_other(cx: &mut TestAppContext) {
+    let mut not_installed = sample::fork();
+    not_installed.app.repos[0].prs.items.clear();
+    not_installed.app.repos[0].prs.state = PrState::NotInstalled {
+        install_url: String::new(),
+    };
+    for state in [sample::fork(), not_installed] {
+        let mut bench = bench(cx, state);
+        bench.click("bar-pull-requests");
+        assert!(bench.drawn("picker-whose"));
+        bench.click("picker-whose-other");
+        assert!(matches!(
+            bench.sent().last(),
+            Some(Message::Repo(0, RepoMessage::PrsOfForkChosen(_)))
+        ));
+        assert!(bench.is_open());
+    }
+
+    let mut bench = bench(cx, sample::pull_requests());
+    bench.click("bar-pull-requests");
+    assert!(!bench.drawn("picker-whose"));
+}

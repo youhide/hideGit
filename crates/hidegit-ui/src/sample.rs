@@ -689,6 +689,54 @@ pub fn pull_requests() -> Hidegit {
     app
 }
 
+/// The same in a fork of `team/hidegit`, whose pull requests are the ones shown.
+pub fn fork() -> Hidegit {
+    use hidegit_app::forge::{Lineage, Origin as Remotes};
+    use hidegit_forge::Project;
+
+    let mut app = pull_requests();
+    let prs = &mut app.app.repos[0].prs;
+    let own = prs.repo.clone().expect("the sample is on GitHub");
+    let project = RepoRef {
+        owner: "team".to_owned(),
+        ..own.clone()
+    };
+    prs.repo = Some(project.clone());
+    prs.origin = Remotes {
+        own: Some(own),
+        upstream: None,
+        lineage: Lineage::From(vec![Project {
+            repo: project,
+            trunk: Some("main".to_owned()),
+        }]),
+    };
+    app
+}
+
+/// A commit whose first file is shown without its changes of whitespace.
+pub fn abridged() -> Hidegit {
+    use hidegit_app::message::{Message, RepoMessage};
+
+    let mut app = commit();
+    let DetailPane::Commit { diff, .. } = &app.app.repos[0].detail else {
+        unreachable!("the sample is a commit")
+    };
+    let mut hidden = Diff::clone(diff);
+    for file in &mut hidden.files {
+        let hunks = file.content.hunks();
+        if !hunks.is_empty() {
+            file.content = FileDiffContent::Abridged {
+                hunks: hunks[..1].to_vec(),
+                before: std::collections::BTreeMap::new(),
+            };
+        }
+    }
+    let _ = app.update(Message::Repo(0, RepoMessage::WhitespaceToggled));
+    let read = RepoMessage::WhitespaceRead(1, Box::new(Ok(hidden)));
+    let _ = app.update(Message::Repo(0, read));
+    app
+}
+
 /// The repository around `api`, `app` and others, each in a state of its own.
 pub fn workspace() -> Hidegit {
     use hidegit_app::message::UiError;

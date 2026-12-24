@@ -6,7 +6,9 @@ use gpui::{ClipboardItem, SharedString};
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::next::pull_request_to_open;
-use hidegit_app::state::{App, OpenRepo, PrState, Prompt, PromptField, PromptKind, Selection};
+use hidegit_app::state::{
+    App, OpenRepo, PrPanel, PrState, Prompt, PromptField, PromptKind, Selection,
+};
 use hidegit_forge::{MergeState, PrRole, PullRequest};
 
 use super::Send;
@@ -15,16 +17,25 @@ use crate::menu::MenuItem;
 use crate::picker::{Action, List, Mark, Row};
 use crate::pull_request::{checks, merge, review};
 
-/// The question a new pull request starts with.
-pub fn new_pull_request(head: &str, base: &str, text: &Catalogue) -> Prompt {
-    let names: &[(&str, &dyn Display)] = &[("head", &head), ("base", &base)];
+/// The question a new pull request starts with. In a fork it can go to either of two
+/// repositories, so there it says which.
+pub fn new_pull_request(head: &str, base: &str, prs: &PrPanel, text: &Catalogue) -> Prompt {
+    let into = prs.repo.as_ref().filter(|_| prs.fork().is_some());
+    let title = match into {
+        Some(repo) => {
+            let names: &[(&str, &dyn Display)] =
+                &[("head", &head), ("base", &base), ("repo", repo)];
+            text.fill("suggest.pr.prompt.in", names)
+        }
+        None => text.fill("suggest.pr.prompt", &[("head", &head), ("base", &base)]),
+    };
     let say = |key: &str| text.get(key).to_owned();
     Prompt {
         kind: PromptKind::NewPullRequest {
             head: head.to_owned(),
             base: base.to_owned(),
         },
-        title: text.fill("suggest.pr.prompt", names),
+        title,
         confirm_label: say("suggest.pr.confirm"),
         fields: vec![
             PromptField::new(say("suggest.pr.title"), ""),
@@ -43,6 +54,14 @@ pub(super) fn list(repo: &OpenRepo, send: &Send, app: &App) -> List {
         }
         _ => None,
     };
+    // Whatever the list says, or there would be no way from where hideGit is not installed.
+    let whose = repo.prs.fork().filter(|_| app.forge.is_connected());
+    let whose = whose.map(|fork| {
+        let other = send.to(fork.other());
+        let other = Action::new(Icon::PullRequest, fork.offer(text), other);
+        (fork.said(text), other)
+    });
+    let is_read = repo.prs.repo.is_some() && app.forge.is_connected() && !app.forge.no_keychain;
     let mut rows = Vec::new();
     for (role, group) in repo.prs.grouped() {
         let section = text.get(match role {
@@ -57,6 +76,8 @@ pub(super) fn list(repo: &OpenRepo, send: &Send, app: &App) -> List {
         why_none(repo, app),
         rows,
     )
+    .waits(is_read && matches!(repo.prs.state, PrState::Idle | PrState::Loading))
+    .whose(whose)
     .note(stale)
     .actions(actions(repo, send, app))
 }
@@ -159,7 +180,7 @@ fn actions(repo: &OpenRepo, send: &Send, app: &App) -> Vec<Action> {
     // Where hideGit may not read them it opens one in the browser.
     let is_installed = !matches!(repo.prs.state, PrState::NotInstalled { .. });
     if is_installed && let Some((head, base)) = pull_request_to_open(repo) {
-        let new = send.prompt(new_pull_request(&head, &base, text));
+        let new = send.prompt(new_pull_request(&head, &base, &repo.prs, text));
         actions.push(Action::new(Icon::Plus, say("pr.new"), new));
     }
     let refresh = send.to(RepoMessage::PrsRefreshRequested);

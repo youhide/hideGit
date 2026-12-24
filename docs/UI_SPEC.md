@@ -665,8 +665,15 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
   text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
 - Word-level intra-line highlighting on modified lines
-- Large-file and binary-file placeholders rather than a hang. There is no way to leave out changes of whitespace
-  yet: `hidegit-core` can read a diff without them, and nothing here asks for it
+- `Enter` goes from the files into the lines, where they can be taken. There `↑` and `↓` go from one changed line to
+  the next, `Space` ticks it or takes the tick away, and with `Shift` the next line gets the same answer, as when the
+  pointer is dragged. The line has its number on the colour of a selection. `PageUp`, `PageDown`, `Home` and `End`
+  scroll, and `Esc` goes back to the files. Where nothing can be taken, the arrows scroll
+- **Changes of whitespace can be hidden**, from the `⋯` of the file header and from the palette, for all files of the
+  repository until it is closed. A file of which something is hidden says so in a line above it, with the way to show it
+  again, and its lines have no checkboxes: a part of what is not all there cannot be staged, ticked or discarded. What
+  was ticked goes into the commit as before. A file without such changes is as it always is
+- Large-file and binary-file placeholders rather than a hang
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a
   diff of the plumbing. hideGit recognises the pointer and reports the size instead: `1.0 KiB →
@@ -818,6 +825,10 @@ repository, and stays in `config.toml`:
 [pull_requests.forks]
 "owner/name" = "own"    # or "project"
 ```
+
+In a fork the list says whose pull requests are in it, in a line above them, with a button that shows those of the
+other. It is there whatever else the list says, also where hideGit is not installed on the project. The dialog for a new
+one names the repository that it goes to.
 
 GitHub is asked once what a repository was forked from. Where it does not say, because hideGit may not see the
 repository, the remote called `upstream` is believed. Going from one to the other closes the pull request that is open,
