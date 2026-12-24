@@ -125,6 +125,9 @@ hideGit's event list and per-event toggles would become a filter over somebody e
 - **Every poll spends points. There is no free 304 any more.** The budget stops being effectively
   unlimited and becomes something the scheduler has to respect — which it already did, since the
   20% and 5% thresholds were in the design regardless.
+- **A repository with fifty or more open pull requests costs a second query of the same price**, for those that
+  one wrote. The first has the fifty that changed last, and in a large project one's own are often not among them.
+  Below that number nothing is added.
 - **The cost of a query is a function of its page sizes**, so adding a field with a `first:` to the
   query is a rate-limit change and not only a schema change. Anyone editing the query has to know
   that; it is written down here because it is invisible at the call site.

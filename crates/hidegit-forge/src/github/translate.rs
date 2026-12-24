@@ -13,7 +13,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::query;
 use crate::model::{
-    CheckState, Identity, Lifecycle, MergeState, PrRole, PullRequest, PullRequestDetail,
+    CheckState, Identity, Lifecycle, MergeState, PrRole, Project, PullRequest, PullRequestDetail,
     RateBudget, RepoRef, Review, ReviewState, ReviewVerdict,
 };
 
@@ -182,16 +182,28 @@ fn head_repo(node: &query::Node, repo: &RepoRef) -> Option<RepoRef> {
     if node.is_cross_repository == Some(false) {
         return Some(repo.clone());
     }
-    let (owner, name) = node
-        .head_repository
-        .as_ref()?
-        .name_with_owner
-        .split_once('/')?;
+    named(&node.head_repository.as_ref()?.name_with_owner, &repo.host)
+}
+
+/// `owner/name`, as GitHub calls a repository.
+pub fn named(name: &str, host: &str) -> Option<RepoRef> {
+    let (owner, name) = name.split_once('/')?;
     Some(RepoRef {
-        host: repo.host.clone(),
+        host: host.to_owned(),
         owner: owner.to_owned(),
         name: name.to_owned(),
     })
+}
+
+/// The nearest first, which is the one that a pull request goes to.
+pub fn projects(mut parent: Option<Box<query::Parent>>, host: &str) -> Vec<Project> {
+    let mut all = Vec::new();
+    while let Some(one) = parent.map(|one| *one) {
+        let trunk = one.default_branch.map(|branch| branch.name);
+        all.extend(named(&one.name_with_owner, host).map(|repo| Project { repo, trunk }));
+        parent = one.parent;
+    }
+    all
 }
 
 pub fn pull_request(node: &query::Node, repo: &RepoRef, viewer: &str) -> PullRequest {
@@ -341,6 +353,7 @@ mod tests {
             head_ref_name: "feat/graph".to_owned(),
             is_cross_repository: Some(false),
             head_repository: None,
+            base_repository: None,
             base_ref_name: "main".to_owned(),
             mergeable: Some("MERGEABLE".to_owned()),
             review_decision: Some("REVIEW_REQUIRED".to_owned()),

@@ -21,8 +21,8 @@ use time::OffsetDateTime;
 
 use crate::error::{ForgeError, Permission};
 use crate::model::{
-    ForgeId, Identity, NewPullRequest, PollCursor, PollResult, PullRequest, PullRequestDetail,
-    RateBudget, RepoRef, WebTarget,
+    ForgeId, Identity, NewPullRequest, PollCursor, PollResult, Project, PullRequest,
+    PullRequestDetail, RateBudget, RepoRef, WebTarget,
 };
 use crate::token::{self, StoredToken, TokenStore};
 use crate::{AuthFlow, Forge, auth, detect};
@@ -372,6 +372,26 @@ impl GitHub {
         Ok((pull_requests, budget))
     }
 
+    /// The open ones on `repo` that whoever is signed in wrote.
+    async fn mine(&self, repo: &RepoRef) -> Result<(Vec<PullRequest>, RateBudget), ForgeError> {
+        let asked = json!({ "page": query::PAGE, "nested": query::NESTED });
+        let (data, refusals): (query::MineData, _) = self.run(query::MINE, asked).await?;
+        let is_here = |node: &&query::Node| {
+            let base = node.base_repository.as_ref();
+            let base = base.and_then(|base| translate::named(&base.name_with_owner, &repo.host));
+            base.is_some_and(|base| base.is(repo))
+        };
+        let are_checks_hidden = refusals.is_of(CHECKS);
+        let all = data.viewer.pull_requests.iter();
+        let here = all
+            .flat_map(|all| all.nodes.iter().flatten())
+            .filter(is_here);
+        let here = here
+            .map(|node| translate::pull_request(node, repo, &data.viewer.login))
+            .map(|pr| hiding(pr, are_checks_hidden));
+        Ok((here.collect(), translate::budget(data.rate_limit.as_ref())))
+    }
+
     /// Sends to `path`, and once more to where GitHub says that it is now.
     ///
     /// It says so for a repository that was renamed or moved. The HTTP client follows
@@ -580,12 +600,36 @@ impl Forge for GitHub {
         Ok(translate::identity(&data.viewer))
     }
 
+    async fn forked_from(&self, repo: &RepoRef) -> Result<Vec<Project>, ForgeError> {
+        let asked = json!({ "owner": repo.owner, "name": repo.name });
+        let (data, refusals): (query::ForkedData, _) = match self.run(query::FORKED, asked).await {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.about(repo, Permission::ReadPullRequests, error).await),
+        };
+        let repository = data.repository;
+        let repository = repository.ok_or_else(|| self.no_repository(repo, &refusals))?;
+        Ok(translate::projects(repository.parent, &repo.host))
+    }
+
     async fn pull_requests(
         &self,
         repo: &RepoRef,
         _since: Option<PollCursor>,
     ) -> Result<PollResult<Vec<PullRequest>>, ForgeError> {
-        let (pull_requests, budget) = self.open_ones(repo, query::POLL, json!({})).await?;
+        let (mut pull_requests, mut budget) = self.open_ones(repo, query::POLL, json!({})).await?;
+        // There are more than were read, and one's own may be among those.
+        if pull_requests.len() >= query::PAGE {
+            match self.mine(repo).await {
+                Ok((mine, left)) => {
+                    let is_new =
+                        |one: &PullRequest| pull_requests.iter().all(|pr| pr.number != one.number);
+                    let more: Vec<_> = mine.into_iter().filter(is_new).collect();
+                    pull_requests.extend(more);
+                    budget = left;
+                }
+                Err(error) => tracing::warn!(%error, "one's own could not be asked for"),
+            }
+        }
         Ok(PollResult {
             data: Some(pull_requests),
             // GraphQL has no conditional requests, so there is nothing to carry
@@ -652,17 +696,23 @@ impl Forge for GitHub {
     ) -> Result<PullRequest, ForgeError> {
         // REST rather than the GraphQL mutation, which needs the repository's
         // node id and therefore a round trip to look it up first.
+        let mut asked = json!({
+            "title": draft.title,
+            "head": qualified(&draft.head, draft.fork.as_ref()),
+            "base": draft.base,
+            "body": draft.body,
+            "draft": draft.draft,
+        });
+        // The owner alone does not say which one, if both are of the same.
+        let fork = draft.fork.as_ref();
+        if let Some(fork) = fork.filter(|fork| fork.owner.eq_ignore_ascii_case(&repo.owner)) {
+            asked["head_repo"] = json!(fork.name);
+        }
         let created = self
             .send_following(
                 http::Method::POST,
                 format!("/repos/{}/{}/pulls", repo.owner, repo.name),
-                &json!({
-                    "title": draft.title,
-                    "head": qualified(&draft.head, draft.fork.as_ref()),
-                    "base": draft.base,
-                    "body": draft.body,
-                    "draft": draft.draft,
-                }),
+                &asked,
             )
             .await;
         let created = match created {

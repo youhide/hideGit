@@ -27,20 +27,10 @@ pub const PAGE: usize = 50;
 /// render a row.
 pub const NESTED: usize = 5;
 
-/// What is read of the open pull requests, with the arguments that say which.
-macro_rules! open_ones {
-    ($variables:literal, $only:literal) => {
-        concat!(
-            "query(",
-            $variables,
-            "$owner: String!, $name: String!, $page: Int!, $nested: Int!) {
-  viewer { login }
-  repository(owner: $owner, name: $name) {
-    pullRequests(",
-            $only,
-            "states: OPEN, first: $page, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        number
+/// What is read of each.
+macro_rules! of_each {
+    () => {
+        "        number
         title
         url
         isDraft
@@ -60,7 +50,26 @@ macro_rules! open_ones {
         assignees(first: $nested) { nodes { login } }
         latestReviews(first: $nested) { nodes { author { login } state submittedAt } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-      }
+"
+    };
+}
+
+/// What is read of the open pull requests, with the arguments that say which.
+macro_rules! open_ones {
+    ($variables:literal, $only:literal) => {
+        concat!(
+            "query(",
+            $variables,
+            "$owner: String!, $name: String!, $page: Int!, $nested: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequests(",
+            $only,
+            "states: OPEN, first: $page, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+",
+            of_each!(),
+            "      }
     }
   }
   rateLimit { limit cost remaining resetAt }
@@ -82,6 +91,43 @@ pub const POLL: &str = open_ones!("", "");
 ///
 /// The schema has no way to ask for the fork, so that is for whoever reads the answer.
 pub const FROM: &str = open_ones!("$branch: String!, ", "headRefName: $branch, ");
+
+/// Those of whoever asks, in every repository. A poll reads the ones that changed last,
+/// and in a project with more of them than that one's own may not be there.
+pub const MINE: &str = concat!(
+    "query($page: Int!, $nested: Int!) {
+  viewer {
+    login
+    pullRequests(states: OPEN, first: $page, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        baseRepository { nameWithOwner }
+",
+    of_each!(),
+    "      }
+    }
+  }
+  rateLimit { limit cost remaining resetAt }
+}
+"
+);
+
+/// What a repository was forked from, and that in turn. It costs the least there is, and is
+/// asked once.
+pub const FORKED: &str = r"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    parent {
+      nameWithOwner
+      defaultBranchRef { name }
+      parent {
+        nameWithOwner
+        defaultBranchRef { name }
+        parent { nameWithOwner defaultBranchRef { name } }
+      }
+    }
+  }
+}
+";
 
 /// One pull request, with everything the detail pane adds.
 pub const DETAIL: &str = r"
@@ -157,6 +203,45 @@ pub struct PollData {
     pub rate_limit: Option<RateLimit>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MineData {
+    pub viewer: Mine,
+    #[serde(rename = "rateLimit")]
+    pub rate_limit: Option<RateLimit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Mine {
+    pub login: String,
+    #[serde(rename = "pullRequests")]
+    pub pull_requests: Option<Connection<Node>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForkedData {
+    pub repository: Option<Forked>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Forked {
+    pub parent: Option<Box<Parent>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Parent {
+    #[serde(rename = "nameWithOwner")]
+    pub name_with_owner: String,
+    /// `None` when there is no commit in it.
+    #[serde(rename = "defaultBranchRef")]
+    pub default_branch: Option<Named>,
+    pub parent: Option<Box<Parent>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Named {
+    pub name: String,
+}
+
 /// A detail load asks for no `rateLimit` block.
 ///
 /// Unlike a poll it is user-initiated rather than scheduled, so nothing decides
@@ -225,6 +310,9 @@ pub struct Node {
     /// `None` when the fork was deleted, or the token may not see it.
     #[serde(rename = "headRepository")]
     pub head_repository: Option<HeadRepository>,
+    /// Only asked for where they are of more than one repository.
+    #[serde(rename = "baseRepository")]
+    pub base_repository: Option<HeadRepository>,
     #[serde(rename = "baseRefName")]
     pub base_ref_name: String,
     pub mergeable: Option<String>,

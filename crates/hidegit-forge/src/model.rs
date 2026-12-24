@@ -58,6 +58,14 @@ impl RepoRef {
     }
 }
 
+/// A repository that others were forked from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub repo: RepoRef,
+    /// The branch that others are merged into. None if it is not known.
+    pub trunk: Option<String>,
+}
+
 impl fmt::Display for RepoRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)

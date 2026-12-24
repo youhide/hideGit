@@ -1401,3 +1401,105 @@ async fn a_branch_in_a_fork_is_named_with_its_owner() {
         "https://github.com/youhide/hideGit/compare/main...somebody:feat/lanes?expand=1"
     );
 }
+
+#[tokio::test]
+async fn what_a_repository_was_forked_from_is_told_the_nearest_first() {
+    let far = json!({ "nameWithOwner": "first/hideGit", "defaultBranchRef": null });
+    let near = json!({
+        "nameWithOwner": "team/hideGit",
+        "defaultBranchRef": { "name": "next" },
+        "parent": far,
+    });
+    let answer = |parent: Value| json!({ "data": { "repository": { "parent": parent } } });
+    let github = client(&responding(answer(near)).await).await;
+    let of = |owner: &str, trunk: Option<&str>| Project {
+        repo: RepoRef {
+            owner: owner.to_owned(),
+            ..repo()
+        },
+        trunk: trunk.map(str::to_owned),
+    };
+    let found = github.forked_from(&repo()).await.unwrap();
+    assert_eq!(found, [of("team", Some("next")), of("first", None)]);
+
+    let github = client(&responding(answer(Value::Null)).await).await;
+    assert_eq!(github.forked_from(&repo()).await.unwrap(), []);
+    let unseen = responding(json!({ "data": { "repository": null } })).await;
+    let refused = client(&unseen).await.forked_from(&repo()).await;
+    assert!(matches!(refused, Err(ForgeError::NotInstalled { .. })));
+}
+
+/// One's own was not in the list of a project with many, which looked as if there were none.
+#[tokio::test]
+async fn ones_own_are_asked_for_where_there_are_more_than_a_poll_reads() {
+    let polled = async |count: u64| {
+        let server = MockServer::start().await;
+        let answer = move |request: &Request| {
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            if asked["variables"]["owner"].is_string() {
+                let all = (100..100 + count).map(|number| node(number, "somebody"));
+                return ResponseTemplate::new(200).set_body_json(poll_body(all.collect()));
+            }
+            let mine = [
+                (7, "YouHide/hidegit"),
+                (8, "youhide/other"),
+                (100, "youhide/hideGit"),
+            ];
+            let mine = mine.map(|(number, of)| {
+                let mut one = node(number, "youhide");
+                one["baseRepository"] = json!({ "nameWithOwner": of });
+                one
+            });
+            let viewer = json!({ "login": "youhide", "pullRequests": { "nodes": mine } });
+            let data = json!({ "viewer": viewer, "rateLimit": rate_limit(4_000) });
+            ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+        };
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let polled = client(&server).await.pull_requests(&repo(), None).await;
+        let polled = polled.unwrap();
+        (polled.data.unwrap(), polled.budget.remaining)
+    };
+    let (all, left) = polled(50).await;
+    assert_eq!(
+        (all.len(), left),
+        (51, 4_000),
+        "each once, and none of another repository"
+    );
+    assert_eq!(all[50].number, 7);
+    assert_eq!(all[50].primary_role(), Some(PrRole::Author));
+    let (all, left) = polled(49).await;
+    assert_eq!((all.len(), left), (49, 4_991), "nothing is asked for twice");
+}
+
+#[tokio::test]
+async fn a_fork_of_the_same_owner_is_named_too() {
+    let sent = async |fork: RepoRef| {
+        let server = creating(json!({
+            "url": "https://api.github.com/repos/youhide/hideGit/pulls/48",
+            "id": 1,
+            "number": 48,
+            "head": { "ref": "feat/lanes", "sha": "0" },
+            "base": { "ref": "main", "sha": "0" },
+        }))
+        .await;
+        let draft = NewPullRequest {
+            fork: Some(fork),
+            ..draft_pr()
+        };
+        let github = client(&server).await;
+        github.create_pull_request(&repo(), draft).await.unwrap();
+        let sent = server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
+        body["head_repo"].clone()
+    };
+    let same = RepoRef {
+        name: "hideGit-next".to_owned(),
+        ..repo()
+    };
+    assert_eq!(sent(same).await, "hideGit-next");
+    assert_eq!(sent(fork()).await, Value::Null);
+}
