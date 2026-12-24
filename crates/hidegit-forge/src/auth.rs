@@ -137,10 +137,24 @@ async fn ask<T: serde::de::DeserializeOwned>(
 
     serde_json::from_str(&text).map_err(|error| ForgeError::Malformed {
         host: url,
-        // The body is GitHub's own words about a request that carried no
-        // credential, so quoting it costs nothing and is usually the answer.
-        detail: format!("{status}: {text} ({error})"),
+        detail: format!("{status}: {} ({error})", quoted(&text)),
     })
+}
+
+/// How much is quoted of an answer that says something else than was expected.
+const QUOTED: usize = 500;
+
+/// What of an answer can be shown and logged: GitHub's own words are usually what somebody
+/// needs. But an answer with a token in it can have a shape that is not known here too.
+fn quoted(text: &str) -> String {
+    if text.contains("_token") || text.contains("device_code") {
+        return "an answer that is not shown, because it has a token in it".to_owned();
+    }
+    let start: String = text.chars().take(QUOTED).collect();
+    match start.len() < text.len() {
+        true => start + "…",
+        false => start,
+    }
 }
 
 /// Turns a refusal into the error that names it.
@@ -320,6 +334,20 @@ fn transport(error: octocrab::Error) -> ForgeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_that_is_not_understood_is_quoted_without_the_token_in_it() {
+        let page = format!("<html>{}</html>", "x".repeat(9_000));
+        assert_eq!(quoted("Bad gateway"), "Bad gateway");
+        assert_eq!(quoted(&page).chars().count(), QUOTED + 1);
+        for secret in [
+            r#"{"access_token":"ghu_x","expires_in":"28800"}"#,
+            r#"{"refresh_token":["ghr_x"]}"#,
+            r#"{"device_code":"dc_x","interval":"5"}"#,
+        ] {
+            assert!(!quoted(secret).contains("_x"), "{}", quoted(secret));
+        }
+    }
 
     fn parse(json: &str) -> TokenReply {
         serde_json::from_str(json).expect("GitHub's shapes deserialise")
