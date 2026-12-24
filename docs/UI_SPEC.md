@@ -1169,8 +1169,9 @@ below it, monospaced and in a box, because part of that can come from the server
   after the fingerprint, which is shown in full.
 - A server whose key has *changed* is refused, and no button accepts it.
 - An operation that ends takes its question away. Two repositories that ask at once are asked about in turn.
-- Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
-  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
+- Only what somebody started asks. A credential helper comes first, and Git Credential Manager has a window of its own.
+  An `SSH_ASKPASS` that was set already is what asks in hideGit's place, and Git Bash on Windows sets one.
+  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md) and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md).
 
 **What Git is set up to sign is signed, whoever makes it**: a commit, an amend, a merge, a rebase, a cherry-pick,
 a revert, a tag with a message. A locked SSH key asks for its passphrase in the same dialog, and GnuPG in a window

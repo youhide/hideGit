@@ -20,9 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::ask::Conversation;
-#[cfg(unix)]
-use crate::ask::Door;
+use crate::ask::{Conversation, Door};
 use crate::error::{GitError, Version, is_wrong_password};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
 use crate::program::Program;
@@ -576,7 +574,6 @@ impl GitCommand {
 }
 
 /// Runs `work` with what `git` needs in its environment to ask, and answers meanwhile.
-#[cfg(unix)]
 fn with_a_way_to_ask<T>(
     conversation: &Conversation,
     cancel: &CancelToken,
@@ -607,16 +604,6 @@ fn with_a_way_to_ask<T>(
         let _closing = Closing(door);
         work(asks.into())
     })
-}
-
-/// Nobody is asked there. ADR-0013 says why.
-#[cfg(not(unix))]
-fn with_a_way_to_ask<T>(
-    _: &Conversation,
-    _: &CancelToken,
-    work: impl FnOnce(Vec<(OsString, OsString)>) -> T,
-) -> T {
-    work(Vec::new())
 }
 
 /// How long `git` has to clean up after itself.

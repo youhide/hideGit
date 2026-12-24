@@ -58,18 +58,22 @@ Git remote credentials are not stored by hideGit. They are delegated to your con
 Git credential helper, which is one of the reasons operations that touch a remote are delegated
 to the system `git` binary. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
-On Linux and macOS hideGit asks for what no helper and no agent has: a password, a passphrase, whether to trust
-a server. `git` and `ssh` start the `hidegit` binary for it, which reaches the open window through a socket.
-[ADR-0013](./docs/adr/0013-ask-what-git-would-ask.md) has the design. What it promises:
+hideGit asks for what no helper and no agent has: a password, a passphrase, whether to trust a server. `git` and
+`ssh` start the `hidegit` binary for it, which reaches the open window through a socket, or a named pipe on Windows.
+[ADR-0013](./docs/adr/0013-ask-what-git-would-ask.md) and
+[ADR-0019](./docs/adr/0019-a-named-pipe-asks-on-windows.md) have the design. What it promises:
 
-- The socket is in a folder of mode 0700, made for one command and removed with it. Whoever connects needs a
-  random secret that is only in the environment of that `git`, and what it starts.
+- The way in is made for one command and goes with it. The socket is in a folder of mode 0700. The pipe lets in its
+  owner and nobody else, from this machine and with no lower integrity.
+- Whoever connects needs a random secret that is only in the environment of that `git`, and what it starts. Whoever
+  answers has to say another one first, so that nothing is told to somebody who has only taken the name.
 - The answer is in no argument, environment variable, file, log, crash report or `Debug` output. It is kept in
   memory while the operation lasts and then overwritten, as far as hideGit holds the only copy.
 - What a server says is shown apart from what hideGit says, without control characters.
 - A changed host key is never offered for acceptance.
 
-What it does not do is protect from another program that runs as the same user, or from a hook, which Git
+What it does not do is protect from another program that runs as the same user, from root or the administrators of
+the machine, or from a hook, which Git
 starts with the same environment and which could ask a question of its own.
 
 ### A repository can say what else to clone

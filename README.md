@@ -90,8 +90,8 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
   those of the fork.
 - **Several repositories are never one step.** A commit that is refused in one leaves the others made. There is no push
   for a whole workspace, and pull requests are not merged together.
-- **On Windows hideGit asks for no passphrase.** Git Credential Manager has a window of its own for passwords; an
-  SSH key with a passphrase needs an agent there.
+- **With an SSH older than OpenSSH 8.4, hideGit cannot ask for a passphrase.** Git for Windows has a newer one. A
+  Windows that is not up to date may not, if you told Git to use that one.
 - **What a screen reader gets is not complete.** A text field is read as a whole and not letter by letter, the
   lines of the graph are not described, and on Linux a button that is off sounds like one that is on.
 - **There is no list of the reflog, and no way to leave changes of whitespace out of a diff.**

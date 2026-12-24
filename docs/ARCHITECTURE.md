@@ -139,6 +139,9 @@ states.
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
 | `mimalloc` | 0.1 | On Linux, gives back the memory of a repository that is closed, which glibc keeps | M6 |
+| `interprocess`, `recvmsg` | 2.4 / 1 | The named pipe that a password comes through — **Windows only** ([ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md)) | after M6 |
+| `winsafe` | 0.0.29 | Which process has started the askpass — **Windows only** | after M6 |
+| `getrandom` | 0.4 | The secret between the askpass and hideGit | after M6 |
 | `two-face` | 0.5 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
@@ -423,7 +426,7 @@ helper wraps every invocation and enforces:
 | `git reset` is given a full object id, never a name | It means *paths follow* by `--` too, and as late as 2.43 it refuses `--end-of-options` |
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
 | `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
-| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)) |
+| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md), and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md) for Windows) |
 | `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
@@ -951,9 +954,10 @@ Stated plainly, because a reader should meet these here rather than discover the
    Nothing in it runs on Windows or reaches a hosting service, HTTPS differs from HTTP only by the
    certificate, which was checked by hand, and `AuthError` still goes by the words of Git and `ssh`.
    A helper or a proxy that never answers is waited for until Cancel, as Git itself does.
-   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. On Windows
-   hideGit asks nothing ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)), and OpenSSH before 8.4 still asks
-   in the terminal that hideGit was started from. A security key that waits to be touched does not say so.
+   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. What of that needs
+   no server is in `askpass.rs` next to it and runs on Windows too, with the shell and the `ssh-keygen` of Git
+   there. OpenSSH before 8.4 still asks in the terminal that hideGit was started from, and on Windows in one that
+   nobody sees. A security key that waits to be touched does not say so.
    Signing is in `crates/hidegit-core/tests/signing.rs`, with a program that fails at a chosen signature.
    GnuPG is only tested without anything that could ask: its window is its own.
 5. **GitHub is the only forge, and will be until 1.0.** That is
