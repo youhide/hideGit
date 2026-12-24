@@ -26,7 +26,7 @@ pub use github::{Endpoint, GitHub};
 pub use model::*;
 pub use notify::{Desktop, Notifier};
 pub use poll::{Activity, Alert, AlertEvent, Next, Observed, Schedule, Watcher};
-pub use prefs::{AlertPrefs, EventPrefs, QuietHours};
+pub use prefs::{AlertPrefs, EventPrefs, ForkPrefs, ForkShows, QuietHours};
 pub use secret::SecretString;
 pub use token::{DISABLE_VAR as KEYCHAIN_DISABLE_VAR, Keychain, StoredToken, TokenStore};
 
@@ -102,6 +102,9 @@ pub trait Forge: Send + Sync + fmt::Debug {
     async fn authenticate(&self, flow: AuthFlow) -> Result<Identity, ForgeError>;
 
     async fn current_user(&self) -> Result<Identity, ForgeError>;
+
+    /// What `repo` was forked from, the nearest first. Empty if it is no fork.
+    async fn forked_from(&self, repo: &RepoRef) -> Result<Vec<Project>, ForgeError>;
 
     /// One poll. `since` carries the cursor from the previous one.
     async fn pull_requests(

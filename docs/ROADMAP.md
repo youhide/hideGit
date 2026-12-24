@@ -526,8 +526,7 @@ hideGit is used for.
 anything that promises that several repositories change in one step. [ADR-0018](./adr/0018-one-task-in-several-repositories.md)
 says why.
 
-**Not in it, for now:** pull requests of the project when `origin` is a fork of it, the graph in the history of one
-package, and that history across a renamed folder.
+**Not in it, for now:** the graph in the history of one package, and that history across a renamed folder.
 
 ---
 

@@ -86,8 +86,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 ### What it does not do yet
 
-- **Pull requests are GitHub only.** Any other server works for fetching and pushing. If `origin` is your fork, they are
-  those of the fork.
+- **Pull requests are GitHub only.** Any other server works for fetching and pushing.
 - **Several repositories are never one step.** A commit that is refused in one leaves the others made. There is no push
   for a whole workspace, and pull requests are not merged together.
 - **On Windows hideGit asks for no passphrase.** Git Credential Manager has a window of its own for passwords; an

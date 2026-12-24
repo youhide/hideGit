@@ -1063,6 +1063,8 @@ pub enum RepoMessage {
     // ---- pull requests ----
     /// Ask the forge for this repository's open pull requests.
     PrsRefreshRequested,
+    /// In a fork: show the pull requests of the fork itself, or those of the project.
+    PrsOfForkChosen(hidegit_forge::ForkShows),
     /// The answer to the poll of that number.
     PrsLoaded(u64, Box<Result<PrsLoad, UiError>>),
     /// A pull request of yours that is no longer open, loaded to find out
@@ -1156,6 +1158,8 @@ pub struct Refreshed {
 /// that fixes it — none of which a toast can express.
 #[derive(Debug, Clone)]
 pub enum PrsLoad {
+    /// Not the pull requests yet, but whose they are.
+    Lineage(crate::forge::Lineage),
     Loaded {
         items: Vec<PullRequest>,
         /// What is left of the API budget, which is what the scheduler widens

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use hidegit_app::task::Item;
 use hidegit_app::workspaces::pulls::{PullsMessage, State};
-use hidegit_app::{Hidegit, Message, Task};
+use hidegit_app::{Hidegit, Message, RepoMessage, Task};
 use hidegit_core::fixture::{Fixture, Repo, fixture};
 use hidegit_forge::{CheckState, Endpoint, GitHub, MemoryStore, SecretString};
 use hidegit_forge::{StoredToken, TokenStore as _};
@@ -471,4 +471,134 @@ fn one_that_is_there_after_all_gets_its_links_and_is_not_opened_twice() {
         "{now:?}"
     );
     assert_eq!(now.links, Some(Ok(())));
+}
+
+/// `ana/api`, which GitHub knows as a fork of `team/api`. Each has a pull request.
+async fn forked(server: &MockServer) -> Arc<GitHub> {
+    let answer = |request: &Request| {
+        let asked: Value = serde_json::from_slice(&request.body).unwrap();
+        let owner = asked["variables"]["owner"].as_str().unwrap();
+        let repository = match (asked["query"].as_str().unwrap().contains("parent"), owner) {
+            (true, "ana") => json!({ "parent": {
+                "nameWithOwner": "team/api",
+                "defaultBranchRef": { "name": "next" },
+                "parent": null,
+            } }),
+            (true, _) => json!({ "parent": null }),
+            (false, owner) => {
+                let mut one = node("api", if owner == "ana" { 3 } else { 7 }, "");
+                one["headRefName"] = json!("other");
+                json!({ "pullRequests": { "nodes": [one] } })
+            }
+        };
+        let data = json!({ "viewer": { "login": "ana" }, "repository": repository });
+        ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+    };
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(answer)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/team/api/pulls"))
+        .and(body_string_contains("\"head\":\"ana:login\""))
+        .and(body_string_contains("\"base\":\"next\""))
+        .respond_with(ResponseTemplate::new(201).set_body_json(pull("api", 8)))
+        .expect(1)
+        .mount(server)
+        .await;
+    github(server).await
+}
+
+/// How often it was asked what a repository was forked from.
+fn asked_for_parents(runtime: &Runtime, server: &MockServer) -> usize {
+    let sent = runtime.block_on(server.received_requests()).unwrap();
+    let is_that = |one: &&Request| String::from_utf8_lossy(&one.body).contains("parent {");
+    sent.iter().filter(is_that).count()
+}
+
+fn in_a_fork() -> Repo {
+    let repo = product(&["api", "app"]);
+    let api = repo.path().join("api");
+    let url = "git@github.com:ana/api.git";
+    Repo::git_in(&api, ["remote", "set-url", "origin", url]);
+    Repo::git_in(&api, ["config", "branch.login.remote", "origin"]);
+    Repo::git_in(&api, ["config", "branch.login.merge", "refs/heads/login"]);
+    repo
+}
+
+#[test]
+fn a_fork_shows_the_pull_requests_of_the_project_until_its_own_are_chosen() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let client = runtime.block_on(forked(&server));
+    let repo = in_a_fork();
+    let mut app = opened(&runtime, &repo.path().join("api"));
+    signed_in(&mut app, client);
+    let at = app.app.active.unwrap();
+    let tell = |app: &mut Hidegit, message| {
+        settle(app, &runtime, Message::Repo(at, message));
+        let prs = &app.app.repos[at].prs;
+        let numbers: Vec<_> = prs.items.iter().map(|pull| pull.number).collect();
+        (prs.repo.as_ref().unwrap().to_string(), numbers)
+    };
+    let project = ("team/api".to_owned(), vec![7]);
+    assert_eq!(tell(&mut app, RepoMessage::PrsRefreshRequested), project);
+    assert_eq!(tell(&mut app, RepoMessage::PrsRefreshRequested), project);
+    assert_eq!(asked_for_parents(&runtime, &server), 1);
+
+    // It goes into the branch that the project says, from the fork.
+    let open = hidegit_app::next::pull_request_to_open(&app.app.repos[at]);
+    assert_eq!(open, Some(("login".to_owned(), "next".to_owned())));
+    let create = RepoMessage::PrCreateRequested {
+        head: "login".to_owned(),
+        base: "next".to_owned(),
+        title: "Sign in".to_owned(),
+        body: String::new(),
+    };
+    assert_eq!(tell(&mut app, create).1, [8, 7]);
+    let open = hidegit_app::next::pull_request_to_open(&app.app.repos[at]);
+    assert_eq!(open, None, "there is one now");
+
+    let choice = app.app.repos[at].prs.fork().unwrap();
+    assert!(!choice.shows_own);
+    let said = "Of team/api, which this is a fork of";
+    assert_eq!(choice.said(&app.app.text), said);
+    assert_eq!(choice.offer(&app.app.text), "Show those of ana/api");
+    let own = ("ana/api".to_owned(), vec![3]);
+    assert_eq!(tell(&mut app, choice.other()), own);
+    // The one that was open has a number of the project.
+    let selection = app.app.repos[at].selection.clone();
+    assert_eq!(
+        selection,
+        Some(hidegit_app::state::Selection::WorkingDirectory)
+    );
+    let choice = app.app.repos[at].prs.fork().unwrap();
+    assert!(choice.shows_own);
+    assert_eq!(tell(&mut app, choice.other()), project);
+    assert_eq!(asked_for_parents(&runtime, &server), 1, "that is known");
+}
+
+#[test]
+fn the_pull_request_of_a_task_goes_from_a_fork_to_the_project() {
+    let runtime = Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let client = runtime.block_on(forked(&server));
+    let repo = in_a_fork();
+    let mut app = opened(&runtime, repo.path());
+    signed_in(&mut app, client);
+    settle(&mut app, &runtime, PullsMessage::Asked.into());
+    let row = app.app.proposing.as_ref().unwrap().rows[0].clone();
+    let names = [row.repo, row.fork].map(|repo| repo.unwrap().to_string());
+    assert_eq!(names, ["team/api", "ana/api"]);
+    assert_eq!(
+        (row.into.as_deref(), row.state),
+        (Some("next"), State::Ready)
+    );
+    let title = PullsMessage::Titled("Sign in".to_owned());
+    settle(&mut app, &runtime, title.into());
+    app.app.proposing.as_mut().unwrap().rows[1].is_chosen = false;
+    settle(&mut app, &runtime, PullsMessage::Accepted.into());
+    let made = app.app.proposing.as_ref().unwrap().rows[0].pull().cloned();
+    assert_eq!(made.map(|pull| pull.number), Some(8));
 }

@@ -631,6 +631,9 @@ pub trait Forge: Send + Sync + Debug {
     async fn authenticate(&self, flow: AuthFlow) -> Result<Identity, ForgeError>;
     async fn current_user(&self) -> Result<Identity, ForgeError>;
 
+    /// The nearest first. Empty if it is no fork.
+    async fn forked_from(&self, repo: &RepoRef) -> Result<Vec<Project>, ForgeError>;
+
     /// `since` carries the cursor from the previous poll.
     async fn pull_requests(&self, repo: &RepoRef, since: Option<PollCursor>)
         -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
@@ -662,6 +665,11 @@ fork with a branch called the same as yours, and hideGit writes into the text of
 One whose fork was deleted, or may not be read, is nobody's. Whether there is one is asked for by branch, because a poll
 reads only the fifty that changed last, and GitHub's refusal to open a second is looked up as well
 (`ForgeError::AlreadyOpen`).
+
+**In a fork `forge::Origin` decides whose pull requests they are.** It has what the remotes name and what GitHub says
+that was forked from (`Forge::forked_from`), which is asked once before the first poll and in its place.
+`PrPanel::settle` applies the choice, and starts again where that is another repository: numbers, what was seen for
+alerts, and polls that are still on their way are all of the one before. The branches of a task go through the same.
 
 **`PollCursor` is opaque rather than an `ETag` string.** The GitHub implementation polls over
 GraphQL, which has no conditional requests, and always returns an empty cursor; a REST-based forge

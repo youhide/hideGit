@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hidegit_core::backend::Published;
-use hidegit_forge::{Forge as _, ForgeError, GitHub, NewPullRequest, PullRequest, RepoRef};
+use hidegit_forge::{
+    Forge as _, ForgeError, ForkPrefs, GitHub, NewPullRequest, PullRequest, RepoRef,
+};
 
 use super::tasks::TaskMessage;
 use crate::Hidegit;
@@ -179,10 +181,22 @@ fn with_links(body: &str, others: &[(&RepoRef, u64)]) -> String {
 }
 
 /// Where the branch at `path` is on GitHub, and whether there is a pull request from it.
-async fn read(client: Option<Arc<GitHub>>, path: PathBuf, branch: String) -> Result<Read, UiError> {
+async fn read(
+    client: Option<Arc<GitHub>>,
+    path: PathBuf,
+    branch: String,
+    forks: ForkPrefs,
+    login: Option<String>,
+) -> Result<Read, UiError> {
     let (at, name) = (path, branch.clone());
-    let known = super::read(move || hidegit_core::backend::published(&at, &name)).await?;
-    let repo = forge::detect(&known.remotes);
+    let mut known = super::read(move || hidegit_core::backend::published(&at, &name)).await?;
+    let origin = forge::Origin::asked(&known.remotes, client.as_deref()).await;
+    let chosen = origin.chosen(&forks, login.as_deref());
+    // A branch of the project, which the fork may call otherwise.
+    if let Some(trunk) = chosen.as_ref().and_then(|project| project.trunk.clone()) {
+        known.into = Some(trunk);
+    }
+    let repo = chosen.map(|project| project.repo);
     let head = known.to.as_ref().and_then(forge::pushed_to);
     let done = |state| Read {
         published: known.clone(),
@@ -313,7 +327,15 @@ impl Hidegit {
     fn read_pulls(&self, paths: Vec<PathBuf>, branch: &str) -> Task<Message> {
         let client = self.app.signed_in();
         Task::batch(paths.into_iter().map(|path| {
-            let asked = read(client.clone(), path.clone(), branch.to_owned());
+            let (forks, login) = (self.app.forks.clone(), self.app.forge.login());
+            let login = login.map(str::to_owned);
+            let asked = read(
+                client.clone(),
+                path.clone(),
+                branch.to_owned(),
+                forks,
+                login,
+            );
             Task::perform(asked, move |read| {
                 PullsMessage::Read(path.clone(), Box::new(read)).into()
             })

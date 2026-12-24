@@ -789,8 +789,8 @@ the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARC
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
 
 A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign in, install, or a new
-pull request, which is offered once the branch is on the remote and has none open. It goes into `main`, `master`,
-`trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
+pull request, which is offered once the branch is on the remote and has none open. Outside a fork it goes into `main`,
+`master`, `trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
 and who is signed in are beside it. The description is shown as it was written, Markdown and all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee — because listing
@@ -806,9 +806,24 @@ its "still checking" answer would be a guess the user acts on.
 
 **The list says so when no remote names a forge repository**, and offers nothing. A repository whose only remote is
 a path on disk has no pull requests to have, which is not the same as having none — and every remote
-in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins: in a fork
-configured with `origin` for your copy and `upstream` for the project, yours is the one you are
-working in. A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
+in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins.
+
+**In a fork the pull requests are those of the project it was forked from**, and a new one goes there, into the branch
+that GitHub calls its default. That holds for a fork under one's own account, and for any other that has a remote called
+`upstream` for the project. A fork that a team went on with by themselves shows its own. Either can be changed for a
+repository, and stays in `config.toml`:
+
+```toml
+[pull_requests.forks]
+"owner/name" = "own"    # or "project"
+```
+
+GitHub is asked once what a repository was forked from. Where it does not say, because hideGit may not see the
+repository, the remote called `upstream` is believed. Going from one to the other closes the pull request that is open,
+because its number means another one there. Alerts carry the name of the repository that the pull requests are of, and
+silencing goes by that name: a fork that shows the project is silenced as the project.
+
+A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
 `owner:branch`. If there is one between the two branches already, it is shown, and a note says that what was typed is
 not in it.
 
