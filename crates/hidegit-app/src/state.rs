@@ -837,6 +837,14 @@ pub struct GraphView {
     pub selected: usize,
     /// Whether another page is still coming.
     pub loading_more: bool,
+    /// Which reading of history this is of. The next one has the next number.
+    pub reading: u64,
+    /// Whether a page was asked for and has not arrived.
+    pub is_asked: bool,
+    /// A page could not be read, so there may be more than there is here.
+    pub is_cut_short: bool,
+    /// The next reading, until it has come far enough to take the place of this one.
+    pub fresh: Option<Box<GraphView>>,
 }
 
 impl GraphView {

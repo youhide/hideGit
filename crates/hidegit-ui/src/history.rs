@@ -389,7 +389,9 @@ impl History {
         row: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let commits = repo.listed().commits[from..].iter().zip(tops);
+        // There can be fewer than there were when the rows were counted.
+        let commits = repo.listed().commits.get(from..).unwrap_or_default();
+        let commits = commits.iter().zip(tops);
         let rows: Vec<_> = commits
             .map(|(commit, top)| {
                 let name = commit.author.name.clone();

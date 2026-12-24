@@ -119,6 +119,7 @@ mod paging {
 
     fn page(count: usize, more: bool) -> Box<Result<crate::message::Page, UiError>> {
         Box::new(Ok(crate::message::Page {
+            reading: 0,
             commits: commits(count),
             more,
         }))
@@ -139,7 +140,7 @@ mod paging {
         assert!(
             !produced
                 .iter()
-                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(_)))),
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(..)))),
             "checkpoints were rebuilt mid-load: {produced:?}"
         );
     }
@@ -159,7 +160,7 @@ mod paging {
         assert!(
             produced
                 .iter()
-                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(_)))),
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(..)))),
             "the last page has to leave usable checkpoints behind: {produced:?}"
         );
     }

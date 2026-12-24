@@ -33,6 +33,7 @@ pub mod message;
 pub mod next;
 pub mod preview;
 pub mod reflog;
+mod refreshed_history;
 pub mod running;
 pub mod shortcuts;
 pub mod state;

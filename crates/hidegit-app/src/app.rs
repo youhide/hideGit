@@ -109,6 +109,12 @@ where
     )
 }
 
+/// Gives back the memory of `what` on another thread. Of a hundred thousand commits, or of
+/// the diffs of a thousand files, that takes longer than a frame may.
+fn elsewhere<T: Send + 'static>(what: T) {
+    std::thread::spawn(move || drop(what));
+}
+
 /// [`blocking`] for something that somebody has just started, on this machine.
 ///
 /// They are asked what the `operation` needs: the key that signs a commit can be
@@ -748,7 +754,10 @@ impl Hidegit {
                 if index >= self.app.repos.len() {
                     return Task::none();
                 }
-                let closed = self.app.repos.remove(index).path;
+                let mut closed = self.app.repos.remove(index);
+                let path = std::mem::take(&mut closed.path);
+                elsewhere(closed);
+                let closed = path;
                 self.leave_workspaces();
 
                 // The neighbour, not the last tab. Closing the first of three
@@ -1639,7 +1648,7 @@ impl Hidegit {
             return Task::none();
         };
 
-        let commits = repo.graph.commits.clone();
+        let (commits, reading) = (repo.graph.commits.clone(), repo.graph.reading);
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -1650,30 +1659,60 @@ impl Hidegit {
             },
             move |built| match built {
                 Some(checkpoints) => {
-                    Message::Repo(index, RepoMessage::CheckpointsBuilt(checkpoints))
+                    Message::Repo(index, RepoMessage::CheckpointsBuilt(reading, checkpoints))
                 }
                 None => Message::ToastDismissed(u64::MAX),
             },
         )
     }
 
+    /// Goes to the newest commit if the one that is open is no more.
+    ///
+    /// A rewrite can delete it: a step that was dropped from a rebase, one that was squashed,
+    /// anything before a hard reset. Left alone the pane would go on showing the copy that it
+    /// holds, which reads as "still there".
+    ///
+    /// Only when all of the history was read. Before that it has probably just not been come
+    /// to. One that is open in the reflog is not in the history, and is there.
+    fn leave_what_is_gone(&mut self, index: usize) -> Option<Task<Message>> {
+        let repo = self.app.repos.get_mut(index)?;
+        let Some(Selection::Commit(id)) = repo.selection else {
+            return None;
+        };
+        if !repo.graph.lacks(id) || repo.reflog.as_ref().is_some_and(|reflog| reflog.has(id)) {
+            return None;
+        }
+        let newest = repo.graph.commits.first().map(|c| Selection::Commit(c.id));
+        repo.selection = newest.clone();
+        repo.detail = DetailPane::Empty;
+        // It has to be loaded, or the pane stays empty with a selection pointing at it.
+        let newest = RepoMessage::Selected(newest?);
+        Some(Task::done(Message::Repo(index, newest)))
+    }
+
     /// Requests the next page of history, if there is one.
-    fn load_more_task(&self, index: usize) -> Task<Message> {
-        let Some(repo) = self.app.repos.get(index) else {
+    fn load_more_task(&mut self, index: usize) -> Task<Message> {
+        let Some(repo) = self.app.repos.get_mut(index) else {
             return Task::none();
         };
-        if !repo.graph.loading_more {
+        let view = repo.graph.read_now();
+        // One at a time, or the same page would come twice.
+        if !view.loading_more || view.is_asked {
             return Task::none();
         }
+        view.is_asked = true;
 
         let backend = Arc::clone(&repo.backend);
-        let page = repo.graph.next_page();
-        let total = repo.graph.total;
+        let (page, total, reading) = (view.next_page(), view.total, view.reading);
 
         blocking(move || {
             let commits = backend.log(&RevSpec::All, page)?;
             let more = page.skip + commits.len() < total && !commits.is_empty();
-            Ok(Page { commits, more })
+            Ok(Page {
+                reading,
+                commits,
+                more,
+            })
         })
         .map(move |result| Message::Repo(index, RepoMessage::CommitsLoaded(Box::new(result))))
     }
@@ -2011,14 +2050,11 @@ impl Hidegit {
 
             RepoMessage::CommitsLoaded(result) => match *result {
                 Ok(page) => {
-                    // Scroll is anchored to a commit id, not a row index: rows
-                    // shifting under the user is how a background load loses
-                    // someone's place.
-                    let anchor = repo.graph.anchor();
-                    repo.graph.loading_more = page.more;
-                    repo.graph.append(page.commits);
-                    if let Some(anchor) = anchor {
-                        repo.graph.restore_anchor(anchor);
+                    let Some(old) = repo.graph.arrived(page) else {
+                        return Task::none();
+                    };
+                    if !old.is_empty() {
+                        elsewhere(old);
                     }
 
                     // Checkpoints are rebuilt when paging *stops*, not after
@@ -2037,23 +2073,25 @@ impl Hidegit {
                     // checkpoints as a hint and replays from `HEAD` without them,
                     // which the benchmark puts at 23.9 ms for the worst window —
                     // a frame and a half, and only while a load is still running.
-                    if repo.graph.loading_more {
+                    if repo.graph.read_now().loading_more {
                         self.load_more_task(index)
                     } else {
-                        Task::batch([self.checkpoint_task(index), self.load_more_task(index)])
+                        let gone = self.leave_what_is_gone(index);
+                        let checkpoints = self.checkpoint_task(index);
+                        Task::batch([checkpoints].into_iter().chain(gone))
                     }
                 }
                 Err(error) => {
-                    if let Some(repo) = self.app.repos.get_mut(index) {
-                        repo.graph.loading_more = false;
-                    }
+                    repo.graph.give_up();
                     self.app.toast(&error);
                     Task::none()
                 }
             },
 
-            RepoMessage::CheckpointsBuilt(checkpoints) => {
-                repo.graph.checkpoints = Some(checkpoints);
+            RepoMessage::CheckpointsBuilt(reading, checkpoints) => {
+                if repo.graph.reading == reading {
+                    repo.graph.checkpoints = Some(checkpoints);
+                }
                 Task::none()
             }
 
@@ -2132,7 +2170,7 @@ impl Hidegit {
                             {
                                 *lines = std::mem::take(picked);
                             }
-                            repo.detail = detail;
+                            elsewhere(std::mem::replace(&mut repo.detail, detail));
                             // The resolver of a conflict is read when its row is selected.
                             conflict = row.filter(|row| {
                                 let now = selected_path(repo).map(|(_, path)| path);
@@ -4132,7 +4170,9 @@ impl Hidegit {
                     return Task::none();
                 }
                 let backend = Arc::clone(&repo.backend);
-                blocking(move || reread(backend.as_ref())).map(move |result| {
+                // The working directory is read next then, with its diffs.
+                let with_status = !matches!(repo.selection, Some(Selection::WorkingDirectory));
+                blocking(move || reread(backend.as_ref(), with_status)).map(move |result| {
                     Message::Repo(index, RepoMessage::Refreshed(Box::new(result)))
                 })
             }
@@ -4164,8 +4204,16 @@ impl Hidegit {
                 // The view of the working directory is about to be read again,
                 // status and diffs together. Until then its open row is an index
                 // into the status it came with.
+                let mut left_out = None;
                 if !matches!(repo.detail, DetailPane::WorkingDirectory { .. }) {
-                    repo.take_status(refreshed.status, once_more.is_none());
+                    match refreshed.status {
+                        Some(status) => repo.take_status(status, once_more.is_none()),
+                        // They went on to something else meanwhile.
+                        None => {
+                            let changed = RepoMessage::RepositoryChanged(Change::Worktree);
+                            left_out = Some(Task::done(Message::Repo(index, changed)));
+                        }
+                    }
                 }
                 repo.stashes = refreshed.stashes;
                 // A remote may have been added, removed or repointed, so which
@@ -4184,65 +4232,32 @@ impl Hidegit {
                 repo.submodules = refreshed.submodules;
                 repo.worktrees = refreshed.worktrees;
 
-                // Restored by commit id rather than row index: a new commit at
-                // HEAD shifts every row down, and a refresh must not silently
-                // move the user's place.
-                let anchor = repo.graph.anchor();
-                let selected = repo.graph.commits.get(repo.graph.selected).map(|c| c.id);
-
-                repo.graph.commits.clear();
-                repo.graph.known.clear();
-                repo.graph.total = refreshed.total;
-                repo.graph.loading_more = refreshed.first_page.len() < refreshed.total;
-                repo.graph.append(refreshed.first_page);
-
-                if let Some(anchor) = anchor {
-                    repo.graph.restore_anchor(anchor);
-                }
-                if let Some(id) = selected
-                    && let Some(row) = repo.graph.commits.iter().position(|c| c.id == id)
-                {
-                    repo.graph.selected = row;
+                // It stays as it is while no reference moved, however long it is. The number
+                // tells of a clone that got more of its history.
+                let is_new = is_moved || repo.graph.needs_reading(refreshed.total);
+                if is_new {
+                    let old = repo.graph.read_again(refreshed.first_page, refreshed.total);
+                    elsewhere(old);
                 }
 
-                // A rewrite can delete the commit the detail pane is showing —
-                // a dropped step in a rebase, a squashed one, anything before a
-                // hard reset. Left alone the pane goes on rendering it from the
-                // copy it already holds, which reads as "still there".
-                //
-                // Only when the whole history is loaded: a commit missing from a
-                // partly-paged graph has probably just not been walked to yet,
-                // and clearing the selection then would fight the user on every
-                // refresh of a large repository.
-                //
-                // One that is open in the reflog is not in the history, and is there.
-                let is_in_reflog = |id| repo.reflog.as_ref().is_some_and(|r| r.has(id));
-                let gone = matches!(repo.selection, Some(Selection::Commit(id))
-                    if !repo.graph.loading_more
-                        && !is_in_reflog(id)
-                        && !repo.graph.commits.iter().any(|c| c.id == id));
-                if gone {
-                    repo.selection = repo.graph.commits.first().map(|c| Selection::Commit(c.id));
-                    repo.detail = DetailPane::Empty;
-                }
-
+                let gone = self.leave_what_is_gone(index);
+                let repo = &self.app.repos[index];
                 // What was done has an entry, and may have lost or found a commit.
                 let reflog = repo.reflog.as_ref().map(|_| repo.read_reflog(index));
+                let is_read = !self.app.repos[index].graph.read_now().loading_more;
+                let history = match (is_new, is_read) {
+                    (false, _) => Task::none(),
+                    (true, true) => self.checkpoint_task(index),
+                    (true, false) => self.load_more_task(index),
+                };
                 let mut tasks = vec![
-                    self.checkpoint_task(index),
+                    history,
                     // Refs may have moved, so ahead/behind may have changed. It
                     // rides along here rather than inside `reread` so a slow
                     // count never delays the branch list and the graph.
                     self.divergence_task(index),
                 ];
-                // The commit it fell back to has to be loaded, or the pane stays
-                // empty with a selection pointing at it.
-                if gone && let Some(selection) = self.app.repos[index].selection.clone() {
-                    tasks.push(Task::done(Message::Repo(
-                        index,
-                        RepoMessage::Selected(selection),
-                    )));
-                }
+                tasks.extend(gone);
                 // The staging view holds diffs, which the write just changed.
                 // Reselecting reloads them through the one path that knows how.
                 if matches!(
@@ -4256,6 +4271,7 @@ impl Hidegit {
                 }
                 tasks.extend(reflog);
                 tasks.extend(once_more);
+                tasks.extend(left_out);
                 if is_elsewhere {
                     tasks.push(self.poll_other(index));
                 }
@@ -5537,12 +5553,12 @@ fn said_of(files: &[PathBuf], key: &str, text: &Catalogue) -> String {
 ///
 /// The counterpart to `open_repository`, and deliberately separate from it:
 /// opening creates an entry, refreshing updates one.
-fn reread(backend: &dyn GitBackend) -> Result<Refreshed, GitError> {
+fn reread(backend: &dyn GitBackend, with_status: bool) -> Result<Refreshed, GitError> {
     Ok(Refreshed {
         head: backend.head()?,
         refs: backend.refs()?,
         state: backend.repo_state()?,
-        status: backend.status()?,
+        status: with_status.then(|| backend.status()).transpose()?,
         // One ref and one reflog, which is cheap enough for the watcher path —
         // unlike ahead/behind, which is a walk per branch and has its own task.
         stashes: backend.stashes()?,
@@ -5961,7 +5977,7 @@ mod tests {
             head: opened(5).head,
             refs: Refs::default(),
             state: RepoState::Clean,
-            status: WorktreeStatus::default(),
+            status: Some(WorktreeStatus::default()),
             stashes: Vec::new(),
             remotes: Vec::new(),
             submodules: Vec::new(),
@@ -6000,7 +6016,7 @@ mod tests {
             head: opened(5).head,
             refs: Refs::default(),
             state: RepoState::Clean,
-            status: WorktreeStatus::default(),
+            status: Some(WorktreeStatus::default()),
             stashes: Vec::new(),
             remotes: Vec::new(),
             submodules: Vec::new(),
@@ -8691,6 +8707,7 @@ mod tests {
         let _ = app.update(Message::Repo(
             0,
             RepoMessage::CommitsLoaded(Box::new(Ok(Page {
+                reading: 0,
                 commits: more,
                 more: false,
             }))),
@@ -8943,7 +8960,7 @@ mod tests {
         });
         let first = app.app.repos[0].serial;
 
-        let refreshed = |fake: &FakeBackend| Box::new(reread(fake).map_err(UiError::from));
+        let refreshed = |fake: &FakeBackend| Box::new(reread(fake, true).map_err(UiError::from));
         let _ = app.update(Message::CloseRepository(0));
         let late = Message::Repo(0, RepoMessage::Refreshed(refreshed(&closed)));
         let _ = app.update(Message::Begun(first, Box::new(late)));
@@ -8964,7 +8981,7 @@ mod tests {
         for _ in 0..3 {
             assert!(app.update(changed()).into_stream().is_none());
         }
-        let result = Box::new(reread(fake.as_ref()).map_err(UiError::from));
+        let result = Box::new(reread(fake.as_ref(), true).map_err(UiError::from));
         let _ = app.update(Message::Repo(0, RepoMessage::Refreshed(result)));
         // The one more, and then it rests.
         assert!(app.update(changed()).into_stream().is_some());
@@ -9721,7 +9738,7 @@ mod tests {
                 head: opened(100).head,
                 refs: Refs::default(),
                 state: RepoState::Clean,
-                status: dirty(),
+                status: Some(dirty()),
                 stashes: Vec::new(),
                 remotes: Vec::new(),
                 submodules: Vec::new(),
@@ -9770,7 +9787,7 @@ mod tests {
                 head: opened(100).head,
                 refs: Refs::default(),
                 state: RepoState::Clean,
-                status: WorktreeStatus::default(),
+                status: Some(WorktreeStatus::default()),
                 stashes: Vec::new(),
                 remotes: Vec::new(),
                 submodules: Vec::new(),
@@ -11009,7 +11026,7 @@ mod tests {
                 head: opened(1).head,
                 refs: Refs::default(),
                 state: RepoState::Clean,
-                status: WorktreeStatus::default(),
+                status: Some(WorktreeStatus::default()),
                 stashes: vec![stash_entry(0, "fresh")],
                 remotes: Vec::new(),
                 submodules: Vec::new(),
@@ -11084,7 +11101,7 @@ mod tests {
                 head: opened(1).head,
                 refs: Refs::default(),
                 state: RepoState::Clean,
-                status: WorktreeStatus::default(),
+                status: Some(WorktreeStatus::default()),
                 stashes: Vec::new(),
                 remotes: Vec::new(),
                 submodules: Vec::new(),
@@ -11128,7 +11145,7 @@ mod tests {
                 head: opened(1).head,
                 refs: Refs::default(),
                 state: RepoState::Clean,
-                status: WorktreeStatus::default(),
+                status: Some(WorktreeStatus::default()),
                 stashes: Vec::new(),
                 remotes: Vec::new(),
                 submodules: vec![moved],
