@@ -217,7 +217,7 @@ fn a_discard_deletes_the_files_that_its_question_says_it_deletes() {
         assert_eq!(asked.confirm_label, button, "{path}");
         assert_eq!(asked.body.contains("will be deleted"), deletes, "{path}");
         app.confirm();
-        app.until(path, |app| app.app.repos[0].status != row);
+        app.until(path, |app| *app.app.repos[0].status != *row);
         assert_eq!(there(file), !deletes, "{path}");
     }
     assert!(there("folder/kept.log"), "Git ignores it");
@@ -668,8 +668,8 @@ impl Driver {
 
     /// The box above all of them.
     fn tick_all(&mut self, on: bool) {
-        let files = self.repo().changed_files().into_iter();
-        let paths = files.map(|file| file.path).collect();
+        let files = self.repo().changed_files();
+        let paths = files.iter().map(|file| file.path.clone()).collect();
         self.send(RepoMessage::Ticked(paths, on));
     }
 

@@ -122,7 +122,7 @@ pub fn changed() -> Hidegit {
     let mut app = repository();
     let repo = &mut app.app.repos[0];
     let modified = |path| change(path, ChangeStatus::Modified);
-    repo.status = WorktreeStatus {
+    *repo.status = WorktreeStatus {
         nested: Vec::new(),
         staged: vec![modified("README.md"), modified("src/graph.rs")],
         unstaged: vec![modified("src/graph.rs")],
@@ -898,7 +898,7 @@ pub fn monorepo() -> Hidegit {
     let mut app = repository();
     let repo = &mut app.app.repos[0];
     let folders = ["apps/admin", "apps/web", "packages/api", "packages/ui"];
-    repo.areas = folders.map(PathBuf::from).to_vec();
+    *repo.areas = folders.map(PathBuf::from).to_vec();
     let change = |path: &str| change(path, ChangeStatus::Modified);
     repo.status.staged = vec![
         change("apps/web/src/login.ts"),

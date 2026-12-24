@@ -605,7 +605,7 @@ mod commit_all {
         let _ = app.update(Message::RepositoryOpened(Box::new(Ok(opened))));
 
         let repo = &mut app.app.repos[0];
-        repo.status = dirty();
+        *repo.status = dirty();
         repo.status.staged.clear();
         repo.draft.subject = "Subject".to_owned();
         prepare(repo);
@@ -628,7 +628,7 @@ mod commit_all {
 
     #[test]
     fn it_leaves_an_index_somebody_prepared_alone() {
-        let writes = committing(|repo| repo.status = dirty());
+        let writes = committing(|repo| *repo.status = dirty());
         assert!(writes.is_empty(), "{writes:?}");
     }
 

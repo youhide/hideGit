@@ -6,6 +6,7 @@
 //! and a tick stages. That takes `git` a moment, so the tick is shown first, and one `git`
 //! runs after the other however fast they are pressed.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,11 +17,22 @@ use hidegit_core::patch::{self, Selection};
 use hidegit_core::watch::Change;
 
 use crate::app::{Hidegit, blocking, borrowed};
+use crate::areas::area_of;
 use crate::changes::{ChangedFile, Staged};
 use crate::diff::Place;
 use crate::message::{Message, RepoMessage, UiError};
 use crate::state::{DetailPane, OpenRepo, Section};
 use crate::task::Task;
+
+/// The files of a status with their ticks and areas, and which numbers they were put
+/// together of.
+#[derive(Debug, Default)]
+pub struct Kept(RefCell<Option<(Of, Files)>>);
+
+type Of = ([u64; 3], bool);
+
+/// The files, and for each the area that it is in, by its place among the areas.
+type Files = (Arc<[ChangedFile]>, Arc<[Option<usize>]>);
 
 /// What is known of the ticks beside the index.
 #[derive(Debug, Default)]
@@ -253,8 +265,39 @@ impl OpenRepo {
     }
 
     /// The files that are not committed, with their ticks: whether they go into the next
-    /// commit.
-    pub fn changed_files(&self) -> Vec<ChangedFile> {
+    /// commit. They are asked for several times for every message and every frame, and only
+    /// put together when they may be others.
+    pub fn changed_files(&self) -> Arc<[ChangedFile]> {
+        self.files_and_areas().0
+    }
+
+    pub(crate) fn files_and_areas(&self) -> Files {
+        let now = (
+            [
+                self.status.number(),
+                self.ticks.number(),
+                self.areas.number(),
+            ],
+            self.commits_index(),
+        );
+        let mut kept = self.files.0.borrow_mut();
+        if let Some((of, files)) = &*kept
+            && *of == now
+        {
+            return files.clone();
+        }
+        let files: Arc<[_]> = self.put_together().into();
+        let areas = files.iter().map(|file| {
+            let area = area_of(&self.areas, &file.path)?;
+            self.areas.iter().position(|one| one == area)
+        });
+        let areas: Arc<[_]> = areas.collect();
+        let files = (files, areas);
+        *kept = Some((now, files.clone()));
+        files
+    }
+
+    fn put_together(&self) -> Vec<ChangedFile> {
         let mut files = ChangedFile::all(&self.status);
         let by_index = self.commits_index();
         for file in files.iter_mut().filter(|file| !file.is_conflicted()) {
@@ -275,18 +318,16 @@ impl OpenRepo {
 
     /// The files that a commit takes.
     pub(crate) fn ticked(&self) -> Vec<PathBuf> {
-        let files = self.changed_files().into_iter();
-        files
-            .filter(|file| file.staged != Staged::Nothing)
-            .map(|file| file.path)
-            .collect()
+        let files = self.changed_files();
+        let taken = files.iter().filter(|file| file.staged != Staged::Nothing);
+        taken.map(|file| file.path.clone()).collect()
     }
 
     /// Replaces the status. It `is_last` when nothing has changed since it was read.
     pub(crate) fn take_status(&mut self, status: WorktreeStatus, is_last: bool) {
         let had_staged = self.has_staged();
         let before = self.changed_files();
-        self.status = status;
+        self.status = status.into();
         if !is_last {
             return;
         }
@@ -298,17 +339,18 @@ impl OpenRepo {
         if !self.has_staged() && !self.ticks.is_committing() {
             let by_hand = std::mem::take(&mut self.ticks.by_hand);
             if had_staged && by_hand {
-                self.ticks.out = before.into_iter().map(|file| file.path).collect();
+                self.ticks.out = before.iter().map(|file| file.path.clone()).collect();
                 self.ticks.parts.clear();
             }
         }
         if self.ticks.committing == Committing::Over {
             self.ticks.committing = Committing::No;
         }
-        let there: BTreeSet<_> = ChangedFile::all(&self.status)
-            .into_iter()
-            .map(|file| file.path)
-            .collect();
+        if self.ticks.out.is_empty() && self.ticks.parts.is_empty() {
+            return;
+        }
+        let files = self.changed_files();
+        let there: BTreeSet<_> = files.iter().map(|file| &file.path).collect();
         self.ticks.out.retain(|path| there.contains(path));
         self.ticks.parts.retain(|path, _| there.contains(path));
     }

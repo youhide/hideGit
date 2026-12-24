@@ -159,7 +159,7 @@ pub fn app_resolving() -> Hidegit {
     let mut app = app_with(3);
     {
         let repo = app.app.repos.get_mut(0).unwrap();
-        repo.status = conflicted();
+        *repo.status = conflicted();
         repo.state = RepoState::Merging;
     }
     let file = hidegit_core::conflict::parse(MARKED).expect("the fixture parses");

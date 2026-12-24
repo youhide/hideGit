@@ -1287,7 +1287,7 @@ impl Hidegit {
             head: opened.head,
             refs: opened.refs,
             state: opened.state,
-            status: opened.status,
+            status: opened.status.into(),
             stashes: opened.stashes,
             remotes: opened.remotes,
             submodules: opened.submodules,
@@ -1299,7 +1299,7 @@ impl Hidegit {
             pending: None,
             work: None,
             graph,
-            areas: opened.areas,
+            areas: opened.areas.into(),
             below: None,
             changes_in: None,
             selection: Some(selection.clone()),
@@ -1309,6 +1309,7 @@ impl Hidegit {
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             ticks: Default::default(),
+            files: Default::default(),
             draft: Draft::default(),
             last_commit: None,
             prs,
@@ -2134,8 +2135,8 @@ impl Hidegit {
                         repo.move_ticks(&load.unstaged);
                         repo.take_status(load.status, !is_old);
                         repo.submodules = load.submodules;
-                        is_other = repo.areas != load.areas;
-                        repo.areas = load.areas;
+                        is_other = *repo.areas != load.areas;
+                        *repo.areas = load.areas;
                         // The same guard the commit detail uses: a status that
                         // finished after the user moved on to a commit must not
                         // replace what they are looking at now.
@@ -2264,8 +2265,8 @@ impl Hidegit {
                     _ if !repo.can_discard_all() => return Task::none(),
                     RepoMessage::DiscardAllRequested(Some(paths)) => (paths, true),
                     _ => {
-                        let files = repo.changed_files().into_iter();
-                        (files.map(|file| file.path).collect(), true)
+                        let files = repo.changed_files();
+                        (files.iter().map(|file| file.path.clone()).collect(), true)
                     }
                 };
                 // Git leaves another repository as it is, and says nothing.
@@ -4196,8 +4197,8 @@ impl Hidegit {
 
                 // History is only another one once a reference is elsewhere.
                 let is_moved = repo.head != refreshed.head || repo.refs != refreshed.refs;
-                let is_other = repo.areas != refreshed.areas;
-                repo.areas = refreshed.areas;
+                let is_other = *repo.areas != refreshed.areas;
+                *repo.areas = refreshed.areas;
                 repo.head = refreshed.head;
                 repo.refs = refreshed.refs;
                 repo.state = refreshed.state;
@@ -5726,7 +5727,7 @@ mod tests {
         let mut app = app_with(3);
         {
             let repo = app.app.repos.get_mut(0).unwrap();
-            repo.status = dirty();
+            *repo.status = dirty();
         }
         let id = app.app.active_repo().unwrap().graph.commits[1].id;
 
@@ -9882,7 +9883,7 @@ mod tests {
             status,
         };
         let mut app = app_with(1);
-        app.app.repos[0].status = WorktreeStatus {
+        *app.app.repos[0].status = WorktreeStatus {
             staged: vec![changed("added.txt", ChangeStatus::Added)],
             unstaged: vec![changed("changed.txt", ChangeStatus::Modified)],
             untracked: vec!["new.txt".into()],
@@ -9935,7 +9936,7 @@ mod tests {
         assert!(asks(|_| {}));
         assert!(asks(|repo| repo.state = RepoState::Bisecting));
         assert!(!asks(|repo| repo.state = RepoState::Merging));
-        assert!(!asks(|repo| repo.status = WorktreeStatus::default()));
+        assert!(!asks(|repo| *repo.status = WorktreeStatus::default()));
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::areas::Below;
 use crate::asking::Asking;
 use crate::commands::Front;
 use crate::conflicts::Whole;
+use crate::counted::Counted;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution, Segment};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
@@ -1010,7 +1011,7 @@ pub struct OpenRepo {
     /// offer "commit" as though nothing is happening.
     pub state: RepoState,
     /// The working directory as the staging view shows it.
-    pub status: WorktreeStatus,
+    pub status: Counted<WorktreeStatus>,
     /// The stash, newest first.
     ///
     /// Read as part of a refresh, unlike `divergence`: it is one ref and one
@@ -1051,7 +1052,7 @@ pub struct OpenRepo {
     pub work: Option<crate::working::Work>,
     pub graph: GraphView,
     /// The folders of its packages. Empty for a repository that is one thing.
-    pub areas: Vec<PathBuf>,
+    pub areas: Counted<Vec<PathBuf>>,
     /// The area whose history is shown, instead of all of it.
     pub below: Option<Below>,
     /// The area whose changes are shown, instead of all of them.
@@ -1065,7 +1066,9 @@ pub struct OpenRepo {
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
     /// Which files go into the next commit, beside what the index says.
-    pub ticks: crate::ticks::Ticks,
+    pub ticks: Counted<crate::ticks::Ticks>,
+    /// The files of the status with their ticks, as they were put together last.
+    pub files: crate::ticks::Kept,
     /// The commit message being written, and whether it is being amended.
     pub draft: Draft,
     /// The commit hideGit made last, while nothing else has been asked for.
