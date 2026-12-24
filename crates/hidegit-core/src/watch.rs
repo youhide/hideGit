@@ -241,8 +241,8 @@ impl Folders {
     }
 }
 
-/// `path` from the root on, or as it is if there is nothing at it. On Windows without following links, because Git does not take
-/// the form that the system has for that.
+/// `path` from the root on, or as it is if there is nothing at it. On Windows without
+/// following links, because Git does not take the form that the system has for that.
 pub fn full(path: &Path) -> PathBuf {
     let whole = match cfg!(windows) {
         true => std::path::absolute(path),
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn what_is_ignored_is_not_a_change_unless_git_has_it_all_the_same() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path().canonicalize().unwrap();
+        let dir = full(dir.path());
         sh(
             &dir,
             "git init -q . && mkdir -p target/deep src && touch target/deep/a target/kept src/a a.log
