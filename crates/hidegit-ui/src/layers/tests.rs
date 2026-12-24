@@ -514,7 +514,10 @@ fn a_token_is_sent_once_and_does_not_stay_in_its_field(cx: &mut TestAppContext) 
     bench.cx.simulate_input(" ghp_pasted ");
     bench.cx.run_until_parked();
     bench.click("account-token");
-    assert!(matches!(bench.last(), Message::TokenSubmitted(token) if token == "ghp_pasted"));
+    assert!(
+        matches!(bench.last(), Message::TokenSubmitted(token) if token.expose() == "ghp_pasted")
+    );
+    assert!(!format!("{:?}", bench.last()).contains("ghp_"));
     let sent = bench.sent().len();
     if bench.drawn("account-token") {
         bench.click("account-token");

@@ -37,7 +37,7 @@ diagnostic output.
 That is enforced by the type rather than by discipline: a token is a `SecretString`, whose `Debug`
 and `Display` both redact, so a struct that derives `Debug` around one cannot print it either.
 Reading the real value requires calling `expose`, which is named so that grepping for it finds
-every place a token can escape.
+every place a token can escape. One that is pasted is that from the field on.
 
 **If no keychain is available** — a headless Linux session with no Secret Service — forge features
 are disabled. There is no file fallback, deliberately: silently downgrading to plaintext storage

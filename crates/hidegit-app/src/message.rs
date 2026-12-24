@@ -27,6 +27,7 @@ use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{AuthProblem, GitBackend, GitError, SigningProblem};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
+    SecretString,
 };
 
 use crate::asking::Asking;
@@ -552,7 +553,7 @@ pub enum Message {
     /// Does **not** cancel the flow: who approves the code after all is signed in.
     DeviceCodeDismissed,
     /// A pasted token.
-    TokenSubmitted(String),
+    TokenSubmitted(SecretString),
     ForgeConnected(Box<Result<Identity, UiError>>),
     /// Signs out. Nothing is lost by it, and the button says what it does.
     DisconnectRequested,

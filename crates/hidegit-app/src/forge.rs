@@ -61,13 +61,9 @@ pub fn device_flow(client: Arc<GitHub>) -> Task<Message> {
 }
 
 /// Signs in with a pasted personal access token.
-pub fn with_token(client: Arc<GitHub>, token: String) -> Task<Message> {
+pub fn with_token(client: Arc<GitHub>, token: SecretString) -> Task<Message> {
     Task::perform(
-        async move {
-            client
-                .authenticate(AuthFlow::Token(SecretString::new(token)))
-                .await
-        },
+        async move { client.authenticate(AuthFlow::Token(token)).await },
         |result| Message::ForgeConnected(Box::new(result.map_err(UiError::from))),
     )
 }
