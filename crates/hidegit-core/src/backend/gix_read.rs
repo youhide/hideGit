@@ -56,6 +56,18 @@ pub(crate) fn open(path: &Path) -> Result<gix::ThreadSafeRepository, GitError> {
     }
 }
 
+/// Whether the repository of the files in `folder` is the one at `git_dir`.
+pub(crate) fn is_of(folder: &Path, git_dir: &Path) -> bool {
+    let Ok((found, _)) = gix::discover::upwards(folder) else {
+        return false;
+    };
+    let (found, _) = found.into_repository_and_work_tree_directories();
+    match (found.canonicalize(), git_dir.canonicalize()) {
+        (Ok(found), Ok(git_dir)) => found == git_dir,
+        _ => false,
+    }
+}
+
 /// Whether `folder` itself is a repository, without opening it. One above it does not
 /// count.
 pub fn is_repository(folder: &Path) -> bool {
@@ -98,9 +110,15 @@ fn to_ref_name(name: &gix::refs::FullNameRef) -> RefName {
 /// information that it was made at 2am local time.
 fn to_time(time: gix::date::Time) -> time::OffsetDateTime {
     let offset = time::UtcOffset::from_whole_seconds(time.offset).unwrap_or(time::UtcOffset::UTC);
-    time::OffsetDateTime::from_unix_timestamp(time.seconds)
-        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
-        .to_offset(offset)
+    let at = |seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok();
+    let there = at(time.seconds).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    // At the very ends of what is a date it stays in UTC.
+    let is_a_date = at(time.seconds.saturating_add(time.offset.into())).is_some();
+    if is_a_date {
+        there.to_offset(offset)
+    } else {
+        there
+    }
 }
 
 fn to_signature(sig: gix::actor::SignatureRef<'_>) -> Signature {
@@ -402,6 +420,9 @@ pub(crate) fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, GitErro
     Ok(out)
 }
 
+/// The largest `.gitattributes` that is looked into.
+const MAX_ATTRIBUTES: u64 = 4 * 1024 * 1024;
+
 /// Whether an attributes file hands anything to Git LFS.
 ///
 /// Looks for `filter=lfs`, which is the attribute that actually routes a file
@@ -413,6 +434,11 @@ pub(crate) fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, GitErro
 /// A missing file is not an error: most repositories have no `.gitattributes`,
 /// and a repository with none tracks nothing with LFS.
 pub(crate) fn declares_lfs(path: &Path) -> bool {
+    // As Git does, a file and no link. And one of a size that such a file has.
+    let is_read = |about: std::fs::Metadata| about.is_file() && about.len() <= MAX_ATTRIBUTES;
+    if !path.symlink_metadata().is_ok_and(is_read) {
+        return false;
+    }
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
@@ -1142,9 +1168,18 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
                 .iter()
                 .chain(&refs.remotes)
                 .map(|b| b.target)
-                .chain(refs.tags.iter().map(|t| t.target))
                 .filter_map(|id| gix::ObjectId::from_hex(id.to_hex().as_bytes()).ok())
                 .collect();
+            // A tag can be of anything, such as a key, and only a commit has a history.
+            ids.extend(
+                refs.tags
+                    .iter()
+                    .map(|tag| to_gix_id(tag.target))
+                    .filter(|id| {
+                        let kind = repo.find_header(*id).map(|header| header.kind());
+                        kind.is_ok_and(|kind| kind == gix::object::Kind::Commit)
+                    }),
+            );
 
             // HEAD may be detached and therefore reachable from no ref at all.
             if let Ok(head) = repo.head_id() {
@@ -2204,16 +2239,20 @@ fn load_side(
         return Ok(Side::Binary);
     }
 
-    let object = repo
-        .find_object(id)
-        .map_err(|e| GitError::gix("reading a blob", e))?;
-
-    if object.kind != gix::object::Kind::Blob {
+    let failed = |e| GitError::gix("reading a blob", e);
+    let about = repo.find_header(id).map_err(failed)?;
+    if about.kind() != gix::object::Kind::Blob {
         // A submodule entry points at a commit, not a blob; there is no text.
         return Ok(Side::Binary);
     }
-
-    Ok(classify(object.into_blob().data.clone()))
+    // Only what is shown is read.
+    if about.size() > MAX_DIFF_BYTES {
+        return Ok(Side::TooLarge(about.size()));
+    }
+    let object = repo
+        .find_object(id)
+        .map_err(|e| GitError::gix("reading a blob", e))?;
+    Ok(classify(object.into_blob().take_data()))
 }
 
 /// Decides whether some bytes can be shown as text, by size and by content.

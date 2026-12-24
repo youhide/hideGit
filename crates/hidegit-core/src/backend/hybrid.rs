@@ -7,6 +7,7 @@
 //! `push` and because delegating gives hideGit credential helpers, hooks,
 //! submodules and LFS for free. See `docs/adr/0002-git-backend-hybrid.md`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -370,6 +371,36 @@ impl HybridBackend {
             .ok_or_else(|| GitError::RefNotFound("HEAD".to_owned()))
     }
 
+    /// The branch of that name, named so that it can be nothing else: in full, if there is
+    /// a tag of the same name. Otherwise as it is, because it ends up in the message of a merge.
+    fn branch_called<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        let repo = self.repo();
+        let has = |full: &str| matches!(repo.try_find_reference(full), Ok(Some(_)));
+        if name.starts_with("refs/") || !has(&format!("refs/tags/{name}")) {
+            return Cow::Borrowed(name);
+        }
+        let mut branches = ["heads", "remotes"]
+            .map(|of| format!("refs/{of}/{name}"))
+            .into_iter();
+        branches
+            .find(|full| has(full))
+            .map_or(Cow::Borrowed(name), Cow::Owned)
+    }
+
+    /// What Git writes for a merge of the branch `name`, of which `full` is the whole name.
+    fn merge_message(&self, name: &str, full: &str) -> Result<String, GitError> {
+        let kind = match full.starts_with("refs/remotes/") {
+            true => "remote-tracking branch",
+            false => "branch",
+        };
+        // As Git's own `FETCH_HEAD` has it.
+        let line = format!("{}\t\t{kind} '{name}' of .\n", self.commit_of(full)?);
+        let said = GitCommand::new("fmt-merge-msg")
+            .cwd(&self.workdir)
+            .run_with_stdin(Some(line.as_bytes()))?;
+        Ok(said.trimmed_stdout().to_owned())
+    }
+
     /// The commit a revision names, looking through an annotated tag.
     fn commit_of(&self, revision: &str) -> Result<ObjectId, GitError> {
         let found = GitCommand::new("rev-parse")
@@ -397,16 +428,14 @@ impl HybridBackend {
     /// exists when nothing is in progress, so a missing ref is a plain `None`
     /// rather than a failure.
     fn stopped_at(&self) -> Result<Option<ObjectId>, GitError> {
+        // Read as the files they are, which is all that they can be.
         for name in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
-            let found = GitCommand::new("rev-parse")
-                .arg("--verify")
-                .arg("--quiet")
-                .revisions([name])
-                .cwd(&self.workdir)
-                .run();
-            if let Ok(output) = found
-                && let Some(id) = ObjectId::from_hex(output.trimmed_stdout().trim())
-            {
+            let found = match std::fs::read_to_string(self.git_dir.join(name)) {
+                Ok(found) => found,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(id) = ObjectId::from_hex(found.trim()) {
                 return Ok(Some(id));
             }
         }
@@ -695,6 +724,11 @@ impl GitBackend for HybridBackend {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| git_dir.clone());
 
+        // Git writes to the one that it finds where the files are, so that is this one or none.
+        if local.workdir().is_some() && !gix_read::is_of(&workdir, &git_dir) {
+            return Err(GitError::FilesElsewhere(path.to_path_buf()));
+        }
+
         Ok(Self {
             repo: RwLock::new(repo),
             workdir,
@@ -821,9 +855,12 @@ impl GitBackend for HybridBackend {
                 plan.checkouts.push(*id);
                 plan.hard = true;
             }
-            Incoming::Merge(from) => plan.merge(&repo, head, self.commit_of(from)?),
+            Incoming::Merge(from) => {
+                plan.merge(&repo, head, self.commit_of(&self.branch_called(from))?);
+            }
             Incoming::Rebase { onto, ordinary } => {
-                let (onto, Some(head)) = (self.commit_of(onto)?, head) else {
+                let onto = self.commit_of(&self.branch_called(onto))?;
+                let Some(head) = head else {
                     return Ok(Vec::new());
                 };
                 let own = gix_read::only_in(&repo, head, onto)?;
@@ -1143,7 +1180,7 @@ impl GitBackend for HybridBackend {
             CheckoutTarget::TrackRemote { remote_ref, local } => GitCommand::new("switch")
                 .arg(format!("--create={local}"))
                 .arg("--track")
-                .operands([remote_ref]),
+                .operands([format!("refs/remotes/{remote_ref}")]),
         };
 
         // Local changes that would be overwritten make this fail, and Git's own
@@ -1646,7 +1683,13 @@ impl GitBackend for HybridBackend {
             FastForward::Only => command = command.arg("--ff-only"),
             FastForward::Never => command = command.arg("--no-ff"),
         }
-        if let Some(message) = &opts.message {
+        let branch = self.branch_called(from);
+        // Git would say the full name.
+        let own = match (&branch, &opts.message) {
+            (Cow::Owned(full), None) => Some(self.merge_message(from, full)?),
+            _ => None,
+        };
+        if let Some(message) = opts.message.as_ref().or(own.as_ref()) {
             // `--file=-` is not available on `git merge`, so the message is
             // attached to its option instead. One argv element either way, so a
             // message beginning with a dash stays a message.
@@ -1654,7 +1697,7 @@ impl GitBackend for HybridBackend {
         }
 
         let result = command
-            .operands([from])
+            .operands([branch.as_ref()])
             .cwd(&self.workdir)
             .takes_locks()
             .may_ask()
@@ -1697,6 +1740,7 @@ impl GitBackend for HybridBackend {
 
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError> {
         self.guard_index()?;
+        let onto = &*self.branch_called(onto);
 
         let squashed = match plan {
             RebasePlan::Ordinary => Vec::new(),
@@ -1784,7 +1828,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {
-        gix_read::rebase_preview(&self.repo(), onto)
+        gix_read::rebase_preview(&self.repo(), &self.branch_called(onto))
     }
 
     fn cherry_pick(&self, ids: &[ObjectId]) -> Result<SequenceOutcome, GitError> {
