@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, DisplayId, Pixels, TitlebarOptions, WindowBounds,
+    App, AppContext as _, Bounds, DisplayId, Pixels, Size, TitlebarOptions, WindowBounds,
     WindowDecorations, WindowOptions, point, px, size,
 };
 use hidegit_app::{Hidegit, Message, Task};
@@ -62,7 +62,16 @@ pub(crate) fn icon() -> Option<Arc<image::RgbaImage>> {
 /// the window would be reachable on it, and otherwise in the middle.
 fn opening_bounds(place: &Placement, cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
     let size = size(px(place.width), px(place.height));
-    let centred = (Bounds::centered(None, size, cx), None);
+    let fitting = match cx.primary_display() {
+        // GPUI sees to it.
+        Some(_) => size,
+        None => {
+            let displays = cx.displays();
+            let displays: Vec<_> = displays.iter().map(|one| one.bounds().size).collect();
+            fitted(size, &displays)
+        }
+    };
+    let centred = (Bounds::centered(None, fitting, cx), None);
     let (Some((x, y)), Some(name)) = (place.origin, &place.display) else {
         return centred;
     };
@@ -74,6 +83,21 @@ fn opening_bounds(place: &Placement, cx: &App) -> (Bounds<Pixels>, Option<Displa
     match display {
         Some(display) if reachable(bounds, display.bounds()) => (bounds, Some(display.id())),
         _ => centred,
+    }
+}
+
+/// No larger than the largest display, with something left to take hold of it by.
+/// Wayland does not say which display it will be, so GPUI leaves a window there as
+/// large as it was asked to be. GNOME then fills the display with it, and a window that
+/// is made smaller again went back to a size that does not fit.
+fn fitted(window: Size<Pixels>, displays: &[Size<Pixels>]) -> Size<Pixels> {
+    let largest = displays.iter().max_by(|one, other| {
+        let area = |size: &Size<Pixels>| f32::from(size.width) * f32::from(size.height);
+        area(one).total_cmp(&area(other))
+    });
+    match largest {
+        Some(largest) => window.min(&largest.map(|side| side * 0.9)),
+        None => window,
     }
 }
 
@@ -181,6 +205,22 @@ mod tests {
         let packaging = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/linux");
         let entry = std::path::Path::new(packaging).join(format!("{APPLICATION_ID}.desktop"));
         assert!(entry.is_file(), "{} is not there", entry.display());
+    }
+
+    #[test]
+    fn a_window_is_not_opened_larger_than_the_display() {
+        let [laptop, desk] = [(1366., 768.), (2560., 1440.)].map(|(w, h)| size(px(w), px(h)));
+        let window = size(px(1440.), px(900.));
+        let on = |displays: &[Size<Pixels>]| {
+            let fitted = fitted(window, displays);
+            (
+                f32::from(fitted.width).round(),
+                f32::from(fitted.height).round(),
+            )
+        };
+        assert_eq!(on(&[laptop]), (1229., 691.));
+        assert_eq!(on(&[laptop, desk]), (1440., 900.));
+        assert_eq!(on(&[]), (1440., 900.));
     }
 
     #[test]

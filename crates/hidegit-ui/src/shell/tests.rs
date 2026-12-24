@@ -1,8 +1,8 @@
 //! The window, driven by the pointer, and what it sent.
 
 use gpui::{
-    Bounds, InputEvent as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point,
-    size,
+    Bounds, InputEvent as _, Modifiers, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext,
+    VisualTestContext, point, size,
 };
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
@@ -264,6 +264,37 @@ fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContex
     bench.cx.run_until_parked();
     let width = bench.cx.debug_bounds("column").unwrap().size.width;
     assert_eq!(width, px(Layout::SIDEBAR));
+}
+
+/// A tap: the window is not drawn between the press and the release. The divider went
+/// on following a pointer that held nothing.
+#[gpui::test]
+fn a_divider_that_was_tapped_is_let_go(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    let position = bench.at("column-divider");
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    bench.cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        bench.last(),
+        Message::Layout(LayoutMessage::Released)
+    ));
 }
 
 /// It was dimmed behind the question, and could be read and pressed only after that.

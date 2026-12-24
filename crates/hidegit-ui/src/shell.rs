@@ -981,7 +981,7 @@ impl Render for Shell {
             this.update(cx, |this, cx| this.turn(turn, window, cx));
         };
 
-        let shell = keys::shell(&self.model, &self.focus, step, turn, cx);
+        let shell = keys::shell(&self.model, &self.focus, step, turn);
         let shell = chrome::rounded(shell, window)
             .debug_selector(|| "shell".into())
             .flex()

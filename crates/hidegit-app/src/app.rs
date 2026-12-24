@@ -4596,14 +4596,9 @@ impl Hidegit {
                 every: alerts::interval(index, total, &repo.prs.schedule, activity, now),
             });
 
-        // Where the pointer is, but only while a divider is being dragged. A
-        // press on one says that it happened, not where, and this is what joins
-        // the two.
-        let pointer = self.app.layout.is_dragging().then_some(Running::Pointer);
-
         let updates = self.app.check_for_updates.then_some(Running::Updates);
 
-        watches.chain(polls).chain(pointer).chain(updates).collect()
+        watches.chain(polls).chain(updates).collect()
     }
 
     /// Which modal, if any, currently owns the keyboard.
@@ -8592,20 +8587,6 @@ mod tests {
 
         let open: Vec<PathBuf> = app.app.repos.iter().map(|r| r.path.clone()).collect();
         assert_eq!(watched, open);
-    }
-
-    #[test]
-    fn the_pointer_is_followed_only_while_a_divider_is_held() {
-        let mut app = app_with_tabs(1);
-        let follows = |app: &Hidegit| app.running().contains(&Running::Pointer);
-        assert!(!follows(&app));
-
-        let grab = LayoutMessage::Grabbed(crate::layout::Split::Sidebar, 1200.0);
-        let _ = app.update(Message::Layout(grab));
-        assert!(follows(&app), "a held divider needs to know where to go");
-
-        let _ = app.update(Message::Layout(LayoutMessage::Released));
-        assert!(!follows(&app), "and stops asking once it is let go");
     }
 
     #[test]

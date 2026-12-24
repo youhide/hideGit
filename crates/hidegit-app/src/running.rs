@@ -26,11 +26,4 @@ pub enum Running {
     /// Look for a newer hideGit now, and again every
     /// [`INTERVAL`](hidegit_forge::update::INTERVAL).
     Updates,
-    /// Report where the pointer is, and when it is let go, for the divider being
-    /// dragged.
-    ///
-    /// Only while one is. A message for every pointer movement of the whole
-    /// session, to serve a drag nobody is doing, would be the most expensive
-    /// thing on this list and is the easiest to avoid.
-    Pointer,
 }

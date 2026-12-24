@@ -3,9 +3,10 @@
 //! GNOME's does not on Wayland. macOS draws its own traffic lights.
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, Decorations, Div, ElementId, Hsla,
-    IntoElement, MouseButton, Pixels, ResizeEdge, Role, SharedString, Size, Stateful, Tiling,
-    Window, WindowBackgroundAppearance, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, Decorations, Div, ElementId, Global, Hsla,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Role,
+    SharedString, Size, Stateful, Tiling, Window, WindowBackgroundAppearance, WindowControlArea,
+    deferred, div, prelude::*, px,
 };
 use hidegit_app::i18n::Catalogue;
 
@@ -168,22 +169,61 @@ fn caption(what: Caption, glyph: Icon, label: SharedString, theme: Theme) -> Sta
     })
 }
 
+/// Where the bar was pressed, until the window moves or it is let go.
+#[derive(Default)]
+struct Pressed(Option<Point<Pixels>>);
+
+impl Global for Pressed {}
+
+impl Pressed {
+    /// Whether the window moves from here on, which it is told once.
+    fn begins(&mut self, event: &MouseMoveEvent) -> bool {
+        let far = |from: &Point<Pixels>| (event.position - *from).magnitude() >= SLACK;
+        let is_held = event.pressed_button == Some(MouseButton::Left);
+        let begins = is_held && self.0.as_ref().is_some_and(far);
+        if begins || !is_held {
+            self.0 = None;
+        }
+        begins
+    }
+}
+
+/// How far the pointer goes before a press moves the window.
+const SLACK: f64 = 4.;
+
 /// Makes `area` move the window when dragged and zoom it on a double click, as
 /// a title bar does.
 pub fn drag_area(id: impl Into<ElementId>, area: Div) -> Stateful<Div> {
-    area.id(id)
-        .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _: &mut App| {
-            // Windows moves the window itself, from the area above.
-            if cfg!(target_os = "windows") {
-                return;
-            }
-            if event.click_count >= 2 {
-                window.titlebar_double_click();
-            } else {
-                window.start_window_move();
-            }
-        })
+    let area = area.id(id).window_control_area(WindowControlArea::Drag);
+    // Windows moves the window itself, from the area above.
+    if cfg!(target_os = "windows") {
+        return area;
+    }
+    if cfg!(target_os = "macos") {
+        return area.on_mouse_down(MouseButton::Left, |event, window, _: &mut App| match event
+            .click_count
+        {
+            2.. => window.titlebar_double_click(),
+            _ => window.start_window_move(),
+        });
+    }
+    // Who starts to move a window on Linux gives the pointer away, and does not hear
+    // of the second press. So it waits for the pointer to move.
+    let let_go = |_: &MouseUpEvent, _: &mut Window, cx: &mut App| cx.set_global(Pressed(None));
+    area.on_mouse_down(MouseButton::Left, |event, window, cx: &mut App| {
+        let is_double = event.click_count >= 2;
+        cx.set_global(Pressed((!is_double).then_some(event.position)));
+        if is_double {
+            window.zoom_window();
+        }
+    })
+    .on_mouse_move(|event, window, cx| {
+        if cx.default_global::<Pressed>().begins(event) {
+            window.start_window_move();
+        }
+    })
+    .on_mouse_up(MouseButton::Left, let_go)
+    .on_mouse_up_out(MouseButton::Left, let_go)
 }
 
 /// The title bar of a window that has nothing of its own to put there.
@@ -385,6 +425,8 @@ pub fn framed(inside: impl IntoElement, window: &mut Window, theme: Theme) -> An
 
 #[cfg(test)]
 mod tests {
+    use gpui::point;
+
     use super::*;
 
     fn ids(tiled: Tiling) -> Vec<&'static str> {
@@ -392,6 +434,26 @@ mod tests {
             .into_iter()
             .map(|(id, ..)| id)
             .collect()
+    }
+
+    /// A hand does not hold still between two clicks.
+    #[test]
+    fn a_window_moves_once_the_pointer_does() {
+        let to = |x: f32, pressed_button| MouseMoveEvent {
+            position: point(px(x), px(10.)),
+            pressed_button,
+            ..MouseMoveEvent::default()
+        };
+        let left = Some(MouseButton::Left);
+        let mut pressed = Pressed(Some(point(px(100.), px(10.))));
+        assert!(!pressed.begins(&to(102., left)));
+        assert!(pressed.begins(&to(106., left)));
+        assert!(!pressed.begins(&to(120., left)), "it is moving already");
+
+        // Let go of where nothing heard it, and what is dragged now is something else.
+        let mut pressed = Pressed(Some(point(px(100.), px(10.))));
+        assert!(!pressed.begins(&to(200., None)));
+        assert!(!pressed.begins(&to(300., left)));
     }
 
     /// In a maximized window the corner of the close button closes.

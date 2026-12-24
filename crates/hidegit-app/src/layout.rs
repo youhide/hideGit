@@ -139,9 +139,8 @@ impl Layout {
 
     /// Is any divider being dragged?
     ///
-    /// The pointer subscription is only alive while this is true: listening to
-    /// every mouse movement in the session to serve a drag that is not
-    /// happening is a message per frame for nothing.
+    /// Only then does the window say where the pointer is: a message for every
+    /// movement of it would be for nothing.
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
