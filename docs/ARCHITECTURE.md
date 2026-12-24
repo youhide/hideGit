@@ -85,6 +85,12 @@ data and let `hidegit-ui` decide, not to reach upward.
 window move from one toolkit to another with `update` and its tests unchanged
 ([ADR-0010](./adr/0010-gpui-for-the-ui.md)).
 
+`update` is in `app.rs`, with opening and closing, what runs beside it, and what asks before something is overwritten.
+A message about one repository that goes further is answered in the file of its subject under `app/`: `reading`,
+`staging`, `committing`, `references`, `remotes`, `resolving`, `rewriting`, `searching` or `pulls`. `asks` has the
+words of the questions, `keys` what a key does, and `work` how something blocking is run. A new message goes in the
+list in `do_in_repo` and gets an arm in that file.
+
 `update` cannot do everything itself, and what it cannot do it describes:
 
 - **A [`Task`](../crates/hidegit-app/src/task.rs)** is a stream of messages still to come. An item is

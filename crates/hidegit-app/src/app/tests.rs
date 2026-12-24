@@ -15,15 +15,26 @@ mod searching;
 mod staging;
 mod windows;
 
+use super::asks::{ask_about_merge, ask_about_nested};
+use super::keys::{Planning, bound, modal_shortcut, shortcut};
+use super::reading::{page_after, reread};
+use super::resolving::split_kept;
 use super::*;
 use crate::fixtures::*;
-use crate::message::StatusLoad;
-use hidegit_core::FakeBackend;
+use crate::i18n::Catalogue;
+use crate::keyboard;
+use crate::message::{CommitLoad, OperationOutcome, Page, PrsLoad, Refreshed, StatusLoad};
+use crate::state::{Confirmation, Prompt, PromptKind};
+use futures::StreamExt as _;
+use hidegit_core::conflict::Resolution;
 use hidegit_core::model::{
-    ChangeStatus, Commit, Diff, DiffLine, FileDiff, Head, Hunk, LineKind, RefKind, RefName, Refs,
-    RepoState, WorktreeStatus,
+    ChangeStatus, Commit, Diff, DiffLine, FileDiff, FileDiffContent, Head, Hunk, LineKind,
+    ObjectId, RefKind, RefName, Refs, RepoState, WorktreeStatus,
 };
-use hidegit_core::ops::RebaseAction;
+use hidegit_core::ops::{
+    CheckoutTarget, ForceMode, ProgressUpdate, RebaseAction, ResetMode, SequenceOutcome,
+};
+use hidegit_core::{FakeBackend, GitError};
 use time::OffsetDateTime;
 
 fn sheet_of(app: &Hidegit) -> &ActionSheet {
@@ -162,4 +173,51 @@ fn loaded(items: Vec<hidegit_forge::PullRequest>) -> PrsLoad {
 fn refused() -> Message {
     let error = UiError::new("the code expired before it was approved", "");
     Message::ForgeConnected(Box::new(Err(error)))
+}
+
+/// What `do_in_repo` passes on to a file has an arm there. The compiler does not say so, as
+/// each of those ends with one for all others.
+#[test]
+fn whatever_is_passed_on_is_answered() {
+    // Not written out: `pulls.rs` would look like the key of a text.
+    macro_rules! texts {
+        ($($file:ident)*) => {
+            [$((stringify!($file), include_str!(concat!(stringify!($file), ".rs")))),*]
+        };
+    }
+    let files = texts!(
+        committing pulls reading references remotes resolving rewriting searching staging
+    );
+    let named = |line: &str| {
+        let name = line.split("RepoMessage::").nth(1)?;
+        let end = name.find(|c: char| !c.is_alphanumeric());
+        Some(name[..end.unwrap_or(name.len())].to_owned())
+    };
+    let mut passed = Vec::new();
+    let mut found = 0;
+    for line in include_str!("../app.rs").lines() {
+        let line = line.trim();
+        if line.starts_with("RepoMessage::") {
+            passed.clear();
+        }
+        if line.starts_with("RepoMessage::") || line.starts_with("| RepoMessage::") {
+            passed.extend(named(line));
+        }
+        let Some(to) = line.split("=> self.").nth(1) else {
+            continue;
+        };
+        let to = to.split('(').next();
+        let Some((file, text)) = files.iter().find(|(file, _)| Some(*file) == to) else {
+            continue;
+        };
+        found += 1;
+        for name in passed.drain(..) {
+            let is_arm = |line: &str| {
+                let arm = line.strip_prefix("            ").unwrap_or_default();
+                !arm.starts_with([' ', '/']) && line.contains(&format!("RepoMessage::{name}"))
+            };
+            assert!(text.lines().any(is_arm), "{file} has no arm for {name}");
+        }
+    }
+    assert_eq!(found, files.len());
 }
