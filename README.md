@@ -265,7 +265,6 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 |---|---|
 | [ARCHITECTURE](./docs/ARCHITECTURE.md) | Crate layout, the `GitBackend` seam, forge integration, concurrency, known limits |
 | [ROADMAP](./docs/ROADMAP.md) | Milestones M0–M6 with acceptance criteria |
-| [GPUI_MIGRATION](./docs/GPUI_MIGRATION.md) | The move to GPUI: the new window, the design system and the order of work |
 | [UI_SPEC](./docs/UI_SPEC.md) | Screens, state and message shapes, keyboard shortcuts, theming |
 | [COMMIT_GRAPH](./docs/COMMIT_GRAPH.md) | Lane assignment algorithm and rendering |
 | [RELEASING](./docs/RELEASING.md) | How a release is cut, signed and published |

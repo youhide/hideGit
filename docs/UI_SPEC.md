@@ -31,7 +31,8 @@ Layout sketches are structural, not visual design.
 
 1. **One question at a time.** The bar answers which repository, which branch and what to do next. The
    column says what changed or what happened. The rest of the window shows the one thing that is
-   selected.
+   selected. Somebody who has never opened hideGit can commit and push without being shown anything else, and what
+   it can do beyond that is one click further in.
 2. **Git's own vocabulary.** `stash`, `rebase`, `ref`, `HEAD`. Renaming Git concepts teaches people
    something they cannot use anywhere else.
 3. **Never lie about state.** A repository mid-rebase does not offer "commit" as though nothing is
@@ -1084,13 +1085,15 @@ What holds for all of them, and is drawn in one place:
 - **A switch has a white knob**, and a track in the accent when it is on. When it is off its edge is `control`, and in the
   light theme that of its knob too, which would not be seen otherwise.
 - **A long entry of a menu goes on in a second line.** What tells two of them apart can be at the end.
-- **A menu opens below its button**, level with it, whether the pointer or the keyboard opened it.
+- **A menu opens below its button**, level with it, whether the pointer or the keyboard opened it. It stays inside the
+  window.
 - **The keyboard's ring** is an accent outline, and a ring outside what is filled, where an outline would not be seen.
 - **What scrolls has a thin bar over its edge** while the pointer is over it or something was just scrolled
   (`scroll::bar`). It takes no room. Lists of a fixed height end in half a row where there is more.
 
 A number that belongs to one thing is a named constant beside it: a file's row is 28px, the bar 52px, a line of
-code 20px at 12px of type. Space between things comes from GPUI's own steps of 4px.
+code 20px at 12px of type. Space between things comes from GPUI's own steps of 4px. Type is 14px, and 12px in rows
+and controls, in the system's own font. Hashes, diffs and blame are monospaced.
 
 Icons are one-colour drawings on a 16px grid, embedded and tinted where they are used, and the same on every
 system. No emoji and no icon font: each system draws those its own way, or not at all.
@@ -1122,7 +1125,9 @@ follows the system. `hidegit-dark` and `hidegit-light` choose one of the two, an
 
 A theme is a foreground, a background and sixteen ANSI colours, the shape hideTerm's have. **Everything else is
 worked out.** The neutral surfaces are the background moved toward the foreground by a fixed amount, so one
-formula serves a dark theme and a light one, and purple is the accent.
+formula serves a dark theme and a light one: from 4.5% for the column to 25% for the edge of a menu. Of the sixteen,
+4 is the accent, which is purple in both, 1 is danger and removed lines, 2 is success and added lines, and 3 is a
+warning. `Tokens::new` in `crates/hidegit-ui/src/theme.rs` has all of it.
 
 - **Every promise about contrast is tested, for both themes.** Text meets WCAG AA (4.5:1) on every surface it is
   written on, code on the background of an added, removed or selected line, and ink on a filled button. A colour
