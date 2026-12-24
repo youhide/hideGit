@@ -22,6 +22,10 @@ If it waits and nothing asks, your SSH may be older than OpenSSH 8.4, which `ssh
 it or load the key into the agent. On Windows this is about the SSH of Windows itself. The one of Git for Windows is
 newer.
 
+If it asks for the server's password instead of your key's passphrase, SSH may have skipped the key. The one of Windows
+does that without a word when other users of the computer may read the file. Open the file's **Properties**, then
+**Security**, and leave only yourself in the list.
+
 ## It asks whether to trust a server
 
 SSH has not seen this server before. Compare the fingerprint with the one the server's owner publishes, and accept
