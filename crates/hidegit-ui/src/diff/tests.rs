@@ -209,3 +209,124 @@ fn a_line_is_found_again_in_the_other_way_to_draw_it() {
         }
     }
 }
+
+/// Decoded it takes many times what the file does, and nothing else would forget it.
+#[gpui::test]
+fn a_picture_that_was_shown_is_forgotten(cx: &mut TestAppContext) {
+    let (model, view, cx) = bench(cx, sample::picture(false));
+    let shown = view.read_with(cx, |view, _| view.pictures.clone().unwrap());
+    let is_kept = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            shown
+                .each_ref()
+                .map(|one| crate::pictures::is_kept(one.as_ref().unwrap(), cx))
+        })
+    };
+    cx.run_until_parked();
+    assert_eq!(is_kept(cx), [true, true]);
+
+    // Whatever else happens, it stays the one that was made.
+    model.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let after = view.read_with(cx, |view, _| view.pictures.clone().unwrap());
+    assert!(Arc::ptr_eq(
+        after[0].as_ref().unwrap(),
+        shown[0].as_ref().unwrap()
+    ));
+
+    model.update(cx, |model, cx| {
+        *model = Model::fixed(sample::commit(), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(is_kept(cx), [false, false]);
+}
+
+/// What was sent about lines, from the first on.
+fn picked(model: &Entity<Model>, cx: &mut VisualTestContext) -> Vec<(Vec<Place>, bool)> {
+    model.read_with(cx, |model, _| {
+        let sent = model.sent().iter();
+        let lines = sent.filter_map(|message| match message {
+            Message::Repo(_, RepoMessage::LinesPicked(places, on)) => Some((places.clone(), *on)),
+            _ => None,
+        });
+        lines.collect()
+    })
+}
+
+#[gpui::test]
+fn lines_are_taken_with_the_keyboard(cx: &mut TestAppContext) {
+    for mode in [DiffMode::Unified, DiffMode::SideBySide] {
+        let mut state = with(long("a"));
+        state.app.repos[0].diff_mode = mode;
+        cx.update(|cx| {
+            crate::init(cx);
+            crate::keys::bind(&hidegit_app::keymap::Keymap::default(), cx);
+        });
+        let model = cx.new(|cx| Model::fixed(state, cx));
+        let (_, cx) = cx.add_window_view({
+            let model = model.clone();
+            |window, cx| crate::shell::Shell::new(model, window, cx)
+        });
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("enter down space");
+        // Its two lines in the first hunk are 1 and 2, and it began on the first.
+        let ticked = model.read_with(cx, |model, _| {
+            model.state().app.repos[0].is_line_ticked((0, 2))
+        });
+        let sent = picked(&model, cx);
+        assert_eq!(sent.last(), Some(&(vec![(0, 2)], ticked)), "{mode:?}");
+
+        cx.simulate_keystrokes("shift-down");
+        assert_eq!(picked(&model, cx).last(), Some(&(vec![(1, 1)], ticked)));
+        cx.simulate_keystrokes("up up up up space");
+        assert_eq!(picked(&model, cx).last().unwrap().0, [(0, 1)]);
+
+        // Out again, and the arrows are for the files.
+        let before = picked(&model, cx).len();
+        cx.simulate_keystrokes("escape shift-down");
+        assert_eq!(picked(&model, cx).len(), before);
+    }
+}
+
+fn abridged() -> Hidegit {
+    let mut state = with(long("a"));
+    let hidden = FileDiff {
+        content: FileDiffContent::Abridged {
+            hunks: long("a").content.hunks()[..2].to_vec(),
+            before: std::collections::BTreeMap::new(),
+        },
+        ..long("a")
+    };
+    let diff = hidegit_core::model::Diff {
+        files: vec![hidden],
+        ..Default::default()
+    };
+    let _ = state.update(Message::Repo(0, RepoMessage::WhitespaceToggled));
+    let read = RepoMessage::WhitespaceRead(1, Box::new(Ok(diff)));
+    let _ = state.update(Message::Repo(0, read));
+    state
+}
+
+#[gpui::test]
+fn what_hides_whitespace_says_so_and_has_no_boxes(cx: &mut TestAppContext) {
+    let (model, view, cx) = bench(cx, abridged());
+    assert!(view.read_with(cx, |view, _| view.is_abridged()));
+    assert!(cx.debug_bounds("whitespace-note").is_some());
+    assert!(cx.debug_bounds("hunk-1").is_some() && cx.debug_bounds("hunk-2").is_none());
+    assert!(view.read_with(cx, |view, _| view.takes_lines().is_none()));
+    let gutter = cx.debug_bounds("diff-gutter-2").unwrap().center();
+    cx.simulate_click(gutter, gpui::Modifiers::default());
+    assert!(picked(&model, cx).is_empty());
+
+    let show = cx.debug_bounds("show-whitespace").unwrap();
+    cx.simulate_click(show.center(), gpui::Modifiers::default());
+    model.read_with(cx, |model, _| {
+        let last = model.sent().last();
+        assert!(matches!(
+            last,
+            Some(Message::Repo(0, RepoMessage::WhitespaceToggled))
+        ));
+    });
+}

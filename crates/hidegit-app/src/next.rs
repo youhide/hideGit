@@ -154,12 +154,12 @@ impl Suggestion {
     }
 }
 
-/// What runs in `repo` now, by its name. Until it is over nothing is synced beside it.
+/// What runs in `repo` now, by its name, once that is worth saying. Until it is over nothing is synced beside it.
 pub fn under_way(repo: &OpenRepo) -> Option<&str> {
     let pending = repo.pending.as_ref();
     pending
         .map(|operation| operation.label.as_str())
-        .or(repo.working.as_deref())
+        .or_else(|| repo.working().map(|work| work.what.as_str()))
 }
 
 /// The branch checked out, and the one a pull request from it would go into.
@@ -188,10 +188,16 @@ const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "trunk", "develop"];
 
 /// The branch a pull request would go into.
 ///
-/// By name because that is all there is without asking the forge. A repository
+/// Of a project that this is a fork of GitHub says it. Otherwise by name, and a repository
 /// whose default branch is called something else gets no suggestion.
 fn default_branch(repo: &OpenRepo) -> Option<String> {
-    let remote = repo.default_remote()?;
+    if let Some(trunk) = repo.prs.trunk() {
+        return Some(trunk);
+    }
+    let remote = match repo.prs.project_shown() {
+        Some(_) => crate::forge::UPSTREAM.to_owned(),
+        None => repo.default_remote()?,
+    };
     DEFAULT_BRANCHES
         .iter()
         .find(|name| {

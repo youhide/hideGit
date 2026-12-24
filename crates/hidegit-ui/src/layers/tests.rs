@@ -441,8 +441,8 @@ fn the_right_button_opens_what_can_be_done_to_a_commit_there(cx: &mut TestAppCon
     let menu = bench.cx.debug_bounds("menu").expect("it opened");
     assert_eq!(menu.origin, commit);
 
-    // The heading is the first line, and cannot be chosen.
-    bench.keys("down enter");
+    // The heading is the first line, and cannot be chosen. A branch there comes next.
+    bench.keys("down down enter");
     let id = bench.app(|app| app.repos[0].graph.commits[2].id);
     let chosen = bench.last();
     assert!(
@@ -514,7 +514,10 @@ fn a_token_is_sent_once_and_does_not_stay_in_its_field(cx: &mut TestAppContext) 
     bench.cx.simulate_input(" ghp_pasted ");
     bench.cx.run_until_parked();
     bench.click("account-token");
-    assert!(matches!(bench.last(), Message::TokenSubmitted(token) if token == "ghp_pasted"));
+    assert!(
+        matches!(bench.last(), Message::TokenSubmitted(token) if token.expose() == "ghp_pasted")
+    );
+    assert!(!format!("{:?}", bench.last()).contains("ghp_"));
     let sent = bench.sent().len();
     if bench.drawn("account-token") {
         bench.click("account-token");

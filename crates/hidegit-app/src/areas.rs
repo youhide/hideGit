@@ -4,7 +4,7 @@
 //! The history is read in stretches, and each is shown when it arrives. It is a list
 //! and not a graph: two commits that follow each other in it have others between them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use hidegit_core::model::{CommitDetail, FileChange, RevSpec, Stretch};
 
 use crate::Hidegit;
 use crate::app::blocking;
-use crate::changes::{ChangedFile, Commit};
+use crate::changes::{ChangedFile, Commit, Staged};
 use crate::message::{Message, RepoMessage, UiError};
 use crate::state::{DetailPane, GraphView, OpenRepo, Selection};
 use crate::task::Task;
@@ -101,9 +101,9 @@ impl OpenRepo {
     /// The one area whose changes are shown. None once nothing in it is changed.
     pub fn narrowed(&self) -> Option<&Path> {
         let area = self.changes_in.as_deref()?;
-        let files = self.changed_files();
-        let mut of = files.iter().map(|file| area_of(&self.areas, &file.path));
-        of.any(|of| of == Some(area)).then_some(area)
+        let place = self.areas.iter().position(|one| one == area)?;
+        let (_, of) = self.files_and_areas();
+        of.contains(&Some(place)).then_some(area)
     }
 
     /// The one of a commit's files to open: the first in the area whose history is
@@ -145,12 +145,23 @@ impl OpenRepo {
         if Commit::of(self) == Commit::Nothing {
             return Vec::new();
         }
-        let paths = self.ticked();
-        let of = paths.iter().filter_map(|path| area_of(&self.areas, path));
-        let mut touched: Vec<_> = of.collect();
+        let (files, areas) = self.files_and_areas();
+        let files = files.iter().zip(areas.iter());
+        let taken = files.filter(|(file, _)| file.staged != Staged::Nothing);
+        let places: BTreeSet<_> = taken.filter_map(|(_, place)| *place).collect();
+        let areas = places.into_iter().map(|place| self.areas[place].as_path());
+        let mut touched: Vec<_> = areas.collect();
         touched.sort_unstable();
-        touched.dedup();
         touched
+    }
+
+    /// How many files are changed in each area.
+    pub fn changed_in_areas(&self) -> Vec<usize> {
+        let mut counts = vec![0; self.areas.len()];
+        for place in self.files_and_areas().1.iter().flatten() {
+            counts[*place] += 1;
+        }
+        counts
     }
 }
 
@@ -225,7 +236,11 @@ impl Hidegit {
             return Task::none();
         };
         let stretch = match read {
-            Ok(stretch) => stretch,
+            Ok(mut stretch) => {
+                // It may have been read before a branch moved.
+                repo.refs.name(&mut stretch.commits);
+                stretch
+            }
             Err(error) => {
                 below.view.loading_more = false;
                 self.app.toast(&error);

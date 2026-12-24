@@ -16,7 +16,7 @@ use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
     Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
-    Sides, Stages, StashEntry, Stretch, Submodule, Worktree, WorktreeStatus,
+    Sides, Stages, StashEntry, Stretch, Submodule, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -477,23 +477,22 @@ impl GitBackend for FakeBackend {
         })
     }
 
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError> {
         self.check()?;
-        let commit = self
-            .commits
-            .iter()
-            .find(|c| c.id == id)
-            .cloned()
-            .ok_or_else(|| GitError::RefNotFound(id.to_hex()))?;
-
-        Ok(CommitDetail {
-            commit,
-            changes: Vec::<FileChange>::new(),
-            stats: DiffStats::default(),
-        })
+        let found = self.commits.iter().find(|c| c.id == id).cloned();
+        found.ok_or_else(|| GitError::RefNotFound(id.to_hex()))
     }
 
-    fn diff(&self, _target: &DiffTarget) -> Result<Diff, GitError> {
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError> {
+        let detail = CommitDetail {
+            commit: self.commit(id)?,
+            changes: Vec::<FileChange>::new(),
+            stats: DiffStats::default(),
+        };
+        Ok((detail, Diff::default()))
+    }
+
+    fn diff_with(&self, _: &DiffTarget, _: Whitespace) -> Result<Diff, GitError> {
         self.check()?;
         Ok(Diff::default())
     }
@@ -774,7 +773,7 @@ impl GitBackend for FakeBackend {
         Ok(self.sequence_outcome.clone())
     }
 
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
+    fn search(&self, query: &SearchQuery, _: &CancelToken) -> Result<SearchResults, GitError> {
         self.check()?;
         // The scripted history, filtered the same way the real one is, so a UI
         // test exercises the same shapes without a repository on disk.

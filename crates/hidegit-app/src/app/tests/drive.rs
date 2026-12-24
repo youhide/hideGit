@@ -119,8 +119,10 @@ mod paging {
 
     fn page(count: usize, more: bool) -> Box<Result<crate::message::Page, UiError>> {
         Box::new(Ok(crate::message::Page {
+            reading: 0,
             commits: commits(count),
             more,
+            is_other: false,
         }))
     }
 
@@ -139,7 +141,7 @@ mod paging {
         assert!(
             !produced
                 .iter()
-                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(_)))),
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(..)))),
             "checkpoints were rebuilt mid-load: {produced:?}"
         );
     }
@@ -159,7 +161,7 @@ mod paging {
         assert!(
             produced
                 .iter()
-                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(_)))),
+                .any(|m| matches!(m, Message::Repo(_, RepoMessage::CheckpointsBuilt(..)))),
             "the last page has to leave usable checkpoints behind: {produced:?}"
         );
     }
@@ -604,7 +606,7 @@ mod commit_all {
         let _ = app.update(Message::RepositoryOpened(Box::new(Ok(opened))));
 
         let repo = &mut app.app.repos[0];
-        repo.status = dirty();
+        *repo.status = dirty();
         repo.status.staged.clear();
         repo.draft.subject = "Subject".to_owned();
         prepare(repo);
@@ -627,7 +629,7 @@ mod commit_all {
 
     #[test]
     fn it_leaves_an_index_somebody_prepared_alone() {
-        let writes = committing(|repo| repo.status = dirty());
+        let writes = committing(|repo| *repo.status = dirty());
         assert!(writes.is_empty(), "{writes:?}");
     }
 

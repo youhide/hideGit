@@ -49,6 +49,7 @@ fn a_place_is_in_the_workspace_and_nowhere_else() {
         ".g\u{200c}it",
         "node_modules",
         "target/x",
+        "\u{202e}gpj.exe",
         "a\\b",
         "C:",
         "C:api",

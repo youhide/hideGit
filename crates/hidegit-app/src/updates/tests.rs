@@ -2,6 +2,7 @@ use hidegit_forge::update::Package;
 
 use super::*;
 use crate::state::Toast;
+use crate::working::{Kind, Work};
 
 fn update(tag: &str) -> Update {
     Update {
@@ -199,12 +200,12 @@ fn one_that_waits_is_not_put_in_place_while_git_is_at_work() {
     );
     assert_eq!(toast(&app).offers, [Offer::Restart]);
 
-    app.app.repos[0].working = Some("Rebasing".to_owned());
+    app.app.repos[0].work = Some(Work::noticed(Kind::Write, "Rebasing"));
     assert!(!hears(&mut app, UpdateMessage::RestartRequested));
     app.on_the_way_out();
     assert!(matches!(app.app.updates.stage, Stage::Ready(_)));
 
-    app.app.repos[0].working = None;
+    app.app.repos[0].work = None;
     assert!(hears(&mut app, UpdateMessage::RestartRequested));
     assert!(!hears(&mut app, UpdateMessage::RestartRequested), "once");
     assert!(hears(&mut app, UpdateMessage::Applied(Ok(prepared))));

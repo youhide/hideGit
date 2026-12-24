@@ -1,6 +1,7 @@
 # 0013 — Ask what Git and ssh would ask in a terminal
 
-- **Status:** Accepted
+- **Status:** Accepted. [0019](./0019-a-named-pipe-asks-on-windows.md) supersedes "Not on Windows", and lets the
+  askpass check whom it has reached.
 - **Date:** 2026-12-22
 
 ## Context

@@ -14,7 +14,8 @@ use hidegit_core::patch::{self, Selection};
 use hidegit_core::process::GitCommand;
 
 fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
-    patch::serialize(file, selection).map(|patch| String::from_utf8(patch).unwrap())
+    let patch = patch::serialize(file, selection).unwrap();
+    patch.map(|patch| String::from_utf8(patch).unwrap())
 }
 
 /// Applies `patch` to the index of the repository at `path`.
@@ -597,7 +598,7 @@ fn patch_for(diff: &hidegit_core::model::Diff, selection: &Selection, reverse: b
     };
     Patch {
         file: file.path.clone(),
-        text: text.expect("a patch"),
+        text: text.unwrap().expect("a patch"),
         reverse,
     }
 }
@@ -724,7 +725,10 @@ fn committing_records_what_was_staged_and_leaves_the_rest() {
         .create_commit("Add a file", CommitOpts::default())
         .expect("committing succeeds");
 
-    let detail = backend.commit(id).expect("the new commit is readable");
+    let detail = backend
+        .commit_with_diff(id)
+        .expect("the new commit is readable")
+        .0;
     assert_eq!(detail.commit.summary, "Add a file");
     assert_eq!(
         detail.changes.len(),
@@ -753,7 +757,7 @@ fn a_subject_and_body_are_separated_by_a_blank_line() {
         )
         .unwrap();
 
-    let detail = backend.commit(id).unwrap();
+    let detail = backend.commit_with_diff(id).unwrap().0;
     assert_eq!(detail.commit.summary, "The subject");
     assert_eq!(
         detail.commit.body.as_deref(),
@@ -773,7 +777,7 @@ fn a_message_line_starting_with_a_hash_is_kept() {
         .create_commit("Fix #42\n\n# not a comment here\n", CommitOpts::default())
         .unwrap();
 
-    let detail = backend.commit(id).unwrap();
+    let detail = backend.commit_with_diff(id).unwrap().0;
     assert_eq!(detail.commit.summary, "Fix #42");
     assert_eq!(detail.commit.body.as_deref(), Some("# not a comment here"));
 }
@@ -802,7 +806,7 @@ fn amending_replaces_the_last_commit_rather_than_adding_one() {
         before,
         "amending does not lengthen history"
     );
-    assert_eq!(backend.commit(id).unwrap().commit.summary, "Reworded");
+    assert_eq!(backend.commit(id).unwrap().summary, "Reworded");
 }
 
 #[test]
@@ -820,7 +824,7 @@ fn signing_off_appends_the_trailer_git_would() {
         )
         .unwrap();
 
-    let body = backend.commit(id).unwrap().commit.body.unwrap_or_default();
+    let body = backend.commit(id).unwrap().body.unwrap_or_default();
     assert!(
         body.contains("Signed-off-by: hideGit Fixture <fixture@hidegit.invalid>"),
         "the trailer names the committer git itself would use: {body}"

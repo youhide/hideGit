@@ -12,7 +12,8 @@ pub fn without_passwords(text: &str) -> Cow<'_, str> {
     let mut rest = text;
     while let Some(at) = rest.find("://") {
         let (before, after) = rest.split_at(at + 3);
-        let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"' | '`');
+        // A quote can be part of a password.
+        let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#');
         let host = &after[..after.find(ends).unwrap_or(after.len())];
         out.push_str(before);
         rest = after;
@@ -52,6 +53,8 @@ mod tests {
                 "https://***@h.example/r",
             ),
             ("https://a:p@w@h.example/r", "https://***@h.example/r"),
+            ("https://a:it's@h.example/r", "https://***@h.example/r"),
+            ("ssh://a:`x\"@h.example/r", "ssh://a:***@h.example/r"),
             (
                 "clone http://a:b@h 'https://c:d@i/x' end",
                 "clone http://***@h 'https://***@i/x' end",

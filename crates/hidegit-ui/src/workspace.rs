@@ -410,7 +410,7 @@ impl RenderOnce for Overview {
         let bar = scroll::bar("workspace-bar", scroll.clone(), theme, window, cx);
         let state = &self.model.read(cx).state().app;
         let beside = state.layout.sidebar() + 1.;
-        let width = f32::from(window.viewport_size().width) - beside;
+        let width = f32::from(crate::chrome::inside(window).width) - beside;
         let page = state.overview_shown();
         let page =
             page.map(|workspace| overview(&self.model, workspace, state, width, &scroll, cx));

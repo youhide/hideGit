@@ -57,6 +57,7 @@ pub struct Config {
     /// Defined in `hidegit-forge` rather than here, so there is one definition
     /// rather than a config copy and a UI copy that drift apart.
     pub alerts: hidegit_forge::AlertPrefs,
+    pub pull_requests: PullRequestsConfig,
     pub diagnostics: DiagnosticsConfig,
     pub tools: ToolsConfig,
     /// `command = "chord"`, overriding the built-in bindings.
@@ -65,6 +66,15 @@ pub struct Config {
     /// say belongs to `hidegit-app`, which owns the bindings, and validating it
     /// twice would mean two answers to the same question.
     pub shortcuts: std::collections::BTreeMap<String, String>,
+}
+
+/// Whose pull requests to show.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PullRequestsConfig {
+    /// `"owner/name" = "own"` for a fork that shows its own, and `"project"` for one that
+    /// shows those of the project it was forked from.
+    pub forks: hidegit_forge::ForkPrefs,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -353,6 +363,540 @@ pub fn save<T: Serialize>(path: &Path, value: &T) {
     }
 }
 
+/// Writes the settings a user can change from the interface, **keeping the rest
+/// of the file exactly as they wrote it**.
+///
+/// `config.toml` is theirs: hand-edited, checked into a dotfiles repository,
+/// carrying comments explaining why a quiet hour starts when it does. Round-
+/// tripping it through `serde` would silently strip every comment and reorder
+/// every table the first time somebody toggled a checkbox, so the document is
+/// edited in place instead — only the keys the screen owns are touched, and
+/// anything else in the file is left alone, including keys hideGit does not
+/// know about.
+///
+/// Never fatal. A settings file that cannot be written is worth reporting, not
+/// a refusal to run — but it **is** reported, because the panel tells the user
+/// their change was saved and has no way to know otherwise.
+pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> {
+    use toml_edit::{Item, value};
+
+    let mut doc = match std::fs::read_to_string(path) {
+        Ok(text) => match text.parse::<toml_edit::DocumentMut>() {
+            Ok(doc) => doc,
+            // Unparseable: writing a fresh document would delete whatever they
+            // were in the middle of typing. Refusing keeps their file.
+            Err(error) => return Err(SaveError::NotValidToml(error)),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml_edit::DocumentMut::new(),
+        Err(error) => return Err(SaveError::Unreadable(error)),
+    };
+
+    // `or_insert` on a missing table creates it; an existing one keeps its
+    // comments and the order its keys were written in.
+    let theme = doc["theme"].or_insert(Item::Table(toml_edit::Table::new()));
+    theme["name"] = value(settings.theme.clone());
+
+    let window = doc["window"].or_insert(Item::Table(toml_edit::Table::new()));
+    window["remember_geometry"] = value(settings.remember_geometry);
+    window["reduce_motion"] = value(settings.reduce_motion);
+
+    let diagnostics = doc["diagnostics"].or_insert(Item::Table(toml_edit::Table::new()));
+    diagnostics["panic_reports"] = value(settings.panic_reports);
+    diagnostics["check_for_updates"] = value(settings.check_for_updates);
+
+    // Written once there is a choice to keep, and not before: an empty name
+    // means nothing to somebody reading the file.
+    if !(settings.editor.is_empty() && settings.terminal.is_empty() && settings.git.is_empty())
+        || doc.contains_key("tools")
+    {
+        let tools = doc["tools"].or_insert(Item::Table(toml_edit::Table::new()));
+        tools["editor"] = value(settings.editor.clone());
+        tools["terminal"] = value(settings.terminal.clone());
+        tools["git"] = value(settings.git.clone());
+    }
+
+    // As with the tools: once there is one.
+    if !settings.forks.0.is_empty() {
+        // Without a heading for the outer one, which has nothing else in it.
+        let mut around = toml_edit::Table::new();
+        around.set_implicit(true);
+        let pulls = doc["pull_requests"].or_insert(Item::Table(around));
+        let forks = pulls["forks"].or_insert(Item::Table(toml_edit::Table::new()));
+        for (fork, shows) in &settings.forks.0 {
+            forks[fork.as_str()] = value(match shows {
+                hidegit_forge::ForkShows::Own => "own",
+                hidegit_forge::ForkShows::Project => "project",
+            });
+        }
+    }
+
+    let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
+    alerts["enabled"] = value(settings.alerts.enabled);
+
+    // An array of strings, which is what the file has always held — the panel
+    // is a second way to edit it, not a different format.
+    let mut list = toml_edit::Array::new();
+    for repository in &settings.alerts.muted {
+        list.push(repository.as_str());
+    }
+    alerts["muted"] = value(list);
+
+    let quiet = alerts["quiet_hours"].or_insert(Item::Table(toml_edit::Table::new()));
+    quiet["enabled"] = value(settings.alerts.quiet_hours.enabled);
+    // `i64` because TOML has one integer type; the values are hours, so the
+    // cast is lossless and the file stays readable as `from = 22`.
+    quiet["from"] = value(i64::from(settings.alerts.quiet_hours.from));
+    quiet["to"] = value(i64::from(settings.alerts.quiet_hours.to));
+
+    let events = alerts["events"].or_insert(Item::Table(toml_edit::Table::new()));
+    let e = &settings.alerts.events;
+    events["review_requested"] = value(e.review_requested);
+    events["checks_failed"] = value(e.checks_failed);
+    events["checks_passed"] = value(e.checks_passed);
+    events["pr_conflicting"] = value(e.pr_conflicting);
+    events["pr_merged"] = value(e.pr_merged);
+    events["pr_closed"] = value(e.pr_closed);
+    events["review_submitted"] = value(e.review_submitted);
+    events["pr_commented"] = value(e.pr_commented);
+
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        return Err(SaveError::NoDirectory(error));
+    }
+
+    std::fs::write(path, doc.to_string()).map_err(SaveError::Unwritable)
+}
+
+/// Why a settings change did not reach the file.
+///
+/// Each variant is something the user can act on, which is the reason this is
+/// an error type rather than a log line: refusing to overwrite a file somebody
+/// is part-way through editing is right, and doing it silently — under a panel
+/// that says "Saved to config.toml as you change it" — is not.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("config.toml is not valid TOML, so it was left alone: {0}")]
+    NotValidToml(toml_edit::TomlError),
+    #[error("config.toml could not be read: {0}")]
+    Unreadable(std::io::Error),
+    #[error("the config directory could not be created: {0}")]
+    NoDirectory(std::io::Error),
+    #[error("config.toml could not be written: {0}")]
+    Unwritable(std::io::Error),
+    /// There is no platform config directory at all, so nothing persists for
+    /// the whole session. Known at startup rather than at the first toggle.
+    #[error("there is no config directory on this system, so settings will not persist")]
+    NoConfigDirectory,
+}
+
+/// The settings the interface can change.
+///
+/// A shape of its own rather than the whole [`Config`], because the screen owns
+/// exactly these and writing the rest back would claim ownership of keys nobody
+/// edited.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub theme: String,
+    pub alerts: hidegit_forge::AlertPrefs,
+    pub forks: hidegit_forge::ForkPrefs,
+    /// Reopen at the size and position the window was last closed at.
+    pub remember_geometry: bool,
+    pub reduce_motion: bool,
+    /// Write a report to disk when hideGit panics.
+    pub panic_reports: bool,
+    /// Ask GitHub, at the start and every hour, whether there is a newer hideGit.
+    pub check_for_updates: bool,
+    /// What to open a repository with, as [`ToolsConfig`] holds it.
+    pub editor: String,
+    pub terminal: String,
+    pub git: String,
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    fn settings(theme: &str) -> Settings {
+        Settings {
+            theme: theme.to_owned(),
+            alerts: hidegit_forge::AlertPrefs::default(),
+            forks: Default::default(),
+            remember_geometry: true,
+            reduce_motion: false,
+            panic_reports: false,
+            check_for_updates: true,
+            editor: String::new(),
+            terminal: String::new(),
+            git: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_programs_to_open_with_are_written_once_there_is_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("[tools]"), "{after}");
+
+        let mut chosen = settings("system");
+        chosen.editor = "zed".to_owned();
+        chosen.git = "bundled".to_owned();
+        save_settings(&path, &chosen).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "zed");
+        assert_eq!(config.tools.git, "bundled");
+        assert_eq!(config.tools.terminal, "");
+
+        // Back to the first one found, which has to replace what is there.
+        save_settings(&path, &settings("system")).expect("a writable file saves");
+        let config: Config = load(&path);
+        assert_eq!(config.tools.editor, "");
+    }
+
+    #[test]
+    fn saving_keeps_the_comments_and_keys_the_user_wrote() {
+        // The whole reason this does not round-trip through serde. A settings
+        // file is hand-edited and often lives in a dotfiles repository; losing
+        // its comments the first time somebody toggles a checkbox is a real
+        // cost paid for a trivial convenience.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "# my settings, do not laugh\n\
+             [theme]\n\
+             # picked to match my terminal\n\
+             name = \"hidegit-dark\"\n\
+             \n\
+             [personal]\n\
+             # hideGit has never heard of this table\n\
+             note = \"kept\"\n",
+        )
+        .unwrap();
+
+        save_settings(&path, &settings("hidegit-light")).expect("a writable file saves");
+
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# my settings, do not laugh"), "{after}");
+        assert!(after.contains("# picked to match my terminal"), "{after}");
+        // A key hideGit does not know at all is left exactly as it was. This
+        // used to be checked with `remember_geometry`, which the panel has
+        // since taken ownership of — a table nothing in the schema mentions is
+        // the stronger version of the same property.
+        assert!(
+            after.contains("# hideGit has never heard of this table"),
+            "{after}"
+        );
+        assert!(after.contains(r#"note = "kept""#), "{after}");
+        assert!(after.contains(r#"name = "hidegit-light""#), "{after}");
+
+        // And a file without that table still parses back into the config it
+        // came from — `Config` denies unknown fields, so the two properties
+        // cannot be checked against the same file.
+        let path = dir.path().join("known.toml");
+        std::fs::write(&path, "# keep me\n[theme]\nname = \"hidegit-dark\"\n").unwrap();
+        save_settings(&path, &settings("hidegit-light")).expect("a writable file saves");
+
+        let reloaded: Config = load(&path);
+        assert_eq!(reloaded.theme.name, "hidegit-light");
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("# keep me"),
+            "the comment survived the round trip"
+        );
+    }
+
+    #[test]
+    fn saving_over_a_broken_file_refuses_rather_than_replacing_it() {
+        // Somebody is mid-edit with an unclosed string. Writing a fresh
+        // document here would throw away whatever they were typing.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let broken = "[theme]\nname = \"unclosed\n";
+        std::fs::write(&path, broken).unwrap();
+
+        let outcome = save_settings(&path, &settings("hidegit-light"));
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        // Refusing is right. Refusing *silently* is the bug: the panel says
+        // settings are saved as they are made, so a refusal nobody is told
+        // about is a toggle that flips, claims to have stuck, and is gone on
+        // restart.
+        assert!(
+            matches!(outcome, Err(SaveError::NotValidToml(_))),
+            "a refusal has to be reported, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn saving_with_no_file_yet_creates_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.toml");
+
+        save_settings(&path, &settings("hidegit-light")).expect("a missing file is created");
+
+        let reloaded: Config = load(&path);
+        assert_eq!(reloaded.theme.name, "hidegit-light");
+    }
+
+    #[test]
+    fn quiet_hours_survive_the_file() {
+        // They were editable only by hand until the panel grew controls, and
+        // `save_settings` did not write them at all — so a screen that set them
+        // would have lost them on the next write of anything else.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        let mut alerts = hidegit_forge::AlertPrefs::default();
+        alerts.quiet_hours.enabled = true;
+        alerts.quiet_hours.from = 23;
+        alerts.quiet_hours.to = 7;
+
+        save_settings(
+            &path,
+            &Settings {
+                theme: "hidegit-dark".to_owned(),
+                alerts,
+                forks: Default::default(),
+                remember_geometry: true,
+                reduce_motion: false,
+                panic_reports: false,
+                check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
+                git: String::new(),
+            },
+        )
+        .expect("a writable file saves");
+
+        let reloaded: Config = load(&path);
+        assert!(reloaded.alerts.quiet_hours.enabled);
+        assert_eq!(reloaded.alerts.quiet_hours.from, 23);
+        assert_eq!(reloaded.alerts.quiet_hours.to, 7);
+    }
+
+    #[test]
+    fn writing_quiet_hours_leaves_the_rest_of_the_file_alone() {
+        // The property the whole in-place write exists for, checked against the
+        // keys this change added rather than only the ones that were there.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "# mine\n\
+             [personal]\n\
+             note = \"kept\"\n\
+             \n\
+             [alerts.quiet_hours]\n\
+             # I go to bed late\n\
+             from = 1\n",
+        )
+        .unwrap();
+
+        let mut alerts = hidegit_forge::AlertPrefs::default();
+        alerts.quiet_hours.enabled = true;
+        alerts.quiet_hours.from = 2;
+
+        save_settings(
+            &path,
+            &Settings {
+                theme: "hidegit-dark".to_owned(),
+                alerts,
+                forks: Default::default(),
+                remember_geometry: true,
+                reduce_motion: false,
+                panic_reports: false,
+                check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
+                git: String::new(),
+            },
+        )
+        .expect("a writable file saves");
+
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# I go to bed late"), "{after}");
+        assert!(after.contains(r#"note = "kept""#), "{after}");
+        assert!(after.contains("from = 2"), "{after}");
+    }
+
+    #[test]
+    fn panic_reports_are_off_until_they_are_asked_for() {
+        // Opt-in on purpose. Nothing is ever sent anywhere, but a file
+        // appearing on somebody's disk unasked is still their decision.
+        assert!(!DiagnosticsConfig::default().panic_reports);
+        assert!(!Config::default().diagnostics.panic_reports);
+    }
+
+    #[test]
+    fn the_panic_report_preference_survives_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        save_settings(
+            &path,
+            &Settings {
+                panic_reports: true,
+                ..settings("hidegit-dark")
+            },
+        )
+        .unwrap();
+
+        let reloaded: Config = load(&path);
+        assert!(reloaded.diagnostics.panic_reports);
+    }
+
+    #[test]
+    fn the_update_check_preference_survives_the_file() {
+        // It defaults on, so the only value worth round-tripping is off — and
+        // a switch that flips on screen and never reaches the file is a check
+        // that is back on at the next start.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(
+            Config::default().diagnostics.check_for_updates,
+            "on by default"
+        );
+
+        save_settings(
+            &path,
+            &Settings {
+                check_for_updates: false,
+                ..settings("hidegit-dark")
+            },
+        )
+        .unwrap();
+
+        let reloaded: Config = load(&path);
+        assert!(!reloaded.diagnostics.check_for_updates);
+    }
+
+    #[test]
+    fn the_geometry_preference_survives_the_file() {
+        // It is read at startup to decide the window's size and position, and
+        // was previously only reachable by editing the file by hand.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        save_settings(
+            &path,
+            &Settings {
+                forks: Default::default(),
+                remember_geometry: false,
+                reduce_motion: false,
+                ..settings("hidegit-dark")
+            },
+        )
+        .unwrap();
+
+        let reloaded: Config = load(&path);
+        assert!(!reloaded.window.remember_geometry);
+
+        save_settings(&path, &settings("hidegit-dark")).unwrap();
+        let reloaded: Config = load(&path);
+        assert!(reloaded.window.remember_geometry, "and back on again");
+    }
+
+    #[test]
+    fn muted_repositories_survive_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        let alerts = hidegit_forge::AlertPrefs {
+            muted: vec!["youhide/hideGit".to_owned(), "youhide/noisy".to_owned()],
+            ..hidegit_forge::AlertPrefs::default()
+        };
+
+        save_settings(
+            &path,
+            &Settings {
+                theme: "hidegit-dark".to_owned(),
+                alerts,
+                forks: Default::default(),
+                remember_geometry: true,
+                reduce_motion: false,
+                panic_reports: false,
+                check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
+                git: String::new(),
+            },
+        )
+        .expect("a writable file saves");
+
+        let reloaded: Config = load(&path);
+        assert_eq!(
+            reloaded.alerts.muted,
+            vec!["youhide/hideGit".to_owned(), "youhide/noisy".to_owned()]
+        );
+    }
+
+    #[test]
+    fn unmuting_everything_leaves_an_empty_list_rather_than_the_old_one() {
+        // The case a naive "write the entries" would get wrong: removing the
+        // last one has to shrink the array, not leave the previous contents in
+        // place under a key nobody rewrote.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[alerts]\nmuted = [\"youhide/noisy\"]\n").unwrap();
+
+        save_settings(
+            &path,
+            &Settings {
+                theme: "hidegit-dark".to_owned(),
+                alerts: hidegit_forge::AlertPrefs::default(),
+                forks: Default::default(),
+                remember_geometry: true,
+                reduce_motion: false,
+                panic_reports: false,
+                check_for_updates: true,
+                editor: String::new(),
+                terminal: String::new(),
+                git: String::new(),
+            },
+        )
+        .expect("a writable file saves");
+
+        let reloaded: Config = load(&path);
+        assert!(
+            reloaded.alerts.muted.is_empty(),
+            "got {:?}",
+            reloaded.alerts.muted
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_is_reported_rather_than_swallowed() {
+        // This has to fail at the *last* step, after every earlier check passed, which is
+        // the path a permissions problem actually takes.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        // To whoever runs the tests as root nothing is read-only. A link into a folder that
+        // is not there cannot be written by root either.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("gone/config.toml"), &path).unwrap();
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&path, "[theme]\nname = \"hidegit-dark\"\n").unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+
+        let outcome = save_settings(&path, &settings("hidegit-light"));
+
+        assert!(
+            matches!(outcome, Err(SaveError::Unwritable(_))),
+            "got {outcome:?}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,511 +1095,5 @@ mod tests {
         assert_eq!(geometry.height, 400.0);
         assert_eq!(geometry.x, None, "a position off any monitor is discarded");
         assert_eq!(geometry.y, None);
-    }
-}
-
-/// Writes the settings a user can change from the interface, **keeping the rest
-/// of the file exactly as they wrote it**.
-///
-/// `config.toml` is theirs: hand-edited, checked into a dotfiles repository,
-/// carrying comments explaining why a quiet hour starts when it does. Round-
-/// tripping it through `serde` would silently strip every comment and reorder
-/// every table the first time somebody toggled a checkbox, so the document is
-/// edited in place instead — only the keys the screen owns are touched, and
-/// anything else in the file is left alone, including keys hideGit does not
-/// know about.
-///
-/// Never fatal. A settings file that cannot be written is worth reporting, not
-/// a refusal to run — but it **is** reported, because the panel tells the user
-/// their change was saved and has no way to know otherwise.
-pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> {
-    use toml_edit::{Item, value};
-
-    let mut doc = match std::fs::read_to_string(path) {
-        Ok(text) => match text.parse::<toml_edit::DocumentMut>() {
-            Ok(doc) => doc,
-            // Unparseable: writing a fresh document would delete whatever they
-            // were in the middle of typing. Refusing keeps their file.
-            Err(error) => return Err(SaveError::NotValidToml(error)),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml_edit::DocumentMut::new(),
-        Err(error) => return Err(SaveError::Unreadable(error)),
-    };
-
-    // `or_insert` on a missing table creates it; an existing one keeps its
-    // comments and the order its keys were written in.
-    let theme = doc["theme"].or_insert(Item::Table(toml_edit::Table::new()));
-    theme["name"] = value(settings.theme.clone());
-
-    let window = doc["window"].or_insert(Item::Table(toml_edit::Table::new()));
-    window["remember_geometry"] = value(settings.remember_geometry);
-    window["reduce_motion"] = value(settings.reduce_motion);
-
-    let diagnostics = doc["diagnostics"].or_insert(Item::Table(toml_edit::Table::new()));
-    diagnostics["panic_reports"] = value(settings.panic_reports);
-    diagnostics["check_for_updates"] = value(settings.check_for_updates);
-
-    // Written once there is a choice to keep, and not before: an empty name
-    // means nothing to somebody reading the file.
-    if !(settings.editor.is_empty() && settings.terminal.is_empty() && settings.git.is_empty())
-        || doc.contains_key("tools")
-    {
-        let tools = doc["tools"].or_insert(Item::Table(toml_edit::Table::new()));
-        tools["editor"] = value(settings.editor.clone());
-        tools["terminal"] = value(settings.terminal.clone());
-        tools["git"] = value(settings.git.clone());
-    }
-
-    let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
-    alerts["enabled"] = value(settings.alerts.enabled);
-
-    // An array of strings, which is what the file has always held — the panel
-    // is a second way to edit it, not a different format.
-    let mut list = toml_edit::Array::new();
-    for repository in &settings.alerts.muted {
-        list.push(repository.as_str());
-    }
-    alerts["muted"] = value(list);
-
-    let quiet = alerts["quiet_hours"].or_insert(Item::Table(toml_edit::Table::new()));
-    quiet["enabled"] = value(settings.alerts.quiet_hours.enabled);
-    // `i64` because TOML has one integer type; the values are hours, so the
-    // cast is lossless and the file stays readable as `from = 22`.
-    quiet["from"] = value(i64::from(settings.alerts.quiet_hours.from));
-    quiet["to"] = value(i64::from(settings.alerts.quiet_hours.to));
-
-    let events = alerts["events"].or_insert(Item::Table(toml_edit::Table::new()));
-    let e = &settings.alerts.events;
-    events["review_requested"] = value(e.review_requested);
-    events["checks_failed"] = value(e.checks_failed);
-    events["checks_passed"] = value(e.checks_passed);
-    events["pr_conflicting"] = value(e.pr_conflicting);
-    events["pr_merged"] = value(e.pr_merged);
-    events["pr_closed"] = value(e.pr_closed);
-    events["review_submitted"] = value(e.review_submitted);
-    events["pr_commented"] = value(e.pr_commented);
-
-    if let Some(parent) = path.parent()
-        && let Err(error) = std::fs::create_dir_all(parent)
-    {
-        return Err(SaveError::NoDirectory(error));
-    }
-
-    std::fs::write(path, doc.to_string()).map_err(SaveError::Unwritable)
-}
-
-/// Why a settings change did not reach the file.
-///
-/// Each variant is something the user can act on, which is the reason this is
-/// an error type rather than a log line: refusing to overwrite a file somebody
-/// is part-way through editing is right, and doing it silently — under a panel
-/// that says "Saved to config.toml as you change it" — is not.
-#[derive(Debug, thiserror::Error)]
-pub enum SaveError {
-    #[error("config.toml is not valid TOML, so it was left alone: {0}")]
-    NotValidToml(toml_edit::TomlError),
-    #[error("config.toml could not be read: {0}")]
-    Unreadable(std::io::Error),
-    #[error("the config directory could not be created: {0}")]
-    NoDirectory(std::io::Error),
-    #[error("config.toml could not be written: {0}")]
-    Unwritable(std::io::Error),
-    /// There is no platform config directory at all, so nothing persists for
-    /// the whole session. Known at startup rather than at the first toggle.
-    #[error("there is no config directory on this system, so settings will not persist")]
-    NoConfigDirectory,
-}
-
-/// The settings the interface can change.
-///
-/// A shape of its own rather than the whole [`Config`], because the screen owns
-/// exactly these and writing the rest back would claim ownership of keys nobody
-/// edited.
-#[derive(Debug, Clone)]
-pub struct Settings {
-    pub theme: String,
-    pub alerts: hidegit_forge::AlertPrefs,
-    /// Reopen at the size and position the window was last closed at.
-    pub remember_geometry: bool,
-    pub reduce_motion: bool,
-    /// Write a report to disk when hideGit panics.
-    pub panic_reports: bool,
-    /// Ask GitHub, at the start and every hour, whether there is a newer hideGit.
-    pub check_for_updates: bool,
-    /// What to open a repository with, as [`ToolsConfig`] holds it.
-    pub editor: String,
-    pub terminal: String,
-    pub git: String,
-}
-
-#[cfg(test)]
-mod settings_tests {
-    use super::*;
-
-    fn settings(theme: &str) -> Settings {
-        Settings {
-            theme: theme.to_owned(),
-            alerts: hidegit_forge::AlertPrefs::default(),
-            remember_geometry: true,
-            reduce_motion: false,
-            panic_reports: false,
-            check_for_updates: true,
-            editor: String::new(),
-            terminal: String::new(),
-            git: String::new(),
-        }
-    }
-
-    #[test]
-    fn the_programs_to_open_with_are_written_once_there_is_a_choice() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-
-        save_settings(&path, &settings("system")).expect("a writable file saves");
-        let after = std::fs::read_to_string(&path).unwrap();
-        assert!(!after.contains("[tools]"), "{after}");
-
-        let mut chosen = settings("system");
-        chosen.editor = "zed".to_owned();
-        chosen.git = "bundled".to_owned();
-        save_settings(&path, &chosen).expect("a writable file saves");
-        let config: Config = load(&path);
-        assert_eq!(config.tools.editor, "zed");
-        assert_eq!(config.tools.git, "bundled");
-        assert_eq!(config.tools.terminal, "");
-
-        // Back to the first one found, which has to replace what is there.
-        save_settings(&path, &settings("system")).expect("a writable file saves");
-        let config: Config = load(&path);
-        assert_eq!(config.tools.editor, "");
-    }
-
-    #[test]
-    fn saving_keeps_the_comments_and_keys_the_user_wrote() {
-        // The whole reason this does not round-trip through serde. A settings
-        // file is hand-edited and often lives in a dotfiles repository; losing
-        // its comments the first time somebody toggles a checkbox is a real
-        // cost paid for a trivial convenience.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(
-            &path,
-            "# my settings, do not laugh\n\
-             [theme]\n\
-             # picked to match my terminal\n\
-             name = \"hidegit-dark\"\n\
-             \n\
-             [personal]\n\
-             # hideGit has never heard of this table\n\
-             note = \"kept\"\n",
-        )
-        .unwrap();
-
-        save_settings(&path, &settings("hidegit-light")).expect("a writable file saves");
-
-        let after = std::fs::read_to_string(&path).unwrap();
-        assert!(after.contains("# my settings, do not laugh"), "{after}");
-        assert!(after.contains("# picked to match my terminal"), "{after}");
-        // A key hideGit does not know at all is left exactly as it was. This
-        // used to be checked with `remember_geometry`, which the panel has
-        // since taken ownership of — a table nothing in the schema mentions is
-        // the stronger version of the same property.
-        assert!(
-            after.contains("# hideGit has never heard of this table"),
-            "{after}"
-        );
-        assert!(after.contains(r#"note = "kept""#), "{after}");
-        assert!(after.contains(r#"name = "hidegit-light""#), "{after}");
-
-        // And a file without that table still parses back into the config it
-        // came from — `Config` denies unknown fields, so the two properties
-        // cannot be checked against the same file.
-        let path = dir.path().join("known.toml");
-        std::fs::write(&path, "# keep me\n[theme]\nname = \"hidegit-dark\"\n").unwrap();
-        save_settings(&path, &settings("hidegit-light")).expect("a writable file saves");
-
-        let reloaded: Config = load(&path);
-        assert_eq!(reloaded.theme.name, "hidegit-light");
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("# keep me"),
-            "the comment survived the round trip"
-        );
-    }
-
-    #[test]
-    fn saving_over_a_broken_file_refuses_rather_than_replacing_it() {
-        // Somebody is mid-edit with an unclosed string. Writing a fresh
-        // document here would throw away whatever they were typing.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        let broken = "[theme]\nname = \"unclosed\n";
-        std::fs::write(&path, broken).unwrap();
-
-        let outcome = save_settings(&path, &settings("hidegit-light"));
-
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
-        // Refusing is right. Refusing *silently* is the bug: the panel says
-        // settings are saved as they are made, so a refusal nobody is told
-        // about is a toggle that flips, claims to have stuck, and is gone on
-        // restart.
-        assert!(
-            matches!(outcome, Err(SaveError::NotValidToml(_))),
-            "a refusal has to be reported, got {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn saving_with_no_file_yet_creates_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("config.toml");
-
-        save_settings(&path, &settings("hidegit-light")).expect("a missing file is created");
-
-        let reloaded: Config = load(&path);
-        assert_eq!(reloaded.theme.name, "hidegit-light");
-    }
-
-    #[test]
-    fn quiet_hours_survive_the_file() {
-        // They were editable only by hand until the panel grew controls, and
-        // `save_settings` did not write them at all — so a screen that set them
-        // would have lost them on the next write of anything else.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-
-        let mut alerts = hidegit_forge::AlertPrefs::default();
-        alerts.quiet_hours.enabled = true;
-        alerts.quiet_hours.from = 23;
-        alerts.quiet_hours.to = 7;
-
-        save_settings(
-            &path,
-            &Settings {
-                theme: "hidegit-dark".to_owned(),
-                alerts,
-                remember_geometry: true,
-                reduce_motion: false,
-                panic_reports: false,
-                check_for_updates: true,
-                editor: String::new(),
-                terminal: String::new(),
-                git: String::new(),
-            },
-        )
-        .expect("a writable file saves");
-
-        let reloaded: Config = load(&path);
-        assert!(reloaded.alerts.quiet_hours.enabled);
-        assert_eq!(reloaded.alerts.quiet_hours.from, 23);
-        assert_eq!(reloaded.alerts.quiet_hours.to, 7);
-    }
-
-    #[test]
-    fn writing_quiet_hours_leaves_the_rest_of_the_file_alone() {
-        // The property the whole in-place write exists for, checked against the
-        // keys this change added rather than only the ones that were there.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(
-            &path,
-            "# mine\n\
-             [personal]\n\
-             note = \"kept\"\n\
-             \n\
-             [alerts.quiet_hours]\n\
-             # I go to bed late\n\
-             from = 1\n",
-        )
-        .unwrap();
-
-        let mut alerts = hidegit_forge::AlertPrefs::default();
-        alerts.quiet_hours.enabled = true;
-        alerts.quiet_hours.from = 2;
-
-        save_settings(
-            &path,
-            &Settings {
-                theme: "hidegit-dark".to_owned(),
-                alerts,
-                remember_geometry: true,
-                reduce_motion: false,
-                panic_reports: false,
-                check_for_updates: true,
-                editor: String::new(),
-                terminal: String::new(),
-                git: String::new(),
-            },
-        )
-        .expect("a writable file saves");
-
-        let after = std::fs::read_to_string(&path).unwrap();
-        assert!(after.contains("# I go to bed late"), "{after}");
-        assert!(after.contains(r#"note = "kept""#), "{after}");
-        assert!(after.contains("from = 2"), "{after}");
-    }
-
-    #[test]
-    fn panic_reports_are_off_until_they_are_asked_for() {
-        // Opt-in on purpose. Nothing is ever sent anywhere, but a file
-        // appearing on somebody's disk unasked is still their decision.
-        assert!(!DiagnosticsConfig::default().panic_reports);
-        assert!(!Config::default().diagnostics.panic_reports);
-    }
-
-    #[test]
-    fn the_panic_report_preference_survives_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-
-        save_settings(
-            &path,
-            &Settings {
-                panic_reports: true,
-                ..settings("hidegit-dark")
-            },
-        )
-        .unwrap();
-
-        let reloaded: Config = load(&path);
-        assert!(reloaded.diagnostics.panic_reports);
-    }
-
-    #[test]
-    fn the_update_check_preference_survives_the_file() {
-        // It defaults on, so the only value worth round-tripping is off — and
-        // a switch that flips on screen and never reaches the file is a check
-        // that is back on at the next start.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        assert!(
-            Config::default().diagnostics.check_for_updates,
-            "on by default"
-        );
-
-        save_settings(
-            &path,
-            &Settings {
-                check_for_updates: false,
-                ..settings("hidegit-dark")
-            },
-        )
-        .unwrap();
-
-        let reloaded: Config = load(&path);
-        assert!(!reloaded.diagnostics.check_for_updates);
-    }
-
-    #[test]
-    fn the_geometry_preference_survives_the_file() {
-        // It is read at startup to decide the window's size and position, and
-        // was previously only reachable by editing the file by hand.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-
-        save_settings(
-            &path,
-            &Settings {
-                remember_geometry: false,
-                reduce_motion: false,
-                ..settings("hidegit-dark")
-            },
-        )
-        .unwrap();
-
-        let reloaded: Config = load(&path);
-        assert!(!reloaded.window.remember_geometry);
-
-        save_settings(&path, &settings("hidegit-dark")).unwrap();
-        let reloaded: Config = load(&path);
-        assert!(reloaded.window.remember_geometry, "and back on again");
-    }
-
-    #[test]
-    fn muted_repositories_survive_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-
-        let alerts = hidegit_forge::AlertPrefs {
-            muted: vec!["youhide/hideGit".to_owned(), "youhide/noisy".to_owned()],
-            ..hidegit_forge::AlertPrefs::default()
-        };
-
-        save_settings(
-            &path,
-            &Settings {
-                theme: "hidegit-dark".to_owned(),
-                alerts,
-                remember_geometry: true,
-                reduce_motion: false,
-                panic_reports: false,
-                check_for_updates: true,
-                editor: String::new(),
-                terminal: String::new(),
-                git: String::new(),
-            },
-        )
-        .expect("a writable file saves");
-
-        let reloaded: Config = load(&path);
-        assert_eq!(
-            reloaded.alerts.muted,
-            vec!["youhide/hideGit".to_owned(), "youhide/noisy".to_owned()]
-        );
-    }
-
-    #[test]
-    fn unmuting_everything_leaves_an_empty_list_rather_than_the_old_one() {
-        // The case a naive "write the entries" would get wrong: removing the
-        // last one has to shrink the array, not leave the previous contents in
-        // place under a key nobody rewrote.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[alerts]\nmuted = [\"youhide/noisy\"]\n").unwrap();
-
-        save_settings(
-            &path,
-            &Settings {
-                theme: "hidegit-dark".to_owned(),
-                alerts: hidegit_forge::AlertPrefs::default(),
-                remember_geometry: true,
-                reduce_motion: false,
-                panic_reports: false,
-                check_for_updates: true,
-                editor: String::new(),
-                terminal: String::new(),
-                git: String::new(),
-            },
-        )
-        .expect("a writable file saves");
-
-        let reloaded: Config = load(&path);
-        assert!(
-            reloaded.alerts.muted.is_empty(),
-            "got {:?}",
-            reloaded.alerts.muted
-        );
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_written_is_reported_rather_than_swallowed() {
-        // Read-only rather than absent: this has to fail at the *last* step,
-        // after the document parsed and every earlier check passed, which is
-        // the path a permissions problem actually takes.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[theme]\nname = \"hidegit-dark\"\n").unwrap();
-
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&path, permissions).unwrap();
-
-        let outcome = save_settings(&path, &settings("hidegit-light"));
-
-        assert!(
-            matches!(outcome, Err(SaveError::Unwritable(_))),
-            "got {outcome:?}"
-        );
     }
 }

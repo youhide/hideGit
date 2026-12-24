@@ -27,6 +27,7 @@ use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{AuthProblem, GitBackend, GitError, SigningProblem};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
+    SecretString,
 };
 
 use crate::asking::Asking;
@@ -149,7 +150,9 @@ impl From<GitError> for UiError {
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
-            GitError::NotARepository(path) | GitError::InTheWay(path) => path.display().to_string(),
+            GitError::NotARepository(path)
+            | GitError::FilesElsewhere(path)
+            | GitError::InTheWay(path) => path.display().to_string(),
             GitError::BadPlace(name) => name.clone(),
             GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),
@@ -362,8 +365,13 @@ pub struct OpenedRepository {
 /// One page of history, and whether more follows.
 #[derive(Debug, Clone)]
 pub struct Page {
+    /// The reading of history that it is a page of.
+    pub reading: u64,
     pub commits: Vec<Commit>,
     pub more: bool,
+    /// History was put in order again meanwhile, and this does not go on from the page
+    /// before it.
+    pub is_other: bool,
 }
 
 /// What a drag on a pane divider does, from press to release.
@@ -550,7 +558,7 @@ pub enum Message {
     /// Does **not** cancel the flow: who approves the code after all is signed in.
     DeviceCodeDismissed,
     /// A pasted token.
-    TokenSubmitted(String),
+    TokenSubmitted(SecretString),
     ForgeConnected(Box<Result<Identity, UiError>>),
     /// Signs out. Nothing is lost by it, and the button says what it does.
     DisconnectRequested,
@@ -648,7 +656,7 @@ pub enum RepoMessage {
     AmendToggled(bool),
     /// The commit that amending would replace, for its message. `None` when there
     /// is none yet.
-    AmendedRead(Box<Result<Option<CommitDetail>, UiError>>),
+    AmendedRead(Box<Result<Option<Commit>, UiError>>),
     SignOffToggled(bool),
     /// A text field gained or lost focus. Bare-letter shortcuts are suppressed
     /// while it holds it.
@@ -676,6 +684,12 @@ pub enum RepoMessage {
     ///
     /// Not confirmed: nothing is lost, and committing again redoes it.
     UndoCommitRequested,
+    /// Diffs of the working directory that were missing, and which question they answer.
+    DiffsRead(u64, Box<Result<crate::shown_diffs::Files, UiError>>),
+    /// Leaves changes of whitespace out of the diffs, or shows them again.
+    WhitespaceToggled,
+    /// The diff without them, and which question it answers.
+    WhitespaceRead(u64, Box<Result<Diff, UiError>>),
     /// What the open file's diff has no lines for was read.
     PreviewLoaded(
         Box<crate::preview::Of>,
@@ -796,8 +810,8 @@ pub enum RepoMessage {
     /// Tagged because a cancelled operation's last report can arrive after the one
     /// that replaced it has started, and it must not redraw that banner.
     OperationProgress(u64, ProgressUpdate),
-    /// What is being done on this machine, or that it is over.
-    Working(Option<String>),
+    /// What is being done has taken long enough to say so, tagged with which it is.
+    WorkNoticed(u64),
     /// The operation ended, tagged with which one.
     OperationFinished(u64, Box<Result<OperationOutcome, UiError>>),
     /// The Cancel button on the progress banner.
@@ -833,6 +847,9 @@ pub enum RepoMessage {
     SearchStepped(i32),
     /// `Enter`, or a click: select the commit and close.
     SearchAccepted(ObjectId),
+
+    /// What `HEAD` was, in place of the history.
+    Reflog(crate::reflog::ReflogMessage),
 
     /// Open the blame view for a path, at the commit being shown.
     BlameRequested {
@@ -1035,7 +1052,8 @@ pub enum RepoMessage {
     ChangesNarrowed(Option<PathBuf>),
     CommitsLoaded(Box<Result<Page, UiError>>),
     /// The O(n) pass that makes scrolling to an arbitrary row cheap.
-    CheckpointsBuilt(Checkpoints),
+    /// With the reading of history that they are of.
+    CheckpointsBuilt(u64, Checkpoints),
     DetailLoaded(Box<Result<CommitLoad, UiError>>),
     /// Both halves of the working-directory diff, loaded together because the
     /// staging view shows both lists at once.
@@ -1060,6 +1078,8 @@ pub enum RepoMessage {
     // ---- pull requests ----
     /// Ask the forge for this repository's open pull requests.
     PrsRefreshRequested,
+    /// In a fork: show the pull requests of the fork itself, or those of the project.
+    PrsOfForkChosen(hidegit_forge::ForkShows),
     /// The answer to the poll of that number.
     PrsLoaded(u64, Box<Result<PrsLoad, UiError>>),
     /// A pull request of yours that is no longer open, loaded to find out
@@ -1134,7 +1154,8 @@ pub struct Refreshed {
     pub head: Head,
     pub refs: Refs,
     pub state: RepoState,
-    pub status: WorktreeStatus,
+    /// Left out while the working directory is on screen, which reads it with its diffs.
+    pub status: Option<WorktreeStatus>,
     pub stashes: Vec<StashEntry>,
     pub remotes: Vec<Remote>,
     pub submodules: Vec<Submodule>,
@@ -1153,6 +1174,8 @@ pub struct Refreshed {
 /// that fixes it — none of which a toast can express.
 #[derive(Debug, Clone)]
 pub enum PrsLoad {
+    /// Not the pull requests yet, but whose they are.
+    Lineage(crate::forge::Lineage),
     Loaded {
         items: Vec<PullRequest>,
         /// What is left of the API budget, which is what the scheduler widens

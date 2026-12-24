@@ -108,7 +108,7 @@ changed", rather than each operation remembering which views it invalidated.
 
 ```
 ┌──────────────────┬────────────────┬────────────────┬──────────────────────────┐
-│ ☰  hidegit     ▾ │ feature/graph ▾│ Push 2 commits▾│              ⌕   ⎇ 1   ⚙ │
+│ ☰  hidegit     ▾ │ feature/graph ▾│ Push 2 commits▾│              ⌘   ⎇ 1   ⚙ │
 ├──────────────────┼────────────────┴────────────────┴──────────────────────────┤
 │[ Changes ]History│ src/graph.rs  +4 −5      [Not staged|Staged]  [Stage file] │
 │ Filter files     ├────────────────────────────────────────────────────────────┤
@@ -129,9 +129,11 @@ of it is empty however narrow the window is. The window can be made 900 by 560 p
 are narrower: the first gives up most, and the third least. A compositor that makes the window narrower all the same
 cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
 close, hideGit does, over a dialog too, and gives the settings a title bar where they have none. On Windows the system
-acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a line of one pixel round
-the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
-button closes.
+acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a shadow of 12 pixels round
+the window, a line of one pixel, and round upper corners. The shadow is where a press resizes. A side that is maximised or
+tiled has none of it, and a corner there is square, so the corner of the close button closes.
+A press on the bar moves the window there once the pointer has gone 4 pixels, because a window that is being moved no
+longer hears of the second click. On Wayland a window is opened at nine tenths of the largest display at the most.
 
 **The first cell is the repository.** It lists the open ones under *Repositories*, then the recent ones, up to a hundred, and opens or
 clones another, or begins a workspace. An open one says its branch, how far it is from its upstream, and has a dot when
@@ -510,6 +512,19 @@ happened to sit there. The filter is cleared when another commit is selected, si
 be hidden with nothing on screen saying why. Nothing matching says so. `Esc` empties the filter, and then
 goes to the list. The list is one stop for `Tab`, and in it the arrows go through the files that are shown.
 
+**The reflog takes the place of the commits in the column**, from the button beside the search field, the *View* menu or
+the command palette. It is everything `HEAD` was, the newest first. An entry has the summary of the commit, what was done
+in Git's own words, and when. The commit of the one that is chosen is on the right as always, so that one can be read
+before it is brought back.
+
+- **What no branch, tag or `HEAD` leads to is marked "on no branch"**, and a switch above the list leaves only those. That
+  is what a reset, a rebase or a deleted branch left behind, and what the reflog is mostly opened for.
+- A commit's menu is the same as in the history. It begins with *New branch here…*, which brings a commit back
+  without moving anything.
+- Git deletes such commits some weeks later. Their entries stay, say so, and do nothing.
+- It has one form, the column. What was chosen stays chosen when the repository changes, and `Esc` or choosing a commit
+  elsewhere closes it.
+
 ### One package of several
 
 A repository with several packages has **areas**, which are their folders. The tracked files say which: the `members` of
@@ -551,8 +566,9 @@ Subject and description are separate fields; `Enter` in the subject commits, as 
 ## Layers over the window
 
 A question, a prompt, a menu or a panel that finds something. The topmost one has the keyboard, `Tab` stays
-inside it, and closing it gives the keyboard back to what had it. Toasts are over everything and take nothing: one that
-comes while a question is up can be read and pressed, and the question keeps the keyboard.
+inside it, and closing it gives the keyboard back to what had it. A toast that comes while a question is up can be read
+and pressed, and the question keeps the keyboard. Where the two meet, in a small window or with a long toast, the
+question is on top: its buttons can always be pressed.
 No card is higher than the window. In a low one the list in it gets shorter, and its title and its buttons stay.
 
 A **confirmation** is modal and names what will be lost — *"Changes to doomed.txt will be lost.
@@ -651,7 +667,20 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
   text. The background stays what it was, because that says whether the line was added or removed
 - `J`/`K` step between hunks, highlighting the one they land on
 - Word-level intra-line highlighting on modified lines
-- Large-file and binary-file placeholders rather than a hang. There is no way to leave out changes of whitespace
+- `Enter` goes from the files into the lines, where they can be taken. There `↑` and `↓` go from one changed line to
+  the next, `Space` ticks it or takes the tick away, and with `Shift` the next line gets the same answer, as when the
+  pointer is dragged. The line has its number on the colour of a selection. `PageUp`, `PageDown`, `Home` and `End`
+  scroll, and `Esc` goes back to the files. Where nothing can be taken, the arrows scroll
+- **Changes of whitespace can be hidden**, from the `⋯` of the file header and from the palette, for all files of the
+  repository until it is closed. A file of which something is hidden says so in a line above it, with the way to show it
+  again, and its lines have no checkboxes: a part of what is not all there cannot be staged, ticked or discarded. What
+  was ticked goes into the commit as before. A file without such changes is as it always is
+- **A character that turns the direction of text is drawn as `⇄`**, in a diff as in the name of a file or a branch, a
+  message, and a field. Without a look of its own it has what comes after it drawn in another order than Git and a
+  compiler read it in. These are U+202A to U+202E and U+2066 to U+2069. It is copied, and goes to Git, as it is. Hebrew
+  and Arabic letters are drawn from right to left as ever. The menu bar of macOS and the title of the window are drawn
+  by the system, and have no such mark
+- Large-file and binary-file placeholders rather than a hang
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a
   diff of the plumbing. hideGit recognises the pointer and reports the size instead: `1.0 KiB →
@@ -775,9 +804,10 @@ the other lists beside it. The transport is described in [ARCHITECTURE.md](./ARC
 - A stale-data marker when the last poll failed — a status indicator, never a dialog
 
 A row's menu opens it on GitHub or copies its link. Under the list is the next action: sign in, install, or a new
-pull request, which is offered once the branch is on the remote and has none open. It goes into `main`, `master`,
-`trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
-and who is signed in are beside it. The description is shown as it was written, Markdown and all; the page renders it.
+pull request, which is offered once the branch is on the remote and has none open. Outside a fork it goes into `main`,
+`master`, `trunk` or `develop`, the first of them that the remote has, and is not offered where it has none of them. Refresh
+and who is signed in are beside it. A ring turns in place of the refresh icon while the list is read, and pressing it
+then does nothing. The description is shown as it was written, Markdown and all; the page renders it.
 
 **A pull request is listed once, under its strongest role** — author, then reviewer, then assignee — because listing
 one you wrote *and* were assigned to under two headings would count it twice. Having already reviewed something
@@ -792,9 +822,28 @@ its "still checking" answer would be a guess the user acts on.
 
 **The list says so when no remote names a forge repository**, and offers nothing. A repository whose only remote is
 a path on disk has no pull requests to have, which is not the same as having none — and every remote
-in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins: in a fork
-configured with `origin` for your copy and `upstream` for the project, yours is the one you are
-working in. A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
+in hideGit's own test suite is exactly that. Where several remotes qualify, `origin` wins.
+
+**In a fork the pull requests are those of the project it was forked from**, and a new one goes there, into the branch
+that GitHub calls its default. That holds for a fork under one's own account, and for any other that has a remote called
+`upstream` for the project. A fork that a team went on with by themselves shows its own. Either can be changed for a
+repository, and stays in `config.toml`:
+
+```toml
+[pull_requests.forks]
+"owner/name" = "own"    # or "project"
+```
+
+In a fork the list says whose pull requests are in it, in a line above them, with a button that shows those of the
+other. It is there whatever else the list says, also where hideGit is not installed on the project. The dialog for a new
+one names the repository that it goes to.
+
+GitHub is asked once what a repository was forked from. Where it does not say, because hideGit may not see the
+repository, the remote called `upstream` is believed. Going from one to the other closes the pull request that is open,
+because its number means another one there. Alerts carry the name of the repository that the pull requests are of, and
+silencing goes by that name: a fork that shows the project is silenced as the project.
+
+A pull request from a branch that is pushed to another remote, a fork of that one, says whose it is:
 `owner:branch`. If there is one between the two branches already, it is shown, and a note says that what was typed is
 not in it.
 
@@ -1169,8 +1218,9 @@ below it, monospaced and in a box, because part of that can come from the server
   after the fingerprint, which is shown in full.
 - A server whose key has *changed* is refused, and no button accepts it.
 - An operation that ends takes its question away. Two repositories that ask at once are asked about in turn.
-- Only what somebody started asks. On Windows nobody is asked; Git Credential Manager has a window of its own.
-  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md).
+- Only what somebody started asks. A credential helper comes first, and Git Credential Manager has a window of its own.
+  An `SSH_ASKPASS` that was set already is what asks in hideGit's place, and Git Bash on Windows sets one.
+  See [ADR-0013](./adr/0013-ask-what-git-would-ask.md) and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md).
 
 **What Git is set up to sign is signed, whoever makes it**: a commit, an amend, a merge, a rebase, a cherry-pick,
 a revert, a tag with a message. A locked SSH key asks for its passphrase in the same dialog, and GnuPG in a window
@@ -1194,9 +1244,11 @@ cancel button, in the third cell of the bar. Cancellation kills the subprocess a
 repository was left mid-operation — including a stale `index.lock`, which is reported rather than silently
 removed. See [ADR-0005](./adr/0005-progress-and-cancellation.md).
 
-A checkout, a commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
+A commit, a merge, a rebase, a reset and the like are done on this machine. After 300 ms the same
 cell says which of them it is, without a number, because Git gives none, and without a cancel button, because
-one that is stopped half way leaves files of both sides behind.
+one that is stopped half way leaves files of both sides behind. A checkout is said by the cell of the branch, which
+names the one it goes to, and a commit by its own button. It is said until the window shows the outcome, and
+meanwhile nothing else that writes can be started.
 
 **Motion says that something is under way, or where something came from.** A ring turns while something is fetched,
 pulled, pushed or read. The mark of a row of choices and the knob of a switch glide to the new place. A menu, a

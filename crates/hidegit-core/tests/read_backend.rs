@@ -10,7 +10,7 @@ use hidegit_core::backend::{GitBackend, HybridBackend};
 use hidegit_core::fixture::{fixture, needs_git};
 use hidegit_core::model::{
     ChangeStatus, ConflictKind, DiffTarget, FileDiffContent, Head, LineKind, LogPage, RefKind,
-    RepoState, RevSpec, SubmoduleState,
+    RepoState, RevSpec, SubmoduleState, Whitespace,
 };
 use hidegit_core::{GitError, ObjectId};
 
@@ -321,11 +321,11 @@ fn commit_detail_lists_the_files_the_commit_changed() {
         .edit("A.txt", "one\ntwo\nthree\n", "expand A")
         .build();
 
-    let detail = repo
-        .backend()
-        .commit(repo.id("expand A"))
-        .expect("the commit is readable");
+    let (backend, id) = (repo.backend(), repo.id("expand A"));
+    let (detail, diff) = backend.commit_with_diff(id).unwrap();
 
+    assert_eq!(diff, backend.diff(&DiffTarget::Commit(id)).unwrap());
+    assert_eq!(detail.commit, backend.commit(id).unwrap());
     assert_eq!(detail.commit.summary, "expand A");
     assert_eq!(detail.changes.len(), 1);
     assert_eq!(detail.changes[0].path, Path::new("A.txt"));
@@ -1611,4 +1611,34 @@ fn a_link_that_is_not_tracked_is_not_followed() {
     };
     assert_eq!(hunks[0].lines.len(), 1);
     assert_eq!(hunks[0].lines[0].text, outside.to_string_lossy());
+}
+
+#[test]
+fn a_file_is_diffed_alone_as_it_is_among_all() {
+    let repo = fixture()
+        .edit("a", "1\n", "one")
+        .edit("b", "1\n", "two")
+        .edit("c", "1\n", "three")
+        .build();
+    let write = |name: &str, text: &str| std::fs::write(repo.path().join(name), text).unwrap();
+    write("a", "2\n");
+    write("b", "2\n");
+    repo.git(["add", "--all"]);
+    write("b", "3\n");
+    write("c", "3\n");
+
+    let backend = repo.backend();
+    let status = backend.status().unwrap();
+    for (target, changes) in [
+        (DiffTarget::Staged, &status.staged),
+        (DiffTarget::Unstaged, &status.unstaged),
+    ] {
+        let all = backend.diff(&target).unwrap().files;
+        assert_eq!(all.len(), 2);
+        for (change, whole) in changes.iter().zip(&all) {
+            let one = std::slice::from_ref(change);
+            let alone = backend.diff_of(&target, one, Whitespace::Shown).unwrap();
+            assert_eq!(alone, std::slice::from_ref(whole));
+        }
+    }
 }

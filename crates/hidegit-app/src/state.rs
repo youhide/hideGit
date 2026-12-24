@@ -14,6 +14,7 @@ use crate::areas::Below;
 use crate::asking::Asking;
 use crate::commands::Front;
 use crate::conflicts::Whole;
+use crate::counted::Counted;
 use hidegit_core::conflict::{ConflictFile, ConflictRegion, Resolution, Segment};
 use hidegit_core::graph::{Checkpoints, GraphLayout, LaneState, layout_window};
 use hidegit_core::model::{
@@ -25,12 +26,13 @@ use hidegit_core::ops::{
     SearchHit, SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
+use hidegit_core::{AuthProblem, GitBackend, SigningProblem};
 use hidegit_forge::{
-    Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
-    PullRequestDetail, RepoRef, Schedule, Watcher,
+    Activity, Alert, AlertPrefs, DeviceCode, ForkPrefs, ForkShows, GitHub, Identity, Notifier,
+    PrRole, Project, PullRequest, PullRequestDetail, RepoRef, Schedule, Watcher,
 };
 
+use crate::forge::{Lineage, Origin};
 use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, RepoMessage, UiError};
 use crate::theme::Theme;
@@ -162,6 +164,12 @@ pub enum SignIn {
 }
 
 impl ForgeSession {
+    pub fn login(&self) -> Option<&str> {
+        self.identity
+            .as_ref()
+            .map(|identity| identity.login.as_str())
+    }
+
     pub fn is_connected(&self) -> bool {
         self.identity.is_some()
     }
@@ -170,11 +178,13 @@ impl ForgeSession {
 /// Pull requests for one repository.
 #[derive(Debug, Default)]
 pub struct PrPanel {
-    /// Which forge repository the remotes point at.
+    /// Whose pull requests these are, and where a new one goes.
     ///
     /// `None` when no remote names one — a repository with only a local remote
     /// has no pull requests to have, which is different from having none.
     pub repo: Option<RepoRef>,
+    /// What the remotes name, and the project that is a fork of. `repo` is one of the two.
+    pub origin: Origin,
     /// The last successful poll's list, kept across a failed one so the panel
     /// can go stale rather than empty.
     pub items: Vec<PullRequest>,
@@ -205,6 +215,45 @@ impl PrPanel {
     pub fn forget(&mut self) {
         self.watcher.reset();
         self.asked.clear();
+        if self.origin.lineage == Lineage::Unknown {
+            self.origin.lineage = Lineage::Unasked;
+        }
+    }
+
+    /// Decides whose pull requests are shown, and says whether that is another repository
+    /// than before. Its numbers mean other pull requests then, so nothing is kept.
+    pub fn settle(&mut self, forks: &ForkPrefs, login: Option<&str>) -> bool {
+        let now = self.origin.chosen(forks, login).map(|project| project.repo);
+        if self.repo == now {
+            return false;
+        }
+        self.repo = now;
+        self.items.clear();
+        self.watcher.reset();
+        self.asked.clear();
+        self.state = PrState::Idle;
+        true
+    }
+
+    /// The branch of `repo` that others are merged into, where GitHub has said it.
+    pub fn trunk(&self) -> Option<String> {
+        self.project_shown()?.trunk
+    }
+
+    /// The project that the repository is a fork of, if that is the one shown.
+    pub fn project_shown(&self) -> Option<Project> {
+        let project = self.origin.project()?;
+        (self.repo.as_ref() == Some(&project.repo)).then_some(project)
+    }
+
+    /// The two that there are to choose from, in a fork.
+    pub fn fork(&self) -> Option<ForkChoice> {
+        let (project, fork) = (self.origin.project()?.repo, self.origin.own.clone()?);
+        Some(ForkChoice {
+            shows_own: self.repo.as_ref() == Some(&fork),
+            project,
+            fork,
+        })
     }
 
     pub fn find(&self, number: u64) -> Option<&PullRequest> {
@@ -228,6 +277,40 @@ impl PrPanel {
                 (!items.is_empty()).then_some((role, items))
             })
             .collect()
+    }
+}
+
+/// In a fork: the pull requests of the project, or those of the fork itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkChoice {
+    pub project: RepoRef,
+    pub fork: RepoRef,
+    /// Whether those of the fork are the ones on screen.
+    pub shows_own: bool,
+}
+
+impl ForkChoice {
+    /// Whose are on screen, in a line.
+    pub fn said(&self, text: &Catalogue) -> String {
+        self.fill("pr.fork.shows-project", "pr.fork.shows-own", text)
+    }
+
+    /// The name of what [`Self::other`] does.
+    pub fn offer(&self, text: &Catalogue) -> String {
+        self.fill("pr.fork.show-own", "pr.fork.show-project", text)
+    }
+
+    /// Shows those of the other one.
+    pub fn other(&self) -> RepoMessage {
+        RepoMessage::PrsOfForkChosen(match self.shows_own {
+            true => ForkShows::Project,
+            false => ForkShows::Own,
+        })
+    }
+
+    fn fill(&self, project: &str, own: &str, text: &Catalogue) -> String {
+        let key = if self.shows_own { own } else { project };
+        text.fill(key, &[("project", &self.project), ("fork", &self.fork)])
     }
 }
 
@@ -517,6 +600,35 @@ pub enum PromptKind {
 }
 
 impl Prompt {
+    /// Asks for the name of a new branch, checked out once it is made.
+    pub fn new_branch(from: StartPoint, text: &Catalogue) -> Self {
+        let place = Self::place(&from, text);
+        Self {
+            kind: PromptKind::NewBranch {
+                from,
+                checkout: true,
+            },
+            title: text.get("branch.new").to_owned(),
+            confirm_label: text.get("branch.new.confirm").to_owned(),
+            fields: vec![PromptField::new(
+                text.fill("branch.new.name", &[("place", &place)]),
+                "feat/something",
+            )],
+        }
+    }
+
+    /// Where something new begins, for a sentence.
+    pub fn place(at: &StartPoint, text: &Catalogue) -> String {
+        match at {
+            StartPoint::Head => text.get("branch.new.current-commit").to_owned(),
+            StartPoint::Commit(id) => id.short(7),
+            StartPoint::Ref(name) => name
+                .trim_start_matches("refs/heads/")
+                .trim_start_matches("refs/tags/")
+                .to_owned(),
+        }
+    }
+
     /// The first field's value, trimmed. `None` when it is empty.
     ///
     /// Trimmed because a branch name with a trailing space is a name Git will
@@ -607,6 +719,10 @@ impl Reading {
     pub fn begin(&mut self) -> bool {
         self.again = self.under_way;
         !std::mem::replace(&mut self.under_way, true)
+    }
+
+    pub fn is_under_way(&self) -> bool {
+        self.under_way
     }
 
     /// Something has changed, so what is being read now is not the last of it.
@@ -722,6 +838,14 @@ pub struct GraphView {
     pub selected: usize,
     /// Whether another page is still coming.
     pub loading_more: bool,
+    /// Which reading of history this is of. The next one has the next number.
+    pub reading: u64,
+    /// Whether a page was asked for and has not arrived.
+    pub is_asked: bool,
+    /// A page could not be read, so there may be more than there is here.
+    pub is_cut_short: bool,
+    /// The next reading, until it has come far enough to take the place of this one.
+    pub fresh: Option<Box<GraphView>>,
 }
 
 impl GraphView {
@@ -738,14 +862,6 @@ impl GraphView {
     pub fn is_merge(&self, id: ObjectId) -> bool {
         let commit = self.commits.iter().find(|commit| commit.id == id);
         commit.is_some_and(Commit::is_merge)
-    }
-
-    /// The page to request next.
-    pub fn next_page(&self) -> LogPage {
-        LogPage {
-            skip: self.commits.len(),
-            limit: PAGE_SIZE,
-        }
     }
 
     /// The first row the viewport shows.
@@ -887,7 +1003,7 @@ pub struct OpenRepo {
     /// offer "commit" as though nothing is happening.
     pub state: RepoState,
     /// The working directory as the staging view shows it.
-    pub status: WorktreeStatus,
+    pub status: Counted<WorktreeStatus>,
     /// The stash, newest first.
     ///
     /// Read as part of a refresh, unlike `divergence`: it is one ref and one
@@ -925,10 +1041,10 @@ pub struct OpenRepo {
     /// The network operation in flight, if any.
     pub pending: Option<Operation>,
     /// What is being done on this machine, once it has taken long enough to say so.
-    pub working: Option<String>,
+    pub work: Option<crate::working::Work>,
     pub graph: GraphView,
     /// The folders of its packages. Empty for a repository that is one thing.
-    pub areas: Vec<PathBuf>,
+    pub areas: Counted<Vec<PathBuf>>,
     /// The area whose history is shown, instead of all of it.
     pub below: Option<Below>,
     /// The area whose changes are shown, instead of all of them.
@@ -937,11 +1053,15 @@ pub struct OpenRepo {
     pub detail: DetailPane,
     /// What the open file's diff has no lines for.
     pub preview: Option<crate::preview::Preview>,
+    pub without_whitespace: crate::whitespace::Without,
+    pub asked: crate::shown_diffs::Asked,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
     /// Which files go into the next commit, beside what the index says.
-    pub ticks: crate::ticks::Ticks,
+    pub ticks: Counted<crate::ticks::Ticks>,
+    /// The files of the status with their ticks, as they were put together last.
+    pub files: crate::ticks::Kept,
     /// The commit message being written, and whether it is being amended.
     pub draft: Draft,
     /// The commit hideGit made last, while nothing else has been asked for.
@@ -964,6 +1084,8 @@ pub struct OpenRepo {
     pub blame: Option<BlameView>,
     /// The commit search, if it is open.
     pub search: Option<Search>,
+    /// What `HEAD` was, while the history column shows that.
+    pub reflog: Option<crate::reflog::Reflog>,
     /// Narrows the file list of the commit being looked at.
     ///
     /// Cleared whenever the selection changes: a filter left over from the last
@@ -1047,6 +1169,19 @@ pub struct Search {
     pub running: bool,
     /// Which hit the keyboard is on.
     pub selected: usize,
+    /// Stops the search that is being done. It would read the whole history for an
+    /// answer that nobody waits for.
+    pub under_way: UntilDropped,
+}
+
+/// A token that is cancelled when another one takes its place, or when what holds it goes.
+#[derive(Debug, Default)]
+pub struct UntilDropped(pub CancelToken);
+
+impl Drop for UntilDropped {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 impl Search {
@@ -1871,6 +2006,8 @@ pub struct App {
     pub remember_geometry: bool,
     /// Nothing moves by itself, whatever the system asks for.
     pub reduce_motion: bool,
+    /// Whose pull requests to show in a fork, where somebody chose.
+    pub forks: ForkPrefs,
     /// The editors and terminals found when hideGit started.
     pub installed: crate::tools::Installed,
     /// Which of them to use.
@@ -1921,6 +2058,7 @@ impl Default for App {
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
             reduce_motion: false,
+            forks: ForkPrefs::default(),
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
             git: crate::git::Choice::default(),
@@ -1975,7 +2113,19 @@ impl App {
     /// The one place that reads the clock and consults the preferences, so
     /// there is exactly one answer to "why did that not notify me?" — rather
     /// than a filter at each of the two call sites that produce alerts.
-    pub fn notify(&self, alerts: &[Alert], repository: &str) {
+    ///
+    /// The same one can be open more than once, such as with a worktree, and each polls.
+    /// Only the first of them speaks.
+    pub fn notify(&self, alerts: &[Alert], index: usize) {
+        let of = |repo: &OpenRepo| repo.prs.repo.clone();
+        let Some(about) = self.repos.get(index).and_then(of) else {
+            return;
+        };
+        let mut before = self.repos.iter().take(index).filter_map(of);
+        if before.any(|one| one.is(&about)) {
+            return;
+        }
+        let repository = &about.to_string();
         // The local hour, because quiet hours are the user's evening rather
         // than UTC's. A machine with no discoverable offset falls back to UTC:
         // being an hour out on a quiet-hours boundary beats not applying them.
@@ -2064,6 +2214,14 @@ impl App {
                 let what = [("file", &hidegit_core::listed::NAME as &dyn Display)];
                 (self.text.fill("list.broken", &what), String::new())
             }
+            ErrorKind::FilesElsewhere => {
+                let what = [("path", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.files-elsewhere.title", &what);
+                (
+                    title,
+                    self.text.get("toast.files-elsewhere.body").to_owned(),
+                )
+            }
             ErrorKind::BadPlace => {
                 let what = [("name", &error.about as &dyn Display)];
                 (self.text.fill("toast.bad-place", &what), String::new())
@@ -2110,12 +2268,16 @@ impl App {
         let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
             (error.about.clone(), "git lfs fetch".to_owned())
         } else if of_lfs {
-            (error.about.clone(), format!("git push {}", error.about))
+            (
+                error.about.clone(),
+                format!("git push {}", for_a_shell(&error.about)),
+            )
         } else if error.about.is_empty() {
             let name = self.text.get("auth.some-remote").to_owned();
             (name, "git fetch --all".to_owned())
         } else {
-            (error.about.clone(), format!("git {verb} {}", error.about))
+            let about = for_a_shell(&error.about);
+            (error.about.clone(), format!("git {verb} {about}"))
         };
         let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);
@@ -2162,6 +2324,15 @@ impl App {
     }
 }
 
+/// `about` if it is one plain word to every shell, and otherwise a gap.
+fn for_a_shell(about: &str) -> &str {
+    let is_plain = |c: char| c.is_alphanumeric() || "@:/._~+-".contains(c);
+    match about.chars().all(is_plain) && !about.starts_with('-') {
+        true => about,
+        false => "…",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2171,6 +2342,27 @@ mod tests {
             total,
             scroll,
             ..GraphView::default()
+        }
+    }
+
+    #[test]
+    fn a_command_to_copy_is_made_of_plain_words() {
+        let app = App::default();
+        let said = |about: &str| {
+            let error = UiError {
+                about: about.to_owned(),
+                ..UiError::new("no", "")
+            };
+            app.what_to_do(AuthProblem::NoCredentials, &error).1
+        };
+        assert!(said("https://h.example/a;b (c)").contains("git ls-remote …"));
+        assert!(said("--upload-pack=x").contains("git fetch …"));
+        for usual in [
+            "git@h.example:~ana/r-1.git",
+            "https://h.example:8443/r_2",
+            "ação",
+        ] {
+            assert!(said(usual).contains(usual), "{}", said(usual));
         }
     }
 

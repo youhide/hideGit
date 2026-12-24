@@ -56,7 +56,7 @@ pub(crate) fn open(model: Entity<Model>, cx: &mut App) {
         return;
     }
     let title = model.read(cx).state().app.text.get("menu.about").to_owned();
-    let size = size(px(SIZE.0), px(SIZE.1));
+    let size = size(px(SIZE.0 + chrome::OUTSIDE), px(SIZE.1 + chrome::OUTSIDE));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
         titlebar: Some(TitlebarOptions {
@@ -69,6 +69,7 @@ pub(crate) fn open(model: Entity<Model>, cx: &mut App) {
         is_minimizable: false,
         app_id: Some(crate::window::APPLICATION_ID.into()),
         icon: crate::window::icon(),
+        window_background: chrome::background(),
         ..WindowOptions::default()
     };
     let licences = hidegit_app::tools::licences();
@@ -184,7 +185,7 @@ impl Render for About {
         ];
         let small = || div().text_xs().text_color(theme.muted);
 
-        div()
+        let about = chrome::rounded(div(), window)
             .id("about")
             .debug_selector(|| "about".into())
             .role(Role::Pane)
@@ -263,7 +264,8 @@ impl Render for About {
                             .text_color(theme.muted)
                             .on_click(self.opens(file))
                     })),
-            )
+            );
+        chrome::framed(about, window, theme)
     }
 }
 

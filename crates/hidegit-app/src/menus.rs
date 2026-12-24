@@ -136,6 +136,7 @@ const BAR: &[(&str, &[Entry])] = &[
             Command("workspace"),
             Separator,
             Command("search"),
+            Command("reflog"),
             Command("diff-mode"),
             Separator,
             Command("shortcuts"),

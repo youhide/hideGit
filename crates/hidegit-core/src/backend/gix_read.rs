@@ -6,7 +6,7 @@
 //! toolchain from the build. See `docs/adr/0002-git-backend-hybrid.md`.
 
 use std::borrow::Cow;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -15,16 +15,18 @@ use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, Hunk
 use gix::diff::blob::{Algorithm, InternedInput, UnifiedDiff, sources::byte_lines};
 use gix::dir::walk::EmissionMode;
 
+use super::whitespace;
 use crate::error::GitError;
 use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
     LfsPointer, LineKind, Modes, ObjectId, PushSetting, RefKind, RefName, ReflogEntry, Refs,
     Remote, RepoState, RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag,
-    Uncommitted, Worktree, WorktreeStatus,
+    Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
-    Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
+    Blame, BlameLine, CancelToken, RebasePreview, SearchField, SearchHit, SearchQuery,
+    SearchResults,
 };
 
 /// Files past this size get a placeholder instead of a diff.
@@ -51,6 +53,18 @@ pub(crate) fn open(path: &Path) -> Result<gix::ThreadSafeRepository, GitError> {
         Ok(repo) => Ok(repo),
         Err(gix::discover::Error::Discover(_)) => Err(GitError::NotARepository(path.to_path_buf())),
         Err(e) => Err(GitError::gix("opening the repository", e)),
+    }
+}
+
+/// Whether the repository of the files in `folder` is the one at `git_dir`.
+pub(crate) fn is_of(folder: &Path, git_dir: &Path) -> bool {
+    let Ok((found, _)) = gix::discover::upwards(folder) else {
+        return false;
+    };
+    let (found, _) = found.into_repository_and_work_tree_directories();
+    match (found.canonicalize(), git_dir.canonicalize()) {
+        (Ok(found), Ok(git_dir)) => found == git_dir,
+        _ => false,
     }
 }
 
@@ -96,9 +110,15 @@ fn to_ref_name(name: &gix::refs::FullNameRef) -> RefName {
 /// information that it was made at 2am local time.
 fn to_time(time: gix::date::Time) -> time::OffsetDateTime {
     let offset = time::UtcOffset::from_whole_seconds(time.offset).unwrap_or(time::UtcOffset::UTC);
-    time::OffsetDateTime::from_unix_timestamp(time.seconds)
-        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
-        .to_offset(offset)
+    let at = |seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok();
+    let there = at(time.seconds).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    // At the very ends of what is a date it stays in UTC.
+    let is_a_date = at(time.seconds.saturating_add(time.offset.into())).is_some();
+    if is_a_date {
+        there.to_offset(offset)
+    } else {
+        there
+    }
 }
 
 fn to_signature(sig: gix::actor::SignatureRef<'_>) -> Signature {
@@ -400,6 +420,9 @@ pub(crate) fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, GitErro
     Ok(out)
 }
 
+/// The largest `.gitattributes` that is looked into.
+const MAX_ATTRIBUTES: u64 = 4 * 1024 * 1024;
+
 /// Whether an attributes file hands anything to Git LFS.
 ///
 /// Looks for `filter=lfs`, which is the attribute that actually routes a file
@@ -411,6 +434,11 @@ pub(crate) fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, GitErro
 /// A missing file is not an error: most repositories have no `.gitattributes`,
 /// and a repository with none tracks nothing with LFS.
 pub(crate) fn declares_lfs(path: &Path) -> bool {
+    // As Git does, a file and no link. And one of a size that such a file has.
+    let is_read = |about: std::fs::Metadata| about.is_file() && about.len() <= MAX_ATTRIBUTES;
+    if !path.symlink_metadata().is_ok_and(is_read) {
+        return false;
+    }
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
@@ -773,14 +801,15 @@ fn parents_first(head: ObjectId, mut found: HashMap<ObjectId, WalkEntry>) -> Vec
 /// up early.
 pub(crate) fn search(
     repo: &gix::Repository,
+    entries: &[WalkEntry],
     query: &SearchQuery,
+    cancel: &CancelToken,
 ) -> Result<SearchResults, GitError> {
     let needle = query.text.trim().to_lowercase();
     if needle.is_empty() {
         return Ok(SearchResults::default());
     }
 
-    let entries = walk(repo, &RevSpec::All)?;
     let refs = refs(repo)?;
 
     let mut hits = Vec::new();
@@ -790,6 +819,9 @@ pub(crate) fn search(
     // look at its message is the expensive part, and most searches match
     // something long before the end.
     for chunk in entries.chunks(512) {
+        if cancel.is_cancelled() {
+            return Err(GitError::Cancelled { stale_lock: None });
+        }
         for commit in hydrate(repo, chunk, &refs)? {
             let Some(field) = matches(&commit, &needle) else {
                 continue;
@@ -965,7 +997,18 @@ pub(crate) fn reflog(
                 time: to_time(line.signature.time),
             },
             message: line.message.to_str_lossy().trim().to_owned(),
+            summary: summary_of(repo, line.new_oid),
+            is_lost: false,
         });
+    }
+
+    let mut kept: Vec<_> = out.iter().filter(|entry| entry.summary.is_some()).collect();
+    kept.sort_by_key(|entry| entry.new_id);
+    kept.dedup_by_key(|entry| entry.new_id);
+    let kept = kept.into_iter().map(|entry| to_gix_id(entry.new_id));
+    let lost = lost(repo, kept.collect())?;
+    for entry in &mut out {
+        entry.is_lost = entry.summary.is_some() && lost.contains(&entry.new_id);
     }
 
     Ok(out)
@@ -1075,6 +1118,41 @@ pub(crate) fn repo_state(repo: &gix::Repository) -> RepoState {
     }
 }
 
+/// The first line of a commit, or `None` if there is no such commit any more.
+fn summary_of(repo: &gix::Repository, id: gix::ObjectId) -> Option<String> {
+    let commit = repo.try_find_object(id).ok()??.try_into_commit().ok()?;
+    let message = commit.message_raw().ok()?;
+    let summary = gix::objs::commit::MessageRef::from_bytes(message).summary();
+    Some(summary.to_str_lossy().into_owned())
+}
+
+/// Those of `commits` that no branch, no tag and not `HEAD` lead to.
+fn lost(
+    repo: &gix::Repository,
+    commits: Vec<gix::ObjectId>,
+) -> Result<HashSet<ObjectId>, GitError> {
+    let failed = |e| GitError::gix("looking for what no branch leads to", e);
+    if commits.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let wanted: HashSet<_> = commits.iter().copied().collect();
+    let walk = repo
+        .rev_walk(commits)
+        .with_hidden(tips(repo, &RevSpec::All)?)
+        .all()
+        .map_err(failed)?;
+    let mut lost = HashSet::new();
+    for info in walk {
+        let id = info
+            .map_err(|e| GitError::gix("looking for what no branch leads to", e))?
+            .id;
+        if wanted.contains(&id) {
+            lost.insert(to_id(&id));
+        }
+    }
+    Ok(lost)
+}
+
 /// Resolves a [`RevSpec`] to the commits a walk should start from.
 fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, GitError> {
     match spec {
@@ -1090,9 +1168,18 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
                 .iter()
                 .chain(&refs.remotes)
                 .map(|b| b.target)
-                .chain(refs.tags.iter().map(|t| t.target))
                 .filter_map(|id| gix::ObjectId::from_hex(id.to_hex().as_bytes()).ok())
                 .collect();
+            // A tag can be of anything, such as a key, and only a commit has a history.
+            ids.extend(
+                refs.tags
+                    .iter()
+                    .map(|tag| to_gix_id(tag.target))
+                    .filter(|id| {
+                        let kind = repo.find_header(*id).map(|header| header.kind());
+                        kind.is_ok_and(|kind| kind == gix::object::Kind::Commit)
+                    }),
+            );
 
             // HEAD may be detached and therefore reachable from no ref at all.
             if let Ok(head) = repo.head_id() {
@@ -1117,7 +1204,51 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
     }
 }
 
-/// Walks `spec` and returns every reachable commit in display order.
+/// What decides which commits a walk finds, and nothing else does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origins {
+    tips: Vec<gix::ObjectId>,
+    /// Where a shallow clone ends.
+    ends: Vec<gix::ObjectId>,
+}
+
+impl Origins {
+    /// Whether a walk from here finds the commits of `entries`, which is what the one from
+    /// `before` found.
+    ///
+    /// It finds none but those if it begins at some of them, and all of them if it still
+    /// begins at each that is no parent of another.
+    pub(crate) fn find_what(&self, before: &Self, entries: &[WalkEntry]) -> bool {
+        if self == before {
+            return true;
+        }
+        let only_in = |one: &Self, other: &Self| -> HashSet<ObjectId> {
+            let others: HashSet<_> = other.tips.iter().collect();
+            let tips = one.tips.iter().filter(|tip| !others.contains(tip));
+            tips.map(|tip| to_id(tip)).collect()
+        };
+        let (mut new, mut gone) = (only_in(self, before), only_in(before, self));
+        for entry in entries {
+            new.remove(&entry.id);
+            for parent in &entry.parents {
+                gone.remove(parent);
+            }
+        }
+        self.ends == before.ends && new.is_empty() && gone.is_empty()
+    }
+}
+
+pub(crate) fn origins(repo: &gix::Repository, spec: &RevSpec) -> Result<Origins, GitError> {
+    let ends = repo
+        .shallow_commits()
+        .map_err(|e| GitError::gix("reading where a shallow clone ends", e))?;
+    Ok(Origins {
+        tips: tips(repo, spec)?,
+        ends: ends.map_or_else(Vec::new, |ends| ends.iter().copied().collect()),
+    })
+}
+
+/// Walks from `origins` and returns every reachable commit in display order.
 ///
 /// The order is topological with commit date as the tiebreak — a commit always
 /// precedes its parents. gitoxide offers date order and breadth-first order but
@@ -1125,8 +1256,8 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
 /// Kahn-style pass afterwards. Date order alone is not enough: clock skew and
 /// rebases both produce commits whose timestamps predate their children, which
 /// would draw edges pointing upward.
-pub(crate) fn walk(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<WalkEntry>, GitError> {
-    let tips = tips(repo, spec)?;
+pub(crate) fn walk(repo: &gix::Repository, origins: &Origins) -> Result<Vec<WalkEntry>, GitError> {
+    let tips = origins.tips.clone();
     if tips.is_empty() {
         return Ok(Vec::new());
     }
@@ -1264,10 +1395,7 @@ pub(crate) fn hydrate(
         .collect()
 }
 
-pub(crate) fn commit_detail(
-    repo: &gix::Repository,
-    id: ObjectId,
-) -> Result<CommitDetail, GitError> {
+pub(crate) fn commit(repo: &gix::Repository, id: ObjectId) -> Result<Commit, GitError> {
     let refs = refs(repo)?;
     let oid = gix::ObjectId::from_hex(id.to_hex().as_bytes())
         .map_err(|_| GitError::RefNotFound(id.to_hex()))?;
@@ -1280,11 +1408,18 @@ pub(crate) fn commit_detail(
         parents: commit.parent_ids().map(|p| to_id(&p)).collect(),
         time: commit.time().map(|t| t.seconds).unwrap_or_default(),
     };
-    let commit = hydrate(repo, std::slice::from_ref(&entry), &refs)?
+    let mut commits = hydrate(repo, std::slice::from_ref(&entry), &refs)?;
+    Ok(commits
         .pop()
-        .expect("hydrating one entry yields one commit");
+        .expect("hydrating one entry yields one commit"))
+}
 
-    let diff = diff(repo, &DiffTarget::Commit(id))?;
+pub(crate) fn commit_with_diff(
+    repo: &gix::Repository,
+    id: ObjectId,
+) -> Result<(CommitDetail, Diff), GitError> {
+    let commit = commit(repo, id)?;
+    let diff = diff(repo, &DiffTarget::Commit(id), Whitespace::Shown)?;
     let changes = diff
         .files
         .iter()
@@ -1294,11 +1429,12 @@ pub(crate) fn commit_detail(
         })
         .collect();
 
-    Ok(CommitDetail {
+    let detail = CommitDetail {
         commit,
         changes,
         stats: diff.stats,
-    })
+    };
+    Ok((detail, diff))
 }
 
 /// The versions of a path in conflict that the index holds.
@@ -1334,7 +1470,11 @@ pub(crate) fn read_blob(repo: &gix::Repository, id: ObjectId) -> Result<Blob, Gi
     })
 }
 
-pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, GitError> {
+pub(crate) fn diff(
+    repo: &gix::Repository,
+    target: &DiffTarget,
+    whitespace: Whitespace,
+) -> Result<Diff, GitError> {
     let (old, new) = match target {
         DiffTarget::Commit(id) => {
             let oid = gix::ObjectId::from_hex(id.to_hex().as_bytes())
@@ -1361,8 +1501,17 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
                 .map_err(|_| GitError::RefNotFound(to.to_hex()))?;
             (Some(from), Some(to))
         }
-        DiffTarget::Staged => return worktree_diff(repo, &status(repo)?, Half::Staged),
-        DiffTarget::Unstaged => return worktree_diff(repo, &status(repo)?, Half::Unstaged),
+        DiffTarget::Staged | DiffTarget::Unstaged => {
+            let status = status(repo)?;
+            let changes = match target {
+                DiffTarget::Staged => &status.staged,
+                _ => &status.unstaged,
+            };
+            let mut files = worktree_diff(repo, target, changes, whitespace)?;
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            let stats = summarise(&files);
+            return Ok(Diff { files, stats });
+        }
     };
 
     let old_tree = match old {
@@ -1393,7 +1542,7 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
         if is_directory(&change) {
             continue;
         }
-        files.push(to_file_diff(repo, change)?);
+        files.push(to_file_diff(repo, change, whitespace)?);
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -1463,6 +1612,7 @@ fn is_directory(change: &gix::diff::tree_with_rewrites::Change) -> bool {
 fn to_file_diff(
     repo: &gix::Repository,
     change: gix::diff::tree_with_rewrites::Change,
+    whitespace: Whitespace,
 ) -> Result<FileDiff, GitError> {
     use gix::diff::tree_with_rewrites::Change as C;
 
@@ -1543,6 +1693,7 @@ fn to_file_diff(
         status,
         load_side(repo, old)?,
         load_side(repo, new)?,
+        whitespace,
     )?;
     diff.modes = modes;
     Ok(diff)
@@ -1556,6 +1707,7 @@ fn assemble(
     status: ChangeStatus,
     old: Side,
     new: Side,
+    whitespace: Whitespace,
 ) -> Result<FileDiff, GitError> {
     let content = match (&old, &new) {
         (Side::TooLarge(bytes), _) | (_, Side::TooLarge(bytes)) => {
@@ -1575,6 +1727,12 @@ fn assemble(
                 fetched: new.as_ref().map(|p| lfs_object_present(repo, p)),
                 new,
             }
+        }
+        // The path that a link holds is no other version of the lines of a file.
+        (Side::Text(old), Side::Text(new))
+            if whitespace == Whitespace::Ignored && status != ChangeStatus::TypeChange =>
+        {
+            whitespace::ignored(old, new)?
         }
         (Side::Text(old), Side::Text(new)) => FileDiffContent::Text {
             hunks: hunks(old, new)?,
@@ -1598,42 +1756,24 @@ enum Half {
     Unstaged,
 }
 
-/// What is not committed, with both of its diffs. The working directory is looked over once
-/// for the three, which is most of the time that each of them takes.
-pub(crate) fn uncommitted(repo: &gix::Repository) -> Result<Uncommitted, GitError> {
-    let status = status(repo)?;
-    let (staged, unstaged) = std::thread::scope(|scope| {
-        let (sync, of) = (repo.clone().into_sync(), &status);
-        let staged = scope.spawn(move || worktree_diff(&sync.to_thread_local(), of, Half::Staged));
-        let unstaged = worktree_diff(repo, of, Half::Unstaged);
-        let staged = staged
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (staged, unstaged)
-    });
-    Ok(Uncommitted {
-        staged: staged?,
-        unstaged: unstaged?,
-        status,
-    })
-}
-
-/// Diffs one half of the working directory.
+/// Diffs these files of one half of the working directory, and none for a `target` that
+/// is not one.
 ///
-/// The set of changed paths comes from [`status`] rather than from a second
+/// The changed paths come from [`status`] rather than from a second
 /// traversal, so the staging view's file list and the diff it shows for a file
 /// can never disagree about what changed. Content for each side is then loaded
 /// per path: from a tree, from the index, or from disk.
-fn worktree_diff(
+pub(crate) fn worktree_diff(
     repo: &gix::Repository,
-    status: &WorktreeStatus,
-    half: Half,
-) -> Result<Diff, GitError> {
-    let changes = match half {
-        Half::Staged => &status.staged,
-        Half::Unstaged => &status.unstaged,
+    target: &DiffTarget,
+    changes: &[FileChange],
+    whitespace: Whitespace,
+) -> Result<Vec<FileDiff>, GitError> {
+    let half = match target {
+        DiffTarget::Staged => Half::Staged,
+        DiffTarget::Unstaged => Half::Unstaged,
+        DiffTarget::Commit(_) | DiffTarget::Range { .. } => return Ok(Vec::new()),
     };
-
     let head_tree = match repo.head_tree_id_or_empty() {
         Ok(id) => Some(
             repo.find_tree(id)
@@ -1677,14 +1817,11 @@ fn worktree_diff(
             }
         };
         let (path, status) = (change.path.clone(), change.status.clone());
-        let mut diff = assemble(repo, path, status, old, new)?;
+        let mut diff = assemble(repo, path, status, old, new, whitespace)?;
         diff.modes = modes;
         files.push(diff);
     }
-
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let stats = summarise(&files);
-    Ok(Diff { files, stats })
+    Ok(files)
 }
 
 /// The content a path has in a tree, or nothing if it is absent from it.
@@ -1755,6 +1892,15 @@ pub(crate) fn comment_mark(repo: &gix::Repository) -> String {
         Some(mark) if !mark.is_empty() && **mark != *b"auto" => mark.to_str_lossy().into_owned(),
         _ => "#".to_owned(),
     }
+}
+
+/// The file that says what is ignored in all repositories of a user, whether it is there or
+/// not.
+pub(crate) fn ignored_everywhere(workdir: &Path) -> Option<PathBuf> {
+    let repo = open(workdir).ok()?.to_thread_local();
+    let said = repo.config_snapshot().trusted_path("core.excludesFile");
+    let usual = || gix::path::env::xdg_config("ignore", &mut |name| std::env::var_os(name));
+    said.ok()?.or_else(usual)
 }
 
 /// The index, with every file as an entry of its own.
@@ -2068,7 +2214,8 @@ pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<Fi
         Err(error) => return Err(error),
     };
     let old = Side::Text(Vec::new());
-    assemble(repo, path.to_path_buf(), ChangeStatus::Added, old, new).map(Some)
+    let (path, added) = (path.to_path_buf(), ChangeStatus::Added);
+    assemble(repo, path, added, old, new, Whitespace::Shown).map(Some)
 }
 
 /// One side of a file diff, after the checks that decide whether it can be
@@ -2092,16 +2239,20 @@ fn load_side(
         return Ok(Side::Binary);
     }
 
-    let object = repo
-        .find_object(id)
-        .map_err(|e| GitError::gix("reading a blob", e))?;
-
-    if object.kind != gix::object::Kind::Blob {
+    let failed = |e| GitError::gix("reading a blob", e);
+    let about = repo.find_header(id).map_err(failed)?;
+    if about.kind() != gix::object::Kind::Blob {
         // A submodule entry points at a commit, not a blob; there is no text.
         return Ok(Side::Binary);
     }
-
-    Ok(classify(object.into_blob().data.clone()))
+    // Only what is shown is read.
+    if about.size() > MAX_DIFF_BYTES {
+        return Ok(Side::TooLarge(about.size()));
+    }
+    let object = repo
+        .find_object(id)
+        .map_err(|e| GitError::gix("reading a blob", e))?;
+    Ok(classify(object.into_blob().take_data()))
 }
 
 /// Decides whether some bytes can be shown as text, by size and by content.
@@ -2115,6 +2266,20 @@ fn classify(data: Vec<u8>) -> Side {
     }
 
     Side::Text(data)
+}
+
+/// What the model keeps of a line: its text, its bytes where they are not UTF-8, and
+/// whether it lacks a newline.
+pub(super) fn text_of(raw: &[u8]) -> (String, Option<Vec<u8>>, bool) {
+    // A line that does not end in a newline is the last line of its side of a file
+    // that has none. That has to survive into the model: a patch built without the
+    // `\ No newline at end of file` marker silently appends one.
+    let no_newline = !raw.ends_with(b"\n");
+    let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+    match String::from_utf8_lossy(line) {
+        Cow::Borrowed(text) => (text.to_owned(), None, no_newline),
+        Cow::Owned(shown) => (shown, Some(line.to_vec()), no_newline),
+    }
 }
 
 /// Collects unified-diff hunks into the domain model.
@@ -2137,16 +2302,7 @@ impl ConsumeHunk for HunkCollector {
         let lines = lines
             .iter()
             .map(|(kind, raw)| {
-                // A line that does not end in a newline is the last line of its
-                // side of a file that has none. That has to survive into the
-                // model: a patch built without the `\ No newline at end of
-                // file` marker silently appends one.
-                let no_newline = !raw.ends_with(b"\n");
-                let line = raw.strip_suffix(b"\n").unwrap_or(raw);
-                let (text, bytes) = match String::from_utf8_lossy(line) {
-                    Cow::Borrowed(text) => (text.to_owned(), None),
-                    Cow::Owned(shown) => (shown, Some(line.to_vec())),
-                };
+                let (text, bytes, no_newline) = text_of(raw);
                 match kind {
                     DiffLineKind::Context => {
                         let line = DiffLine {
@@ -2213,12 +2369,23 @@ impl ConsumeHunk for HunkCollector {
 }
 
 fn hunks(old: &[u8], new: &[u8]) -> Result<Vec<Hunk>, GitError> {
-    let input = InternedInput::new(byte_lines(old), byte_lines(new));
-    let diff = gix::diff::blob::diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    whole(&InternedInput::new(byte_lines(old), byte_lines(new)))
+}
 
+/// All that changed between two lists of lines.
+pub(super) fn whole(input: &InternedInput<&[u8]>) -> Result<Vec<Hunk>, GitError> {
+    let diff = gix::diff::blob::diff_with_slider_heuristics(Algorithm::Histogram, input);
+    drawn(&diff, input)
+}
+
+/// The hunks of `diff` with the lines of `input`, and those of the old side as context.
+pub(super) fn drawn(
+    diff: &gix::diff::blob::Diff,
+    input: &InternedInput<&[u8]>,
+) -> Result<Vec<Hunk>, GitError> {
     UnifiedDiff::new(
-        &diff,
-        &input,
+        diff,
+        input,
         HunkCollector::default(),
         ContextSize::symmetrical(DIFF_CONTEXT),
     )
@@ -2233,15 +2400,11 @@ fn summarise(files: &[FileDiff]) -> DiffStats {
     };
 
     for file in files {
-        if let FileDiffContent::Text { hunks } = &file.content {
-            for hunk in hunks {
-                for line in &hunk.lines {
-                    match line.kind {
-                        LineKind::Added => stats.insertions += 1,
-                        LineKind::Removed => stats.deletions += 1,
-                        LineKind::Context => {}
-                    }
-                }
+        for line in file.content.hunks().iter().flat_map(|hunk| &hunk.lines) {
+            match line.kind {
+                LineKind::Added => stats.insertions += 1,
+                LineKind::Removed => stats.deletions += 1,
+                LineKind::Context => {}
             }
         }
     }

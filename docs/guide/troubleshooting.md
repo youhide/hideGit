@@ -15,8 +15,16 @@ Most servers, GitHub among them, want an access token in the place of a password
 
 ## The server accepts none of my SSH keys
 
-Add your public key to your account on the server. If the key has a passphrase, load it with `ssh-add` first. On
-Windows this matters more: hideGit does not ask for a passphrase there, so the key has to be in an SSH agent.
+Add your public key to your account on the server. If the key has a passphrase, hideGit asks for it. An SSH agent
+remembers it: load the key there with `ssh-add`.
+
+If it waits and nothing asks, your SSH may be older than OpenSSH 8.4, which `ssh -V` tells. Press **Cancel**, and update
+it or load the key into the agent. On Windows this is about the SSH of Windows itself. The one of Git for Windows is
+newer.
+
+If it asks for the server's password instead of your key's passphrase, SSH may have skipped the key. The one of Windows
+does that without a word when other users of the computer may read the file. Open the file's **Properties**, then
+**Security**, and leave only yourself in the list.
 
 ## It asks whether to trust a server
 
@@ -54,8 +62,6 @@ If the folder picker does not open, install `xdg-desktop-portal` and the part fo
 ## What hideGit does not do yet
 
 - Pull requests on servers other than GitHub.
-- A list of the reflog. `git reflog` in a terminal has it.
-- Leaving out changes of whitespace from a diff.
 - Bisecting. hideGit shows that one is in progress, and you finish it in a terminal.
 
 ## Report a problem

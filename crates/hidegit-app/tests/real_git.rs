@@ -217,7 +217,7 @@ fn a_discard_deletes_the_files_that_its_question_says_it_deletes() {
         assert_eq!(asked.confirm_label, button, "{path}");
         assert_eq!(asked.body.contains("will be deleted"), deletes, "{path}");
         app.confirm();
-        app.until(path, |app| app.app.repos[0].status != row);
+        app.until(path, |app| *app.app.repos[0].status != *row);
         assert_eq!(there(file), !deletes, "{path}");
     }
     assert!(there("folder/kept.log"), "Git ignores it");
@@ -648,8 +648,8 @@ fn what_takes_a_while_on_this_machine_says_so() {
     let mut app = repo.opened();
     let other = CheckoutTarget::Branch("other".to_owned());
     app.send(RepoMessage::CheckoutRequested(other));
-    app.until("it says so", |app| app.app.repos[0].working.is_some());
-    app.until("it is over", |app| app.app.repos[0].working.is_none());
+    app.until("it says so", |app| app.app.repos[0].working().is_some());
+    app.until("it is over", |app| app.app.repos[0].working().is_none());
     app.until("it is there", |app| {
         app.app.repos[0].head_label(&app.app.text) == "other"
     });
@@ -668,8 +668,8 @@ impl Driver {
 
     /// The box above all of them.
     fn tick_all(&mut self, on: bool) {
-        let files = self.repo().changed_files().into_iter();
-        let paths = files.map(|file| file.path).collect();
+        let files = self.repo().changed_files();
+        let paths = files.iter().map(|file| file.path.clone()).collect();
         self.send(RepoMessage::Ticked(paths, on));
     }
 
@@ -769,6 +769,57 @@ fn a_line_without_a_tick_stays_out_of_the_commit_wherever_it_moves() {
     );
 }
 
+/// Every save read the diffs of everything that had changed.
+#[test]
+fn of_many_changed_files_those_are_read_that_are_looked_at_or_taken_in_part() {
+    let repo = Repo::holding("for f in a b c d e f; do printf '1\\n2\\n' > $f; done");
+    repo.sh("for f in a b c d e f; do printf '1\\n2\\nin\\nout\\n' > $f; done; git add f");
+    // Whether all of `wanted` are, and none of `others`.
+    let read = |app: &Hidegit, wanted: &[&str], others: &[&str]| {
+        let DetailPane::WorkingDirectory {
+            staged, unstaged, ..
+        } = &app.app.repos[0].detail
+        else {
+            return false;
+        };
+        let files = || unstaged.files.iter().chain(&staged.files);
+        let is_read = |name: &&str| {
+            files()
+                .any(|file| file.path == Path::new(name) && file.content != FileDiffContent::Unread)
+        };
+        wanted.iter().all(is_read) && !others.iter().any(is_read)
+    };
+    let mut app = repo.opened();
+    app.until("the next one is read", |app| {
+        read(app, &["a", "b"], &["c", "d", "e", "f"])
+    });
+    app.open("f");
+    app.until("what is staged is read", |app| {
+        read(app, &["f"], &["c", "d", "e"])
+    });
+    repo.sh("git restore --staged f");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    app.until("it is not staged", |app| {
+        app.app.repos[0].status.staged.is_empty() && read(app, &["e", "f"], &["a", "c", "d"])
+    });
+
+    app.open("a");
+    app.until("it is read", |app| read(app, &["a", "b"], &["c", "d"]));
+    app.send(RepoMessage::LinesPicked(vec![(0, 3)], false));
+    assert_eq!(app.ticked().1, ["a"]);
+    // It is saved while another one is open, and its line without a tick moves.
+    app.open("d");
+    repo.sh("printf 'top\n1\n2\nin\nout\n' > a");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    app.until("the save is read", |app| {
+        read(app, &["a", "c", "d", "e"], &["b", "f"])
+    });
+    app.commits("in part");
+    assert_eq!(repo.sh("git show HEAD:a"), "top\n1\n2\nin");
+    assert_eq!(repo.sh("git show HEAD:d"), "1\n2\nin\nout");
+    assert_eq!(repo.sh("git status --porcelain"), " M a");
+}
+
 /// A click was a `git` and a whole look at the repository, and a second one before that
 /// was over met the lock of the first.
 #[test]
@@ -810,4 +861,81 @@ fn a_commit_that_a_hook_refuses_leaves_the_index_and_the_ticks_as_they_were() {
     assert_eq!(repo.sh("git status --porcelain"), status);
     assert_eq!(app.ticked().0, ["a"]);
     assert_eq!(app.repo().draft.subject, "no");
+}
+
+/// Only the first page was left of it. Whoever was further down saw nothing, and the wide
+/// history took rows that were not there.
+#[test]
+fn all_of_a_long_history_is_there_after_a_refresh() {
+    let repo = Repo::holding("echo a > a");
+    // Two pages, and a part of the third.
+    let commit = r#"
+        for n in $(seq 4500); do
+            printf 'commit refs/heads/main\nmark :%d\ncommitter T <t@example.invalid> %d +0000\n' $n $((n + 1700000000))
+            printf 'data 1\nc\n%s\n' "$([ $n = 1 ] || echo "from :$((n - 1))")"
+        done | git fast-import --quiet --force"#;
+    repo.sh(commit);
+    repo.sh("git reset -q");
+    let mut app = repo.opened();
+    let is_whole = |app: &Hidegit| app.app.repos[0].graph.commits.len() == 4500;
+    app.until("all of it is read", is_whole);
+    app.send(RepoMessage::ViewportChanged(20));
+    app.send(RepoMessage::GraphScrolledTo(0.9));
+    let at = app.repo().graph.anchor();
+
+    // No commit came or went, so it is the same history with other names.
+    let changed = || RepoMessage::RepositoryChanged(Change::Repository);
+    let reading = app.repo().graph.reading;
+    repo.sh("git branch zero main~2 && git switch -q --detach main~3");
+    app.send(changed());
+    app.until("it is checked out", |app| {
+        matches!(app.app.repos[0].head, Head::Detached { .. })
+    });
+    let graph = &app.repo().graph;
+    let names = |row: usize| {
+        graph.commits[row]
+            .refs
+            .iter()
+            .map(|name| name.short.as_str())
+    };
+    assert!(names(0).eq(["main"]) && names(2).eq(["zero"]) && names(3).count() == 0);
+    assert!(graph.reading == reading && graph.fresh.is_none());
+    repo.sh("git switch -q main && git branch -q -D zero");
+    app.send(changed());
+    app.until("it is checked out again", |app| {
+        app.app.repos[0].refs.locals.len() == 1
+    });
+    let graph = &app.repo().graph;
+    assert!(graph.commits[2].refs.is_empty() && graph.reading == reading);
+
+    // One reading is under way when the next begins.
+    repo.sh("git branch one main~3 && git commit -q --allow-empty -m one");
+    app.send(changed());
+    app.until("the branch is there", |app| {
+        app.app.repos[0].refs.locals.len() == 2
+    });
+    repo.sh("git branch two main~5 && git commit -q --allow-empty -m new");
+    app.send(changed());
+    app.until("all of it is read again", |app| {
+        let graph = &app.app.repos[0].graph;
+        assert!(graph.anchor().is_some(), "there is always something to see");
+        graph.commits.len() == 4502 && graph.fresh.is_none()
+    });
+    let graph = &app.repo().graph;
+    assert_eq!((graph.anchor(), graph.known.len()), (at, 4502));
+
+    // The same one is asked for once, however often the scrollbar moves.
+    repo.sh("git branch three main~5 && git commit -q --allow-empty -m three");
+    app.send(changed());
+    app.until("it is read again", |app| {
+        app.app.repos[0].refs.locals.len() == 4
+    });
+    for step in 0..10 {
+        app.send(RepoMessage::GraphScrolledTo(0.3 + step as f32 / 100.));
+    }
+    app.until("that is over", |app| {
+        let graph = &app.app.repos[0].graph;
+        graph.fresh.is_none() && !graph.loading_more
+    });
+    assert_eq!(app.repo().graph.commits.len(), 4503);
 }

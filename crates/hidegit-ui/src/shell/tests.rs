@@ -1,8 +1,8 @@
 //! The window, driven by the pointer, and what it sent.
 
 use gpui::{
-    Bounds, InputEvent as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point,
-    size,
+    Bounds, InputEvent as _, Modifiers, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext,
+    VisualTestContext, point, size,
 };
 use hidegit_app::Hidegit;
 use hidegit_app::fixtures::conflicted;
@@ -11,6 +11,7 @@ use hidegit_app::state::{Section, StagingRow};
 
 use hidegit_app::tools::Kind;
 use hidegit_app::updates::UpdateMessage;
+use hidegit_app::working::{Kind as At, Work};
 
 use super::*;
 use crate::sample;
@@ -146,7 +147,7 @@ fn with_nothing_to_commit_it_says_what_to_do_next(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_runs_is_said_in_place_of_the_button_that_would_do_nothing(cx: &mut TestAppContext) {
     let mut state = sample::repository();
-    state.app.repos[0].working = Some("Rebasing onto main".to_owned());
+    state.app.repos[0].work = Some(Work::noticed(At::Write, "Rebasing onto main"));
     let mut bench = bench(cx, state);
     assert!(bench.drawn("suggestion-running"));
     assert!(!bench.drawn("suggestion-0"));
@@ -186,14 +187,14 @@ fn with_something_to_commit_it_suggests_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
-    let mut state = sample::changed();
-    state.app.repos[0].state = RepoState::Rebasing;
-    let mut bench = bench(cx, state);
     for (button, wanted) in [
         ("banner-continue", SequenceControl::Continue),
         ("banner-skip", SequenceControl::Skip),
         ("banner-abort", SequenceControl::Abort),
     ] {
+        let mut state = sample::changed();
+        state.app.repos[0].state = RepoState::Rebasing;
+        let mut bench = bench(cx, state);
         bench.click(button);
         assert!(
             matches!(
@@ -210,7 +211,7 @@ fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
 fn a_rebase_that_goes_on_is_not_told_to_twice(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].state = RepoState::Rebasing;
-    state.app.repos[0].working = Some("Going on with the rebase".to_owned());
+    state.app.repos[0].work = Some(Work::noticed(At::Write, "Going on with the rebase"));
     let mut bench = bench(cx, state);
     for button in ["banner-abort", "banner-skip", "banner-continue"] {
         bench.click(button);
@@ -222,7 +223,7 @@ fn a_rebase_that_goes_on_is_not_told_to_twice(cx: &mut TestAppContext) {
 fn a_merge_in_conflict_cannot_continue_and_has_nothing_to_skip(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].state = RepoState::Merging;
-    state.app.repos[0].status = conflicted();
+    *state.app.repos[0].status = conflicted();
     let mut bench = bench(cx, state);
     assert!(!bench.drawn("banner-skip"));
     bench.click("banner-continue");
@@ -265,6 +266,37 @@ fn the_divider_is_grabbed_and_a_double_click_puts_it_back(cx: &mut TestAppContex
     assert_eq!(width, px(Layout::SIDEBAR));
 }
 
+/// A tap: the window is not drawn between the press and the release. The divider went
+/// on following a pointer that held nothing.
+#[gpui::test]
+fn a_divider_that_was_tapped_is_let_go(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::repository());
+    let position = bench.at("column-divider");
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    bench.cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+    bench.cx.run_until_parked();
+    assert!(matches!(
+        bench.last(),
+        Message::Layout(LayoutMessage::Released)
+    ));
+}
+
 /// It was dimmed behind the question, and could be read and pressed only after that.
 #[gpui::test]
 fn a_toast_can_be_pressed_while_a_question_is_up(cx: &mut TestAppContext) {
@@ -279,6 +311,58 @@ fn a_toast_can_be_pressed_while_a_question_is_up(cx: &mut TestAppContext) {
     assert!(bench.drawn("layer"));
     crate::press_keys(bench.cx, "escape");
     assert!(!bench.drawn("layer"));
+}
+
+/// Its buttons were under the toast in a small window, and pressing one pressed the toast.
+#[gpui::test]
+fn the_buttons_of_a_question_are_over_a_long_toast(cx: &mut TestAppContext) {
+    let mut state = sample::changed();
+    let paths = vec!["README.md".into()];
+    let _ = state.update(Message::Repo(0, RepoMessage::DiscardRequested(paths)));
+    let toast = state.app.note("toast.lfs.title", "toast.lfs.body", &[]);
+    toast.details = "remote: refused\n".repeat(60);
+    let id = toast.id;
+    let mut bench = bench(cx, state);
+    bench.resize(900.);
+    let button = bench.bounds("layer-confirm");
+    let toast = bench
+        .cx
+        .debug_bounds(["toast-0", "toast-1", "toast-2"][id as usize]);
+    let toast = toast.expect("there is a toast");
+    assert!(toast.intersects(&button), "{toast:?} {button:?}");
+    bench.click("layer-confirm");
+    assert!(!bench.drawn("layer"));
+}
+
+/// It is one step from there back to the history.
+#[gpui::test]
+fn escape_closes_the_reflog(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::reflog(false));
+    assert!(bench.drawn("reflog"));
+    crate::press_keys(bench.cx, "escape");
+    if bench.drawn("reflog") {
+        // The first one only left the side it was in.
+        crate::press_keys(bench.cx, "escape");
+    }
+    assert!(!bench.drawn("reflog") && bench.drawn("history"));
+}
+
+/// The cell of the branch says where it goes, and the button that commits that it does.
+/// Neither is pressed again meanwhile.
+#[gpui::test]
+fn what_is_under_way_is_said_where_it_was_asked_for(cx: &mut TestAppContext) {
+    let named = |wanted: &str| {
+        let mut all = crate::screens::all().into_iter();
+        let (_, state, _) = all.find(|(name, ..)| *name == wanted).unwrap();
+        state
+    };
+    let mut switching = bench(cx, named("switching"));
+    assert!(switching.drawn("bar-switching"));
+    let mut committing = bench(cx, named("committing"));
+    committing.click("commit");
+    let asked =
+        |message: &Message| matches!(message, Message::Repo(_, RepoMessage::CommitRequested));
+    assert!(!committing.sent().iter().any(asked));
 }
 
 /// The name was all that gave way, and in Portuguese the last buttons were outside the

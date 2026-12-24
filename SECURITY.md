@@ -37,7 +37,7 @@ diagnostic output.
 That is enforced by the type rather than by discipline: a token is a `SecretString`, whose `Debug`
 and `Display` both redact, so a struct that derives `Debug` around one cannot print it either.
 Reading the real value requires calling `expose`, which is named so that grepping for it finds
-every place a token can escape.
+every place a token can escape. One that is pasted is that from the field on.
 
 **If no keychain is available** — a headless Linux session with no Secret Service — forge features
 are disabled. There is no file fallback, deliberately: silently downgrading to plaintext storage
@@ -58,18 +58,22 @@ Git remote credentials are not stored by hideGit. They are delegated to your con
 Git credential helper, which is one of the reasons operations that touch a remote are delegated
 to the system `git` binary. See [ADR-0002](./docs/adr/0002-git-backend-hybrid.md).
 
-On Linux and macOS hideGit asks for what no helper and no agent has: a password, a passphrase, whether to trust
-a server. `git` and `ssh` start the `hidegit` binary for it, which reaches the open window through a socket.
-[ADR-0013](./docs/adr/0013-ask-what-git-would-ask.md) has the design. What it promises:
+hideGit asks for what no helper and no agent has: a password, a passphrase, whether to trust a server. `git` and
+`ssh` start the `hidegit` binary for it, which reaches the open window through a socket, or a named pipe on Windows.
+[ADR-0013](./docs/adr/0013-ask-what-git-would-ask.md) and
+[ADR-0019](./docs/adr/0019-a-named-pipe-asks-on-windows.md) have the design. What it promises:
 
-- The socket is in a folder of mode 0700, made for one command and removed with it. Whoever connects needs a
-  random secret that is only in the environment of that `git`, and what it starts.
+- The way in is made for one command and goes with it. The socket is in a folder of mode 0700. The pipe lets in its
+  owner and nobody else, from this machine and with no lower integrity.
+- Whoever connects needs a random secret that is only in the environment of that `git`, and what it starts. Whoever
+  answers has to say another one first, so that nothing is told to somebody who has only taken the name.
 - The answer is in no argument, environment variable, file, log, crash report or `Debug` output. It is kept in
   memory while the operation lasts and then overwritten, as far as hideGit holds the only copy.
 - What a server says is shown apart from what hideGit says, without control characters.
 - A changed host key is never offered for acceptance.
 
-What it does not do is protect from another program that runs as the same user, or from a hook, which Git
+What it does not do is protect from another program that runs as the same user, from root or the administrators of
+the machine, or from a hook, which Git
 starts with the same environment and which could ask a question of its own.
 
 ### A repository can say what else to clone
@@ -130,6 +134,11 @@ validation is a bug worth reporting.
 
 Commit messages and file contents are attacker-controllable. hideGit renders them as text; it does
 not interpret them as markup and does not follow links found in them without explicit user action.
+
+A character that turns the direction of text can make a line read differently from what a compiler gets. hideGit draws
+these, U+202A to U+202E and U+2066 to U+2069, as `⇄`, and what is around them in the order it is written in. Letters
+that only look like others are not marked. Neither are the menu bar of macOS and the title of the window, which the
+system draws.
 
 *Open with default program* hands a file to the program the system has for it, which for some files means running
 them. Those are refused, by their ending, by the executable bit on a name without one, and by where a link leads. The

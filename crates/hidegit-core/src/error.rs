@@ -107,6 +107,14 @@ pub enum GitError {
     #[error("that stash is no longer there; nothing was changed")]
     NoSuchStash,
 
+    /// Lines were picked in a diff that leaves out changes of whitespace. A patch made of
+    /// it would not apply, or would put lines in the wrong place.
+    #[error(
+        "the diff of {} leaves out changes of whitespace, so no part of it can be taken; \
+         nothing was changed", .0.display()
+    )]
+    AbridgedDiff(PathBuf),
+
     /// A file that would be shown whole, and is too big for that.
     #[error("the file is too large to show: {bytes} bytes")]
     TooLarge { bytes: u64 },

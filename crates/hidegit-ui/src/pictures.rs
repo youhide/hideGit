@@ -1,15 +1,16 @@
 //! Pictures out of a repository, decoded so that none of them can do more than
 //! fail to be shown.
 
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Asset, Bounds, Corners, DevicePixels, Image, ImageCacheError, ImageFormat, IntoElement,
-    ObjectFit, RenderImage, RenderOnce, SharedString, Size, SvgRenderer, Task, Window, canvas, div,
-    point, prelude::*, size,
+    App, Asset, Bounds, Corners, DevicePixels, Global, Image, ImageCacheError, ImageFormat,
+    IntoElement, ObjectFit, RenderImage, RenderOnce, SharedString, Size, SvgRenderer, Task, Window,
+    canvas, div, point, prelude::*, size,
 };
 use hidegit_app::contained::contained;
 use hidegit_app::i18n::Catalogue;
@@ -231,7 +232,31 @@ fn with_margin(data: &RenderImage, at: usize) -> Option<Frame> {
     Some(Frame::from_parts(outer, 0, 0, data.delay(at)))
 }
 
-/// What [`decode`] makes of a picture, kept by GPUI for as long as it runs.
+/// Gives back the memory of a picture that is not shown any more. GPUI keeps all it was
+/// given until then, and a photograph takes 100 MB once it is decoded.
+pub fn release(picture: &Arc<Image>, cx: &mut App) {
+    // Fetching one that GPUI does not have would decode it.
+    if !cx.default_global::<Asked>().0.remove(&picture.id()) {
+        return;
+    }
+    if let Some(Ok(pixels)) = cx.fetch_asset::<Decoded>(picture) {
+        cx.drop_image(pixels.data.clone(), None);
+    }
+    cx.remove_asset::<Decoded>(picture);
+}
+
+#[cfg(test)]
+pub(crate) fn is_kept(picture: &Arc<Image>, cx: &App) -> bool {
+    cx.has_asset::<Decoded>(picture)
+}
+
+/// The pictures that GPUI has, or is waiting for. It only says so itself in tests.
+#[derive(Default)]
+struct Asked(HashSet<u64>);
+
+impl Global for Asked {}
+
+/// What [`decode`] makes of a picture, kept by GPUI until [`release`].
 ///
 /// GPUI has a decoder of its own that does the same, and a panic in it closes the
 /// window.
@@ -245,6 +270,7 @@ impl Asset for Decoded {
         picture: Arc<Image>,
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
+        cx.default_global::<Asked>().0.insert(picture.id());
         let renderer = cx.svg_renderer();
         async move {
             let failed = |why| ImageCacheError::Asset(SharedString::new_static(why));

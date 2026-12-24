@@ -8,8 +8,11 @@
 //! `docs/UI_SPEC.md#pr-panel`: everything on except `ChecksPassed`, which is
 //! the one event that fires when nothing needs doing.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::model::RepoRef;
 use crate::poll::AlertEvent;
 
 /// Alert preferences.
@@ -148,6 +151,48 @@ impl AlertPrefs {
             && !self.quiet_hours.covers(hour)
             && !self.muted.iter().any(|muted| muted == repository)
             && self.events.allows(event)
+    }
+}
+
+/// Whose pull requests a fork shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForkShows {
+    /// Those of the fork itself.
+    Own,
+    /// Those of the project that it was forked from.
+    Project,
+}
+
+/// What was chosen for a fork, by `owner/name`. Without a choice see
+/// [`ForkPrefs::shows`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ForkPrefs(pub BTreeMap<String, ForkShows>);
+
+impl ForkPrefs {
+    /// What `fork` shows to `login`, with `is_told` when a remote names the project.
+    ///
+    /// One's own fork is for changes to the project, and so is one with a remote for it. A
+    /// team can have forked something to go on with it by themselves, and then the project
+    /// is no business of theirs.
+    pub fn shows(&self, fork: &RepoRef, login: Option<&str>, is_told: bool) -> ForkShows {
+        let name = fork.to_string();
+        let mut all = self.0.iter();
+        if let Some((_, chosen)) = all.find(|(of, _)| of.eq_ignore_ascii_case(&name)) {
+            return *chosen;
+        }
+        let is_mine = login.is_some_and(|login| login.eq_ignore_ascii_case(&fork.owner));
+        match is_mine || is_told {
+            true => ForkShows::Project,
+            false => ForkShows::Own,
+        }
+    }
+
+    pub fn choose(&mut self, fork: &RepoRef, shows: ForkShows) {
+        let name = fork.to_string();
+        self.0.retain(|of, _| !of.eq_ignore_ascii_case(&name));
+        self.0.insert(name, shows);
     }
 }
 

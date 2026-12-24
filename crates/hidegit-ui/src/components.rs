@@ -75,6 +75,7 @@ pub struct Button {
     full_width: bool,
     compact: bool,
     copied: Option<SharedString>,
+    busy: bool,
     on_click: Option<OnClick>,
 }
 
@@ -89,6 +90,7 @@ impl Button {
             full_width: false,
             compact: false,
             copied: None,
+            busy: false,
             on_click: None,
         }
     }
@@ -117,6 +119,13 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// What it is for is under way. It turns where the icon is, and is not pressed again.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self.disabled |= busy;
         self
     }
 
@@ -204,7 +213,7 @@ impl RenderOnce for Button {
             .when(filled, |button| button.font_weight(FontWeight::SEMIBOLD))
             .when(self.full_width, |button| button.w_full().min_w_0())
             .off(self.disabled)
-            .when(self.disabled, |button| button.opacity(0.45))
+            .when(self.disabled && !self.busy, |button| button.opacity(0.45))
             .when(!self.disabled, |button| {
                 keyboard_reachable(button, theme)
                     .when(filled, |button| {
@@ -224,7 +233,10 @@ impl RenderOnce for Button {
             })
             // Its own words go on taking their room, so that nothing beside it moves.
             .text_color(if copied.is_some() { clear } else { ink })
-            .children(self.icon.map(|glyph| {
+            .when(self.busy, |button| {
+                button.child(motion::spinner(px(14.), ink).flex_none())
+            })
+            .children(self.icon.filter(|_| !self.busy).map(|glyph| {
                 let ink = if copied.is_some() { clear } else { ink };
                 icon(glyph, px(14.), ink).flex_none()
             }))
@@ -272,6 +284,7 @@ pub struct IconButton {
     disabled: bool,
     open: bool,
     danger: bool,
+    busy: bool,
     count: Option<SharedString>,
     on_click: Option<OnClick>,
     opens: Option<OnChange<Point<Pixels>>>,
@@ -286,6 +299,7 @@ impl IconButton {
             disabled: false,
             open: false,
             danger: false,
+            busy: false,
             count: None,
             on_click: None,
             opens: None,
@@ -295,6 +309,12 @@ impl IconButton {
     /// For what loses something: red under the pointer, and quiet until then.
     pub fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    /// While what it asked for is under way: a ring turns where its icon is.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -381,15 +401,16 @@ impl RenderOnce for IconButton {
                     })
             })
             .child(measured(place))
-            .child(
-                icon(self.icon, px(14.), theme.muted).group_hover(group, move |icon| {
+            .child(match self.busy {
+                true => motion::spinner(px(14.), theme.accent),
+                false => icon(self.icon, px(14.), theme.muted).group_hover(group, move |icon| {
                     icon.text_color(if self.danger {
                         theme.danger
                     } else {
                         theme.text
                     })
                 }),
-            )
+            })
             .children(self.count.map(Badge::new))
     }
 }
@@ -1230,20 +1251,6 @@ fn commands(text: &str) -> (String, Vec<Range<usize>>) {
     (plain, code)
 }
 
-#[cfg(test)]
-mod prose_tests {
-    use super::commands;
-
-    #[test]
-    fn a_command_loses_its_backticks_and_nothing_else_does() {
-        let (plain, code) = commands("Execução: `git fetch` or `ssh-add`.");
-        assert_eq!(plain, "Execução: git fetch or ssh-add.");
-        let found: Vec<_> = code.into_iter().map(|range| &plain[range]).collect();
-        assert_eq!(found, ["git fetch", "ssh-add"]);
-        assert_eq!(commands("one ` only"), ("one ` only".to_owned(), vec![]));
-    }
-}
-
 /// What appears when the pointer rests on something.
 #[derive(Debug)]
 pub struct Tooltip {
@@ -1284,5 +1291,19 @@ impl gpui::Render for Tooltip {
             .text_color(theme.text)
             .child(self.text.clone())
             .children(self.keys.clone().map(KeyChip::new))
+    }
+}
+
+#[cfg(test)]
+mod prose_tests {
+    use super::commands;
+
+    #[test]
+    fn a_command_loses_its_backticks_and_nothing_else_does() {
+        let (plain, code) = commands("Execução: `git fetch` or `ssh-add`.");
+        assert_eq!(plain, "Execução: git fetch or ssh-add.");
+        let found: Vec<_> = code.into_iter().map(|range| &plain[range]).collect();
+        assert_eq!(found, ["git fetch", "ssh-add"]);
+        assert_eq!(commands("one ` only"), ("one ` only".to_owned(), vec![]));
     }
 }

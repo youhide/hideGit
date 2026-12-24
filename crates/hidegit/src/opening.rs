@@ -21,6 +21,20 @@ pub struct Mark {
     says: Option<Vec<PathBuf>>,
 }
 
+/// Between two paths. It is the one thing that none can have in it.
+const END: u8 = 0;
+
+#[cfg(unix)]
+fn path_of(said: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::ffi::OsStr::from_bytes(said).into()
+}
+
+#[cfg(not(unix))]
+fn path_of(said: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(said).into_owned().into()
+}
+
 impl Mark {
     /// In `folder`, where the state is.
     pub fn in_folder(folder: &Path) -> Self {
@@ -33,15 +47,18 @@ impl Mark {
     /// What a hideGit that is no more was opening. It is there until this one says
     /// something: without a GPU hideGit may start itself again before it does.
     pub fn left(&self) -> Vec<PathBuf> {
-        let mut said = String::new();
+        let mut said = Vec::new();
         let read = File::open(&self.path).and_then(|mut file| {
             file.try_lock()?;
-            file.read_to_string(&mut said)
+            file.read_to_end(&mut said)
         });
         if read.is_err() {
             return Vec::new();
         }
-        said.lines().map(PathBuf::from).collect()
+        // A hideGit before this one wrote lines.
+        let end = if said.contains(&END) { END } else { b'\n' };
+        let all = said.split(|byte| *byte == end);
+        all.filter(|one| !one.is_empty()).map(path_of).collect()
     }
 
     /// `opening` is what is being opened now. Never fatal: it is a precaution.
@@ -75,7 +92,8 @@ impl Mark {
             file.set_len(0)?;
             file.rewind()?;
             for path in opening {
-                writeln!(file, "{}", path.display())?;
+                file.write_all(path.as_os_str().as_encoded_bytes())?;
+                file.write_all(&[END])?;
             }
         }
         Ok(())
@@ -114,6 +132,23 @@ mod tests {
         open.say(&[]);
         drop(open);
         assert!(of().left().is_empty(), "they opened");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_of_any_name_is_known_again() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let folder = tempfile::tempdir().unwrap();
+        let of = || Mark::in_folder(folder.path());
+        let paths = [&b"/two\nlines"[..], b"/not \xff text"];
+        let paths = paths.map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)));
+        let mut open = of();
+        open.say(&paths);
+        drop(open);
+        assert_eq!(of().left(), paths);
+
+        fs::write(folder.path().join("being-opened.txt"), "/one\n/two\n").unwrap();
+        assert_eq!(of().left(), ["/one", "/two"].map(PathBuf::from));
     }
 
     #[test]

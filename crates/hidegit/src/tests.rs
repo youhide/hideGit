@@ -1,6 +1,7 @@
 //! What reaches the two files hideGit writes, and what it starts with.
 
 use hidegit_app::updates::UpdateMessage;
+use hidegit_forge::ForkShows;
 use hidegit_forge::update::Update;
 use hidegit_ui::model::Keeper as _;
 
@@ -72,6 +73,27 @@ fn less_motion_is_kept() {
     assert!(!bench.config().window.reduce_motion);
     bench.send(Message::ReduceMotionToggled);
     assert!(bench.config().window.reduce_motion);
+}
+
+#[test]
+fn whose_pull_requests_a_fork_shows_is_kept() {
+    let mut bench = bench();
+    let fork = hidegit_forge::RepoRef {
+        host: "github.com".to_owned(),
+        owner: "ana".to_owned(),
+        name: "api.js".to_owned(),
+    };
+    bench.app.app.forks.choose(&fork, ForkShows::Own);
+    bench.send(Message::ReduceMotionToggled);
+    let file = || std::fs::read_to_string(bench.dir.path().join("config.toml")).unwrap();
+    assert!(
+        file().contains("[pull_requests.forks]\n\"ana/api.js\" = \"own\""),
+        "{}",
+        file()
+    );
+    assert!(!file().contains("[pull_requests]"), "{}", file());
+    let forks = bench.config().pull_requests.forks;
+    assert_eq!(forks.shows(&fork, Some("ana"), true), ForkShows::Own);
 }
 
 #[test]
@@ -155,7 +177,13 @@ fn every_path_on_the_command_line_is_opened_and_an_option_answers_instead() {
     let Arguments::Run(paths) = parse("one ../two") else {
         panic!("two paths are not a question");
     };
-    assert_eq!(paths, [PathBuf::from("one"), PathBuf::from("../two")]);
+    // Neither is there, and on Windows they are from the root on all the same.
+    let full = |path| hidegit_core::watch::full(Path::new(path));
+    assert_eq!(paths, [full("one"), full("../two")]);
+    let Arguments::Run(here) = parse(".") else {
+        panic!("a path is not a question");
+    };
+    assert!(here[0].is_absolute(), "{here:?}");
 
     for (line, answer) in [
         ("one --version", env!("CARGO_PKG_VERSION")),
@@ -242,6 +270,19 @@ fn a_workspace_taken_off_the_list_stays_off_it() {
     assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
 }
 
+/// None of the others were written, and neither was anything else in the file.
+#[cfg(unix)]
+#[test]
+fn a_repository_with_a_name_that_is_no_text_keeps_no_other_from_the_list() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut bench = bench();
+    let odd = std::ffi::OsStr::from_bytes(b"/work/\xff").into();
+    bench.app.app.recents = [odd, "/notes".into()].into();
+    bench.keeper.persist(&bench.app.app);
+    let recents = bench.state().recents.into_iter().map(|recent| recent.path);
+    assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
+}
+
 /// Without it Windows opens a terminal behind the window. A build of the tests is not one
 /// that has it, so what is written is what can be asked.
 #[test]
@@ -249,4 +290,14 @@ fn it_is_a_program_with_windows_on_windows() {
     let windowed =
         r#"#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]"#;
     assert!(include_str!("main.rs").contains(windowed));
+}
+
+#[test]
+fn a_repository_that_is_named_from_here_is_opened_by_its_whole_path() {
+    let given = [".", "src"].map(str::to_owned);
+    let Arguments::Run(paths) = parse_arguments(given.into_iter()) else {
+        panic!("there is something to open");
+    };
+    let here = hidegit_core::watch::full(&std::env::current_dir().unwrap());
+    assert_eq!(paths, [here.clone(), here.join("src")]);
 }

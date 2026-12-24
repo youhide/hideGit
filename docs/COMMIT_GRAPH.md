@@ -255,8 +255,12 @@ working.
 
 Topological order is also why paging cannot be made cheaper by walking less: where a commit sits
 depends on the whole graph, so the first page cannot be ordered without walking all of it. The cost
-is real, it is paid once per invalidation, and it is the repository-open latency above rather than a
-per-page one.
+is real, it is paid once each time a branch or a tag is at another commit, and it is the
+repository-open latency above rather than a per-page one.
+
+**What is on screen stays there while the history is read again.** The new reading is kept beside the
+old one, and takes its place once it has the row that somebody is at. A page that was asked for by a
+reading that was given up is left out.
 
 **What a frame costs** is measured by an example, which scrolls 100,000 commits from
 end to end in both forms:
@@ -292,8 +296,8 @@ Strategies:
    a single full build. Nothing is missing in the meantime — checkpoints are a hint, and a window
    laid out without them costs the 23.9 ms in the table above.
 4. **Layout off the UI thread.** Like all `gix` work — `Task::perform`, results back as a `Message`.
-5. **Cache the geometry, not the pixels.** `GraphLayout` for the current window is retained;
-   redraws that do not move the viewport reuse it.
+5. **The layout is not kept.** It is worked out for every frame. From a checkpoint that takes
+   microseconds, which is less than knowing when a kept one is stale would be worth.
 
 **Benchmarks run in CI, and what they gate is a ratio rather than a time.** `--quick` on every pull
 request, the full suite on `main` and once a week, with the results kept as an artifact.

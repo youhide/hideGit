@@ -115,7 +115,7 @@ fn stretch(state: &mut Hidegit) {
             let folder = "crates/a_folder_with_a_long_name/generated/for_the_platform";
             *path = Path::new(folder).join(path.as_path());
         };
-        let status = &mut repo.status;
+        let status = &mut *repo.status;
         let changes = status.staged.iter_mut().chain(&mut status.unstaged);
         changes.for_each(|change| longer(&mut change.path));
         status.untracked.iter_mut().for_each(longer);

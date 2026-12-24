@@ -21,7 +21,7 @@ and re-litigated every six months.
 | [0010](./0010-gpui-for-the-ui.md) | GPUI for the interface, and the identity hideGit's siblings share | Accepted |
 | [0011](./0011-a-git-of-our-own-in-reserve.md) | A Git of our own, in reserve on macOS and Windows | Accepted |
 | [0012](./0012-menus-drawn-by-gpui.md) | The same menus on every platform, through GPUI | Accepted |
-| [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted |
+| [0013](./0013-ask-what-git-would-ask.md) | Ask what Git and ssh would ask in a terminal | Accepted, amended by 0019 |
 | [0014](./0014-mit-or-apache-license.md) | License under MIT or Apache-2.0, like the rest of the family | Accepted |
 | [0015](./0015-hidegit-replaces-itself.md) | hideGit replaces itself, when its user says so | Accepted |
 | [0016](./0016-workspaces-are-found.md) | A workspace is found, not declared, and its members are summed up | Accepted |
@@ -71,3 +71,4 @@ in particular is expected to be superseded — but it should be reversed deliber
 passing.
 | [0017](./0017-a-list-of-repositories-when-asked.md) | A list of a workspace's repositories, when somebody asks for one | Accepted |
 | [0018](./0018-one-task-in-several-repositories.md) | One task in several repositories is several commits | Accepted |
+| [0019](./0019-a-named-pipe-asks-on-windows.md) | A named pipe asks on Windows | Accepted |

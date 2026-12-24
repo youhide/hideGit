@@ -111,6 +111,11 @@ impl Detail {
         self.model.read(cx).state().app.active_repo()
     }
 
+    /// What has the keyboard while lines of the open file are taken with it.
+    pub(crate) fn lines(&self, cx: &App) -> Option<FocusHandle> {
+        self.diff.read(cx).takes_lines()
+    }
+
     fn send(&self, message: RepoMessage, window: &mut Window, cx: &mut App) {
         self.model.update(cx, |model, cx| {
             if let Some(index) = model.state().app.active {
@@ -426,7 +431,7 @@ impl Detail {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let text = &state.text;
-        let width = f32::from(window.viewport_size().width);
+        let width = f32::from(crate::chrome::inside(window).width);
         let lines = self.files.len();
         let files = self.files.iter();
         let shown = files.filter(|line| matches!(line, Line::File(_))).count();
@@ -523,7 +528,7 @@ impl Detail {
                             let message = if event.click_count == 2 {
                                 LayoutMessage::Reset(Split::Files)
                             } else {
-                                let width = f32::from(window.viewport_size().width);
+                                let width = f32::from(crate::chrome::inside(window).width);
                                 LayoutMessage::Grabbed(Split::Files, width)
                             };
                             model.update(cx, |model, cx| {
@@ -593,7 +598,7 @@ impl Render for Detail {
             }
             DetailPane::Failed(error) => base.child(failure(error, theme)),
             DetailPane::PullRequest(_) => base.child(self.pull_request.clone()),
-            DetailPane::Empty => base,
+            DetailPane::Empty => base.child(said(text.get("detail.empty").to_owned(), theme)),
         }
     }
 }

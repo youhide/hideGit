@@ -26,6 +26,7 @@ use crate::components::{
 use crate::icons::{Icon, icon};
 use crate::keys::Press;
 use crate::menu::Menu;
+use crate::motion;
 use crate::scroll;
 use crate::text_field::{self, TextField, TextFieldEvent};
 use crate::theme::ActiveTheme;
@@ -178,9 +179,13 @@ pub struct List {
     name: SharedString,
     /// What to say when there is nothing in it.
     empty: SharedString,
+    /// Whether that is because it is still being read.
+    waits: bool,
     rows: Vec<Row>,
     /// What to know before reading it.
     note: Option<SharedString>,
+    /// Whose it is, where there are two to choose from, and the way to the other.
+    whose: Option<(SharedString, Action)>,
     /// What can be done about this list, in place of the panel's own buttons.
     actions: Option<Vec<Action>>,
     /// The sections that fold to their heading, and whether each begins open.
@@ -206,8 +211,10 @@ impl List {
         Self {
             name: name.into(),
             empty: empty.into(),
+            waits: false,
             rows,
             note: None,
+            whose: None,
             actions: None,
             folds: BTreeMap::new(),
             menus: BTreeMap::new(),
@@ -237,6 +244,16 @@ impl List {
         self
     }
 
+    pub fn waits(mut self, waits: bool) -> Self {
+        self.waits = waits;
+        self
+    }
+
+    pub fn whose(mut self, whose: Option<(String, Action)>) -> Self {
+        self.whose = whose.map(|(said, other)| (said.into(), other));
+        self
+    }
+
     pub fn actions(mut self, actions: Vec<Action>) -> Self {
         self.actions = Some(actions);
         self
@@ -250,6 +267,7 @@ pub struct Action {
     icon: Icon,
     small: bool,
     stays: bool,
+    busy: bool,
     on_choose: OnChoose,
 }
 
@@ -270,6 +288,7 @@ impl Action {
             icon,
             small: false,
             stays: false,
+            busy: false,
             on_choose: Rc::new(on_choose),
         }
     }
@@ -277,6 +296,12 @@ impl Action {
     /// Only the icon, with the label where the pointer rests.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// While what it asked for is under way. It keeps the focus, and does nothing.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -1015,6 +1040,11 @@ impl Render for Picker {
             }
         });
 
+        let waits = self
+            .lists
+            .get(self.at)
+            .is_some_and(|list| list.waits && list.rows.is_empty());
+
         div()
             .id("picker")
             .debug_selector(|| "picker".into())
@@ -1076,6 +1106,32 @@ impl Render for Picker {
             .children(
                 self.lists
                     .get(self.at)
+                    .and_then(|list| list.whose.as_ref())
+                    .map(|(said, other)| {
+                        let choose = other.on_choose.clone();
+                        let button = Button::new("picker-whose-other", other.label.clone());
+                        div()
+                            .debug_selector(|| "picker-whose".into())
+                            .px_2()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme.muted)
+                            .child(div().min_w_0().reads("picker-whose", said.clone()))
+                            .child(
+                                button
+                                    .compact()
+                                    .quiet()
+                                    .on_click(move |_, window, cx| choose(window, cx)),
+                            )
+                    }),
+            )
+            .children(
+                self.lists
+                    .get(self.at)
                     .and_then(|list| list.note.clone())
                     .map(|note| {
                         div()
@@ -1120,6 +1176,11 @@ impl Render for Picker {
                         .py_4()
                         .text_color(theme.muted)
                         .text_center()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .children(waits.then(|| motion::spinner(px(14.), theme.accent)))
                         .children(nothing.map(|none| spoken("picker-none", none).announced())),
                 )
             })
@@ -1135,9 +1196,13 @@ impl Render for Picker {
                         .children(actions.iter().enumerate().map(|(i, action)| {
                             let this = this.clone();
                             let (what, stays) = (action.on_choose.clone(), action.stays);
+                            let busy = action.busy;
                             let choose =
                                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                                     let what = what.clone();
+                                    if busy {
+                                        return;
+                                    }
                                     if stays {
                                         return what(window, cx);
                                     }
@@ -1145,10 +1210,12 @@ impl Render for Picker {
                                 };
                             let (id, label) = (("picker-action", i), action.label.clone());
                             if action.small {
-                                let button = IconButton::new(id, action.icon, label);
+                                let button = IconButton::new(id, action.icon, label).busy(busy);
                                 return button.on_click(choose).into_any_element();
                             }
                             let button = Button::new(id, label).icon(action.icon).full_width();
+                            // Switched off it would lose the focus, and the panel with it.
+                            let button = button.busy(busy).disabled(false);
                             // By what each has to say, where equal shares would cut it.
                             div()
                                 .flex_auto()
@@ -1183,7 +1250,7 @@ pub(crate) fn dropped(
         .absolute()
         .child(
             deferred(anchored().position(point(px(0.), px(0.))).child(ground))
-                .with_priority(crate::layers::PRIORITY + 1),
+                .with_priority(crate::layers::PRIORITY + 3),
         )
-        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 2))
+        .child(deferred(panel.child(picker.clone())).with_priority(crate::layers::PRIORITY + 4))
 }

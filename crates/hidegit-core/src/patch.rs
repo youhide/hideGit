@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::error::GitError;
 use crate::model::{ChangeStatus, DiffLine, FileDiff, FileDiffContent, Hunk, LineKind, Modes};
 
 /// Which parts of a file's diff a patch should contain.
@@ -96,11 +97,14 @@ impl Selection {
 
 /// Builds the patch text for `file`, or `None` if there is nothing to apply.
 ///
+/// Refuses a diff that leaves something out, with [`GitError::AbridgedDiff`]. Its
+/// context is the text of one side and its line numbers skip what it does not say.
+///
 /// `None` covers a binary file, a file too large to diff, a file stored with
 /// Git LFS — whose hunks would be the pointer's three lines rather than the
 /// file's content — and a selection that resolves to no changed lines at all — in each case there is no patch to
 /// hand to `git apply`, and an empty one is an error rather than a no-op.
-pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<Vec<u8>> {
+pub fn serialize(file: &FileDiff, selection: &Selection) -> Result<Option<Vec<u8>>, GitError> {
     build(file, selection, Direction::Forward)
 }
 
@@ -110,7 +114,10 @@ pub fn serialize(file: &FileDiff, selection: &Selection) -> Option<Vec<u8>> {
 /// Not the same text. `git apply --reverse` looks for the *new* side of the
 /// patch, so it is what was left out of the selection on that side that has to
 /// be there as context.
-pub fn serialize_reverse(file: &FileDiff, selection: &Selection) -> Option<Vec<u8>> {
+pub fn serialize_reverse(
+    file: &FileDiff,
+    selection: &Selection,
+) -> Result<Option<Vec<u8>>, GitError> {
     build(file, selection, Direction::Reverse)
 }
 
@@ -120,12 +127,19 @@ enum Direction {
     Reverse,
 }
 
-fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option<Vec<u8>> {
+fn build(
+    file: &FileDiff,
+    selection: &Selection,
+    direction: Direction,
+) -> Result<Option<Vec<u8>>, GitError> {
+    if file.content.is_abridged() {
+        return Err(GitError::AbridgedDiff(file.path.clone()));
+    }
     let FileDiffContent::Text { hunks } = &file.content else {
-        return None;
+        return Ok(None);
     };
     if selection.is_empty() || !file.is_divisible() {
-        return None;
+        return Ok(None);
     }
 
     // How far the side being produced has drifted from the one the patch is
@@ -154,7 +168,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
     }
 
     if body.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     let mut patch = if stays_in_place(file, hunks, selection, direction) {
@@ -170,7 +184,7 @@ fn build(file: &FileDiff, selection: &Selection, direction: Direction) -> Option
         header(file)
     };
     patch.extend(body);
-    Some(patch)
+    Ok(Some(patch))
 }
 
 /// How many lines the side being produced gains over the one it is made from.
@@ -428,7 +442,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn serialize(file: &FileDiff, selection: &Selection) -> Option<String> {
-        super::serialize(file, selection).map(|patch| String::from_utf8(patch).unwrap())
+        let patch = super::serialize(file, selection).unwrap();
+        patch.map(|patch| String::from_utf8(patch).unwrap())
     }
 
     fn diff_line(kind: LineKind, text: &str) -> DiffLine {

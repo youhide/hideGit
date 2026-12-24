@@ -20,9 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::ask::Conversation;
-#[cfg(unix)]
-use crate::ask::Door;
+use crate::ask::{Conversation, Door};
 use crate::error::{GitError, Version, is_wrong_password};
 use crate::ops::{CancelToken, ProgressSink, ProgressUpdate};
 use crate::program::Program;
@@ -55,6 +53,9 @@ const INHERITED_VARS: &[&str] = &[
     "PATHEXT",
     "APPDATA",
     "LOCALAPPDATA",
+    // Where the `ssh` that Windows has looks for its settings. Without it, it ends and
+    // says nothing.
+    "PROGRAMDATA",
     // Temporary files.
     "TMPDIR",
     "TMP",
@@ -118,6 +119,22 @@ pub struct GitCommand {
     /// Variables set deliberately for this invocation, on top of the
     /// allowlist. Used for the `GIT_*` knobs a specific command needs.
     extra_env: Vec<(OsString, OsString)>,
+}
+
+/// The folder that `folder` is in, under the name it was given and under its own. Git goes
+/// by the second, which is another one after a link, or where Windows shortens a name.
+fn around(folder: &Path) -> Option<OsString> {
+    let own = folder.canonicalize().ok().map(|own| {
+        // Windows gives it in a form that Git does not know.
+        let known = own.to_str().filter(|_| cfg!(windows)).and_then(|own| {
+            let share = own.strip_prefix(r"\\?\UNC\").map(|at| format!(r"\\{at}"));
+            share.or_else(|| own.strip_prefix(r"\\?\").map(str::to_owned))
+        });
+        known.map_or(own, PathBuf::from)
+    });
+    let both = [Some(folder), own.as_deref()].into_iter().flatten();
+    let around = both.filter_map(Path::parent);
+    std::env::join_paths(around.filter(|at| at.is_absolute())).ok()
 }
 
 impl GitCommand {
@@ -273,6 +290,10 @@ impl GitCommand {
         env.push(("LANG".into(), "C".into()));
         if !self.takes_locks {
             env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
+        }
+        // A command is for the repository in that folder, and not for one around it.
+        if let Some(around) = self.cwd.as_deref().and_then(around) {
+            env.push(("GIT_CEILING_DIRECTORIES".into(), around));
         }
 
         env.extend(self.extra_env.iter().cloned());
@@ -573,7 +594,6 @@ impl GitCommand {
 }
 
 /// Runs `work` with what `git` needs in its environment to ask, and answers meanwhile.
-#[cfg(unix)]
 fn with_a_way_to_ask<T>(
     conversation: &Conversation,
     cancel: &CancelToken,
@@ -604,16 +624,6 @@ fn with_a_way_to_ask<T>(
         let _closing = Closing(door);
         work(asks.into())
     })
-}
-
-/// Nobody is asked there. ADR-0013 says why.
-#[cfg(not(unix))]
-fn with_a_way_to_ask<T>(
-    _: &Conversation,
-    _: &CancelToken,
-    work: impl FnOnce(Vec<(OsString, OsString)>) -> T,
-) -> T {
-    work(Vec::new())
 }
 
 /// How long `git` has to clean up after itself.

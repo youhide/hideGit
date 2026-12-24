@@ -261,6 +261,7 @@ mod tests {
     use super::*;
     use crate::app::Hidegit;
     use crate::fixtures::{app_with, change, conflicted, dirty};
+    use std::sync::Arc;
 
     fn status() -> WorktreeStatus {
         WorktreeStatus {
@@ -283,6 +284,31 @@ mod tests {
             .into_iter()
             .find(|file| file.path == Path::new(name))
             .unwrap()
+    }
+
+    /// It was put together four times for every message and every frame.
+    #[test]
+    fn the_list_of_files_is_only_put_together_when_it_may_be_another() {
+        let mut app = app_with(1);
+        let repo = &mut app.app.repos[0];
+        *repo.status = dirty();
+        *repo.areas = vec![PathBuf::from("src")];
+        let first = repo.changed_files();
+        let is_same = |repo: &OpenRepo| Arc::ptr_eq(&first, &repo.changed_files());
+        let _ = (Commit::of(repo), repo.touched(), repo.narrowed());
+        assert!(is_same(repo));
+
+        let path = first[0].path.clone();
+        let ticked = RepoMessage::Ticked(vec![path], false);
+        let _ = app.update(crate::Message::Repo(0, ticked));
+        let repo = &mut app.app.repos[0];
+        assert!(!is_same(repo));
+        assert_eq!(repo.changed_files()[0].staged, Staged::Nothing);
+        let counts = repo.changed_in_areas();
+        *repo.areas = Vec::new();
+        assert_ne!(repo.changed_in_areas(), counts);
+        *repo.status = WorktreeStatus::default();
+        assert!(repo.changed_files().is_empty());
     }
 
     #[test]
@@ -355,7 +381,7 @@ mod tests {
     /// A repository with `status` and a message ready to commit.
     fn ready(status: WorktreeStatus) -> Hidegit {
         let mut app = app_with(2);
-        app.app.repos[0].status = status;
+        *app.app.repos[0].status = status;
         app.app.repos[0].draft.subject = "fix: something".to_owned();
         app
     }

@@ -17,6 +17,7 @@ pub mod colour;
 pub mod commands;
 pub mod conflicts;
 pub mod contained;
+pub mod counted;
 pub mod diff;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
@@ -32,8 +33,11 @@ pub mod menus;
 pub mod message;
 pub mod next;
 pub mod preview;
+pub mod reflog;
+mod refreshed_history;
 pub mod running;
 pub mod shortcuts;
+pub mod shown_diffs;
 pub mod state;
 pub mod task;
 pub mod theme;
@@ -41,6 +45,8 @@ pub mod ticks;
 pub mod tools;
 pub mod updates;
 pub mod watcher;
+pub mod whitespace;
+pub mod working;
 pub mod workspaces;
 
 pub use app::Hidegit;

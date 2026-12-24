@@ -208,7 +208,7 @@ impl Hidegit {
         };
         let mut busy: Vec<PathBuf> = Vec::new();
         for repo in &self.app.repos {
-            if repo.pending.is_some() || repo.working.is_some() {
+            if repo.pending.is_some() || repo.is_writing() {
                 busy.push(repo.path.clone());
             }
         }

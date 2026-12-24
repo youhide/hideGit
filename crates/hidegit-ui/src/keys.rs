@@ -18,7 +18,6 @@ use hidegit_app::keyboard::Modifiers;
 use hidegit_app::keyboard::key::{Key, Named};
 use hidegit_app::keymap::Keymap;
 use hidegit_app::message::{LayoutMessage, RepoMessage};
-use hidegit_app::running::Running;
 use hidegit_app::shortcuts;
 
 use crate::menus;
@@ -145,10 +144,7 @@ pub fn shell(
     focus: &FocusHandle,
     step: impl Fn(i32, &mut Window, &mut App) -> bool + 'static,
     turn: impl Fn(Turn, &mut Window, &mut App) + 'static,
-    cx: &App,
 ) -> Stateful<Div> {
-    let follows_pointer = model.read(cx).state().running().contains(&Running::Pointer);
-
     let pressed = {
         let (model, focus) = (model.clone(), focus.clone());
         move |press: &Press, window: &mut Window, cx: &mut App| {
@@ -171,7 +167,7 @@ pub fn shell(
         .track_focus(focus)
         .on_action(pressed)
         .on_key_down(unbound)
-        .children(follows_pointer.then(|| pointer(model.clone())))
+        .child(pointer(model.clone()))
 }
 
 fn pressed(
@@ -252,20 +248,27 @@ fn unbound(model: &Entity<Model>, _event: &KeyDownEvent, window: &mut Window, cx
 /// Reports the pointer from wherever in the window it is.
 ///
 /// Heard by the window rather than by the divider: a fast drag leaves a divider a
-/// few pixels wide behind at once, and has to keep moving it.
+/// few pixels wide behind at once, and has to keep moving it. And always, not only
+/// while one is held: a tap lets go of it before the window is drawn again.
 fn pointer(model: Entity<Model>) -> impl gpui::IntoElement {
+    let is_held = |model: &Entity<Model>, cx: &App| model.read(cx).state().app.layout.is_dragging();
     let paint = move |_, (), window: &mut Window, _: &mut App| {
         window.on_mouse_event({
             let model = model.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase.capture() {
-                    let x = event.position.x.into();
-                    say(&model, LayoutMessage::Dragged(x), window, cx);
+                if phase.capture() && is_held(&model, cx) {
+                    let x = (event.position.x - crate::chrome::left(window)).into();
+                    // Let go of where the window could not hear it.
+                    let message = match event.pressed_button {
+                        Some(MouseButton::Left) => LayoutMessage::Dragged(x),
+                        _ => LayoutMessage::Released,
+                    };
+                    say(&model, message, window, cx);
                 }
             }
         });
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase.capture() && event.button == MouseButton::Left {
+            if phase.capture() && event.button == MouseButton::Left && is_held(&model, cx) {
                 say(&model, LayoutMessage::Released, window, cx);
             }
         });

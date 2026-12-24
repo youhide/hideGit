@@ -28,7 +28,15 @@ Publish your branch, then choose **New pull request…** under the list. Write a
 **Open**. It goes into the main branch of the repository.
 
 hideGit looks at the repository that `origin` is. If you push to a fork of it under another name, the pull request comes
-from there. If `origin` is itself your fork, the pull requests are those of the fork: open one for the project on GitHub.
+from there.
+
+If `origin` is your fork, you see the pull requests of the project it was forked from, and a new one goes there. Where
+the hideGit app is not installed on the project, GitHub may not let hideGit open it: then the page to do it opens in your
+browser with everything filled in. A fork that belongs to a team shows its own pull requests, unless there is a remote
+called `upstream` for the project.
+
+A line above the list says whose pull requests you see. **Show the fork's**, beside it, goes to those of the
+fork, and hideGit remembers it for this repository.
 
 ## Notifications
 

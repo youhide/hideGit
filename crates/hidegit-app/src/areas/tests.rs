@@ -27,8 +27,8 @@ fn status() -> WorktreeStatus {
 fn app() -> Hidegit {
     let mut app = app_with(1);
     let repo = &mut app.app.repos[0];
-    repo.areas = areas(&["api", "app", "docs"]);
-    repo.status = status();
+    *repo.areas = areas(&["api", "app", "docs"]);
+    *repo.status = status();
     app
 }
 
@@ -120,7 +120,7 @@ fn id(app: &Hidegit) -> u64 {
 #[test]
 fn stretches_add_up_and_a_late_one_of_another_area_is_dropped() {
     let mut app = app_with(200);
-    app.app.repos[0].areas = areas(&["api", "app"]);
+    *app.app.repos[0].areas = areas(&["api", "app"]);
     say(&mut app, RepoMessage::ViewportChanged(20));
     say(&mut app, RepoMessage::HistoryNarrowed(Some("api".into())));
     let old = id(&app);
@@ -159,7 +159,7 @@ fn stretches_add_up_and_a_late_one_of_another_area_is_dropped() {
 #[test]
 fn the_arrows_stay_in_the_area_and_a_commit_from_elsewhere_leaves_it() {
     let mut app = app_with(100);
-    app.app.repos[0].areas = areas(&["api", "app"]);
+    *app.app.repos[0].areas = areas(&["api", "app"]);
     say(&mut app, RepoMessage::HistoryNarrowed(Some("api".into())));
     let read = id(&app);
     say(
@@ -185,7 +185,7 @@ fn the_arrows_stay_in_the_area_and_a_commit_from_elsewhere_leaves_it() {
 #[test]
 fn it_is_read_again_in_place_and_left_when_the_area_is_gone() {
     let mut app = app_with(100);
-    app.app.repos[0].areas = areas(&["api", "app"]);
+    *app.app.repos[0].areas = areas(&["api", "app"]);
     say(&mut app, RepoMessage::HistoryNarrowed(Some("api".into())));
     let read = id(&app);
     say(
@@ -205,7 +205,7 @@ fn it_is_read_again_in_place_and_left_when_the_area_is_gone() {
     );
     assert_eq!(app.app.repos[0].listed().commits.len(), 60);
 
-    app.app.repos[0].areas = areas(&["app", "docs"]);
+    *app.app.repos[0].areas = areas(&["app", "docs"]);
     let _ = app.read_area_again(0);
     assert!(app.app.repos[0].below.is_none());
 }
@@ -215,7 +215,7 @@ fn what_is_selected_is_in_the_narrowed_list() {
     let all = commits(100);
     let narrowed = |selected: usize| {
         let mut app = app_with(100);
-        app.app.repos[0].areas = areas(&["api", "app"]);
+        *app.app.repos[0].areas = areas(&["api", "app"]);
         let select = Selection::Commit(all[selected].id);
         say(&mut app, RepoMessage::Selected(select));
         say(&mut app, RepoMessage::HistoryNarrowed(Some("api".into())));
@@ -261,7 +261,7 @@ fn what_is_selected_is_in_the_narrowed_list() {
 #[test]
 fn the_files_of_a_commit_begin_with_the_area_that_is_looked_at() {
     let mut app = app_with(10);
-    app.app.repos[0].areas = areas(&["api", "app"]);
+    *app.app.repos[0].areas = areas(&["api", "app"]);
     let commit = commits(1).remove(0);
     let changed = |path| change(path, ChangeStatus::Modified);
     let detail = CommitDetail {

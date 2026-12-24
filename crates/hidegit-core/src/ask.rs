@@ -3,12 +3,14 @@
 //! They start the program in `SSH_ASKPASS` for it. That is hideGit's own binary: with
 //! [`answer_git`] it hands the question to the hideGit that runs `git`, where a
 //! [`Conversation`] puts it to the person. Why it is built like this, and what was
-//! rejected, is in `docs/adr/0013-ask-what-git-would-ask.md`.
+//! rejected, is in `docs/adr/0013-ask-what-git-would-ask.md`, and for Windows in
+//! `docs/adr/0019-a-named-pipe-asks-on-windows.md`.
+
+mod door;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use zeroize::Zeroizing;
 
@@ -176,7 +178,6 @@ impl Conversation {
     }
 
     /// The answer to what `process` asks.
-    #[cfg_attr(not(unix), allow(dead_code, reason = "nothing listens there"))]
     fn answer(&self, prompt: &str, process: u32, waited_for: &dyn Fn() -> bool) -> Answer {
         let Some(mut question) = read(prompt) else {
             tracing::info!("answered a question with no, without asking");
@@ -245,277 +246,30 @@ fn read(prompt: &str) -> Option<Question> {
 /// No question is longer than this, and one that is must not fill the window.
 const LONGEST: usize = 2_000;
 
+/// Those that have no width, and those that turn the text around, can make it read like
+/// something else.
+pub(crate) fn is_unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
 /// `text` with nothing in it but what is seen.
 fn plain(text: &str) -> String {
     let mut out = String::new();
     for c in text.replace("\r\n", "\n").trim().chars().take(LONGEST) {
         match c {
             '\n' => out.push(c),
-            // Those that have no width, and those that turn the text around, can make
-            // it read like something else.
-            c if c.is_control()
-                || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-                    | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}') =>
-            {
-                out.extend(c.escape_unicode());
-            }
+            c if is_unseen(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }
     without_passwords(&out).into_owned()
 }
 
-static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
-
-/// Names the program that Git and `ssh` start to ask, which calls [`answer_git`]. Until
-/// then nobody is asked anything.
-///
-/// Also takes away what a hideGit that was killed in the middle of a question left.
-pub fn through(program: PathBuf) {
-    let is_first = PROGRAM.set(program).is_ok();
-    #[cfg(unix)]
-    if is_first {
-        // Not waited for: a folder for temporary files can have a great many.
-        std::thread::spawn(|| socket::sweep(&socket::parent()));
-    }
-    #[cfg(not(unix))]
-    let _ = is_first;
-}
-
-#[cfg(unix)]
-mod socket {
-    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-    use std::os::unix::fs::DirBuilderExt as _;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
-
-    use super::*;
-    use crate::ops::CancelToken;
-
-    const AT: &str = "HIDEGIT_ASK_AT";
-    const WITH: &str = "HIDEGIT_ASK_WITH";
-
-    /// Longer than any question, and short enough for whoever sends rubbish.
-    const MOST: u64 = 16 * 1024;
-    const SOON: Duration = Duration::from_secs(5);
-    const LOOK: Duration = Duration::from_millis(20);
-
-    const PREFIX: &str = "hidegit-";
-
-    /// Where the folders for questions are made.
-    pub(super) fn parent() -> PathBuf {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        runtime
-            .filter(|dir| dir.is_absolute() && dir.is_dir())
-            .unwrap_or_else(std::env::temp_dir)
-    }
-
-    /// Takes away the folders in `parent` that nobody answers in any more.
-    ///
-    /// They are this user's, because nobody else gets into them. One without a socket
-    /// is left: another hideGit may be about to put it there.
-    pub(super) fn sweep(parent: &Path) {
-        for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let digits = name.to_str().and_then(|name| name.strip_prefix(PREFIX));
-            let is_ours = digits.is_some_and(|digits| {
-                digits.len() == 16 && digits.bytes().all(|b| b.is_ascii_hexdigit())
-            });
-            if !is_ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let socket = entry.path().join("ask");
-            let gone = UnixStream::connect(&socket)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
-            if gone {
-                // Nothing else is ever in it, and if something is, it stays.
-                let _ = std::fs::remove_file(&socket);
-                let _ = std::fs::remove_dir(entry.path());
-            }
-        }
-    }
-
-    /// Where the questions of one command arrive. The folder goes with it.
-    pub(crate) struct Door {
-        folder: PathBuf,
-        listener: UnixListener,
-        secret: Zeroizing<String>,
-        closed: AtomicBool,
-    }
-
-    impl Door {
-        pub(crate) fn open() -> std::io::Result<Self> {
-            let name = random(8)?;
-            let folder = parent().join(format!("{PREFIX}{}", name.as_str()));
-            let secret = random(32)?;
-            // Fails if anything is there, so it is this user's and nobody else's.
-            std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
-            let made = UnixListener::bind(folder.join("ask"))
-                .and_then(|listener| listener.set_nonblocking(true).map(|()| listener));
-            match made {
-                Ok(listener) => Ok(Self {
-                    folder,
-                    listener,
-                    secret,
-                    closed: AtomicBool::new(false),
-                }),
-                Err(error) => {
-                    let _ = std::fs::remove_dir_all(&folder);
-                    Err(error)
-                }
-            }
-        }
-
-        /// What the command needs in its environment.
-        pub(crate) fn environment(&self) -> Option<[(&'static str, std::ffi::OsString); 3]> {
-            let program = PROGRAM.get()?;
-            Some([
-                ("SSH_ASKPASS", program.into()),
-                (AT, self.folder.join("ask").into()),
-                (WITH, self.secret.as_str().into()),
-            ])
-        }
-
-        /// Answers until [`Self::close`].
-        pub(crate) fn serve(&self, conversation: &Conversation, cancel: &CancelToken) {
-            while !self.closed.load(Ordering::Relaxed) {
-                match self.listener.accept() {
-                    Ok((stream, _)) => {
-                        if let Err(error) = self.hear(&stream, conversation, cancel) {
-                            tracing::warn!(%error, "a question was not answered");
-                        }
-                    }
-                    Err(_) => std::thread::sleep(LOOK),
-                }
-            }
-        }
-
-        pub(crate) fn close(&self) {
-            self.closed.store(true, Ordering::Relaxed);
-        }
-
-        fn hear(
-            &self,
-            stream: &UnixStream,
-            conversation: &Conversation,
-            cancel: &CancelToken,
-        ) -> std::io::Result<()> {
-            // On a Mac it is as the listener was.
-            stream.set_nonblocking(false)?;
-            stream.set_read_timeout(Some(SOON))?;
-            stream.set_write_timeout(Some(SOON))?;
-            let mut from = BufReader::new(stream.take(MOST));
-            let mut line = Zeroizing::new(String::new());
-            from.read_line(&mut line)?;
-            if !is_same(line.trim_end().as_bytes(), self.secret.as_bytes()) {
-                return Err(std::io::Error::other("whoever asked is not from here"));
-            }
-            line.clear();
-            from.read_line(&mut line)?;
-            let (process, length) = line.trim_end().split_once(' ').unwrap_or_default();
-            let bad = |_| std::io::Error::other("the question makes no sense");
-            let process = process.parse().map_err(bad)?;
-            let length = length.parse::<usize>().map_err(bad)?;
-            let mut prompt = vec![0; length.min(MOST as usize)];
-            from.read_exact(&mut prompt)?;
-
-            stream.set_nonblocking(true)?;
-            let waited_for = || {
-                // It has nothing more to say, so there is only the end to be read.
-                let there = !matches!((&*stream).read(&mut [0]), Ok(0));
-                there && !cancel.is_cancelled() && !self.closed.load(Ordering::Relaxed)
-            };
-            let prompt = String::from_utf8_lossy(&prompt);
-            let answer = conversation.answer(&prompt, process, &waited_for);
-            stream.set_nonblocking(false)?;
-            match answer {
-                Answer::Given(secret) => {
-                    let mut to = stream;
-                    to.write_all(b"+")?;
-                    to.write_all(secret.expose().as_bytes())
-                }
-                Answer::Cancelled => {
-                    cancel.cancel();
-                    Ok(())
-                }
-                Answer::TooLate => Ok(()),
-            }
-        }
-    }
-
-    impl Drop for Door {
-        fn drop(&mut self) {
-            if let Err(error) = std::fs::remove_dir_all(&self.folder) {
-                tracing::warn!(%error, "a folder for questions is left behind");
-            }
-        }
-    }
-
-    /// `bytes` random ones, as hexadecimal digits.
-    fn random(bytes: usize) -> std::io::Result<Zeroizing<String>> {
-        let mut raw = Zeroizing::new(vec![0; bytes]);
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut raw)?;
-        let digits = raw.iter().map(|byte| format!("{byte:02x}")).collect();
-        Ok(Zeroizing::new(digits))
-    }
-
-    /// Takes as long for a secret that is nearly right as for one that is all wrong.
-    fn is_same(a: &[u8], b: &[u8]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).fold(0, |odd, (a, b)| odd | (a ^ b)) == 0
-    }
-
-    pub(super) fn answer_git() -> Option<bool> {
-        let at = std::env::var_os(AT)?;
-        let secret = Zeroizing::new(std::env::var(WITH).ok()?);
-        let mut arguments = std::env::args_os().skip(1);
-        let prompt = arguments.next()?;
-        if arguments.next().is_some() {
-            return None;
-        }
-        // `ssh` says something this way too, and wants no answer.
-        if std::env::var_os("SSH_ASKPASS_PROMPT").is_some_and(|kind| kind == "none") {
-            return Some(true);
-        }
-        // Says nothing about what went wrong: what is printed is read as the answer.
-        Some(carry(Path::new(&at), &secret, &prompt.to_string_lossy()).unwrap_or_default())
-    }
-
-    /// Takes the question there and the answer back.
-    fn carry(at: &Path, secret: &str, prompt: &str) -> std::io::Result<bool> {
-        let mut stream = UnixStream::connect(at)?;
-        let asks = std::os::unix::process::parent_id();
-        let head = Zeroizing::new(format!("{secret}\n{asks} {}\n", prompt.len()));
-        stream.write_all(head.as_bytes())?;
-        stream.write_all(prompt.as_bytes())?;
-        // Room for any answer, so that no copy is left behind by growing.
-        let mut answer = Zeroizing::new(Vec::with_capacity(MOST as usize));
-        stream.take(MOST).read_to_end(&mut answer)?;
-        let Some((b'+', answer)) = answer.split_first() else {
-            return Ok(false);
-        };
-        let line = Zeroizing::new([answer, b"\n"].concat());
-        // Past the buffer of `Stdout`, which is not wiped.
-        let out = std::os::fd::AsFd::as_fd(&std::io::stdout()).try_clone_to_owned()?;
-        std::fs::File::from(out).write_all(&line)?;
-        Ok(true)
-    }
-}
-
-#[cfg(unix)]
-pub(crate) use socket::Door;
-
-/// Does the work of an askpass program, if this process was started as one. To be called
-/// before anything else. If there is something, the process has to end: `true` if it
-/// printed an answer, `false` for a failure.
-pub fn answer_git() -> Option<bool> {
-    #[cfg(unix)]
-    return socket::answer_git();
-    #[cfg(not(unix))]
-    None
-}
+pub(crate) use door::Door;
+pub use door::{answer_git, through};
 
 #[cfg(test)]
 mod tests {
@@ -545,29 +299,6 @@ mod tests {
         let fingerprint = "SHA256:abc/def+123".to_owned();
         let trust = Wanted::Trust { fingerprint };
         assert_eq!(wanted(&format!("{HOST}{YES}")), Some(trust));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn what_a_killed_hidegit_left_is_taken_away_and_nothing_else() {
-        use std::os::unix::net::UnixListener;
-        let parent = tempfile::tempdir().unwrap();
-        let folder = |name: &str| {
-            let folder = parent.path().join(name);
-            std::fs::create_dir(&folder).unwrap();
-            folder
-        };
-        let killed = folder("hidegit-0123456789abcdef");
-        drop(UnixListener::bind(killed.join("ask")).unwrap());
-        let alive = folder("hidegit-0123456789abcde0");
-        let _answers = UnixListener::bind(alive.join("ask")).unwrap();
-        let begun = folder("hidegit-0123456789abcde1");
-        let theirs = folder("hidegit-notes");
-        drop(UnixListener::bind(theirs.join("ask")).unwrap());
-
-        socket::sweep(parent.path());
-        assert!(!killed.exists());
-        assert!(alive.join("ask").exists() && begun.exists() && theirs.join("ask").exists());
     }
 
     #[test]

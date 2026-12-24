@@ -7,6 +7,7 @@
 //! `push` and because delegating gives hideGit credential helpers, hooks,
 //! submodules and LFS for free. See `docs/adr/0002-git-backend-hybrid.md`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,9 +18,10 @@ use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff,
-    Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind,
-    Stages, StashEntry, Stretch, Submodule, Uncommitted, Worktree, WorktreeStatus, both_names,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileChange,
+    FileDiff, Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides,
+    StageKind, Stages, StashEntry, Stretch, Submodule, Whitespace, Worktree, WorktreeStatus,
+    both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -53,9 +55,21 @@ pub struct HybridBackend {
     ///
     /// Computing topological order is the expensive part of drawing a graph and
     /// it does not change until the repository does, so it is computed once and
-    /// only the visible page is hydrated into full commits. Cleared by
-    /// [`GitBackend::invalidate`].
-    walks: Mutex<HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>>,
+    /// only the visible page is hydrated into full commits. After
+    /// [`GitBackend::invalidate`] it is only used again if it would begin at the same
+    /// commits.
+    walks: Mutex<HashMap<RevSpec, Walked>>,
+    /// How often the repository may have changed.
+    changes: AtomicUsize,
+}
+
+/// A traversal that is kept.
+#[derive(Debug, Clone)]
+struct Walked {
+    entries: Arc<Vec<gix_read::WalkEntry>>,
+    from: gix_read::Origins,
+    /// After which of the changes `from` was still so.
+    checked: usize,
 }
 
 /// `paths` in stretches that are no longer than `limit` bytes together, but for one that
@@ -102,7 +116,7 @@ impl HybridBackend {
     /// the thread that held it, and the worst a recovered entry can be is
     /// stale — which is precisely what [`GitBackend::invalidate`] already exists
     /// to clear.
-    fn walks(&self) -> MutexGuard<'_, HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>> {
+    fn walks(&self) -> MutexGuard<'_, HashMap<RevSpec, Walked>> {
         self.walks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -357,6 +371,36 @@ impl HybridBackend {
             .ok_or_else(|| GitError::RefNotFound("HEAD".to_owned()))
     }
 
+    /// The branch of that name, named so that it can be nothing else: in full, if there is
+    /// a tag of the same name. Otherwise as it is, because it ends up in the message of a merge.
+    fn branch_called<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        let repo = self.repo();
+        let has = |full: &str| matches!(repo.try_find_reference(full), Ok(Some(_)));
+        if name.starts_with("refs/") || !has(&format!("refs/tags/{name}")) {
+            return Cow::Borrowed(name);
+        }
+        let mut branches = ["heads", "remotes"]
+            .map(|of| format!("refs/{of}/{name}"))
+            .into_iter();
+        branches
+            .find(|full| has(full))
+            .map_or(Cow::Borrowed(name), Cow::Owned)
+    }
+
+    /// What Git writes for a merge of the branch `name`, of which `full` is the whole name.
+    fn merge_message(&self, name: &str, full: &str) -> Result<String, GitError> {
+        let kind = match full.starts_with("refs/remotes/") {
+            true => "remote-tracking branch",
+            false => "branch",
+        };
+        // As Git's own `FETCH_HEAD` has it.
+        let line = format!("{}\t\t{kind} '{name}' of .\n", self.commit_of(full)?);
+        let said = GitCommand::new("fmt-merge-msg")
+            .cwd(&self.workdir)
+            .run_with_stdin(Some(line.as_bytes()))?;
+        Ok(said.trimmed_stdout().to_owned())
+    }
+
     /// The commit a revision names, looking through an annotated tag.
     fn commit_of(&self, revision: &str) -> Result<ObjectId, GitError> {
         let found = GitCommand::new("rev-parse")
@@ -384,16 +428,14 @@ impl HybridBackend {
     /// exists when nothing is in progress, so a missing ref is a plain `None`
     /// rather than a failure.
     fn stopped_at(&self) -> Result<Option<ObjectId>, GitError> {
+        // Read as the files they are, which is all that they can be.
         for name in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
-            let found = GitCommand::new("rev-parse")
-                .arg("--verify")
-                .arg("--quiet")
-                .revisions([name])
-                .cwd(&self.workdir)
-                .run();
-            if let Ok(output) = found
-                && let Some(id) = ObjectId::from_hex(output.trimmed_stdout().trim())
-            {
+            let found = match std::fs::read_to_string(self.git_dir.join(name)) {
+                Ok(found) => found,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(id) = ObjectId::from_hex(found.trim()) {
                 return Ok(Some(id));
             }
         }
@@ -642,13 +684,30 @@ impl HybridBackend {
 
     /// Returns the memoised walk for `spec`, computing it if needed.
     fn walk(&self, spec: &RevSpec) -> Result<Arc<Vec<gix_read::WalkEntry>>, GitError> {
-        if let Some(cached) = self.walks().get(spec) {
-            return Ok(Arc::clone(cached));
+        // Looked at before anything is read: what changes from here on is not in it.
+        let checked = self.changes.load(Ordering::Acquire);
+        let kept = self.walks().get(spec).cloned();
+        if let Some(kept) = &kept
+            && kept.checked == checked
+        {
+            return Ok(Arc::clone(&kept.entries));
         }
 
-        let entries = Arc::new(gix_read::walk(&self.repo(), spec)?);
-
-        self.walks().insert(spec.clone(), Arc::clone(&entries));
+        let repo = self.repo();
+        let from = gix_read::origins(&repo, spec)?;
+        // Most of what changes a repository moves no branch: a fetch that brings nothing,
+        // a checkout, a stash. Or a branch comes and goes at a commit that others have
+        // too. Putting a hundred thousand commits in order takes a second.
+        let entries = match kept {
+            Some(kept) if from.find_what(&kept.from, &kept.entries) => kept.entries,
+            _ => Arc::new(gix_read::walk(&repo, &from)?),
+        };
+        let walked = Walked {
+            entries: Arc::clone(&entries),
+            from,
+            checked,
+        };
+        self.walks().insert(spec.clone(), walked);
 
         Ok(entries)
     }
@@ -665,12 +724,18 @@ impl GitBackend for HybridBackend {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| git_dir.clone());
 
+        // Git writes to the one that it finds where the files are, so that is this one or none.
+        if local.workdir().is_some() && !gix_read::is_of(&workdir, &git_dir) {
+            return Err(GitError::FilesElsewhere(path.to_path_buf()));
+        }
+
         Ok(Self {
             repo: RwLock::new(repo),
             workdir,
             git_dir,
             dropped: AtomicUsize::new(0),
             walks: Mutex::new(HashMap::new()),
+            changes: AtomicUsize::new(0),
         })
     }
 
@@ -722,16 +787,25 @@ impl GitBackend for HybridBackend {
         areas::below(&repo, &entries, folder, from)
     }
 
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {
-        gix_read::commit_detail(&self.repo(), id)
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError> {
+        gix_read::commit(&self.repo(), id)
     }
 
-    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
-        gix_read::diff(&self.repo(), target)
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError> {
+        gix_read::commit_with_diff(&self.repo(), id)
     }
 
-    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
-        gix_read::uncommitted(&self.repo())
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError> {
+        gix_read::diff(&self.repo(), target, whitespace)
+    }
+
+    fn diff_of(
+        &self,
+        target: &DiffTarget,
+        files: &[FileChange],
+        whitespace: Whitespace,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        gix_read::worktree_diff(&self.repo(), target, files, whitespace)
     }
 
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {
@@ -781,9 +855,12 @@ impl GitBackend for HybridBackend {
                 plan.checkouts.push(*id);
                 plan.hard = true;
             }
-            Incoming::Merge(from) => plan.merge(&repo, head, self.commit_of(from)?),
+            Incoming::Merge(from) => {
+                plan.merge(&repo, head, self.commit_of(&self.branch_called(from))?);
+            }
             Incoming::Rebase { onto, ordinary } => {
-                let (onto, Some(head)) = (self.commit_of(onto)?, head) else {
+                let onto = self.commit_of(&self.branch_called(onto))?;
+                let Some(head) = head else {
                     return Ok(Vec::new());
                 };
                 let own = gix_read::only_in(&repo, head, onto)?;
@@ -848,7 +925,8 @@ impl GitBackend for HybridBackend {
     }
 
     fn invalidate(&self) {
-        self.walks().clear();
+        // The one of everything is what is on screen. Others would only pile up.
+        self.walks().retain(|spec, _| *spec == RevSpec::All);
 
         // Reopened, not just cleared. gitoxide caches `.git/config` from the
         // moment a repository is opened, so a rename or a remote change would
@@ -868,6 +946,8 @@ impl GitBackend for HybridBackend {
                 );
             }
         }
+        // Last, so that nobody takes what the old handle says for what is so now.
+        self.changes.fetch_add(1, Ordering::Release);
     }
 
     // ---- write: git CLI ----------------------------------------------
@@ -1100,7 +1180,7 @@ impl GitBackend for HybridBackend {
             CheckoutTarget::TrackRemote { remote_ref, local } => GitCommand::new("switch")
                 .arg(format!("--create={local}"))
                 .arg("--track")
-                .operands([remote_ref]),
+                .operands([format!("refs/remotes/{remote_ref}")]),
         };
 
         // Local changes that would be overwritten make this fail, and Git's own
@@ -1392,7 +1472,7 @@ impl GitBackend for HybridBackend {
                 // A merge commit means it was integrated rather than
                 // fast-forwarded, and so does a new HEAD the old one is not an
                 // ancestor of — which is what a rebase produces.
-                let merged = gix_read::commit_detail(&repo, after)?.commit.is_merge();
+                let merged = gix_read::commit(&repo, after)?.is_merge();
                 if merged || !gix_read::is_ancestor(&repo, before, after)? {
                     Ok(PullOutcome::Integrated(after))
                 } else {
@@ -1603,7 +1683,13 @@ impl GitBackend for HybridBackend {
             FastForward::Only => command = command.arg("--ff-only"),
             FastForward::Never => command = command.arg("--no-ff"),
         }
-        if let Some(message) = &opts.message {
+        let branch = self.branch_called(from);
+        // Git would say the full name.
+        let own = match (&branch, &opts.message) {
+            (Cow::Owned(full), None) => Some(self.merge_message(from, full)?),
+            _ => None,
+        };
+        if let Some(message) = opts.message.as_ref().or(own.as_ref()) {
             // `--file=-` is not available on `git merge`, so the message is
             // attached to its option instead. One argv element either way, so a
             // message beginning with a dash stays a message.
@@ -1611,7 +1697,7 @@ impl GitBackend for HybridBackend {
         }
 
         let result = command
-            .operands([from])
+            .operands([branch.as_ref()])
             .cwd(&self.workdir)
             .takes_locks()
             .may_ask()
@@ -1654,6 +1740,7 @@ impl GitBackend for HybridBackend {
 
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError> {
         self.guard_index()?;
+        let onto = &*self.branch_called(onto);
 
         let squashed = match plan {
             RebasePlan::Ordinary => Vec::new(),
@@ -1732,12 +1819,16 @@ impl GitBackend for HybridBackend {
         self.with_stash(self.sequence_state()?, stash)
     }
 
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
-        gix_read::search(&self.repo(), query)
+    fn search(&self, query: &SearchQuery, cancel: &CancelToken) -> Result<SearchResults, GitError> {
+        if query.text.trim().is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let entries = self.walk(&RevSpec::All)?;
+        gix_read::search(&self.repo(), &entries, query, cancel)
     }
 
     fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {
-        gix_read::rebase_preview(&self.repo(), onto)
+        gix_read::rebase_preview(&self.repo(), &self.branch_called(onto))
     }
 
     fn cherry_pick(&self, ids: &[ObjectId]) -> Result<SequenceOutcome, GitError> {
@@ -2189,6 +2280,55 @@ error: failed to push some refs to '/tmp/remote'
 
         assert!(outcome.updated.is_empty());
         assert_eq!(outcome.rejected, vec!["main"]);
+    }
+
+    /// Putting the history in order takes a second when it is long, and that was done again
+    /// after a checkout and after a fetch that brought nothing.
+    #[test]
+    fn the_order_of_history_is_kept_while_it_begins_at_the_same_commits() {
+        let repo = crate::fixture::fixture()
+            .commit("A")
+            .commit("B")
+            .commit("C")
+            .branch("side")
+            .build();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            let done = git.args(args).current_dir(repo.path()).output().unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        let backend = repo.backend();
+        let walk = || {
+            backend.invalidate();
+            backend.walk(&RevSpec::All).unwrap()
+        };
+        let first = walk();
+        git(&["switch", "-q", "side"]);
+        assert!(Arc::ptr_eq(&first, &walk()));
+        git(&["tag", "here"]);
+        assert!(Arc::ptr_eq(&first, &walk()), "it is at the same commit");
+        git(&["branch", "old", "HEAD~2"]);
+        assert!(Arc::ptr_eq(&first, &walk()), "others have that one too");
+        git(&["branch", "-D", "old"]);
+        assert!(Arc::ptr_eq(&first, &walk()));
+
+        let named = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "D"];
+        git(&[&named[..], &commit].concat());
+        let second = walk();
+        assert_eq!(second.len(), 4);
+        // It is in no branch any more.
+        git(&["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(walk().len(), 3);
+        git(&["reset", "-q", "--hard", &second[0].id.to_hex()]);
+        assert_eq!(walk().len(), 4);
+
+        // The tips are the same with this, and what is behind them is not.
+        let id = repo.id("B").to_hex();
+        std::fs::write(repo.path().join(".git/shallow"), format!("{id}\n")).unwrap();
+        assert_eq!(walk().len(), 3);
+        std::fs::remove_file(repo.path().join(".git/shallow")).unwrap();
+        assert_eq!(walk().len(), 4);
     }
 
     #[test]

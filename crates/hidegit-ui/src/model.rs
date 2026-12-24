@@ -386,7 +386,8 @@ impl Model {
 }
 
 fn placement(window: &Window, cx: &gpui::App) -> Placement {
-    // Of a window that fills the screen, where it goes back to.
+    // Of a window that fills the screen, where it goes back to. With the shadow, where
+    // the window draws it, which is part of its size when it is opened again.
     let bounds = window.window_bounds().get_bounds();
     let display = window.display(cx).and_then(|display| display.uuid().ok());
     Placement {
@@ -435,8 +436,6 @@ impl Live {
                     tokio::time::sleep(hidegit_forge::update::INTERVAL).await;
                 }
             })),
-            // The window's to report, not a job: see `keys::shell`.
-            Running::Pointer => None,
         }
     }
 }

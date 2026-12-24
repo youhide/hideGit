@@ -30,6 +30,14 @@ Two unrelated changes in one file can be two commits:
 
 - **Some lines:** take the tick from those that should wait. Drag down the margin to do several at once.
 - **A block of changes:** the checkbox above it is for all of its lines.
+- **With the keyboard:** press `Enter` to go into the diff, `↑` and `↓` to go from line to line, and `Space` to tick one
+  or leave it out. Hold `Shift` to do the same to the next lines. `Esc` goes back to the files.
+
+To see what really changed in a file that was only indented again, press `⋯` above the diff and choose
+**Hide changes of whitespace**. While some are hidden you cannot tick single lines of that file.
+
+A `⇄` that is not in your editor stands for a character that you cannot see, and that has the text after it shown in
+another order. Look twice at a line with one.
 
 ## If you use `git add` too
 

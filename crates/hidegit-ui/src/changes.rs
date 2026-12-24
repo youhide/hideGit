@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _, HighlightStyle,
@@ -15,6 +16,7 @@ use hidegit_app::changes::{ChangedFile, Commit, Staged, What, is_folder, staged_
 use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::{CHANGES_FILTER_ID, COMPOSER_FIELD_IDS, DetailPane, OpenRepo};
+use hidegit_app::working::Kind;
 use hidegit_core::IgnoreRule;
 use hidegit_core::model::{ChangeStatus, Discarded};
 
@@ -36,6 +38,9 @@ const ROW: f32 = 28.;
 /// Three whole lines of 23 with what is around them, or it would cut one in half.
 const DESCRIPTION: f32 = 80.;
 
+/// The words of the filter, the one area, and the number of the areas.
+type Narrowed = (String, Option<PathBuf>, u64);
+
 pub struct Changes {
     model: Entity<Model>,
     filter: Entity<TextField>,
@@ -45,6 +50,8 @@ pub struct Changes {
     files: Vec<ChangedFile>,
     /// Them as they are drawn, below headings where there are areas.
     lines: Vec<Line>,
+    /// What `files` and `lines` were made of.
+    listed: Option<(Arc<[ChangedFile]>, Narrowed)>,
     areas: Entity<Areas>,
     /// How many there are without it.
     count: usize,
@@ -107,6 +114,7 @@ impl Changes {
             body,
             files: Vec::new(),
             lines: Vec::new(),
+            listed: None,
             areas,
             count: 0,
             scroll: UniformListScrollHandle::new(),
@@ -130,21 +138,36 @@ impl Changes {
         let Some(repo) = self.repo(cx) else {
             self.files.clear();
             self.lines.clear();
+            self.listed = None;
             self.count = 0;
             return;
         };
         let (subject, body) = (repo.draft.subject.clone(), repo.draft.body.clone());
-        let mut files = repo.changed_files();
-        self.count = files.len();
+        let files = repo.changed_files();
         let area = repo.narrowed();
-        files.retain(|file| {
-            let path = file.path.to_string_lossy().to_lowercase();
-            let is_in = area.is_none_or(|area| area_of(&repo.areas, &file.path) == Some(area));
-            is_in && words.split_whitespace().all(|word| path.contains(word))
-        });
-        // The button names the one that is left.
-        let headed = if area.is_some() { &[][..] } else { &repo.areas };
-        (self.files, self.lines) = by_area(files, headed);
+        let now = (words, area.map(Path::to_path_buf), repo.areas.number());
+        // Told of everything that happens, and most of it is not about the files.
+        let is_same = self
+            .listed
+            .as_ref()
+            .is_some_and(|(listed, how)| Arc::ptr_eq(listed, &files) && *how == now);
+        if !is_same {
+            self.count = files.len();
+            let words: Vec<_> = now.0.split_whitespace().collect();
+            let is_shown = |file: &&ChangedFile| {
+                let is_in = area.is_none_or(|area| area_of(&repo.areas, &file.path) == Some(area));
+                is_in
+                    && (words.is_empty() || {
+                        let path = file.path.to_string_lossy().to_lowercase();
+                        words.iter().all(|word| path.contains(word))
+                    })
+            };
+            let shown = files.iter().filter(is_shown).cloned().collect();
+            // The button names the one that is left.
+            let headed = if area.is_some() { &[][..] } else { &repo.areas };
+            (self.files, self.lines) = by_area(shown, headed);
+            self.listed = Some((files, now));
+        }
         self.subject
             .update(cx, |field, cx| field.set_text(&subject, cx));
         self.body.update(cx, |field, cx| field.set_text(&body, cx));
@@ -719,6 +742,12 @@ impl Changes {
             None
         };
 
+        let is_committing = repo.working().is_some_and(|work| work.kind == Kind::Commit);
+        let said = match is_committing {
+            true => text.get("operation.commit").to_owned(),
+            false => commit.label(text),
+        };
+
         // Often meant, and often not. It is for the person to know.
         let touched = repo.touched();
         let touched = (touched.len() > 1).then(|| {
@@ -781,10 +810,11 @@ impl Changes {
                     .reads("commit-blocked", text.get(key).to_owned())
             }))
             .child(
-                Button::new("commit", commit.label(text))
+                Button::new("commit", said)
                     .primary()
                     .full_width()
                     .disabled(!ready)
+                    .busy(is_committing)
                     .on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| this.commit(window, cx));
                     }),

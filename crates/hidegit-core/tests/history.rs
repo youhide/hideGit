@@ -12,8 +12,8 @@ use hidegit_core::error::GitError;
 use hidegit_core::fixture::fixture;
 use hidegit_core::model::{ObjectId, RepoState};
 use hidegit_core::ops::{
-    CommitOpts, FastForward, MergeOpts, MergeOutcome, RebaseAction, RebasePlan, RebaseStep,
-    ResetMode, SearchField, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
+    CancelToken, CommitOpts, FastForward, MergeOpts, MergeOutcome, RebaseAction, RebasePlan,
+    RebaseStep, ResetMode, SearchField, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
 };
 use hidegit_core::process::GitCommand;
 use hidegit_core::reword::{self, Messages};
@@ -373,7 +373,7 @@ fn only_the_last_commit_is_undone_and_never_the_first() {
         .build();
     let backend = repo.backend();
     let last = backend.head().unwrap().target().unwrap();
-    let first = backend.commit(last).unwrap().commit.parents[0];
+    let first = backend.commit(last).unwrap().parents[0];
 
     assert!(matches!(
         backend.undo_commit(first),
@@ -656,6 +656,45 @@ fn the_reflog_honours_its_limit_and_is_newest_first() {
     assert_eq!(limited[0], all[0], "the limit takes from the newest end");
     assert_eq!(limited[1], all[1]);
     assert_eq!(limited[0].new_id, head_of(repo.path()));
+}
+
+#[test]
+fn the_reflog_knows_what_no_branch_leads_to() {
+    let repo = fixture()
+        .commit("one")
+        .commit("two")
+        .commit("three")
+        .build();
+    let backend = repo.backend();
+    let lost = head_of(repo.path());
+    let to = StartPoint::Ref("HEAD~2".to_owned());
+    backend.reset(&to, ResetMode::Hard).expect("resets");
+
+    let read = || {
+        let log = backend.reflog("HEAD", 100).expect("the reflog reads");
+        let of = |entry: &hidegit_core::model::ReflogEntry| {
+            let summary = entry.summary.clone().expect("it is still there");
+            (summary, entry.is_lost)
+        };
+        log.iter().map(of).collect::<Vec<_>>()
+    };
+    let said = |rows: &[(&str, bool)]| {
+        let rows = rows.iter().map(|(name, lost)| ((*name).to_owned(), *lost));
+        rows.collect::<Vec<_>>()
+    };
+    let one = [
+        ("one", false),
+        ("three", true),
+        ("two", true),
+        ("one", false),
+    ];
+    assert_eq!(read(), said(&one), "both that the reset left behind");
+
+    // A branch there leads to both of them again.
+    let branch = backend.create_branch("found", &StartPoint::Commit(lost));
+    branch.expect("a branch can be made there");
+    backend.invalidate();
+    assert!(read().iter().all(|(_, is_lost)| !is_lost));
 }
 
 #[test]
@@ -1657,7 +1696,7 @@ fn search_finds_a_commit_by_its_summary_and_says_why() {
 
     let found = repo
         .backend()
-        .search(&query("parser", 50))
+        .search(&query("parser", 50), &CancelToken::new())
         .expect("the search runs");
 
     assert_eq!(
@@ -1682,12 +1721,14 @@ fn search_matches_the_author_and_the_hash_too() {
     let head = head_of(repo.path());
 
     // The fixture commits as "hideGit Fixture".
-    let by_author = backend.search(&query("fixture", 10)).expect("it runs");
+    let by_author = backend
+        .search(&query("fixture", 10), &CancelToken::new())
+        .expect("it runs");
     assert_eq!(by_author.hits.len(), 1);
     assert_eq!(by_author.hits[0].field, SearchField::Author);
 
     let by_hash = backend
-        .search(&query(&head.to_hex()[..7], 10))
+        .search(&query(&head.to_hex()[..7], 10), &CancelToken::new())
         .expect("it runs");
     assert_eq!(by_hash.hits.len(), 1);
     assert_eq!(by_hash.hits[0].field, SearchField::Hash);
@@ -1704,7 +1745,7 @@ fn a_hash_matches_as_a_prefix_rather_than_anywhere_in_the_id() {
     let middle = &head.to_hex()[10..17];
     let found = repo
         .backend()
-        .search(&query(middle, 10))
+        .search(&query(middle, 10), &CancelToken::new())
         .expect("the search runs");
 
     assert!(
@@ -1723,14 +1764,14 @@ fn search_says_when_it_stopped_at_the_limit() {
 
     let all = repo
         .backend()
-        .search(&query("match", 50))
+        .search(&query("match", 50), &CancelToken::new())
         .expect("the search runs");
     assert_eq!(all.hits.len(), 3);
     assert!(!all.truncated, "it reached the end of history");
 
     let capped = repo
         .backend()
-        .search(&query("match", 2))
+        .search(&query("match", 2), &CancelToken::new())
         .expect("the search runs");
     assert_eq!(capped.hits.len(), 2);
     assert!(
@@ -1748,7 +1789,7 @@ fn an_empty_query_finds_nothing_rather_than_everything() {
 
     assert!(
         repo.backend()
-            .search(&query("   ", 50))
+            .search(&query("   ", 50), &CancelToken::new())
             .expect("the search runs")
             .hits
             .is_empty()
@@ -1760,8 +1801,22 @@ fn search_ignores_case_in_both_directions() {
     let repo = fixture().commit("Fix the Parser").build();
     let backend = repo.backend();
 
-    assert_eq!(backend.search(&query("parser", 10)).unwrap().hits.len(), 1);
-    assert_eq!(backend.search(&query("FIX", 10)).unwrap().hits.len(), 1);
+    assert_eq!(
+        backend
+            .search(&query("parser", 10), &CancelToken::new())
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+    assert_eq!(
+        backend
+            .search(&query("FIX", 10), &CancelToken::new())
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
 }
 
 // ---- autosquash ----------------------------------------------------------
@@ -1844,4 +1899,14 @@ fn autosquash_with_nothing_to_squash_is_an_ordinary_replay() {
             .collect::<Vec<_>>(),
         vec!["C", "B"]
     );
+}
+
+#[test]
+fn a_search_that_is_not_wanted_any_more_stops() {
+    let repo = fixture().commit("a").build();
+    let backend = repo.backend();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = backend.search(&query("a", 10), &cancel);
+    assert!(matches!(stopped, Err(GitError::Cancelled { .. })));
 }

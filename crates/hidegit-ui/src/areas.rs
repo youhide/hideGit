@@ -5,8 +5,7 @@ use gpui::{
     IntoElement, Pixels, Render, Role, SharedString, Subscription, Window, canvas, div, prelude::*,
     px,
 };
-use hidegit_app::areas::{area_of, shown};
-use hidegit_app::changes::ChangedFile;
+use hidegit_app::areas::shown;
 use hidegit_app::message::{Message, RepoMessage};
 use hidegit_app::state::OpenRepo;
 
@@ -55,21 +54,20 @@ impl Areas {
             Of::History => RepoMessage::HistoryNarrowed(area),
         };
         let sends = |area| sends(&self.model, Message::Repo(index, choose(area)));
-        let files = match self.of {
-            Of::Changes => repo.changed_files(),
+        let changed = match self.of {
+            Of::Changes => repo.changed_in_areas(),
             Of::History => Vec::new(),
         };
         let all = Row::new(Icon::Rows, text.get("areas.all").to_owned(), sends(None));
         let mut rows = vec![all.current(now.is_none())];
-        for area in &repo.areas {
+        for (place, area) in repo.areas.iter().enumerate() {
             let row = Row::new(Icon::Folder, shown(area), sends(Some(area.clone())));
             let row = row.current(now == Some(area.as_path()));
             if self.of == Of::History {
                 rows.push(row);
                 continue;
             }
-            let own = |file: &&ChangedFile| area_of(&repo.areas, &file.path) == Some(area);
-            let count = files.iter().filter(own).count();
+            let count = changed[place];
             if count > 0 {
                 let count = text
                     .plural(count, "workspace.files.one", "workspace.files.other")

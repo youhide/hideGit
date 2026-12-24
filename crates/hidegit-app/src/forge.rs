@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use hidegit_core::model::Remote;
 use hidegit_forge::{
-    AuthFlow, DeviceCode, Forge, ForgeError, GitHub, Identity, Keychain, NewPullRequest,
-    PullRequestDetail, RepoRef, SecretString, WebTarget,
+    AuthFlow, DeviceCode, Forge, ForgeError, ForkPrefs, ForkShows, GitHub, Identity, Keychain,
+    NewPullRequest, Project, PullRequestDetail, RepoRef, SecretString, WebTarget,
 };
 
 use crate::message::{Message, PrsLoad, RepoMessage, UiError};
@@ -61,13 +61,9 @@ pub fn device_flow(client: Arc<GitHub>) -> Task<Message> {
 }
 
 /// Signs in with a pasted personal access token.
-pub fn with_token(client: Arc<GitHub>, token: String) -> Task<Message> {
+pub fn with_token(client: Arc<GitHub>, token: SecretString) -> Task<Message> {
     Task::perform(
-        async move {
-            client
-                .authenticate(AuthFlow::Token(SecretString::new(token)))
-                .await
-        },
+        async move { client.authenticate(AuthFlow::Token(token)).await },
         |result| Message::ForgeConnected(Box::new(result.map_err(UiError::from))),
     )
 }
@@ -80,10 +76,20 @@ pub fn sign_out(client: Arc<GitHub>) -> Task<Message> {
     })
 }
 
-/// One poll for one repository.
-pub fn poll(client: Arc<GitHub>, index: usize, repo: RepoRef, number: u64) -> Task<Message> {
+/// One poll for one repository. What it was forked from is asked for before the first one,
+/// with `asks` being the repository: that decides whose pull requests to poll.
+pub fn poll(
+    client: Arc<GitHub>,
+    index: usize,
+    asks: Option<RepoRef>,
+    repo: RepoRef,
+    number: u64,
+) -> Task<Message> {
     Task::perform(
         async move {
+            if let Some(own) = asks {
+                return lineage(&client, &own).await.map(PrsLoad::Lineage);
+            }
             match client.pull_requests(&repo, None).await {
                 // A cursor-less poll always carries data; `None` would mean
                 // "unchanged", which GraphQL never reports.
@@ -202,9 +208,8 @@ pub fn open_url(url: String) -> Task<Message> {
 
 /// Which forge repository a set of remotes points at.
 ///
-/// The first remote that names one wins, with `origin` preferred: a fork
-/// configured with `origin` for your copy and `upstream` for the project has
-/// pull requests in both places, and yours is the one you are working in.
+/// The first remote that names one wins, with `origin` preferred. In a fork that is your
+/// copy, and [`Origin`] says which project it is of.
 pub fn detect(remotes: &[Remote]) -> Option<RepoRef> {
     let named = |name: &str| {
         remotes
@@ -214,7 +219,7 @@ pub fn detect(remotes: &[Remote]) -> Option<RepoRef> {
     };
 
     named("origin")
-        .or_else(|| named("upstream"))
+        .or_else(|| named(UPSTREAM))
         .or_else(|| remotes.iter().find_map(|r| GitHub::detect(&r.fetch_url)))
 }
 
@@ -222,6 +227,101 @@ pub fn detect(remotes: &[Remote]) -> Option<RepoRef> {
 pub fn pushed_to(remote: &Remote) -> Option<RepoRef> {
     GitHub::detect(remote.push_url.as_ref().unwrap_or(&remote.fetch_url))
 }
+
+/// What is known of where a repository comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Lineage {
+    #[default]
+    Unasked,
+    /// GitHub does not say, because hideGit may not see it.
+    Unknown,
+    /// What it was forked from, the nearest first.
+    From(Vec<Project>),
+}
+
+/// Asks GitHub. Nothing is learned from a failure that is about the network, so that is one.
+async fn lineage(client: &GitHub, own: &RepoRef) -> Result<Lineage, UiError> {
+    match client.forked_from(own).await {
+        Ok(all) => Ok(Lineage::From(all)),
+        Err(ForgeError::NotInstalled { .. } | ForgeError::NotPermitted { .. }) => {
+            Ok(Lineage::Unknown)
+        }
+        Err(error) => Err(UiError::from(error)),
+    }
+}
+
+/// A repository on the forge, and the project that it was forked from.
+///
+/// In a fork one mostly works for the project: that is where the pull requests are, and
+/// where a new one goes. But somebody may work inside the fork, so that can be chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// What the remotes name.
+    pub own: Option<RepoRef>,
+    /// What the remote called `upstream` names, if that is another one.
+    pub upstream: Option<RepoRef>,
+    pub lineage: Lineage,
+}
+
+impl Origin {
+    pub fn of(remotes: &[Remote]) -> Self {
+        let own = detect(remotes);
+        let upstream = remotes.iter().find(|remote| remote.name == UPSTREAM);
+        let upstream = upstream.and_then(|remote| GitHub::detect(&remote.fetch_url));
+        Self {
+            upstream: upstream.filter(|one| own.as_ref().is_some_and(|own| !own.is(one))),
+            own,
+            lineage: Lineage::Unasked,
+        }
+    }
+
+    /// The same as GitHub says it, for who asks it once.
+    pub async fn asked(remotes: &[Remote], client: Option<&GitHub>) -> Self {
+        let mut origin = Self::of(remotes);
+        if let Some((client, own)) = client.zip(origin.own.as_ref()) {
+            // A failure says nothing, and then the remotes do.
+            origin.lineage = lineage(client, own).await.unwrap_or_default();
+        }
+        origin
+    }
+
+    /// The project that it was forked from.
+    ///
+    /// GitHub knows, and a remote can be called `upstream` for any reason. So that is only
+    /// believed while there is no answer, and to choose between the forks of a fork.
+    pub fn project(&self) -> Option<Project> {
+        let hint = self.upstream.as_ref();
+        match &self.lineage {
+            Lineage::From(all) => {
+                let hinted = all
+                    .iter()
+                    .find(|one| hint.is_some_and(|hint| hint.is(&one.repo)));
+                hinted.or(all.first()).cloned()
+            }
+            Lineage::Unasked | Lineage::Unknown => hint.map(|repo| Project {
+                repo: repo.clone(),
+                trunk: None,
+            }),
+        }
+    }
+
+    /// Whose pull requests are shown, and where a new one goes. `login` is who is signed in.
+    pub fn chosen(&self, forks: &ForkPrefs, login: Option<&str>) -> Option<Project> {
+        let own = self.own.as_ref()?;
+        let hint = self.upstream.as_ref();
+        let project = self.project().filter(|project| {
+            let is_told = hint.is_some_and(|hint| hint.is(&project.repo));
+            forks.shows(own, login, is_told) == ForkShows::Project
+        });
+        Some(project.unwrap_or_else(|| Project {
+            repo: own.clone(),
+            trunk: None,
+        }))
+    }
+}
+
+/// What the remote of the project is called in a fork, by habit.
+pub const UPSTREAM: &str = "upstream";
 
 /// `head` as what a pull request on `repo` calls a fork: nothing if it is `repo` itself.
 pub fn fork_of(repo: &RepoRef, head: Option<RepoRef>) -> Option<RepoRef> {
@@ -246,16 +346,73 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_polls_your_own_copy_rather_than_the_project_you_forked() {
-        // `origin` is where you push and where your pull requests live.
-        // Preferring whichever remote happens to be listed first would poll
-        // upstream about a branch that only exists in your fork.
+    fn a_fork_is_told_from_the_project_it_was_forked_from() {
+        // Whichever is listed first.
         let remotes = vec![
             remote("upstream", "https://github.com/original/thing.git"),
             remote("origin", "git@github.com:youhide/thing.git"),
         ];
-
         assert_eq!(detect(&remotes).unwrap().owner, "youhide");
+
+        let none = ForkPrefs::default();
+        let shown = |origin: &Origin| origin.chosen(&none, Some("youhide")).unwrap();
+        let mut origin = Origin::of(&remotes);
+        assert_eq!(shown(&origin).repo.owner, "original");
+
+        let project = |owner: &str, trunk: &str| Project {
+            repo: GitHub::detect(&format!("https://github.com/{owner}/thing")).unwrap(),
+            trunk: Some(trunk.to_owned()),
+        };
+        // GitHub knows better than a name.
+        origin.lineage = Lineage::From(Vec::new());
+        assert_eq!(shown(&origin).repo.owner, "youhide");
+        origin.lineage = Lineage::From(vec![project("team", "next")]);
+        assert_eq!(shown(&origin), project("team", "next"));
+        // A fork of a fork can be for either.
+        origin.lineage = Lineage::From(vec![project("team", "next"), project("original", "main")]);
+        assert_eq!(shown(&origin), project("original", "main"));
+
+        // Somebody may work inside the fork.
+        let mut own = ForkPrefs::default();
+        own.choose(origin.own.as_ref().unwrap(), ForkShows::Own);
+        let chosen = |login| origin.chosen(&own, login).unwrap().repo.owner;
+        assert_eq!(chosen(Some("youhide")), "youhide");
+        assert_eq!(chosen(None), "youhide");
+    }
+
+    #[test]
+    fn a_fork_that_a_team_went_on_with_is_its_own_until_somebody_says_otherwise() {
+        let of = |remotes: &[Remote]| {
+            let mut origin = Origin::of(remotes);
+            let project = GitHub::detect("https://github.com/original/thing").unwrap();
+            origin.lineage = Lineage::From(vec![Project {
+                repo: project,
+                trunk: None,
+            }]);
+            origin
+        };
+        let mut remotes = vec![remote("origin", "https://github.com/team/thing.git")];
+        let mut forks = ForkPrefs::default();
+        let owner = |remotes: &[Remote], forks: &ForkPrefs| {
+            of(remotes).chosen(forks, Some("ana")).unwrap().repo.owner
+        };
+        assert_eq!(owner(&remotes, &forks), "team");
+        forks.choose(&of(&remotes).own.unwrap(), ForkShows::Project);
+        assert_eq!(owner(&remotes, &forks), "original");
+        // Whoever has a remote for the project works for it.
+        remotes.push(remote("upstream", "git@github.com:Original/thing.git"));
+        assert_eq!(owner(&remotes, &ForkPrefs::default()), "original");
+    }
+
+    #[test]
+    fn a_remote_called_upstream_is_no_project_if_it_is_the_same_or_the_only_one() {
+        let same = [
+            remote("origin", "git@github.com:Team/thing.git"),
+            remote("upstream", "https://github.com/team/thing"),
+        ];
+        assert_eq!(Origin::of(&same).project(), None);
+        assert_eq!(Origin::of(&same[1..]).project(), None);
+        assert_eq!(Origin::of(&[]).chosen(&ForkPrefs::default(), None), None);
     }
 
     #[test]

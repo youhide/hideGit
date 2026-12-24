@@ -92,9 +92,13 @@ window move from one toolkit to another with `update` and its tests unchanged
   whether anybody is typing, write to the clipboard, pick a folder. A request with an answer carries
   the channel to send it down, so the answer arrives like any other message.
 - **`Hidegit::running`** lists what should be going on while the application looks the way it does: a
-  watch per repository, a timer per repository that polls, the pointer's position while a divider is
-  held. The window compares it with the last list and starts or stops the difference.
+  watch per repository, and a timer per repository that polls. The window compares it with the last list
+  and starts or stops the difference.
 - **`Hidegit::keys`** is a value that says what a key press means now.
+
+`hidegit-ui` gives GPUI its platform inside a wrapper, `marks`, that hands on everything and changes one thing: a
+character that turns the direction of text is shaped as `⇄`. So that holds for all text, with nothing to remember in
+a view.
 
 In `hidegit-ui`, `Model` holds the application and carries all three out. tokio polls every stream, and one
 channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every chord of the
@@ -139,6 +143,9 @@ states.
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
 | `mimalloc` | 0.1 | On Linux, gives back the memory of a repository that is closed, which glibc keeps | M6 |
+| `interprocess`, `recvmsg` | 2.4 / 1 | The named pipe that a password comes through — **Windows only** ([ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md)) | after M6 |
+| `winsafe` | 0.0.29 | Which process has started the askpass — **Windows only** | after M6 |
+| `getrandom` | 0.4 | The secret between the askpass and hideGit | after M6 |
 | `two-face` | 0.5 | Syntax highlighting in the diff: `syntect`, with the grammars it does not ship | M6 |
 
 Versions are pinned in the workspace `Cargo.toml` and inherited by every crate, so a bump happens
@@ -168,8 +175,15 @@ pub trait GitBackend: Send + Sync + Debug {
     fn repo_state(&self) -> Result<RepoState, GitError>;
     fn log(&self, spec: &RevSpec, page: LogPage) -> Result<Vec<Commit>, GitError>;
     fn commit_count(&self, spec: &RevSpec) -> Result<usize, GitError>;
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
+    /// What is written about it, without its diff.
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError>;
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError>;
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+    /// `Whitespace::Shown` is `diff`; `Ignored` leaves changes of whitespace out.
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
+    /// Of some files of the working directory, out of a `status`.
+    fn diff_of(&self, target: &DiffTarget, files: &[FileChange], whitespace: Whitespace)
+        -> Result<Vec<FileDiff>, GitError>;
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
@@ -247,7 +261,31 @@ loads it on its own task for the same reason.
 `log` is paged rather than limited because the graph only lays out the rows around the viewport. A
 walk's topological order is memoised — it is the expensive part of drawing a graph and it does not
 change until the repository does — and only the requested page is hydrated into full `Commit`
-values. `invalidate` is what says that memo is stale.
+values. After `invalidate` the next walk looks at the commits it would begin at, and where a shallow
+clone ends. While those lead to the same commits, the memo is used again: a checkout, a fetch that
+brings nothing, or a branch made or deleted at a commit that others have, does not order the history
+a second time. The graph keeps its rows then too, and only the names on them change. Search reads the same memo, and takes a `CancelToken`: another
+letter in its field, or closing it, stops the one that is being done.
+
+A page begins with the last commit of the one before it, which is not taken twice. Where it is another one, history was
+put in order again between the two, and it is read from the top.
+
+**The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
+of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
+to files that are ignored is not a change, because a build writes hundreds a second.
+
+On Linux every folder takes one of the watches that the system gives a user. So the folders of the
+working tree are watched one by one there, without the ignored ones that Git has no file in, and
+without the objects of a repository inside this one. New folders are added before the change that
+told of them is passed on, so a file made in one meanwhile is read with it. All are gone through
+again when a file that says what is ignored changes, when Git gets a file in an ignored folder, or
+when the system says that it lost events. When there are not enough watches at the start, only what
+Git keeps is watched: a commit made elsewhere is noticed, an edited file is not until something else
+is done, and the log says so. When they run out later, the folders that came last are without one,
+and the log says that too.
+
+Two limits on Linux: a rule in `core.excludesFile` is noticed only if the folder of that file was
+there when the repository was opened, and another value of that setting only when it is opened again.
 
 **Both locks around those caches recover from poisoning rather than honouring it.** A `Mutex` is
 poisoned when a thread panics while holding it, and every later `lock()` fails from then on. Every
@@ -423,7 +461,7 @@ helper wraps every invocation and enforces:
 | `git reset` is given a full object id, never a name | It means *paths follow* by `--` too, and as late as 2.43 it refuses `--end-of-options` |
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
 | `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
-| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)) |
+| `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md), and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md) for Windows) |
 | `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
@@ -572,6 +610,39 @@ rather than from a traversal of their own, so the staging view's file list and t
 for a file cannot disagree about what changed. The side on disk goes through the filters `git add`
 would run, `core.autocrlf` among them, so both sides are what Git stores.
 
+The working directory is read again after every save, and thousands of files can have changed in it. So its status
+comes with the diffs of the file that is open and of those that are ticked in part, whose lines have to be found
+again. `hidegit_app::shown_diffs` asks for the files before and after the open one next, with `diff_of`, so that going
+through the list does not wait. The content of all others is `FileDiffContent::Unread` until they are opened. A file
+that was opened while the status was read stays on screen as it was until its new diff is there.
+
+### A diff without changes of whitespace
+
+`diff_with(target, Whitespace::Ignored)` compares as `git diff --ignore-all-space` does: spaces, tabs and
+carriage returns are taken out of every line, wherever they are, and then lines are compared. So a line that was
+indented, or that got a Windows line end, has not changed. Neither has `a b` that became `ab`, which matters in a
+language where indentation or a space in a string does. A blank line that was added or removed is still shown,
+because `--ignore-blank-lines` is another option and is not taken.
+
+- **The list of files stays the same**, in the same order. Git leaves a file out of which only whitespace changed;
+  here its content is `FileDiffContent::WhitespaceOnly`. One with the same content on both sides, where only the mode
+  or the name changed, is `Text` with no hunks, as ever.
+- **The lines are those of the files**, never the ones that were compared. A file where something was left out is
+  `FileDiffContent::Abridged`. A context line there has the text of the new side, as in `git diff`, and the numbers of
+  both. Where the old side has another text, `before` has it, and `FileDiffContent::old_line` gives the one for the
+  left of two columns.
+- **No patch can be made of it.** `patch::serialize` and `serialize_reverse` answer `GitError::AbridgedDiff`, and
+  `FileDiff::is_divisible` is false. A file where nothing was left out is `Text`, and is the very diff that is made
+  without the option, so its lines can still be staged. The whole diff is kept beside this one: the lines that somebody
+  left out of a commit are places in it. Staging or discarding a whole file does not look at a diff.
+- What is not compared by the line is not touched: binary files, large ones, LFS pointers, submodules, and a file
+  that became a link.
+
+`tests/whitespace.rs` holds it against `git diff --ignore-all-space` for thousands of made up files. Where one change
+can be written in two ways, gitoxide and Git choose differently in under 1% of them, with the option and without. When
+nothing is left out of a file its lines are compared twice, which makes reading it about half as slow again:
+`cargo bench -p hidegit-core --bench diff` times both.
+
 ### Building a patch
 
 Staging part of a file means handing `git apply --cached` a patch, so a diff has to be able to
@@ -631,6 +702,9 @@ pub trait Forge: Send + Sync + Debug {
     async fn authenticate(&self, flow: AuthFlow) -> Result<Identity, ForgeError>;
     async fn current_user(&self) -> Result<Identity, ForgeError>;
 
+    /// The nearest first. Empty if it is no fork.
+    async fn forked_from(&self, repo: &RepoRef) -> Result<Vec<Project>, ForgeError>;
+
     /// `since` carries the cursor from the previous poll.
     async fn pull_requests(&self, repo: &RepoRef, since: Option<PollCursor>)
         -> Result<PollResult<Vec<PullRequest>>, ForgeError>;
@@ -662,6 +736,11 @@ fork with a branch called the same as yours, and hideGit writes into the text of
 One whose fork was deleted, or may not be read, is nobody's. Whether there is one is asked for by branch, because a poll
 reads only the fifty that changed last, and GitHub's refusal to open a second is looked up as well
 (`ForgeError::AlreadyOpen`).
+
+**In a fork `forge::Origin` decides whose pull requests they are.** It has what the remotes name and what GitHub says
+that was forked from (`Forge::forked_from`), which is asked once before the first poll and in its place.
+`PrPanel::settle` applies the choice, and starts again where that is another repository: numbers, what was seen for
+alerts, and polls that are still on their way are all of the one before. The branches of a task go through the same.
 
 **`PollCursor` is opaque rather than an `ETag` string.** The GitHub implementation polls over
 GraphQL, which has no conditional requests, and always returns an empty cursor; a REST-based forge
@@ -883,7 +962,6 @@ Paths come from `directories`, so each platform gets its conventional location.
 | What | Location | Format |
 |---|---|---|
 | Settings, repository list, alert preferences, `[tools]` | Config dir | TOML — `AlertPrefs` is defined in `hidegit-forge`, so config and UI share one definition |
-| Graph layout cache, avatars, forge response cache | Cache dir | Binary; safe to delete |
 | Window geometry, recent repositories | Data dir | TOML |
 | The repositories being opened | Data dir | One path a line, and gone once they are open |
 | **Tokens** | **OS keychain** | Never a file |
@@ -951,9 +1029,10 @@ Stated plainly, because a reader should meet these here rather than discover the
    Nothing in it runs on Windows or reaches a hosting service, HTTPS differs from HTTP only by the
    certificate, which was checked by hand, and `AuthError` still goes by the words of Git and `ssh`.
    A helper or a proxy that never answers is waited for until Cancel, as Git itself does.
-   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. On Windows
-   hideGit asks nothing ([ADR-0013](./adr/0013-ask-what-git-would-ask.md)), and OpenSSH before 8.4 still asks
-   in the terminal that hideGit was started from. A security key that waits to be touched does not say so.
+   What Git and `ssh` ask is tested through the real binary, in `crates/hidegit/tests/asking.rs`. What of that needs
+   no server is in `askpass.rs` next to it and runs on Windows too, with the shell and the `ssh-keygen` of Git
+   there. OpenSSH before 8.4 still asks in the terminal that hideGit was started from, and on Windows in one that
+   nobody sees. A security key that waits to be touched does not say so.
    Signing is in `crates/hidegit-core/tests/signing.rs`, with a program that fails at a chosen signature.
    GnuPG is only tested without anything that could ask: its window is its own.
 5. **GitHub is the only forge, and will be until 1.0.** That is

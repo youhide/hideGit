@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use hidegit_core::backend::Bases;
-use hidegit_core::model::{DiffTarget, FileDiff, Head, WorktreeStatus};
+use hidegit_core::model::{DiffTarget, FileDiff, Head, Whitespace, WorktreeStatus};
 use hidegit_core::ops::{CommitOpts, Done, ToCommit};
 use hidegit_core::{GitBackend as _, HybridBackend};
 use hidegit_forge::PullRequest;
@@ -534,13 +534,17 @@ fn read_diff(
     section: Section,
 ) -> Result<Option<FileDiff>, hidegit_core::GitError> {
     let repo = HybridBackend::open(member)?;
-    let target = match section {
-        Section::Staged => DiffTarget::Staged,
-        Section::Unstaged => DiffTarget::Unstaged,
+    let status = repo.status()?;
+    let (target, changes) = match section {
+        Section::Staged => (DiffTarget::Staged, &status.staged),
+        Section::Unstaged => (DiffTarget::Unstaged, &status.unstaged),
         Section::Untracked => return repo.untracked(file),
         // It is resolved in the repository itself.
         Section::Conflicted => return Ok(None),
     };
-    let mut files = repo.diff(&target)?.files.into_iter();
-    Ok(files.find(|one| one.path == *file))
+    let Some(change) = changes.iter().find(|one| one.path == *file) else {
+        return Ok(None);
+    };
+    let change = std::slice::from_ref(change);
+    Ok(repo.diff_of(&target, change, Whitespace::Shown)?.pop())
 }

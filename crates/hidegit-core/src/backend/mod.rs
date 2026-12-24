@@ -17,11 +17,12 @@
 //! See `docs/ARCHITECTURE.md#the-gitbackend-seam`.
 
 mod areas;
-mod gix_read;
+pub(crate) mod gix_read;
 mod hybrid;
 mod members;
 mod overwrites;
 mod tasks;
+mod whitespace;
 
 #[cfg(any(test, feature = "fake"))]
 mod fake;
@@ -41,9 +42,9 @@ use std::path::{Path, PathBuf};
 use crate::error::GitError;
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileDiff, Head, LogPage, ObjectId,
-    ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch, Submodule,
-    Uncommitted, Worktree, WorktreeStatus,
+    Blob, Commit, CommitDetail, Diff, DiffTarget, Divergence, FileChange, FileDiff, Head, LogPage,
+    ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, Stages, StashEntry, Stretch,
+    Submodule, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -109,18 +110,32 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// got: on a large repository all of it takes a second or more.
     fn log_below(&self, spec: &RevSpec, folder: &Path, from: usize) -> Result<Stretch, GitError>;
 
-    /// One commit with the file list the detail pane shows.
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
+    /// One commit alone, without looking at any file.
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError>;
 
-    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+    /// One commit with the file list the detail pane shows, and the diff that the list
+    /// is made of.
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError>;
 
-    /// The status and both diffs of the working directory, read together.
-    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
-        Ok(Uncommitted {
-            status: self.status()?,
-            staged: self.diff(&DiffTarget::Staged)?,
-            unstaged: self.diff(&DiffTarget::Unstaged)?,
-        })
+    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
+        self.diff_with(target, Whitespace::Shown)
+    }
+
+    /// The same, with changes of whitespace left out if `whitespace` says so. The files
+    /// are the same ones in the same order either way.
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
+
+    /// The diffs of some files of the working directory, out of a [`GitBackend::status`],
+    /// in the same order. `target` says whether what is staged of them or what is not.
+    fn diff_of(
+        &self,
+        target: &DiffTarget,
+        files: &[FileChange],
+        whitespace: Whitespace,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        let mut all = self.diff_with(target, whitespace)?.files;
+        all.retain(|file| files.iter().any(|one| one.path == file.path));
+        Ok(all)
     }
 
     /// The whole of a file on both sides of `target`, for what is not shown as
@@ -376,7 +391,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// stopped at the limit rather than at the end of history — a list that
     /// cannot distinguish "these are the matches" from "these are the first
     /// matches" lies by omission.
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError>;
+    ///
+    /// Answers [`GitError::Cancelled`] soon after `cancel`: another letter was typed, and
+    /// what comes of this one is not wanted.
+    fn search(&self, query: &SearchQuery, cancel: &CancelToken) -> Result<SearchResults, GitError>;
 
     /// The commits a rebase onto `onto` would replay, **oldest first**.
     ///
@@ -413,7 +431,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         if pushed || self.head()?.target() != Some(id) {
             return Err(GitError::NotUndoable);
         }
-        match self.commit(id)?.commit.parents[..] {
+        match self.commit(id)?.parents[..] {
             [parent] => self.reset(&StartPoint::Commit(parent), ResetMode::Soft),
             _ => Err(GitError::NotUndoable),
         }

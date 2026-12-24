@@ -25,6 +25,14 @@ const PART: f32 = 0.35;
 /// Quick, and without going past where it stops.
 const SPRING: SpringConfig = SpringConfig::new(420., 41., 1.);
 
+/// For what says that something is awaited: nearly always it is there before anybody could
+/// read that, and then it would only flash.
+pub(crate) fn not_at_once() -> Animation {
+    const WAITS: f32 = 0.5;
+    let animation = Animation::new(Duration::from_millis(400));
+    animation.with_easing(|at| ((at - WAITS) / (1. - WAITS)).max(0.))
+}
+
 /// A turning ring: something is under way.
 ///
 /// GPUI turns what is already drawn, so that the window is not drawn again for it.
