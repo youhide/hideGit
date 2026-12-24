@@ -177,7 +177,13 @@ fn every_path_on_the_command_line_is_opened_and_an_option_answers_instead() {
     let Arguments::Run(paths) = parse("one ../two") else {
         panic!("two paths are not a question");
     };
-    assert_eq!(paths, [PathBuf::from("one"), PathBuf::from("../two")]);
+    // Neither is there, and on Windows they are from the root on all the same.
+    let full = |path| hidegit_core::watch::full(Path::new(path));
+    assert_eq!(paths, [full("one"), full("../two")]);
+    let Arguments::Run(here) = parse(".") else {
+        panic!("a path is not a question");
+    };
+    assert!(here[0].is_absolute(), "{here:?}");
 
     for (line, answer) in [
         ("one --version", env!("CARGO_PKG_VERSION")),
