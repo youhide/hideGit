@@ -677,6 +677,10 @@ pub enum RepoMessage {
     /// Not confirmed: nothing is lost, and committing again redoes it.
     UndoCommitRequested,
     /// What the open file's diff has no lines for was read.
+    /// Leaves changes of whitespace out of the diffs, or shows them again.
+    WhitespaceToggled,
+    /// The diff without them, and which question it answers.
+    WhitespaceRead(u64, Box<Result<Diff, UiError>>),
     PreviewLoaded(
         Box<crate::preview::Of>,
         Box<Result<Option<crate::preview::Content>, UiError>>,

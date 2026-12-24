@@ -187,14 +187,14 @@ fn with_something_to_commit_it_suggests_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_rebase_can_be_continued_skipped_and_aborted(cx: &mut TestAppContext) {
-    let mut state = sample::changed();
-    state.app.repos[0].state = RepoState::Rebasing;
-    let mut bench = bench(cx, state);
     for (button, wanted) in [
         ("banner-continue", SequenceControl::Continue),
         ("banner-skip", SequenceControl::Skip),
         ("banner-abort", SequenceControl::Abort),
     ] {
+        let mut state = sample::changed();
+        state.app.repos[0].state = RepoState::Rebasing;
+        let mut bench = bench(cx, state);
         bench.click(button);
         assert!(
             matches!(
@@ -294,7 +294,9 @@ fn the_buttons_of_a_question_are_over_a_long_toast(cx: &mut TestAppContext) {
     let mut bench = bench(cx, state);
     bench.resize(900.);
     let button = bench.bounds("layer-confirm");
-    let toast = bench.cx.debug_bounds(["toast-0", "toast-1", "toast-2"][id as usize]);
+    let toast = bench
+        .cx
+        .debug_bounds(["toast-0", "toast-1", "toast-2"][id as usize]);
     let toast = toast.expect("there is a toast");
     assert!(toast.intersects(&button), "{toast:?} {button:?}");
     bench.click("layer-confirm");
@@ -327,7 +329,8 @@ fn what_is_under_way_is_said_where_it_was_asked_for(cx: &mut TestAppContext) {
     assert!(switching.drawn("bar-switching"));
     let mut committing = bench(cx, named("committing"));
     committing.click("commit");
-    let asked = |message: &Message| matches!(message, Message::Repo(_, RepoMessage::CommitRequested));
+    let asked =
+        |message: &Message| matches!(message, Message::Repo(_, RepoMessage::CommitRequested));
     assert!(!committing.sent().iter().any(asked));
 }
 

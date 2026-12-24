@@ -155,11 +155,8 @@ fn edit(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
 
 /// How many lines a diff adds and removes.
 pub fn counts(file: &FileDiff) -> (usize, usize) {
-    let FileDiffContent::Text { hunks } = &file.content else {
-        return (0, 0);
-    };
     let mut counts = (0, 0);
-    for line in hunks.iter().flat_map(|hunk| &hunk.lines) {
+    for line in file.content.hunks().iter().flat_map(|hunk| &hunk.lines) {
         match line.kind {
             LineKind::Added => counts.0 += 1,
             LineKind::Removed => counts.1 += 1,
@@ -170,9 +167,11 @@ pub fn counts(file: &FileDiff) -> (usize, usize) {
 }
 
 /// The diff to draw: the one that is open, or what adding a file that is not
-/// tracked yet would make.
+/// tracked yet would make. Without changes of whitespace, where that is wanted.
 pub fn shown(repo: &OpenRepo) -> Option<&FileDiff> {
-    open(&repo.detail).or_else(|| match repo.preview.as_ref()?.content.as_ref()? {
+    let open = open(&repo.detail);
+    let open = open.map(|file| repo.without_whitespace.instead_of(file).unwrap_or(file));
+    open.or_else(|| match repo.preview.as_ref()?.content.as_ref()? {
         Content::Added(file) => Some(file),
         Content::Picture { .. } => None,
     })

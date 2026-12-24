@@ -344,6 +344,13 @@ pub const COMMANDS: &[Command] = &[
         message: |front| repo_if(front.can_split, front, RepoMessage::DiffModeToggled),
     },
     Command {
+        id: "diff-whitespace",
+        title: "command.diff-whitespace",
+        section: "section.history",
+        chord: None,
+        message: |front| repo(front, RepoMessage::WhitespaceToggled),
+    },
+    Command {
         id: "continue",
         title: "command.continue",
         section: "section.history",

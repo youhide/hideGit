@@ -82,6 +82,8 @@ pub struct DiffView {
     is_narrow: bool,
     rows: Vec<Row>,
     lines: Vec<Vec<Line>>,
+    /// The same as the old side has them, where that is not what `lines` are.
+    old_lines: Vec<Vec<Line>>,
     /// The widest line number, in digits.
     digits: usize,
     /// The hunk J and K last went to.
@@ -126,6 +128,7 @@ impl DiffView {
             is_narrow: false,
             rows: Vec::new(),
             lines: Vec::new(),
+            old_lines: Vec::new(),
             digits: 1,
             hunk: 0,
             theme: cx.theme(),
@@ -153,14 +156,28 @@ impl DiffView {
     }
 
     fn hunks(&self) -> &[Hunk] {
-        match self.file.as_ref().map(|file| &file.content) {
-            Some(FileDiffContent::Text { hunks }) => hunks,
-            _ => &[],
-        }
+        let file = self.file.as_ref();
+        file.map_or(&[], |file| file.content.hunks())
+    }
+
+    /// Whether changes of whitespace were left out of what is drawn.
+    fn is_abridged(&self) -> bool {
+        let file = self.file.as_ref();
+        file.is_some_and(|file| file.content.is_abridged())
     }
 
     fn line(&self, (hunk, line): Place) -> Option<&DiffLine> {
         self.hunks().get(hunk)?.lines.get(line)
+    }
+
+    /// The same as the left of two columns has it. It is another one where a change of
+    /// whitespace is hidden.
+    fn line_on(&self, place: Place, side: Option<Side>) -> Option<&DiffLine> {
+        let line = self.line(place)?;
+        match side {
+            Some(Side::Old) => Some(self.file.as_ref()?.content.old_line(line)),
+            _ => Some(line),
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -285,17 +302,22 @@ impl DiffView {
         let theme = self.theme;
         let Some(file) = &self.file else {
             self.lines.clear();
+            self.old_lines.clear();
             return;
         };
         let file = file.clone();
-        let colour = move || match &file.content {
-            FileDiffContent::Text { hunks } => code::hunks(&file.path, hunks, &theme),
-            _ => Vec::new(),
+        let before = before(&file.content);
+        let plain = before.clone();
+        let colour = move || {
+            let paint = |hunks: &[Hunk]| code::hunks(&file.path, hunks, &theme);
+            (paint(file.content.hunks()), paint(&before))
         };
-        match code::colouring(cx, colour, |this: &mut Self, lines| this.lines = lines) {
-            Ok(lines) => self.lines = lines,
+        let take = |this: &mut Self, both| (this.lines, this.old_lines) = both;
+        match code::colouring(cx, colour, take) {
+            Ok(both) => take(self, both),
             Err(later) => {
-                self.lines = code::hunks(Path::new(""), self.hunks(), &theme);
+                let paint = |hunks: &[Hunk]| code::hunks(Path::new(""), hunks, &theme);
+                (self.lines, self.old_lines) = (paint(self.hunks()), paint(&plain));
                 self.colouring = Some(later);
             }
         }
@@ -324,6 +346,9 @@ impl DiffView {
     /// The box of a hunk, for all of its changed lines.
     fn hunk_tick(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let repo = self.repo(cx).filter(|repo| repo.ticks_lines())?;
+        if !self.can_pick() {
+            return None;
+        }
         let lines = self.hunks().get(at)?.lines.iter().enumerate();
         let changed = lines.filter(|(_, line)| line.kind != LineKind::Context);
         let places: Vec<_> = changed.map(|(line, _)| (at, line)).collect();
@@ -425,11 +450,12 @@ impl DiffView {
     fn open_line_menu(
         &mut self,
         place: Place,
+        side: Option<Side>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(line), Some(repo)) = (self.line(place), self.repo(cx)) else {
+        let (Some(line), Some(repo)) = (self.line_on(place, side), self.repo(cx)) else {
             return;
         };
         let text = &self.model.read(cx).state().app.text;
@@ -479,10 +505,23 @@ impl DiffView {
         } else {
             "menu.why.new"
         };
+        let hides = self.repo(cx).map(|repo| repo.without_whitespace.is_on());
+        let whitespace = hides.map(|hides| {
+            let model = self.model.clone();
+            let key = match hides {
+                true => "diff.show-whitespace",
+                false => "diff.hide-whitespace",
+            };
+            MenuItem::new(text.get(key).to_owned(), move |window, cx| {
+                send(&model, RepoMessage::WhitespaceToggled, window, cx);
+            })
+            .icon(Icon::Rows)
+        });
         let blame = blame.off(blamed_at.is_none().then(|| text.get(why).to_owned()));
         let outside = outside::file_items(&self.model, &path, gone, cx);
         let menu = cx.new(|cx| {
-            let menu = Menu::new(cx).at(at).item(blame).separator();
+            let menu = Menu::new(cx).at(at).item(blame);
+            let menu = whitespace.into_iter().fold(menu, Menu::item).separator();
             let menu = copy.into_iter().fold(menu, Menu::item).separator();
             outside.into_iter().fold(menu, Menu::item)
         });
@@ -536,7 +575,7 @@ impl DiffView {
             .min_h(px(CODE_LINE))
             .flex()
             .font_family(MONOSPACE);
-        let line = place.and_then(|place| Some((place, self.line(place)?)));
+        let line = place.and_then(|place| Some((place, self.line_on(place, side)?)));
         let Some((place, line)) = line else {
             return half.bg(theme.sidebar).into_any_element();
         };
@@ -547,7 +586,9 @@ impl DiffView {
             LineKind::Context => (" ", theme.muted, None),
         };
         let changed = line.kind != LineKind::Context;
-        let picked = changed && self.repo(cx).is_some_and(|repo| repo.is_line_ticked(place));
+        let picked = changed
+            && self.can_pick()
+            && self.repo(cx).is_some_and(|repo| repo.is_line_ticked(place));
         let width = px(self.digits as f32 * 7.3 + 10.);
         let number = |number: Option<u32>| {
             div()
@@ -632,7 +673,11 @@ impl DiffView {
             ),
             LineKind::Context => format!("{number}: {}", line.text),
         };
-        let code = self.lines.get(place.0).and_then(|lines| lines.get(place.1));
+        let lines = match side {
+            Some(Side::Old) if !self.old_lines.is_empty() => &self.old_lines,
+            _ => &self.lines,
+        };
+        let code = lines.get(place.0).and_then(|lines| lines.get(place.1));
         let ending = line.no_newline.then(|| {
             let text = &self.model.read(cx).state().app.text;
             div()
@@ -669,7 +714,7 @@ impl DiffView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     // The window would take the keyboard from the menu.
                     window.prevent_default();
-                    this.open_line_menu(place, event.position, window, cx);
+                    this.open_line_menu(place, side, event.position, window, cx);
                 }),
             )
             .into_any_element()
@@ -948,6 +993,34 @@ impl DiffView {
             .child(close)
     }
 
+    /// Says that something is not there, and why no line has a box.
+    fn whitespace_note(&self, text: &Catalogue, theme: Theme) -> impl IntoElement + use<> {
+        let model = self.model.clone();
+        let show = text.get("diff.show-whitespace").to_owned();
+        let show = Button::new("show-whitespace", show).compact().quiet();
+        div()
+            .debug_selector(|| "whitespace-note".into())
+            .flex_none()
+            .h(px(32.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .bg(theme.card)
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted)
+            .child(div().min_w_0().truncate().reads(
+                "whitespace-hidden",
+                text.get("diff.whitespace-hidden").to_owned(),
+            ))
+            .child(show.on_click(move |_, window, cx| {
+                send(&model, RepoMessage::WhitespaceToggled, window, cx);
+            }))
+    }
+
     fn lines_of_it(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let bar = scroll::bar("diff-bar", self.list.clone(), cx.theme(), window, cx);
         div()
@@ -985,6 +1058,7 @@ impl DiffView {
         // The boxes do the rest while the commit is what is ticked.
         let is_ticked = !repo.commits_index();
         let count = match is_ticked {
+            _ if self.is_abridged() => 0,
             true => repo.lines_left_out().len(),
             false => lines.len(),
         };
@@ -1011,6 +1085,18 @@ impl DiffView {
         });
         buttons.collect()
     }
+}
+
+/// The hunks with the lines that the old side has. None where they are the same ones.
+fn before(content: &FileDiffContent) -> Vec<Hunk> {
+    if !matches!(content, FileDiffContent::Abridged { .. }) {
+        return Vec::new();
+    }
+    let mut hunks = content.hunks().to_vec();
+    for line in hunks.iter_mut().flat_map(|hunk| &mut hunk.lines) {
+        *line = content.old_line(line).clone();
+    }
+    hunks
 }
 
 /// Whether two rows, one of each way to draw a diff, have a line in common.
@@ -1164,7 +1250,11 @@ impl Render for DiffView {
         let header = self
             .header(&path, status, repo, text, window, cx)
             .into_any_element();
+        let hidden = self
+            .is_abridged()
+            .then(|| self.whitespace_note(text, theme));
         base.child(header)
+            .children(hidden)
             .child(match (&self.pictures, instead) {
                 (Some(both), _) => compared(both, text, theme).into_any_element(),
                 (None, Some(instead)) => said(instead, theme).into_any_element(),

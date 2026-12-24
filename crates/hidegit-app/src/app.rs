@@ -1108,6 +1108,10 @@ impl Hidegit {
                     Some(preview) => Task::batch([task, preview]),
                     None => task,
                 };
+                let task = match self.whitespace_task(index, again) {
+                    Some(read) => Task::batch([task, read]),
+                    None => task,
+                };
                 Self::begun(serial, task)
             }
 
@@ -1292,6 +1296,7 @@ impl Hidegit {
             selection: Some(selection.clone()),
             detail: DetailPane::Empty,
             preview: None,
+            without_whitespace: crate::whitespace::Without::default(),
             diff_mode: crate::state::DiffMode::default(),
             hunk: 0,
             ticks: Default::default(),
@@ -1476,7 +1481,9 @@ impl Hidegit {
         // A binary file, or a selection that resolves to nothing: there is no
         // patch to build, and an empty one is an error to `git apply` rather
         // than a no-op.
-        let text = if reverse {
+        let text = if crate::whitespace::is_abridged(repo) {
+            Err(GitError::AbridgedDiff(file.path.clone()))
+        } else if reverse {
             patch::serialize_reverse(file, &selection)
         } else {
             patch::serialize(file, &selection)
@@ -1583,7 +1590,11 @@ impl Hidegit {
         if row.section != Section::Unstaged {
             return;
         }
-        let text = match patch::serialize_reverse(file, selection) {
+        let text = match crate::whitespace::is_abridged(repo) {
+            true => Err(GitError::AbridgedDiff(file.path.clone())),
+            false => patch::serialize_reverse(file, selection),
+        };
+        let text = match text {
             Ok(Some(text)) => text,
             Ok(None) => return,
             Err(error) => {
@@ -1959,10 +1970,8 @@ impl Hidegit {
             }
 
             RepoMessage::HunkStepped(delta) => {
-                if let Some(FileDiffContent::Text { hunks }) =
-                    crate::diff::shown(repo).map(|file| &file.content)
-                {
-                    let last = hunks.len().saturating_sub(1);
+                if let Some(file) = crate::diff::shown(repo) {
+                    let last = file.content.hunks().len().saturating_sub(1);
                     repo.hunk = (repo.hunk as i64 + delta as i64).clamp(0, last as i64) as usize;
                 }
                 Task::none()
@@ -3987,6 +3996,11 @@ impl Hidegit {
                 }
             }
 
+            RepoMessage::WhitespaceToggled => self.toggle_whitespace(index),
+            RepoMessage::WhitespaceRead(asked, result) => {
+                self.whitespace_read(index, asked, *result)
+            }
+
             RepoMessage::PreviewLoaded(of, result) => {
                 // Another file may have been opened since.
                 if let Some(preview) = &mut repo.preview
@@ -4048,7 +4062,9 @@ impl Hidegit {
             },
 
             RepoMessage::LinesPicked(places, picked) => {
-                if repo.ticks_lines() {
+                if crate::whitespace::is_abridged(repo) {
+                    // They are places in another diff.
+                } else if repo.ticks_lines() {
                     repo.tick_lines(places, picked);
                 } else if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
                     for place in places {

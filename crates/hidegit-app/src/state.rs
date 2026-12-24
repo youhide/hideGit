@@ -1052,6 +1052,7 @@ pub struct OpenRepo {
     pub detail: DetailPane,
     /// What the open file's diff has no lines for.
     pub preview: Option<crate::preview::Preview>,
+    pub without_whitespace: crate::whitespace::Without,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
