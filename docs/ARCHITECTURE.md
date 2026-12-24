@@ -264,6 +264,9 @@ clone ends. While those are the same, the memo is used again: a checkout, or a f
 nothing, does not order the history a second time. Search reads the same memo, and takes a `CancelToken`: another
 letter in its field, or closing it, stops the one that is being done.
 
+A page begins with the last commit of the one before it, which is not taken twice. Where it is another one, history was
+put in order again between the two, and it is read from the top.
+
 **The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
 of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
 to files that are ignored is not a change, because a build writes hundreds a second. On Linux every

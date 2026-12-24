@@ -38,10 +38,12 @@ impl GraphView {
     }
 
     /// Whether it has to be read again although no reference moved: `total` is how many
-    /// commits there are now.
-    pub fn needs_reading(&self, total: usize) -> bool {
-        let latest = self.fresh.as_ref().map_or(self.total, |fresh| fresh.total);
-        self.is_cut_short || latest != total
+    /// commits there are now, and `first` the newest of them. A commit that was amended while
+    /// the references had been read and the history had not is in the one and not the other.
+    pub fn needs_reading(&self, total: usize, first: &[Commit]) -> bool {
+        let latest = self.fresh.as_deref().unwrap_or(self);
+        let mut both = latest.commits.iter().zip(first);
+        self.is_cut_short || latest.total != total || both.any(|(was, is)| was.id != is.id)
     }
 
     /// Stays with what is there, because a page could not be read.
@@ -59,6 +61,10 @@ impl GraphView {
         let view = self.read_now();
         if view.reading != page.reading {
             return None;
+        }
+        if page.is_other {
+            self.give_up();
+            return Some(Vec::new());
         }
         view.is_asked = false;
         view.loading_more = page.more;
@@ -154,6 +160,7 @@ mod tests {
             reading: view.read_now().reading,
             commits: all[from..to].to_vec(),
             more: to < all.len(),
+            is_other: false,
         }
     }
 
@@ -204,12 +211,15 @@ mod tests {
         let all = commits(100);
         let mut view = view(&all, 100);
         view.scroll = 60.;
-        assert!(!view.needs_reading(100));
+        assert!(!view.needs_reading(100, &all[..20]));
+        let mut amended = all[..20].to_vec();
+        amended[0] = commits(200)[150].clone();
+        assert!(view.needs_reading(100, &amended));
         view.read_again(all[..20].to_vec(), 100);
-        assert!(!view.needs_reading(100), "it is under way");
+        assert!(!view.needs_reading(100, &all[..20]), "it is under way");
         view.give_up();
         assert_eq!(view.commits.len(), 100, "what was there stays");
-        assert!(view.needs_reading(100) && !view.lacks(commits(200)[150].id));
+        assert!(view.needs_reading(100, &all[..20]) && !view.lacks(commits(200)[150].id));
     }
 
     #[test]

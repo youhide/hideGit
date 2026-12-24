@@ -1709,18 +1709,11 @@ impl Hidegit {
         view.is_asked = true;
 
         let backend = Arc::clone(&repo.backend);
-        let (page, total, reading) = (view.next_page(), view.total, view.reading);
+        let (total, reading) = (view.total, view.reading);
+        let (there, last) = (view.commits.len(), view.commits.last().map(|one| one.id));
 
-        blocking(move || {
-            let commits = backend.log(&RevSpec::All, page)?;
-            let more = page.skip + commits.len() < total && !commits.is_empty();
-            Ok(Page {
-                reading,
-                commits,
-                more,
-            })
-        })
-        .map(move |result| Message::Repo(index, RepoMessage::CommitsLoaded(Box::new(result))))
+        blocking(move || page_after(backend.as_ref(), there, last, total, reading))
+            .map(move |result| Message::Repo(index, RepoMessage::CommitsLoaded(Box::new(result))))
     }
 
     /// Asks the forge for one repository's pull requests.
@@ -2053,9 +2046,14 @@ impl Hidegit {
 
             RepoMessage::CommitsLoaded(result) => match *result {
                 Ok(page) => {
+                    let is_other = page.is_other;
                     let Some(old) = repo.graph.arrived(page) else {
                         return Task::none();
                     };
+                    if is_other {
+                        let changed = RepoMessage::RepositoryChanged(Change::Repository);
+                        return Task::done(Message::Repo(index, changed));
+                    }
                     if !old.is_empty() {
                         elsewhere(old);
                     }
@@ -4246,7 +4244,10 @@ impl Hidegit {
 
                 // It stays as it is while no reference moved, however long it is. The number
                 // tells of a clone that got more of its history.
-                let is_new = is_moved || repo.graph.needs_reading(refreshed.total);
+                let is_new = is_moved
+                    || repo
+                        .graph
+                        .needs_reading(refreshed.total, &refreshed.first_page);
                 if is_new {
                     let old = repo.graph.read_again(refreshed.first_page, refreshed.total);
                     elsewhere(old);
@@ -5588,6 +5589,36 @@ fn reread(backend: &dyn GitBackend, with_status: bool) -> Result<Refreshed, GitE
         areas: backend.areas()?,
         total: backend.commit_count(&RevSpec::All)?,
         first_page: backend.log(&RevSpec::All, LogPage::first(PAGE_SIZE))?,
+    })
+}
+
+/// The page of history after the first `there` commits, the `last` of which it begins with
+/// to see that it is still the same history. A commit that was made between two pages would
+/// have one of the others there twice, and be missing itself.
+fn page_after(
+    backend: &dyn GitBackend,
+    there: usize,
+    last: Option<ObjectId>,
+    total: usize,
+    reading: u64,
+) -> Result<Page, GitError> {
+    let again = usize::from(last.is_some());
+    let page = LogPage {
+        skip: there - again,
+        limit: PAGE_SIZE + again,
+    };
+    let mut commits = backend.log(&RevSpec::All, page)?;
+    let is_other = last.is_some() && commits.first().map(|one| one.id) != last;
+    match is_other {
+        true => commits.clear(),
+        false => _ = commits.drain(..again),
+    }
+    let more = there + commits.len() < total && !commits.is_empty();
+    Ok(Page {
+        reading,
+        commits,
+        more,
+        is_other,
     })
 }
 
@@ -8707,6 +8738,35 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_does_not_go_on_from_the_one_before_is_not_taken() {
+        let all = commits(30);
+        let ids = |commits: &[Commit]| commits.iter().map(|one| one.id).collect::<Vec<_>>();
+        let backend = FakeBackend::new().with_commits(all[1..].to_vec());
+        let page = page_after(&backend, 10, Some(all[10].id), 29, 7).unwrap();
+        assert_eq!(ids(&page.commits), ids(&all[11..]));
+        assert_eq!((page.reading, page.more, page.is_other), (7, false, false));
+
+        // Another commit is on top of them now.
+        let backend = FakeBackend::new().with_commits(all.clone());
+        let page = page_after(&backend, 10, Some(all[10].id), 29, 0).unwrap();
+        assert!(page.is_other && page.commits.is_empty());
+
+        let mut app = app_with(30);
+        app.app.repos[0].graph.loading_more = true;
+        let loaded = RepoMessage::CommitsLoaded(Box::new(Ok(page)));
+        let again = drive::update_and_drive(&mut app, Message::Repo(0, loaded));
+        let changed = |one: &Message| {
+            matches!(
+                one,
+                Message::Repo(0, RepoMessage::RepositoryChanged(Change::Repository))
+            )
+        };
+        assert!(again.iter().any(changed));
+        let graph = &app.app.repos[0].graph;
+        assert_eq!((graph.commits.len(), graph.is_cut_short), (30, true));
+    }
+
+    #[test]
     fn a_new_page_of_history_does_not_move_the_users_place() {
         let mut app = app_with(50);
         let _ = app.update(Message::Repo(0, RepoMessage::ViewportChanged(10)));
@@ -8721,6 +8781,7 @@ mod tests {
                 reading: 0,
                 commits: more,
                 more: false,
+                is_other: false,
             }))),
         ));
 

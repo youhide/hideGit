@@ -367,6 +367,9 @@ pub struct Page {
     pub reading: u64,
     pub commits: Vec<Commit>,
     pub more: bool,
+    /// History was put in order again meanwhile, and this does not go on from the page
+    /// before it.
+    pub is_other: bool,
 }
 
 /// What a drag on a pane divider does, from press to release.

@@ -26,7 +26,7 @@ use hidegit_core::ops::{
     SearchHit, SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
+use hidegit_core::{AuthProblem, GitBackend, SigningProblem};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, ForkPrefs, ForkShows, GitHub, Identity, Notifier,
     PrRole, Project, PullRequest, PullRequestDetail, RepoRef, Schedule, Watcher,
@@ -862,14 +862,6 @@ impl GraphView {
     pub fn is_merge(&self, id: ObjectId) -> bool {
         let commit = self.commits.iter().find(|commit| commit.id == id);
         commit.is_some_and(Commit::is_merge)
-    }
-
-    /// The page to request next.
-    pub fn next_page(&self) -> LogPage {
-        LogPage {
-            skip: self.commits.len(),
-            limit: PAGE_SIZE,
-        }
     }
 
     /// The first row the viewport shows.
