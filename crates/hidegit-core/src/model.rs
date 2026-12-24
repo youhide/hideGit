@@ -366,6 +366,29 @@ pub struct Refs {
 }
 
 impl Refs {
+    /// Where they are, and where `head` is. As long as that is the same, history has the
+    /// same commits in the same order.
+    pub fn targets(&self, head: &Head) -> HashSet<ObjectId> {
+        let branches = self.locals.iter().chain(&self.remotes);
+        let targets = branches.map(|branch| branch.target);
+        let tags = self.tags.iter().map(|tag| tag.target);
+        targets.chain(tags).chain(head.target()).collect()
+    }
+
+    /// Writes to each of `commits` what [`Refs::pointing_at`] says of it.
+    pub fn name(&self, commits: &mut [Commit]) {
+        let branches = self.locals.iter().chain(&self.remotes);
+        let branches = branches.map(|branch| (branch.target, &branch.name));
+        let tags = self.tags.iter().map(|tag| (tag.target, &tag.name));
+        let mut all: HashMap<_, Vec<_>> = HashMap::new();
+        for (target, name) in branches.chain(tags) {
+            all.entry(target).or_default().push(name.clone());
+        }
+        for commit in commits {
+            commit.refs = all.remove(&commit.id).unwrap_or_default();
+        }
+    }
+
     /// Every ref pointing at `id`, for the badges drawn on a graph row.
     pub fn pointing_at(&self, id: ObjectId) -> Vec<RefName> {
         let locals = self.locals.iter().chain(&self.remotes);

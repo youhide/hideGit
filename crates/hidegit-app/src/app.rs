@@ -2045,8 +2045,10 @@ impl Hidegit {
             }
 
             RepoMessage::CommitsLoaded(result) => match *result {
-                Ok(page) => {
+                Ok(mut page) => {
                     let is_other = page.is_other;
+                    // It may have been read before a branch moved.
+                    repo.refs.name(&mut page.commits);
                     let Some(old) = repo.graph.arrived(page) else {
                         return Task::none();
                     };
@@ -4204,8 +4206,12 @@ impl Hidegit {
                     }
                 };
 
-                // History is only another one once a reference is elsewhere.
-                let is_moved = repo.head != refreshed.head || repo.refs != refreshed.refs;
+                // History is only another one once a reference is at a commit that it has
+                // not. A checkout and a new branch leave it as it is.
+                let targets = refreshed.refs.targets(&refreshed.head);
+                let is_moved =
+                    repo.refs.targets(&repo.head) != targets && !repo.graph.has_all(&targets);
+                let is_renamed = repo.refs != refreshed.refs;
                 let is_other = *repo.areas != refreshed.areas;
                 *repo.areas = refreshed.areas;
                 repo.head = refreshed.head;
@@ -4251,6 +4257,12 @@ impl Hidegit {
                 if is_new {
                     let old = repo.graph.read_again(refreshed.first_page, refreshed.total);
                     elsewhere(old);
+                }
+                if is_renamed {
+                    repo.graph.name_after(&repo.refs);
+                    if let Some(below) = &mut repo.below {
+                        below.view.name_after(&repo.refs);
+                    }
                 }
 
                 let gone = self.leave_what_is_gone(index);

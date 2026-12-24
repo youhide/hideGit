@@ -3,7 +3,9 @@
 //! It is read a page at a time, and somebody can be fifty pages down. So a new reading is
 //! kept beside the old one until it has come as far as they are, and takes its place then.
 
-use hidegit_core::model::{Commit, ObjectId};
+use std::collections::HashSet;
+
+use hidegit_core::model::{Commit, ObjectId, Refs};
 
 use crate::message::Page;
 use crate::state::GraphView;
@@ -37,6 +39,13 @@ impl GraphView {
         }
     }
 
+    /// Whether all of `targets` are in it, and nothing of it is still to come. If it has as
+    /// many commits as before then, they are the same ones.
+    pub fn has_all(&self, targets: &HashSet<ObjectId>) -> bool {
+        let is_whole = self.fresh.is_none() && !self.loading_more;
+        is_whole && targets.is_subset(&self.known)
+    }
+
     /// Whether it has to be read again although no reference moved: `total` is how many
     /// commits there are now, and `first` the newest of them. A commit that was amended while
     /// the references had been read and the history had not is in the one and not the other.
@@ -44,6 +53,15 @@ impl GraphView {
         let latest = self.fresh.as_deref().unwrap_or(self);
         let mut both = latest.commits.iter().zip(first);
         self.is_cut_short || latest.total != total || both.any(|(was, is)| was.id != is.id)
+    }
+
+    /// Writes the names of `refs` to the commits that they are at now, and takes them off
+    /// all others.
+    pub fn name_after(&mut self, refs: &Refs) {
+        refs.name(&mut self.commits);
+        if let Some(fresh) = &mut self.fresh {
+            fresh.name_after(refs);
+        }
     }
 
     /// Stays with what is there, because a page could not be read.

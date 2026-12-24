@@ -883,25 +883,49 @@ fn all_of_a_long_history_is_there_after_a_refresh() {
     app.send(RepoMessage::GraphScrolledTo(0.9));
     let at = app.repo().graph.anchor();
 
-    // One reading is under way when the next begins.
+    // No commit came or went, so it is the same history with other names.
     let changed = || RepoMessage::RepositoryChanged(Change::Repository);
-    repo.sh("git branch one main~3");
+    let reading = app.repo().graph.reading;
+    repo.sh("git branch zero main~2 && git switch -q --detach main~3");
+    app.send(changed());
+    app.until("it is checked out", |app| {
+        matches!(app.app.repos[0].head, Head::Detached { .. })
+    });
+    let graph = &app.repo().graph;
+    let names = |row: usize| {
+        graph.commits[row]
+            .refs
+            .iter()
+            .map(|name| name.short.as_str())
+    };
+    assert!(names(0).eq(["main"]) && names(2).eq(["zero"]) && names(3).count() == 0);
+    assert!(graph.reading == reading && graph.fresh.is_none());
+    repo.sh("git switch -q main && git branch -q -D zero");
+    app.send(changed());
+    app.until("it is checked out again", |app| {
+        app.app.repos[0].refs.locals.len() == 1
+    });
+    let graph = &app.repo().graph;
+    assert!(graph.commits[2].refs.is_empty() && graph.reading == reading);
+
+    // One reading is under way when the next begins.
+    repo.sh("git branch one main~3 && git commit -q --allow-empty -m one");
     app.send(changed());
     app.until("the branch is there", |app| {
         app.app.repos[0].refs.locals.len() == 2
     });
-    repo.sh("git branch two main~4 && git commit -q --allow-empty -m new");
+    repo.sh("git branch two main~5 && git commit -q --allow-empty -m new");
     app.send(changed());
     app.until("all of it is read again", |app| {
         let graph = &app.app.repos[0].graph;
         assert!(graph.anchor().is_some(), "there is always something to see");
-        graph.commits.len() == 4501 && graph.fresh.is_none()
+        graph.commits.len() == 4502 && graph.fresh.is_none()
     });
     let graph = &app.repo().graph;
-    assert_eq!((graph.anchor(), graph.known.len()), (at, 4501));
+    assert_eq!((graph.anchor(), graph.known.len()), (at, 4502));
 
     // The same one is asked for once, however often the scrollbar moves.
-    repo.sh("git branch three main~5");
+    repo.sh("git branch three main~5 && git commit -q --allow-empty -m three");
     app.send(changed());
     app.until("it is read again", |app| {
         app.app.repos[0].refs.locals.len() == 4
@@ -913,5 +937,5 @@ fn all_of_a_long_history_is_there_after_a_refresh() {
         let graph = &app.app.repos[0].graph;
         graph.fresh.is_none() && !graph.loading_more
     });
-    assert_eq!(app.repo().graph.commits.len(), 4501);
+    assert_eq!(app.repo().graph.commits.len(), 4503);
 }

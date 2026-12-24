@@ -1177,6 +1177,32 @@ pub(crate) struct Origins {
     ends: Vec<gix::ObjectId>,
 }
 
+impl Origins {
+    /// Whether a walk from here finds the commits of `entries`, which is what the one from
+    /// `before` found.
+    ///
+    /// It finds none but those if it begins at some of them, and all of them if it still
+    /// begins at each that is no parent of another.
+    pub(crate) fn find_what(&self, before: &Self, entries: &[WalkEntry]) -> bool {
+        if self == before {
+            return true;
+        }
+        let only_in = |one: &Self, other: &Self| -> HashSet<ObjectId> {
+            let others: HashSet<_> = other.tips.iter().collect();
+            let tips = one.tips.iter().filter(|tip| !others.contains(tip));
+            tips.map(|tip| to_id(tip)).collect()
+        };
+        let (mut new, mut gone) = (only_in(self, before), only_in(before, self));
+        for entry in entries {
+            new.remove(&entry.id);
+            for parent in &entry.parents {
+                gone.remove(parent);
+            }
+        }
+        self.ends == before.ends && new.is_empty() && gone.is_empty()
+    }
+}
+
 pub(crate) fn origins(repo: &gix::Repository, spec: &RevSpec) -> Result<Origins, GitError> {
     let ends = repo
         .shallow_commits()

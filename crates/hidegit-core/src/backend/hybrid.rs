@@ -667,9 +667,10 @@ impl HybridBackend {
         let repo = self.repo();
         let from = gix_read::origins(&repo, spec)?;
         // Most of what changes a repository moves no branch: a fetch that brings nothing,
-        // a checkout, a stash. Putting a hundred thousand commits in order takes a second.
+        // a checkout, a stash. Or a branch comes and goes at a commit that others have
+        // too. Putting a hundred thousand commits in order takes a second.
         let entries = match kept {
-            Some(kept) if kept.from == from => kept.entries,
+            Some(kept) if from.find_what(&kept.from, &kept.entries) => kept.entries,
             _ => Arc::new(gix_read::walk(&repo, &from)?),
         };
         let walked = Walked {
@@ -2258,10 +2259,20 @@ error: failed to push some refs to '/tmp/remote'
         assert!(Arc::ptr_eq(&first, &walk()));
         git(&["tag", "here"]);
         assert!(Arc::ptr_eq(&first, &walk()), "it is at the same commit");
+        git(&["branch", "old", "HEAD~2"]);
+        assert!(Arc::ptr_eq(&first, &walk()), "others have that one too");
+        git(&["branch", "-D", "old"]);
+        assert!(Arc::ptr_eq(&first, &walk()));
 
         let named = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
         let commit = ["commit", "-q", "--allow-empty", "-m", "D"];
         git(&[&named[..], &commit].concat());
+        let second = walk();
+        assert_eq!(second.len(), 4);
+        // It is in no branch any more.
+        git(&["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(walk().len(), 3);
+        git(&["reset", "-q", "--hard", &second[0].id.to_hex()]);
         assert_eq!(walk().len(), 4);
 
         // The tips are the same with this, and what is behind them is not.

@@ -260,8 +260,9 @@ loads it on its own task for the same reason.
 walk's topological order is memoised — it is the expensive part of drawing a graph and it does not
 change until the repository does — and only the requested page is hydrated into full `Commit`
 values. After `invalidate` the next walk looks at the commits it would begin at, and where a shallow
-clone ends. While those are the same, the memo is used again: a checkout, or a fetch that brings
-nothing, does not order the history a second time. Search reads the same memo, and takes a `CancelToken`: another
+clone ends. While those lead to the same commits, the memo is used again: a checkout, a fetch that
+brings nothing, or a branch made or deleted at a commit that others have, does not order the history
+a second time. The graph keeps its rows then too, and only the names on them change. Search reads the same memo, and takes a `CancelToken`: another
 letter in its field, or closing it, stops the one that is being done.
 
 A page begins with the last commit of the one before it, which is not taken twice. Where it is another one, history was

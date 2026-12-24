@@ -236,7 +236,11 @@ impl Hidegit {
             return Task::none();
         };
         let stretch = match read {
-            Ok(stretch) => stretch,
+            Ok(mut stretch) => {
+                // It may have been read before a branch moved.
+                repo.refs.name(&mut stretch.commits);
+                stretch
+            }
             Err(error) => {
                 below.view.loading_more = false;
                 self.app.toast(&error);
