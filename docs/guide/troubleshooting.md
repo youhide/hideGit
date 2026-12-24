@@ -15,8 +15,12 @@ Most servers, GitHub among them, want an access token in the place of a password
 
 ## The server accepts none of my SSH keys
 
-Add your public key to your account on the server. If the key has a passphrase, load it with `ssh-add` first. On
-Windows this matters more: hideGit does not ask for a passphrase there, so the key has to be in an SSH agent.
+Add your public key to your account on the server. If the key has a passphrase, hideGit asks for it. An SSH agent
+remembers it: load the key there with `ssh-add`.
+
+If it waits and nothing asks, your SSH may be older than OpenSSH 8.4, which `ssh -V` tells. Press **Cancel**, and update
+it or load the key into the agent. On Windows this is about the SSH of Windows itself. The one of Git for Windows is
+newer.
 
 ## It asks whether to trust a server
 

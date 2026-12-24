@@ -5,81 +5,19 @@
 
 #[path = "../../hidegit-core/tests/servers/mod.rs"]
 mod servers;
+mod somebody;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use hidegit_core::ask::{self, Answer, Conversation, Person, Question, Secret, Wanted};
+use hidegit_core::ask::{self, Answer, Secret, Wanted};
 use hidegit_core::error::{AuthProblem, GitError};
-use hidegit_core::ops::{
-    CancelToken, CheckoutTarget, FetchOpts, ProgressSink, ProgressUpdate, PullOpts,
-};
+use hidegit_core::ops::{CancelToken, CheckoutTarget, FetchOpts, PullOpts};
 use hidegit_core::{GitBackend as _, HybridBackend, clone_repository};
 use servers::{Http, PASSPHRASE, PASSWORD, Place, Sshd, USER};
-
-type Asked = Arc<Mutex<Vec<Question>>>;
-
-/// Somebody with one answer to everything of a kind, and the operation they started.
-struct Started(Conversation, Asked);
-
-struct Somebody<F>(F, Asked);
-
-impl<F: Fn(&Question, &dyn Fn() -> bool) -> Answer + Send + Sync> Person for Somebody<F> {
-    fn ask(&self, question: &Question, waited_for: &dyn Fn() -> bool) -> Answer {
-        self.1.lock().unwrap().push(question.clone());
-        (self.0)(question, waited_for)
-    }
-}
-
-impl Started {
-    fn by(
-        answers: impl Fn(&Question, &dyn Fn() -> bool) -> Answer + Send + Sync + 'static,
-    ) -> Self {
-        ask::through(env!("CARGO_BIN_EXE_hidegit").into());
-        let asked = Asked::default();
-        let somebody = Somebody(answers, Arc::clone(&asked));
-        Self(Conversation::with(somebody), asked)
-    }
-
-    fn asked(&self) -> Vec<Question> {
-        std::mem::take(&mut *self.1.lock().unwrap())
-    }
-}
-
-impl ProgressSink for Started {
-    fn report(&self, _: ProgressUpdate) {}
-
-    fn conversation(&self) -> Option<&Conversation> {
-        Some(&self.0)
-    }
-}
-
-fn given(text: &str) -> Answer {
-    Answer::Given(Secret::new(text))
-}
-
-/// Whether this has been run already, without the askpass that whoever runs it has set.
-/// Some editors set one in their terminal, and it would be the one that asks.
-fn ran_without_own() -> bool {
-    let names = ["SSH_ASKPASS", "GIT_ASKPASS"];
-    if names.iter().all(|name| std::env::var_os(name).is_none()) {
-        return false;
-    }
-    let this = std::thread::current();
-    let mut again = Command::new(std::env::current_exe().unwrap());
-    again.args(["--exact", this.name().unwrap(), "--nocapture"]);
-    for name in names {
-        again.env_remove(name);
-    }
-    let out = again.output().unwrap();
-    let said = [out.stdout, out.stderr].concat();
-    let said = String::from_utf8_lossy(&said);
-    assert!(out.status.success(), "{said}");
-    assert!(said.contains("1 passed"), "{said}");
-    true
-}
+use somebody::{Started, given, ran_without_own};
 
 fn fetch(here: &Path, started: &Started) -> Result<(), GitError> {
     let backend = HybridBackend::open(here).unwrap();
@@ -282,6 +220,9 @@ fn whoever_does_not_have_the_secret_is_told_nothing() {
             .lines()
             .find_map(|line| line.strip_prefix("HIDEGIT_ASK_AT="));
         let at = at.expect("the way to ask");
+        let greeting = env
+            .lines()
+            .find_map(|line| line.strip_prefix("HIDEGIT_ASK_FROM="));
         let folder = Path::new(at).parent().unwrap();
         let mode = std::fs::metadata(folder).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
@@ -289,6 +230,7 @@ fn whoever_does_not_have_the_secret_is_told_nothing() {
         let guess = Command::new(env!("CARGO_BIN_EXE_hidegit"))
             .arg(&question.said)
             .env("HIDEGIT_ASK_AT", at)
+            .env("HIDEGIT_ASK_FROM", greeting.unwrap())
             .env("HIDEGIT_ASK_WITH", "0".repeat(64))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
