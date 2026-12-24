@@ -871,16 +871,22 @@ mod settings_tests {
 
     #[test]
     fn a_file_that_cannot_be_written_is_reported_rather_than_swallowed() {
-        // Read-only rather than absent: this has to fail at the *last* step,
-        // after the document parsed and every earlier check passed, which is
+        // This has to fail at the *last* step, after every earlier check passed, which is
         // the path a permissions problem actually takes.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[theme]\nname = \"hidegit-dark\"\n").unwrap();
 
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        // To whoever runs the tests as root nothing is read-only. A link into a folder that
+        // is not there cannot be written by root either.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("gone/config.toml"), &path).unwrap();
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&path, "[theme]\nname = \"hidegit-dark\"\n").unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
 
         let outcome = save_settings(&path, &settings("hidegit-light"));
 
