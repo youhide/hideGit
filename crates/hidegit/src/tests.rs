@@ -272,3 +272,13 @@ fn it_is_a_program_with_windows_on_windows() {
         r#"#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]"#;
     assert!(include_str!("main.rs").contains(windowed));
 }
+
+#[test]
+fn a_repository_that_is_named_from_here_is_opened_by_its_whole_path() {
+    let given = [".", "src"].map(str::to_owned);
+    let Arguments::Run(paths) = parse_arguments(given.into_iter()) else {
+        panic!("there is something to open");
+    };
+    let here = hidegit_core::watch::full(&std::env::current_dir().unwrap());
+    assert_eq!(paths, [here.clone(), here.join("src")]);
+}

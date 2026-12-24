@@ -46,7 +46,7 @@ fn working() -> Hidegit {
     let whole = file(FileDiffContent::Text {
         hunks: vec![hunk("  one"), hunk("two")],
     });
-    repo.status = WorktreeStatus {
+    *repo.status = WorktreeStatus {
         unstaged: vec![FileChange {
             path: whole.path.clone(),
             status: ChangeStatus::Modified,
@@ -144,7 +144,7 @@ fn a_saved_file_is_read_again_and_an_answer_that_was_overtaken_is_not_taken() {
         panic!("it is open");
     };
     let load = StatusLoad {
-        status: repo.status.clone(),
+        status: WorktreeStatus::clone(&repo.status),
         staged: Diff::default(),
         unstaged: Diff::clone(unstaged),
         submodules: Vec::new(),

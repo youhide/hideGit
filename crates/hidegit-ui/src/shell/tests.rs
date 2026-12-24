@@ -223,7 +223,7 @@ fn a_rebase_that_goes_on_is_not_told_to_twice(cx: &mut TestAppContext) {
 fn a_merge_in_conflict_cannot_continue_and_has_nothing_to_skip(cx: &mut TestAppContext) {
     let mut state = sample::repository();
     state.app.repos[0].state = RepoState::Merging;
-    state.app.repos[0].status = conflicted();
+    *state.app.repos[0].status = conflicted();
     let mut bench = bench(cx, state);
     assert!(!bench.drawn("banner-skip"));
     bench.click("banner-continue");

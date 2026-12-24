@@ -774,6 +774,7 @@ fn parents_first(head: ObjectId, mut found: HashMap<ObjectId, WalkEntry>) -> Vec
 /// up early.
 pub(crate) fn search(
     repo: &gix::Repository,
+    entries: &[WalkEntry],
     query: &SearchQuery,
 ) -> Result<SearchResults, GitError> {
     let needle = query.text.trim().to_lowercase();
@@ -781,7 +782,6 @@ pub(crate) fn search(
         return Ok(SearchResults::default());
     }
 
-    let entries = walk(repo, &RevSpec::All)?;
     let refs = refs(repo)?;
 
     let mut hits = Vec::new();
@@ -1164,7 +1164,25 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
     }
 }
 
-/// Walks `spec` and returns every reachable commit in display order.
+/// What decides which commits a walk finds, and nothing else does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origins {
+    tips: Vec<gix::ObjectId>,
+    /// Where a shallow clone ends.
+    ends: Vec<gix::ObjectId>,
+}
+
+pub(crate) fn origins(repo: &gix::Repository, spec: &RevSpec) -> Result<Origins, GitError> {
+    let ends = repo
+        .shallow_commits()
+        .map_err(|e| GitError::gix("reading where a shallow clone ends", e))?;
+    Ok(Origins {
+        tips: tips(repo, spec)?,
+        ends: ends.map_or_else(Vec::new, |ends| ends.iter().copied().collect()),
+    })
+}
+
+/// Walks from `origins` and returns every reachable commit in display order.
 ///
 /// The order is topological with commit date as the tiebreak — a commit always
 /// precedes its parents. gitoxide offers date order and breadth-first order but
@@ -1172,8 +1190,8 @@ fn tips(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<gix::ObjectId>, Gi
 /// Kahn-style pass afterwards. Date order alone is not enough: clock skew and
 /// rebases both produce commits whose timestamps predate their children, which
 /// would draw edges pointing upward.
-pub(crate) fn walk(repo: &gix::Repository, spec: &RevSpec) -> Result<Vec<WalkEntry>, GitError> {
-    let tips = tips(repo, spec)?;
+pub(crate) fn walk(repo: &gix::Repository, origins: &Origins) -> Result<Vec<WalkEntry>, GitError> {
+    let tips = origins.tips.clone();
     if tips.is_empty() {
         return Ok(Vec::new());
     }

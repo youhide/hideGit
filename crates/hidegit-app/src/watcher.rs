@@ -15,6 +15,7 @@ use std::time::Duration;
 use futures::Stream;
 use futures::stream;
 
+use hidegit_core::GitError;
 use hidegit_core::watch::Watch;
 
 use crate::message::{Message, RepoMessage};
@@ -38,6 +39,17 @@ pub struct Target {
     pub git_dir: PathBuf,
 }
 
+/// Off the threads that everything else waits on: it looks into every folder.
+async fn started(target: &Target) -> Result<Watch, GitError> {
+    let Target {
+        workdir, git_dir, ..
+    } = target.clone();
+    let start = tokio::task::spawn_blocking(move || Watch::start(&workdir, &git_dir));
+    start
+        .await
+        .unwrap_or_else(|error| Err(GitError::Io(std::io::Error::other(error))))
+}
+
 /// Watches one open repository, emitting `RepositoryChanged` when it changes.
 ///
 /// Dropping the stream is what stops the watch.
@@ -50,7 +62,7 @@ pub fn changes(target: Target) -> impl Stream<Item = Message> + Send + 'static {
             // whole life.
             let watch = match watch {
                 Some(watch) => watch,
-                None => match Watch::start(&target.workdir, &target.git_dir) {
+                None => match started(&target).await {
                     Ok(watch) => watch,
                     Err(error) => {
                         // A repository that cannot be watched still works; it

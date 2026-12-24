@@ -362,6 +362,8 @@ pub struct OpenedRepository {
 /// One page of history, and whether more follows.
 #[derive(Debug, Clone)]
 pub struct Page {
+    /// The reading of history that it is a page of.
+    pub reading: u64,
     pub commits: Vec<Commit>,
     pub more: bool,
 }
@@ -1042,7 +1044,8 @@ pub enum RepoMessage {
     ChangesNarrowed(Option<PathBuf>),
     CommitsLoaded(Box<Result<Page, UiError>>),
     /// The O(n) pass that makes scrolling to an arbitrary row cheap.
-    CheckpointsBuilt(Checkpoints),
+    /// With the reading of history that they are of.
+    CheckpointsBuilt(u64, Checkpoints),
     DetailLoaded(Box<Result<CommitLoad, UiError>>),
     /// Both halves of the working-directory diff, loaded together because the
     /// staging view shows both lists at once.
@@ -1143,7 +1146,8 @@ pub struct Refreshed {
     pub head: Head,
     pub refs: Refs,
     pub state: RepoState,
-    pub status: WorktreeStatus,
+    /// Left out while the working directory is on screen, which reads it with its diffs.
+    pub status: Option<WorktreeStatus>,
     pub stashes: Vec<StashEntry>,
     pub remotes: Vec<Remote>,
     pub submodules: Vec<Submodule>,

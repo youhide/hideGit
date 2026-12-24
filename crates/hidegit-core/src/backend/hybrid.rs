@@ -54,9 +54,21 @@ pub struct HybridBackend {
     ///
     /// Computing topological order is the expensive part of drawing a graph and
     /// it does not change until the repository does, so it is computed once and
-    /// only the visible page is hydrated into full commits. Cleared by
-    /// [`GitBackend::invalidate`].
-    walks: Mutex<HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>>,
+    /// only the visible page is hydrated into full commits. After
+    /// [`GitBackend::invalidate`] it is only used again if it would begin at the same
+    /// commits.
+    walks: Mutex<HashMap<RevSpec, Walked>>,
+    /// How often the repository may have changed.
+    changes: AtomicUsize,
+}
+
+/// A traversal that is kept.
+#[derive(Debug, Clone)]
+struct Walked {
+    entries: Arc<Vec<gix_read::WalkEntry>>,
+    from: gix_read::Origins,
+    /// After which of the changes `from` was still so.
+    checked: usize,
 }
 
 /// `paths` in stretches that are no longer than `limit` bytes together, but for one that
@@ -103,7 +115,7 @@ impl HybridBackend {
     /// the thread that held it, and the worst a recovered entry can be is
     /// stale — which is precisely what [`GitBackend::invalidate`] already exists
     /// to clear.
-    fn walks(&self) -> MutexGuard<'_, HashMap<RevSpec, Arc<Vec<gix_read::WalkEntry>>>> {
+    fn walks(&self) -> MutexGuard<'_, HashMap<RevSpec, Walked>> {
         self.walks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -643,13 +655,29 @@ impl HybridBackend {
 
     /// Returns the memoised walk for `spec`, computing it if needed.
     fn walk(&self, spec: &RevSpec) -> Result<Arc<Vec<gix_read::WalkEntry>>, GitError> {
-        if let Some(cached) = self.walks().get(spec) {
-            return Ok(Arc::clone(cached));
+        // Looked at before anything is read: what changes from here on is not in it.
+        let checked = self.changes.load(Ordering::Acquire);
+        let kept = self.walks().get(spec).cloned();
+        if let Some(kept) = &kept
+            && kept.checked == checked
+        {
+            return Ok(Arc::clone(&kept.entries));
         }
 
-        let entries = Arc::new(gix_read::walk(&self.repo(), spec)?);
-
-        self.walks().insert(spec.clone(), Arc::clone(&entries));
+        let repo = self.repo();
+        let from = gix_read::origins(&repo, spec)?;
+        // Most of what changes a repository moves no branch: a fetch that brings nothing,
+        // a checkout, a stash. Putting a hundred thousand commits in order takes a second.
+        let entries = match kept {
+            Some(kept) if kept.from == from => kept.entries,
+            _ => Arc::new(gix_read::walk(&repo, &from)?),
+        };
+        let walked = Walked {
+            entries: Arc::clone(&entries),
+            from,
+            checked,
+        };
+        self.walks().insert(spec.clone(), walked);
 
         Ok(entries)
     }
@@ -672,6 +700,7 @@ impl GitBackend for HybridBackend {
             git_dir,
             dropped: AtomicUsize::new(0),
             walks: Mutex::new(HashMap::new()),
+            changes: AtomicUsize::new(0),
         })
     }
 
@@ -849,7 +878,8 @@ impl GitBackend for HybridBackend {
     }
 
     fn invalidate(&self) {
-        self.walks().clear();
+        // The one of everything is what is on screen. Others would only pile up.
+        self.walks().retain(|spec, _| *spec == RevSpec::All);
 
         // Reopened, not just cleared. gitoxide caches `.git/config` from the
         // moment a repository is opened, so a rename or a remote change would
@@ -869,6 +899,8 @@ impl GitBackend for HybridBackend {
                 );
             }
         }
+        // Last, so that nobody takes what the old handle says for what is so now.
+        self.changes.fetch_add(1, Ordering::Release);
     }
 
     // ---- write: git CLI ----------------------------------------------
@@ -1734,7 +1766,11 @@ impl GitBackend for HybridBackend {
     }
 
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
-        gix_read::search(&self.repo(), query)
+        if query.text.trim().is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let entries = self.walk(&RevSpec::All)?;
+        gix_read::search(&self.repo(), &entries, query)
     }
 
     fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {
@@ -2190,6 +2226,45 @@ error: failed to push some refs to '/tmp/remote'
 
         assert!(outcome.updated.is_empty());
         assert_eq!(outcome.rejected, vec!["main"]);
+    }
+
+    /// Putting the history in order takes a second when it is long, and that was done again
+    /// after a checkout and after a fetch that brought nothing.
+    #[test]
+    fn the_order_of_history_is_kept_while_it_begins_at_the_same_commits() {
+        let repo = crate::fixture::fixture()
+            .commit("A")
+            .commit("B")
+            .commit("C")
+            .branch("side")
+            .build();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            let done = git.args(args).current_dir(repo.path()).output().unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        let backend = repo.backend();
+        let walk = || {
+            backend.invalidate();
+            backend.walk(&RevSpec::All).unwrap()
+        };
+        let first = walk();
+        git(&["switch", "-q", "side"]);
+        assert!(Arc::ptr_eq(&first, &walk()));
+        git(&["tag", "here"]);
+        assert!(Arc::ptr_eq(&first, &walk()), "it is at the same commit");
+
+        let named = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "D"];
+        git(&[&named[..], &commit].concat());
+        assert_eq!(walk().len(), 4);
+
+        // The tips are the same with this, and what is behind them is not.
+        let id = repo.id("B").to_hex();
+        std::fs::write(repo.path().join(".git/shallow"), format!("{id}\n")).unwrap();
+        assert_eq!(walk().len(), 3);
+        std::fs::remove_file(repo.path().join(".git/shallow")).unwrap();
+        assert_eq!(walk().len(), 4);
     }
 
     #[test]

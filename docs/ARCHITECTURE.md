@@ -252,7 +252,16 @@ loads it on its own task for the same reason.
 `log` is paged rather than limited because the graph only lays out the rows around the viewport. A
 walk's topological order is memoised — it is the expensive part of drawing a graph and it does not
 change until the repository does — and only the requested page is hydrated into full `Commit`
-values. `invalidate` is what says that memo is stale.
+values. After `invalidate` the next walk looks at the commits it would begin at, and where a shallow
+clone ends. While those are the same, the memo is used again: a checkout, or a fetch that brings
+nothing, does not order the history a second time. Search reads the same memo.
+
+**The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
+of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
+to files that are ignored is not a change, because a build writes hundreds a second. On Linux every
+folder of the working tree takes one of the watches that the system gives a user, ignored folders
+too. When there are not enough, only what Git keeps is watched: a commit made elsewhere is noticed,
+an edited file is not until something else is done, and the log says so.
 
 **Both locks around those caches recover from poisoning rather than honouring it.** A `Mutex` is
 poisoned when a thread panics while holding it, and every later `lock()` fails from then on. Every
@@ -923,7 +932,6 @@ Paths come from `directories`, so each platform gets its conventional location.
 | What | Location | Format |
 |---|---|---|
 | Settings, repository list, alert preferences, `[tools]` | Config dir | TOML — `AlertPrefs` is defined in `hidegit-forge`, so config and UI share one definition |
-| Graph layout cache, avatars, forge response cache | Cache dir | Binary; safe to delete |
 | Window geometry, recent repositories | Data dir | TOML |
 | The repositories being opened | Data dir | One path a line, and gone once they are open |
 | **Tokens** | **OS keychain** | Never a file |
