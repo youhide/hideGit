@@ -246,21 +246,22 @@ fn read(prompt: &str) -> Option<Question> {
 /// No question is longer than this, and one that is must not fill the window.
 const LONGEST: usize = 2_000;
 
+/// Those that have no width, and those that turn the text around, can make it read like
+/// something else.
+pub(crate) fn is_unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
 /// `text` with nothing in it but what is seen.
 fn plain(text: &str) -> String {
     let mut out = String::new();
     for c in text.replace("\r\n", "\n").trim().chars().take(LONGEST) {
         match c {
             '\n' => out.push(c),
-            // Those that have no width, and those that turn the text around, can make
-            // it read like something else.
-            c if c.is_control()
-                || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-                    | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}') =>
-            {
-                out.extend(c.escape_unicode());
-            }
+            c if is_unseen(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }

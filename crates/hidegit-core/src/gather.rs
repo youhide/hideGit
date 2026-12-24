@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use gix::validate::path::component;
 
+use crate::ask::is_unseen;
 use crate::backend::{self, HybridBackend};
 use crate::error::GitError;
 use crate::ignore::{IGNORE, add_line, literal};
@@ -37,8 +38,8 @@ impl Place {
         for part in &parts {
             // On all systems what is not possible on one of them. A list is shared.
             component((*part).into(), None, component::Options::default()).map_err(|_| bad())?;
-            // Nobody would look for it there.
-            if backend::is_skipped(part) {
+            // Nobody would look for it there, or not read what it is called.
+            if backend::is_skipped(part) || part.contains(is_unseen) {
                 return Err(bad());
             }
         }
