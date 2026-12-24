@@ -1360,10 +1360,7 @@ pub(crate) fn hydrate(
         .collect()
 }
 
-pub(crate) fn commit_detail(
-    repo: &gix::Repository,
-    id: ObjectId,
-) -> Result<CommitDetail, GitError> {
+pub(crate) fn commit(repo: &gix::Repository, id: ObjectId) -> Result<Commit, GitError> {
     let refs = refs(repo)?;
     let oid = gix::ObjectId::from_hex(id.to_hex().as_bytes())
         .map_err(|_| GitError::RefNotFound(id.to_hex()))?;
@@ -1376,10 +1373,17 @@ pub(crate) fn commit_detail(
         parents: commit.parent_ids().map(|p| to_id(&p)).collect(),
         time: commit.time().map(|t| t.seconds).unwrap_or_default(),
     };
-    let commit = hydrate(repo, std::slice::from_ref(&entry), &refs)?
+    let mut commits = hydrate(repo, std::slice::from_ref(&entry), &refs)?;
+    Ok(commits
         .pop()
-        .expect("hydrating one entry yields one commit");
+        .expect("hydrating one entry yields one commit"))
+}
 
+pub(crate) fn commit_with_diff(
+    repo: &gix::Repository,
+    id: ObjectId,
+) -> Result<(CommitDetail, Diff), GitError> {
+    let commit = commit(repo, id)?;
     let diff = diff(repo, &DiffTarget::Commit(id), Whitespace::Shown)?;
     let changes = diff
         .files
@@ -1390,11 +1394,12 @@ pub(crate) fn commit_detail(
         })
         .collect();
 
-    Ok(CommitDetail {
+    let detail = CommitDetail {
         commit,
         changes,
         stats: diff.stats,
-    })
+    };
+    Ok((detail, diff))
 }
 
 /// The versions of a path in conflict that the index holds.

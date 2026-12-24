@@ -753,8 +753,12 @@ impl GitBackend for HybridBackend {
         areas::below(&repo, &entries, folder, from)
     }
 
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {
-        gix_read::commit_detail(&self.repo(), id)
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError> {
+        gix_read::commit(&self.repo(), id)
+    }
+
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError> {
+        gix_read::commit_with_diff(&self.repo(), id)
     }
 
     fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError> {
@@ -1431,7 +1435,7 @@ impl GitBackend for HybridBackend {
                 // A merge commit means it was integrated rather than
                 // fast-forwarded, and so does a new HEAD the old one is not an
                 // ancestor of — which is what a rebase produces.
-                let merged = gix_read::commit_detail(&repo, after)?.commit.is_merge();
+                let merged = gix_read::commit(&repo, after)?.is_merge();
                 if merged || !gix_read::is_ancestor(&repo, before, after)? {
                     Ok(PullOutcome::Integrated(after))
                 } else {

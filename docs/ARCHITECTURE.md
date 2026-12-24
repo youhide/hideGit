@@ -175,7 +175,9 @@ pub trait GitBackend: Send + Sync + Debug {
     fn repo_state(&self) -> Result<RepoState, GitError>;
     fn log(&self, spec: &RevSpec, page: LogPage) -> Result<Vec<Commit>, GitError>;
     fn commit_count(&self, spec: &RevSpec) -> Result<usize, GitError>;
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
+    /// What is written about it, without its diff.
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError>;
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError>;
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
     /// `Whitespace::Shown` is `diff`; `Ignored` leaves changes of whitespace out.
     fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;

@@ -373,7 +373,7 @@ fn only_the_last_commit_is_undone_and_never_the_first() {
         .build();
     let backend = repo.backend();
     let last = backend.head().unwrap().target().unwrap();
-    let first = backend.commit(last).unwrap().commit.parents[0];
+    let first = backend.commit(last).unwrap().parents[0];
 
     assert!(matches!(
         backend.undo_commit(first),

@@ -96,7 +96,7 @@ fn a_submodule_that_moved_leaves_the_other_files_readable() {
     file(&backend, &DiffTarget::Staged, "lib");
     let id = backend.create_commit("bump", Default::default()).unwrap();
     file(&backend, &DiffTarget::Commit(id), "lib");
-    assert_eq!(backend.commit(id).unwrap().changes.len(), 1);
+    assert_eq!(backend.commit_with_diff(id).unwrap().0.changes.len(), 1);
 }
 
 /// Each of these made the whole working directory unreadable, or showed what a
@@ -637,7 +637,7 @@ fn the_last_commit_of_a_shallow_clone_opens_as_the_first_there_is() {
     origin.sh("git clone -q --depth 1 \"file://$PWD\" ../shallow");
     let shallow = HybridBackend::open(&origin.dir.path().join("shallow")).unwrap();
     let head = shallow.head().unwrap().target().unwrap();
-    let mut files: Vec<_> = shallow.commit(head).unwrap().changes;
+    let mut files: Vec<_> = shallow.commit_with_diff(head).unwrap().0.changes;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let names: Vec<_> = files.iter().map(|file| &*file.path).collect();
     assert_eq!(names, [Path::new("a"), Path::new("b")]);

@@ -14,8 +14,7 @@ use hidegit_core::ask::{self, Answer, Conversation};
 use hidegit_core::conflict::Resolution;
 use hidegit_core::graph::Checkpoints;
 use hidegit_core::model::{
-    DiffTarget, Discarded, Fates, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec,
-    SubmoduleState,
+    Discarded, Fates, FileDiffContent, Head, LogPage, ObjectId, RepoState, RevSpec, SubmoduleState,
 };
 use hidegit_core::ops::{
     CancelToken, CheckoutTarget, CommitOpts, FetchOpts, ForceMode, Incoming, MergeOpts,
@@ -2957,9 +2956,7 @@ impl Hidegit {
 
                     // The commits the lines point at, so the gutter can show
                     // who and when. Distinct ids only — a file blames to a
-                    // handful of commits however many lines it has — and read
-                    // through `log`, which hydrates metadata without computing
-                    // the tree diff that `commit` would.
+                    // handful of commits however many lines it has.
                     let mut seen = std::collections::HashSet::new();
                     let mut commits = Vec::new();
                     for line in &blame.lines {
@@ -2968,12 +2965,7 @@ impl Hidegit {
                         }
                         // One unreadable commit costs its gutter entry, not the
                         // whole view.
-                        if let Ok(mut found) = backend
-                            .log(&RevSpec::Commit(line.commit), LogPage { skip: 0, limit: 1 })
-                            && let Some(commit) = found.pop()
-                        {
-                            commits.push(commit);
-                        }
+                        commits.extend(backend.commit(line.commit));
                     }
                     Ok(crate::message::BlameLoad {
                         path: wanted,
@@ -3935,8 +3927,8 @@ impl Hidegit {
                 Ok(Some(head)) => {
                     // Something may have been typed since, or the box cleared.
                     if repo.draft.amend && repo.draft.subject.trim().is_empty() {
-                        repo.draft.subject = head.commit.summary;
-                        repo.draft.body = head.commit.body.unwrap_or_default();
+                        repo.draft.subject = head.summary;
+                        repo.draft.body = head.body.unwrap_or_default();
                     }
                     Task::none()
                 }
@@ -5639,9 +5631,7 @@ fn below_of(below: &mut Option<Below>) -> Option<&mut GraphView> {
 }
 
 fn load_commit(backend: &dyn GitBackend, id: ObjectId) -> Result<CommitLoad, GitError> {
-    let detail = backend.commit(id)?;
-    let diff = backend.diff(&DiffTarget::Commit(id))?;
-
+    let (detail, diff) = backend.commit_with_diff(id)?;
     Ok(CommitLoad { id, detail, diff })
 }
 

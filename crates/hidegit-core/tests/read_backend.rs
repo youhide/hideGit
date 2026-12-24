@@ -321,11 +321,11 @@ fn commit_detail_lists_the_files_the_commit_changed() {
         .edit("A.txt", "one\ntwo\nthree\n", "expand A")
         .build();
 
-    let detail = repo
-        .backend()
-        .commit(repo.id("expand A"))
-        .expect("the commit is readable");
+    let (backend, id) = (repo.backend(), repo.id("expand A"));
+    let (detail, diff) = backend.commit_with_diff(id).unwrap();
 
+    assert_eq!(diff, backend.diff(&DiffTarget::Commit(id)).unwrap());
+    assert_eq!(detail.commit, backend.commit(id).unwrap());
     assert_eq!(detail.commit.summary, "expand A");
     assert_eq!(detail.changes.len(), 1);
     assert_eq!(detail.changes[0].path, Path::new("A.txt"));

@@ -477,20 +477,19 @@ impl GitBackend for FakeBackend {
         })
     }
 
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError> {
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError> {
         self.check()?;
-        let commit = self
-            .commits
-            .iter()
-            .find(|c| c.id == id)
-            .cloned()
-            .ok_or_else(|| GitError::RefNotFound(id.to_hex()))?;
+        let found = self.commits.iter().find(|c| c.id == id).cloned();
+        found.ok_or_else(|| GitError::RefNotFound(id.to_hex()))
+    }
 
-        Ok(CommitDetail {
-            commit,
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError> {
+        let detail = CommitDetail {
+            commit: self.commit(id)?,
             changes: Vec::<FileChange>::new(),
             stats: DiffStats::default(),
-        })
+        };
+        Ok((detail, Diff::default()))
     }
 
     fn diff_with(&self, _: &DiffTarget, _: Whitespace) -> Result<Diff, GitError> {

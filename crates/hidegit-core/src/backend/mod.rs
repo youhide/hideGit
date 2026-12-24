@@ -110,8 +110,12 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// got: on a large repository all of it takes a second or more.
     fn log_below(&self, spec: &RevSpec, folder: &Path, from: usize) -> Result<Stretch, GitError>;
 
-    /// One commit with the file list the detail pane shows.
-    fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
+    /// One commit alone, without looking at any file.
+    fn commit(&self, id: ObjectId) -> Result<Commit, GitError>;
+
+    /// One commit with the file list the detail pane shows, and the diff that the list
+    /// is made of.
+    fn commit_with_diff(&self, id: ObjectId) -> Result<(CommitDetail, Diff), GitError>;
 
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
         self.diff_with(target, Whitespace::Shown)
@@ -427,7 +431,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         if pushed || self.head()?.target() != Some(id) {
             return Err(GitError::NotUndoable);
         }
-        match self.commit(id)?.commit.parents[..] {
+        match self.commit(id)?.parents[..] {
             [parent] => self.reset(&StartPoint::Commit(parent), ResetMode::Soft),
             _ => Err(GitError::NotUndoable),
         }

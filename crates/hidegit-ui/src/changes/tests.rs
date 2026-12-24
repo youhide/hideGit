@@ -3,7 +3,7 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hidegit_app::Hidegit;
 use hidegit_app::state::{Section, StagingRow};
-use hidegit_core::model::{CommitDetail, RepoState};
+use hidegit_core::model::RepoState;
 
 use super::*;
 use crate::sample;
@@ -219,11 +219,7 @@ fn amending_brings_the_last_message_back(cx: &mut TestAppContext) {
     let commit = bench.model.read_with(bench.cx, |model, _| {
         model.state().app.repos[0].graph.commits[0].clone()
     });
-    let read = RepoMessage::AmendedRead(Box::new(Ok(Some(CommitDetail {
-        commit,
-        changes: Vec::new(),
-        stats: Default::default(),
-    }))));
+    let read = RepoMessage::AmendedRead(Box::new(Ok(Some(commit))));
     bench.cx.update(|window, cx| {
         bench.model.update(cx, |model, cx| {
             model.send(Message::Repo(0, read), window, cx);
