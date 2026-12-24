@@ -39,6 +39,8 @@ enum Start {
     Document,
     /// These arguments, then the folder.
     Args(&'static [&'static str]),
+    /// It is started in the folder with these arguments.
+    There(&'static [&'static str]),
     /// It is started in the folder with these arguments, then the user's shell.
     Shell(&'static [&'static str]),
     /// It is started in the folder.
@@ -167,7 +169,8 @@ const TERMINALS: &[Known] = &[
         name: "Windows Terminal",
         bundle: None,
         commands: &["wt"],
-        start: Start::Args(&["-d"]),
+        // The folder is where it starts, and no argument.
+        start: Start::There(&["-d", "."]),
     },
     Known {
         id: "gnome-terminal",
@@ -484,6 +487,11 @@ fn terminal(tool: &Tool, folder: &Path) -> Command {
             command.current_dir(folder);
             command
         }
+        Start::There(args) => {
+            let mut command = Command::new(&tool.program);
+            command.current_dir(folder).args(args);
+            command
+        }
         Start::Args(args) => {
             let mut command = if bundle {
                 let mut command = Command::new(OPEN);
@@ -536,8 +544,16 @@ fn show(folder: &Path, file: Option<&Path>) -> Result<(), String> {
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         Some(file) => by_default(file.parent().unwrap_or(folder)),
+        #[cfg(target_os = "macos")]
+        None if can_be_a_program(folder) => show(folder, Some(folder)),
         None => by_default(folder),
     }
+}
+
+/// A folder is opened and never started. One of such a name is pointed at.
+#[cfg(any(target_os = "macos", test))]
+fn can_be_a_program(folder: &Path) -> bool {
+    folder.extension().is_some()
 }
 
 /// Endings of files that run something when they are opened, or that send whoever opens
@@ -546,15 +562,18 @@ fn show(folder: &Path, file: Option<&Path>) -> Result<(), String> {
 const RUNS: &[&str] = &[
     // Everywhere.
     "jar", "jnlp", "py", "pyc", "pyw", "pyz", "sh", "bash", "zsh", "fish", "csh", "ksh", "url",
+    "pyzw", "rb", "rbw", "pl",
     // macOS.
     "app", "action", "command", "dmg", "fileloc", "inetloc", "mobileconfig", "mpkg", "pkg", "prefpane",
-    "saver", "scptd", "terminal", "tool", "webloc", "workflow",
+    "saver", "scptd", "terminal", "tool", "webloc", "workflow", "afploc", "ftploc", "vncloc", "xip",
     // Windows.
     "appinstaller", "application", "appref-ms", "appx", "bat", "chm", "cmd", "com", "cpl", "exe", "gadget",
     "hta", "inf", "jse", "lnk", "msc", "msi", "msix", "msp", "mst", "pif", "ps1", "psd1", "psm1", "reg",
-    "scf", "scr", "settingcontent-ms", "vb", "vbe", "vbs", "ws", "wsf", "wsh", "xll",
+    "scf", "scr", "settingcontent-ms", "vb", "vbe", "vbs", "ws", "wsf", "wsh", "xll", "msixbundle", "appxbundle",
+    "diagcab", "vsto", "rdp", "library-ms", "search-ms", "searchconnector-ms", "theme", "themepack", "website",
+    "sct", "wsc", "ps1xml", "ahk", "au3",
     // Linux.
-    "appimage", "deb", "desktop", "flatpakref", "rpm", "run",
+    "appimage", "deb", "desktop", "flatpak", "flatpakref", "flatpakrepo", "rpm", "run", "snap",
 ];
 
 /// Whether opening a file of this name could run it. A repository may come from anybody,
@@ -748,6 +767,9 @@ mod tests {
             "a.txt.bat",
             "x.desktop",
             "a.exe. .",
+            "a.msixbundle",
+            "a.search-ms",
+            "a.vncloc",
             "a.app/",
         ] {
             assert!(runs(Path::new(name)), "{name}");
@@ -764,6 +786,8 @@ mod tests {
             assert!(!runs(Path::new(name)), "{name}");
         }
         assert_eq!(runs(Path::new("a.js")), cfg!(windows));
+        assert!(can_be_a_program(Path::new("/work/tool.app")));
+        assert!(!can_be_a_program(Path::new("/work/tool")));
 
         let folder = tempfile::tempdir().unwrap();
         let refused = |name: &str| with_its_program(&folder.path().join(name)).unwrap_err();

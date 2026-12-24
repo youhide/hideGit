@@ -150,7 +150,9 @@ impl From<GitError> for UiError {
         };
         let about = match &error {
             GitError::Auth(auth) => auth.remote.clone(),
-            GitError::NotARepository(path) | GitError::InTheWay(path) => path.display().to_string(),
+            GitError::NotARepository(path)
+            | GitError::FilesElsewhere(path)
+            | GitError::InTheWay(path) => path.display().to_string(),
             GitError::BadPlace(name) => name.clone(),
             GitError::Command { argv, .. } => format!("git {}", subcommand(argv)),
             _ => String::new(),

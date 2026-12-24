@@ -270,6 +270,19 @@ fn a_workspace_taken_off_the_list_stays_off_it() {
     assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
 }
 
+/// None of the others were written, and neither was anything else in the file.
+#[cfg(unix)]
+#[test]
+fn a_repository_with_a_name_that_is_no_text_keeps_no_other_from_the_list() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut bench = bench();
+    let odd = std::ffi::OsStr::from_bytes(b"/work/\xff").into();
+    bench.app.app.recents = [odd, "/notes".into()].into();
+    bench.keeper.persist(&bench.app.app);
+    let recents = bench.state().recents.into_iter().map(|recent| recent.path);
+    assert_eq!(recents.collect::<Vec<_>>(), [PathBuf::from("/notes")]);
+}
+
 /// Without it Windows opens a terminal behind the window. A build of the tests is not one
 /// that has it, so what is written is what can be asked.
 #[test]

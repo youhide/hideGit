@@ -268,6 +268,8 @@
 "toast.lease.title" = "Not pushed: the remote has commits you do not"
 "toast.lease.body" = "Somebody else's commits are there, and this push would have thrown them away. Pull to keep them, or look at them first. To replace them all the same, run `git push --force` in a terminal."
 "toast.command.title" = "{command} failed"
+"toast.files-elsewhere.title" = "The files of {path} are in another folder"
+"toast.files-elsewhere.body" = "Its `core.worktree` says so, and Git would write to whichever repository it finds there. hideGit opens a repository only where its files are."
 "toast.not-a-repository.title" = "{path} is not a Git repository"
 "toast.signed-out.title" = "GitHub does not accept your sign-in any more"
 "toast.signed-out.body" = "Pull requests are not checked, and there are no alerts, until you sign in again. That is in the settings, under GitHub account."

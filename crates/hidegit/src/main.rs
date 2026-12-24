@@ -421,6 +421,8 @@ impl Keeper {
             recents: app
                 .recents
                 .iter()
+                // The file is text. One of another kind would keep all of it from being written.
+                .filter(|path| path.to_str().is_some())
                 .map(|path| RecentRepository { path: path.clone() })
                 .collect(),
             announced_panic: self.announced_panic.clone(),

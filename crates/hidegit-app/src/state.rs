@@ -2214,6 +2214,14 @@ impl App {
                 let what = [("file", &hidegit_core::listed::NAME as &dyn Display)];
                 (self.text.fill("list.broken", &what), String::new())
             }
+            ErrorKind::FilesElsewhere => {
+                let what = [("path", &error.about as &dyn Display)];
+                let title = self.text.fill("toast.files-elsewhere.title", &what);
+                (
+                    title,
+                    self.text.get("toast.files-elsewhere.body").to_owned(),
+                )
+            }
             ErrorKind::BadPlace => {
                 let what = [("name", &error.about as &dyn Display)];
                 (self.text.fill("toast.bad-place", &what), String::new())
@@ -2260,12 +2268,16 @@ impl App {
         let (remote, command) = if of_lfs && error.details.contains("Error downloading object") {
             (error.about.clone(), "git lfs fetch".to_owned())
         } else if of_lfs {
-            (error.about.clone(), format!("git push {}", error.about))
+            (
+                error.about.clone(),
+                format!("git push {}", for_a_shell(&error.about)),
+            )
         } else if error.about.is_empty() {
             let name = self.text.get("auth.some-remote").to_owned();
             (name, "git fetch --all".to_owned())
         } else {
-            (error.about.clone(), format!("git {verb} {}", error.about))
+            let about = for_a_shell(&error.about);
+            (error.about.clone(), format!("git {verb} {about}"))
         };
         let what = [("remote", &remote as &dyn Display), ("command", &command)];
         let body = self.text.fill(body, &what);
@@ -2312,6 +2324,15 @@ impl App {
     }
 }
 
+/// `about` if it is one plain word to every shell, and otherwise a gap.
+fn for_a_shell(about: &str) -> &str {
+    let is_plain = |c: char| c.is_alphanumeric() || "@:/._~+-".contains(c);
+    match about.chars().all(is_plain) && !about.starts_with('-') {
+        true => about,
+        false => "…",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2321,6 +2342,27 @@ mod tests {
             total,
             scroll,
             ..GraphView::default()
+        }
+    }
+
+    #[test]
+    fn a_command_to_copy_is_made_of_plain_words() {
+        let app = App::default();
+        let said = |about: &str| {
+            let error = UiError {
+                about: about.to_owned(),
+                ..UiError::new("no", "")
+            };
+            app.what_to_do(AuthProblem::NoCredentials, &error).1
+        };
+        assert!(said("https://h.example/a;b (c)").contains("git ls-remote …"));
+        assert!(said("--upload-pack=x").contains("git fetch …"));
+        for usual in [
+            "git@h.example:~ana/r-1.git",
+            "https://h.example:8443/r_2",
+            "ação",
+        ] {
+            assert!(said(usual).contains(usual), "{}", said(usual));
         }
     }
 
