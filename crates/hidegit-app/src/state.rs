@@ -1975,7 +1975,19 @@ impl App {
     /// The one place that reads the clock and consults the preferences, so
     /// there is exactly one answer to "why did that not notify me?" — rather
     /// than a filter at each of the two call sites that produce alerts.
-    pub fn notify(&self, alerts: &[Alert], repository: &str) {
+    ///
+    /// The same one can be open more than once, such as with a worktree, and each polls.
+    /// Only the first of them speaks.
+    pub fn notify(&self, alerts: &[Alert], index: usize) {
+        let of = |repo: &OpenRepo| repo.prs.repo.clone();
+        let Some(about) = self.repos.get(index).and_then(of) else {
+            return;
+        };
+        let mut before = self.repos.iter().take(index).filter_map(of);
+        if before.any(|one| one.is(&about)) {
+            return;
+        }
+        let repository = &about.to_string();
         // The local hour, because quiet hours are the user's evening rather
         // than UTC's. A machine with no discoverable offset falls back to UTC:
         // being an hour out on a quiet-hours boundary beats not applying them.

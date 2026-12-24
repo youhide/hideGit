@@ -4238,14 +4238,9 @@ impl Hidegit {
                             open.pr = now.clone();
                         }
 
-                        let repository = repo
-                            .prs
-                            .repo
-                            .as_ref()
-                            .map_or_else(String::new, ToString::to_string);
                         let forge_repo = repo.prs.repo.clone();
 
-                        self.app.notify(&observed.alerts, &repository);
+                        self.app.notify(&observed.alerts, index);
 
                         // Each ending costs one more request, and only for pull
                         // requests you wrote.
@@ -4308,12 +4303,6 @@ impl Hidegit {
                     hidegit_forge::Lifecycle::Open => return Task::none(),
                 };
 
-                let repository = repo
-                    .prs
-                    .repo
-                    .as_ref()
-                    .map_or_else(String::new, ToString::to_string);
-
                 self.app.notify(
                     &[hidegit_forge::Alert {
                         event,
@@ -4321,7 +4310,7 @@ impl Hidegit {
                         title: detail.pr.title.clone(),
                         url: detail.pr.url.clone(),
                     }],
-                    &repository,
+                    index,
                 );
                 Task::none()
             }
@@ -11933,6 +11922,28 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert!(shown[0].0.contains("Checks failed on #47"), "{shown:?}");
         assert!(shown[0].1.contains("youhide/hideGit"), "{shown:?}");
+    }
+
+    /// A worktree is open beside the repository it is of, and both have its pull requests.
+    #[test]
+    fn a_repository_that_is_open_twice_alerts_once() {
+        let recorder = Arc::new(hidegit_forge::Recorder::default());
+        let mut app = app_with_forge_repo();
+        let mut other = app_with_forge_repo();
+        app.app.repos.append(&mut other.app.repos);
+        app.app.notifier = recorder.clone();
+        let mut failing = pull_request(47);
+        failing.checks = hidegit_forge::CheckState::Failing;
+        for item in [pull_request(47), failing] {
+            for at in [0, 1] {
+                app.app.forge.polls += 1;
+                let number = app.app.forge.polls;
+                app.app.repos[at].prs.asked.insert(number);
+                let answer = Box::new(Ok(loaded(vec![item.clone()])));
+                let _ = app.update(Message::Repo(at, RepoMessage::PrsLoaded(number, answer)));
+            }
+        }
+        assert_eq!(recorder.shown().len(), 1, "{:?}", recorder.shown());
     }
 
     #[test]
