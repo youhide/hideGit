@@ -170,6 +170,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn commit_count(&self, spec: &RevSpec) -> Result<usize, GitError>;
     fn commit(&self, id: ObjectId) -> Result<CommitDetail, GitError>;
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
+    /// `Whitespace::Shown` is `diff`; `Ignored` leaves changes of whitespace out.
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
@@ -571,6 +573,33 @@ happening — the UI reads this to decide which actions are even available.
 rather than from a traversal of their own, so the staging view's file list and the diff it shows
 for a file cannot disagree about what changed. The side on disk goes through the filters `git add`
 would run, `core.autocrlf` among them, so both sides are what Git stores.
+
+### A diff without changes of whitespace
+
+`diff_with(target, Whitespace::Ignored)` compares as `git diff --ignore-all-space` does: spaces, tabs and
+carriage returns are taken out of every line, wherever they are, and then lines are compared. So a line that was
+indented, or that got a Windows line end, has not changed. Neither has `a b` that became `ab`, which matters in a
+language where indentation or a space in a string does. A blank line that was added or removed is still shown,
+because `--ignore-blank-lines` is another option and is not taken. Nothing on screen asks for any of this yet.
+
+- **The list of files stays the same**, in the same order. Git leaves a file out of which only whitespace changed;
+  here its content is `FileDiffContent::WhitespaceOnly`. One with the same content on both sides, where only the mode
+  or the name changed, is `Text` with no hunks, as ever.
+- **The lines are those of the files**, never the ones that were compared. A file where something was left out is
+  `FileDiffContent::Abridged`. A context line there has the text of the new side, as in `git diff`, and the numbers of
+  both. Where the old side has another text, `before` has it, and `FileDiffContent::old_line` gives the one for the
+  left of two columns.
+- **No patch can be made of it.** `patch::serialize` and `serialize_reverse` answer `GitError::AbridgedDiff`, and
+  `FileDiff::is_divisible` is false. A file where nothing was left out is `Text`, and is the very diff that is made
+  without the option, so its lines can still be staged. `uncommitted` has no such option: the lines that somebody left
+  out of a commit are places in its diffs. Staging or discarding a whole file does not look at a diff.
+- What is not compared by the line is not touched: binary files, large ones, LFS pointers, submodules, and a file
+  that became a link.
+
+`tests/whitespace.rs` holds it against `git diff --ignore-all-space` for thousands of made up files. Where one change
+can be written in two ways, gitoxide and Git choose differently in under 1% of them, with the option and without. When
+nothing is left out of a file its lines are compared twice, which makes reading it about half as slow again:
+`cargo bench -p hidegit-core --bench diff` times both.
 
 ### Building a patch
 

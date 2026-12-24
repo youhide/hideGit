@@ -16,7 +16,7 @@ use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, Commit, CommitDetail, Diff, DiffStats, DiffTarget, Divergence, FileChange, FileDiff,
     Head, LogPage, ObjectId, RefKind, RefName, ReflogEntry, Refs, Remote, RepoState, RevSpec,
-    Sides, Stages, StashEntry, Stretch, Submodule, Worktree, WorktreeStatus,
+    Sides, Stages, StashEntry, Stretch, Submodule, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FetchOpts, FetchOutcome, Incoming, MergeOpts,
@@ -493,7 +493,7 @@ impl GitBackend for FakeBackend {
         })
     }
 
-    fn diff(&self, _target: &DiffTarget) -> Result<Diff, GitError> {
+    fn diff_with(&self, _: &DiffTarget, _: Whitespace) -> Result<Diff, GitError> {
         self.check()?;
         Ok(Diff::default())
     }

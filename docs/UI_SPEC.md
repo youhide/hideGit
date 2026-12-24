@@ -666,6 +666,7 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
 - `J`/`K` step between hunks, highlighting the one they land on
 - Word-level intra-line highlighting on modified lines
 - Large-file and binary-file placeholders rather than a hang. There is no way to leave out changes of whitespace
+  yet: `hidegit-core` can read a diff without them, and nothing here asks for it
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a
   diff of the plumbing. hideGit recognises the pointer and reports the size instead: `1.0 KiB →

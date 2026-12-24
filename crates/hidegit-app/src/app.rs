@@ -1481,8 +1481,13 @@ impl Hidegit {
         } else {
             patch::serialize(file, &selection)
         };
-        let Some(text) = text else {
-            return Task::none();
+        let text = match text {
+            Ok(Some(text)) => text,
+            Ok(None) => return Task::none(),
+            Err(error) => {
+                self.app.toast(&error.into());
+                return Task::none();
+            }
         };
 
         let patch = Patch {
@@ -1578,8 +1583,13 @@ impl Hidegit {
         if row.section != Section::Unstaged {
             return;
         }
-        let Some(text) = patch::serialize_reverse(file, selection) else {
-            return;
+        let text = match patch::serialize_reverse(file, selection) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(error) => {
+                self.app.toast(&error.into());
+                return;
+            }
         };
         let changed = |line: &&str| line.starts_with(['+', '-']);
         // After the header, whose own lines start with the same signs.
@@ -9465,6 +9475,30 @@ mod tests {
 
     fn open_file(app: &Hidegit) -> Option<(Section, PathBuf)> {
         selected_path(app.app.active_repo().unwrap())
+    }
+
+    /// A diff that hides changes of whitespace is there to be read.
+    #[test]
+    fn no_hunk_is_taken_from_a_diff_that_leaves_something_out() {
+        use LineKind::{Added, Removed};
+        let mut file = edited("a.rs", &[(Removed, "a"), (Added, "b")]);
+        file.content = FileDiffContent::Abridged {
+            hunks: file.content.hunks().to_vec(),
+            before: Default::default(),
+        };
+        for asked in [
+            RepoMessage::HunkStageRequested(0),
+            RepoMessage::HunkDiscardRequested(0),
+        ] {
+            let mut app = app_with(1);
+            let of = RepoMessage::Selected(Selection::WorkingDirectory);
+            let _ = app.update(Message::Repo(0, of));
+            let _ = app.update(status_of(vec![], vec![file.clone()]));
+            let _ = app.update(Message::Repo(0, asked));
+            assert!(app.app.confirming.is_none());
+            let said = &app.app.toasts[0].summary;
+            assert!(said.contains("leaves out changes of whitespace"), "{said}");
+        }
     }
 
     #[test]

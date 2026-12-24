@@ -19,7 +19,8 @@ use crate::ignore::IgnoreRule;
 use crate::model::{
     Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff,
     Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind,
-    Stages, StashEntry, Stretch, Submodule, Uncommitted, Worktree, WorktreeStatus, both_names,
+    Stages, StashEntry, Stretch, Submodule, Uncommitted, Whitespace, Worktree, WorktreeStatus,
+    both_names,
 };
 use crate::ops::{
     Blame, CancelToken, CheckoutTarget, CommitOpts, FastForward, FetchOpts, FetchOutcome,
@@ -726,8 +727,8 @@ impl GitBackend for HybridBackend {
         gix_read::commit_detail(&self.repo(), id)
     }
 
-    fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError> {
-        gix_read::diff(&self.repo(), target)
+    fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError> {
+        gix_read::diff(&self.repo(), target, whitespace)
     }
 
     fn uncommitted(&self) -> Result<Uncommitted, GitError> {

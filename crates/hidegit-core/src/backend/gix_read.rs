@@ -15,13 +15,14 @@ use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, Hunk
 use gix::diff::blob::{Algorithm, InternedInput, UnifiedDiff, sources::byte_lines};
 use gix::dir::walk::EmissionMode;
 
+use super::whitespace;
 use crate::error::GitError;
 use crate::model::{
     Blob, Branch, ChangeStatus, Commit, CommitDetail, Conflict, ConflictKind, Diff, DiffLine,
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
     LfsPointer, LineKind, Modes, ObjectId, PushSetting, RefKind, RefName, ReflogEntry, Refs,
     Remote, RepoState, RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag,
-    Uncommitted, Worktree, WorktreeStatus,
+    Uncommitted, Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
     Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
@@ -1330,7 +1331,7 @@ pub(crate) fn commit_detail(
         .pop()
         .expect("hydrating one entry yields one commit");
 
-    let diff = diff(repo, &DiffTarget::Commit(id))?;
+    let diff = diff(repo, &DiffTarget::Commit(id), Whitespace::Shown)?;
     let changes = diff
         .files
         .iter()
@@ -1380,7 +1381,11 @@ pub(crate) fn read_blob(repo: &gix::Repository, id: ObjectId) -> Result<Blob, Gi
     })
 }
 
-pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, GitError> {
+pub(crate) fn diff(
+    repo: &gix::Repository,
+    target: &DiffTarget,
+    whitespace: Whitespace,
+) -> Result<Diff, GitError> {
     let (old, new) = match target {
         DiffTarget::Commit(id) => {
             let oid = gix::ObjectId::from_hex(id.to_hex().as_bytes())
@@ -1407,8 +1412,10 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
                 .map_err(|_| GitError::RefNotFound(to.to_hex()))?;
             (Some(from), Some(to))
         }
-        DiffTarget::Staged => return worktree_diff(repo, &status(repo)?, Half::Staged),
-        DiffTarget::Unstaged => return worktree_diff(repo, &status(repo)?, Half::Unstaged),
+        DiffTarget::Staged => return worktree_diff(repo, &status(repo)?, Half::Staged, whitespace),
+        DiffTarget::Unstaged => {
+            return worktree_diff(repo, &status(repo)?, Half::Unstaged, whitespace);
+        }
     };
 
     let old_tree = match old {
@@ -1439,7 +1446,7 @@ pub(crate) fn diff(repo: &gix::Repository, target: &DiffTarget) -> Result<Diff, 
         if is_directory(&change) {
             continue;
         }
-        files.push(to_file_diff(repo, change)?);
+        files.push(to_file_diff(repo, change, whitespace)?);
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -1509,6 +1516,7 @@ fn is_directory(change: &gix::diff::tree_with_rewrites::Change) -> bool {
 fn to_file_diff(
     repo: &gix::Repository,
     change: gix::diff::tree_with_rewrites::Change,
+    whitespace: Whitespace,
 ) -> Result<FileDiff, GitError> {
     use gix::diff::tree_with_rewrites::Change as C;
 
@@ -1589,6 +1597,7 @@ fn to_file_diff(
         status,
         load_side(repo, old)?,
         load_side(repo, new)?,
+        whitespace,
     )?;
     diff.modes = modes;
     Ok(diff)
@@ -1602,6 +1611,7 @@ fn assemble(
     status: ChangeStatus,
     old: Side,
     new: Side,
+    whitespace: Whitespace,
 ) -> Result<FileDiff, GitError> {
     let content = match (&old, &new) {
         (Side::TooLarge(bytes), _) | (_, Side::TooLarge(bytes)) => {
@@ -1621,6 +1631,12 @@ fn assemble(
                 fetched: new.as_ref().map(|p| lfs_object_present(repo, p)),
                 new,
             }
+        }
+        // The path that a link holds is no other version of the lines of a file.
+        (Side::Text(old), Side::Text(new))
+            if whitespace == Whitespace::Ignored && status != ChangeStatus::TypeChange =>
+        {
+            whitespace::ignored(old, new)?
         }
         (Side::Text(old), Side::Text(new)) => FileDiffContent::Text {
             hunks: hunks(old, new)?,
@@ -1648,10 +1664,12 @@ enum Half {
 /// for the three, which is most of the time that each of them takes.
 pub(crate) fn uncommitted(repo: &gix::Repository) -> Result<Uncommitted, GitError> {
     let status = status(repo)?;
+    let all = Whitespace::Shown;
     let (staged, unstaged) = std::thread::scope(|scope| {
         let (sync, of) = (repo.clone().into_sync(), &status);
-        let staged = scope.spawn(move || worktree_diff(&sync.to_thread_local(), of, Half::Staged));
-        let unstaged = worktree_diff(repo, of, Half::Unstaged);
+        let staged =
+            scope.spawn(move || worktree_diff(&sync.to_thread_local(), of, Half::Staged, all));
+        let unstaged = worktree_diff(repo, of, Half::Unstaged, all);
         let staged = staged
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -1674,6 +1692,7 @@ fn worktree_diff(
     repo: &gix::Repository,
     status: &WorktreeStatus,
     half: Half,
+    whitespace: Whitespace,
 ) -> Result<Diff, GitError> {
     let changes = match half {
         Half::Staged => &status.staged,
@@ -1723,7 +1742,7 @@ fn worktree_diff(
             }
         };
         let (path, status) = (change.path.clone(), change.status.clone());
-        let mut diff = assemble(repo, path, status, old, new)?;
+        let mut diff = assemble(repo, path, status, old, new, whitespace)?;
         diff.modes = modes;
         files.push(diff);
     }
@@ -2114,7 +2133,8 @@ pub(crate) fn untracked(repo: &gix::Repository, path: &Path) -> Result<Option<Fi
         Err(error) => return Err(error),
     };
     let old = Side::Text(Vec::new());
-    assemble(repo, path.to_path_buf(), ChangeStatus::Added, old, new).map(Some)
+    let (path, added) = (path.to_path_buf(), ChangeStatus::Added);
+    assemble(repo, path, added, old, new, Whitespace::Shown).map(Some)
 }
 
 /// One side of a file diff, after the checks that decide whether it can be
@@ -2163,6 +2183,20 @@ fn classify(data: Vec<u8>) -> Side {
     Side::Text(data)
 }
 
+/// What the model keeps of a line: its text, its bytes where they are not UTF-8, and
+/// whether it lacks a newline.
+pub(super) fn text_of(raw: &[u8]) -> (String, Option<Vec<u8>>, bool) {
+    // A line that does not end in a newline is the last line of its side of a file
+    // that has none. That has to survive into the model: a patch built without the
+    // `\ No newline at end of file` marker silently appends one.
+    let no_newline = !raw.ends_with(b"\n");
+    let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+    match String::from_utf8_lossy(line) {
+        Cow::Borrowed(text) => (text.to_owned(), None, no_newline),
+        Cow::Owned(shown) => (shown, Some(line.to_vec()), no_newline),
+    }
+}
+
 /// Collects unified-diff hunks into the domain model.
 #[derive(Default)]
 struct HunkCollector {
@@ -2183,16 +2217,7 @@ impl ConsumeHunk for HunkCollector {
         let lines = lines
             .iter()
             .map(|(kind, raw)| {
-                // A line that does not end in a newline is the last line of its
-                // side of a file that has none. That has to survive into the
-                // model: a patch built without the `\ No newline at end of
-                // file` marker silently appends one.
-                let no_newline = !raw.ends_with(b"\n");
-                let line = raw.strip_suffix(b"\n").unwrap_or(raw);
-                let (text, bytes) = match String::from_utf8_lossy(line) {
-                    Cow::Borrowed(text) => (text.to_owned(), None),
-                    Cow::Owned(shown) => (shown, Some(line.to_vec())),
-                };
+                let (text, bytes, no_newline) = text_of(raw);
                 match kind {
                     DiffLineKind::Context => {
                         let line = DiffLine {
@@ -2259,12 +2284,23 @@ impl ConsumeHunk for HunkCollector {
 }
 
 fn hunks(old: &[u8], new: &[u8]) -> Result<Vec<Hunk>, GitError> {
-    let input = InternedInput::new(byte_lines(old), byte_lines(new));
-    let diff = gix::diff::blob::diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    whole(&InternedInput::new(byte_lines(old), byte_lines(new)))
+}
 
+/// All that changed between two lists of lines.
+pub(super) fn whole(input: &InternedInput<&[u8]>) -> Result<Vec<Hunk>, GitError> {
+    let diff = gix::diff::blob::diff_with_slider_heuristics(Algorithm::Histogram, input);
+    drawn(&diff, input)
+}
+
+/// The hunks of `diff` with the lines of `input`, and those of the old side as context.
+pub(super) fn drawn(
+    diff: &gix::diff::blob::Diff,
+    input: &InternedInput<&[u8]>,
+) -> Result<Vec<Hunk>, GitError> {
     UnifiedDiff::new(
-        &diff,
-        &input,
+        diff,
+        input,
         HunkCollector::default(),
         ContextSize::symmetrical(DIFF_CONTEXT),
     )
@@ -2279,15 +2315,11 @@ fn summarise(files: &[FileDiff]) -> DiffStats {
     };
 
     for file in files {
-        if let FileDiffContent::Text { hunks } = &file.content {
-            for hunk in hunks {
-                for line in &hunk.lines {
-                    match line.kind {
-                        LineKind::Added => stats.insertions += 1,
-                        LineKind::Removed => stats.deletions += 1,
-                        LineKind::Context => {}
-                    }
-                }
+        for line in file.content.hunks().iter().flat_map(|hunk| &hunk.lines) {
+            match line.kind {
+                LineKind::Added => stats.insertions += 1,
+                LineKind::Removed => stats.deletions += 1,
+                LineKind::Context => {}
             }
         }
     }

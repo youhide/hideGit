@@ -141,7 +141,7 @@ fn part(file: &FileDiff, hunk: usize, reverse: bool) -> Patch {
     };
     Patch {
         file: file.path.clone(),
-        text: text.expect("a patch"),
+        text: text.unwrap().expect("a patch"),
         reverse,
     }
 }
@@ -354,7 +354,11 @@ fn a_file_that_became_a_link_is_staged_whole_or_not_at_all() {
     let backend = repo.backend();
     let diff = file(&backend, &DiffTarget::Unstaged, "a");
     assert!(!diff.is_divisible());
-    assert!(patch::serialize(&diff, &Selection::hunk(0)).is_none());
+    assert!(
+        patch::serialize(&diff, &Selection::hunk(0))
+            .unwrap()
+            .is_none()
+    );
     backend.stage(&[Path::new("a")]).unwrap();
     assert!(repo.sh("git ls-files -s a").starts_with("120000"));
 }
