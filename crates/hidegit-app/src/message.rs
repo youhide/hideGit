@@ -27,6 +27,7 @@ use hidegit_core::ops::{RebasePreview, Take};
 use hidegit_core::{AuthProblem, GitBackend, GitError, SigningProblem};
 use hidegit_forge::{
     DeviceCode, ForgeError, GitHub, Identity, PullRequest, PullRequestDetail, RateBudget,
+    SecretString,
 };
 
 use crate::asking::Asking;
@@ -366,6 +367,9 @@ pub struct Page {
     pub reading: u64,
     pub commits: Vec<Commit>,
     pub more: bool,
+    /// History was put in order again meanwhile, and this does not go on from the page
+    /// before it.
+    pub is_other: bool,
 }
 
 /// What a drag on a pane divider does, from press to release.
@@ -552,7 +556,7 @@ pub enum Message {
     /// Does **not** cancel the flow: who approves the code after all is signed in.
     DeviceCodeDismissed,
     /// A pasted token.
-    TokenSubmitted(String),
+    TokenSubmitted(SecretString),
     ForgeConnected(Box<Result<Identity, UiError>>),
     /// Signs out. Nothing is lost by it, and the button says what it does.
     DisconnectRequested,
@@ -678,11 +682,13 @@ pub enum RepoMessage {
     ///
     /// Not confirmed: nothing is lost, and committing again redoes it.
     UndoCommitRequested,
-    /// What the open file's diff has no lines for was read.
+    /// Diffs of the working directory that were missing, and which question they answer.
+    DiffsRead(u64, Box<Result<crate::shown_diffs::Files, UiError>>),
     /// Leaves changes of whitespace out of the diffs, or shows them again.
     WhitespaceToggled,
     /// The diff without them, and which question it answers.
     WhitespaceRead(u64, Box<Result<Diff, UiError>>),
+    /// What the open file's diff has no lines for was read.
     PreviewLoaded(
         Box<crate::preview::Of>,
         Box<Result<Option<crate::preview::Content>, UiError>>,

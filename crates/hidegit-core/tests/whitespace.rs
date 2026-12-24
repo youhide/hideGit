@@ -527,12 +527,12 @@ fn what_has_no_lines_to_compare_is_read_as_ever() {
     Repo::git_in(&lib, ["commit", "--allow-empty", "--quiet", "-m", "moved"]);
 
     let backend = repo.backend();
-    let whole = backend.uncommitted().unwrap();
+    let whole = |target| backend.diff(&target).unwrap();
     let ignored = |target| backend.diff_with(&target, Whitespace::Ignored).unwrap();
     let staged = &ignored(DiffTarget::Staged);
     let unstaged = &ignored(DiffTarget::Unstaged);
-    assert_eq!(whole.staged, *staged);
-    assert_eq!(whole.unstaged, *unstaged);
+    assert_eq!(whole(DiffTarget::Staged), *staged);
+    assert_eq!(whole(DiffTarget::Unstaged), *unstaged);
 
     assert_eq!(one(staged, "picture").content, FileDiffContent::Binary);
     assert_eq!(one(unstaged, "lib").content, FileDiffContent::Binary);
@@ -560,10 +560,10 @@ fn a_conflict_is_there_as_before() {
         .conflict("other")
         .build();
     let backend = repo.backend();
-    let whole = backend.uncommitted().unwrap();
+    let whole = backend.diff(&DiffTarget::Unstaged).unwrap();
     let ignored = backend.diff_with(&DiffTarget::Unstaged, Whitespace::Ignored);
-    assert_eq!(whole.status.conflicted.len(), 1);
-    assert_eq!(whole.unstaged, ignored.unwrap());
+    assert_eq!(backend.status().unwrap().conflicted.len(), 1);
+    assert_eq!(whole, ignored.unwrap());
 }
 
 // ---- no patch out of it ----

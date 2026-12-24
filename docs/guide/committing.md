@@ -36,6 +36,9 @@ Two unrelated changes in one file can be two commits:
 To see what really changed in a file that was only indented again, press `⋯` above the diff and choose
 **Hide changes of whitespace**. While some are hidden you cannot tick single lines of that file.
 
+A `⇄` that is not in your editor stands for a character that you cannot see, and that has the text after it shown in
+another order. Look twice at a line with one.
+
 ## If you use `git add` too
 
 What you stage in a terminal shows up here. While something is staged, only that is ticked, and ticking a file stages

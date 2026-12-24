@@ -37,7 +37,7 @@ diagnostic output.
 That is enforced by the type rather than by discipline: a token is a `SecretString`, whose `Debug`
 and `Display` both redact, so a struct that derives `Debug` around one cannot print it either.
 Reading the real value requires calling `expose`, which is named so that grepping for it finds
-every place a token can escape.
+every place a token can escape. One that is pasted is that from the field on.
 
 **If no keychain is available** — a headless Linux session with no Secret Service — forge features
 are disabled. There is no file fallback, deliberately: silently downgrading to plaintext storage
@@ -134,6 +134,11 @@ validation is a bug worth reporting.
 
 Commit messages and file contents are attacker-controllable. hideGit renders them as text; it does
 not interpret them as markup and does not follow links found in them without explicit user action.
+
+A character that turns the direction of text can make a line read differently from what a compiler gets. hideGit draws
+these, U+202A to U+202E and U+2066 to U+2069, as `⇄`, and what is around them in the order it is written in. Letters
+that only look like others are not marked. Neither are the menu bar of macOS and the title of the window, which the
+system draws.
 
 *Open with default program* hands a file to the program the system has for it, which for some files means running
 them. Those are refused, by their ending, by the executable bit on a name without one, and by where a link leads. The

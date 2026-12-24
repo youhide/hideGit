@@ -26,7 +26,7 @@ use hidegit_core::ops::{
     SearchHit, SearchResults, StartPoint,
 };
 use hidegit_core::reword::Messages;
-use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
+use hidegit_core::{AuthProblem, GitBackend, SigningProblem};
 use hidegit_forge::{
     Activity, Alert, AlertPrefs, DeviceCode, ForkPrefs, ForkShows, GitHub, Identity, Notifier,
     PrRole, Project, PullRequest, PullRequestDetail, RepoRef, Schedule, Watcher,
@@ -864,14 +864,6 @@ impl GraphView {
         commit.is_some_and(Commit::is_merge)
     }
 
-    /// The page to request next.
-    pub fn next_page(&self) -> LogPage {
-        LogPage {
-            skip: self.commits.len(),
-            limit: PAGE_SIZE,
-        }
-    }
-
     /// The first row the viewport shows.
     pub fn first_visible(&self) -> usize {
         self.scroll.max(0.0) as usize
@@ -1062,6 +1054,7 @@ pub struct OpenRepo {
     /// What the open file's diff has no lines for.
     pub preview: Option<crate::preview::Preview>,
     pub without_whitespace: crate::whitespace::Without,
+    pub asked: crate::shown_diffs::Asked,
     pub diff_mode: DiffMode,
     /// Which hunk `J`/`K` last stepped to, so the diff view can scroll to it.
     pub hunk: usize,
@@ -1176,6 +1169,19 @@ pub struct Search {
     pub running: bool,
     /// Which hit the keyboard is on.
     pub selected: usize,
+    /// Stops the search that is being done. It would read the whole history for an
+    /// answer that nobody waits for.
+    pub under_way: UntilDropped,
+}
+
+/// A token that is cancelled when another one takes its place, or when what holds it goes.
+#[derive(Debug, Default)]
+pub struct UntilDropped(pub CancelToken);
+
+impl Drop for UntilDropped {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 impl Search {

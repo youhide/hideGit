@@ -11,7 +11,7 @@ use hidegit_app::state::{App as State, SignIn};
 use hidegit_app::theme::Theme as Named;
 use hidegit_app::tools::Kind;
 use hidegit_core::program::{Origin, Preference};
-use hidegit_forge::DeviceCode;
+use hidegit_forge::{DeviceCode, SecretString};
 
 use crate::chrome::{self, OUTSIDE};
 use crate::components::{
@@ -187,7 +187,7 @@ impl Settings {
     }
 
     fn use_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let token = self.token.read(cx).text().trim().to_owned();
+        let token = SecretString::new(self.token.read(cx).text().trim());
         if token.is_empty() {
             return;
         }

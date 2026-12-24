@@ -3,10 +3,13 @@
 //! What is read here is only looked at. The lines that go into a commit, and the parts
 //! that are staged or discarded, are places in the whole diff, which stays where it is.
 
-use hidegit_core::model::{Diff, DiffTarget, FileDiff, Whitespace};
+use std::path::PathBuf;
+
+use hidegit_core::model::{Diff, DiffTarget, FileChange, FileDiff, Whitespace};
 
 use crate::app::{Hidegit, blocking};
 use crate::message::{Message, RepoMessage, UiError};
+use crate::shown_diffs;
 use crate::state::{DetailPane, OpenRepo, Section, StagingRow};
 use crate::task::Task;
 
@@ -15,6 +18,8 @@ use crate::task::Task;
 pub struct Without {
     is_on: bool,
     read: Option<Read>,
+    /// The files of the working directory that were asked for last.
+    files: Vec<PathBuf>,
     /// Counts what was asked for, so that an answer that is overtaken is not taken.
     asked: u64,
 }
@@ -66,6 +71,7 @@ impl Hidegit {
         if let Some(repo) = self.app.repos.get_mut(index) {
             repo.without_whitespace.is_on ^= true;
             repo.without_whitespace.read = None;
+            repo.without_whitespace.files.clear();
             repo.hunk = 0;
             // They are places in what is not on screen any more.
             if let DetailPane::WorkingDirectory { lines, .. } = &mut repo.detail {
@@ -81,14 +87,35 @@ impl Hidegit {
         let repo = self.app.repos.get_mut(index)?;
         let wanted = target(&repo.detail).filter(|_| repo.without_whitespace.is_on);
         let without = &mut repo.without_whitespace;
-        let known = without.read.as_ref().map(|read| &read.of);
-        if wanted.is_none() || known == wanted.as_ref() && !again {
-            return None;
-        }
-        if known != wanted.as_ref() {
+        let is_known = without.read.as_ref().map(|read| &read.of) == wanted.as_ref();
+        let of = wanted?;
+        if !is_known {
             without.read = None;
         }
-        let of = wanted?;
+        // Of the working directory, only what is looked at and what is beside that.
+        let changes = match &of {
+            DiffTarget::Staged | DiffTarget::Unstaged => Some(shown_diffs::around(&repo.detail)),
+            DiffTarget::Commit(_) | DiffTarget::Range { .. } => None,
+        };
+        let read = without
+            .read
+            .as_ref()
+            .map_or(&[][..], |read| &read.diff.files);
+        let is_there = |change: &FileChange| read.iter().any(|one| one.path == change.path);
+        let changes = changes.map(|changes| {
+            let missing = changes.into_iter().filter(|one| again || !is_there(one));
+            missing.collect::<Vec<_>>()
+        });
+        let files = changes.iter().flatten().map(|one| one.path.clone());
+        let files: Vec<_> = files.collect();
+        if is_known && !again && (files.is_empty() || files == without.files) {
+            return None;
+        }
+        if let (true, Some(read)) = (again && changes.is_some(), &mut without.read) {
+            // They stay until the answer is there. The others may have been saved too.
+            read.diff.files.retain(|one| files.contains(&one.path));
+        }
+        without.files = files;
         if without.read.is_none() {
             // Something to compare with, or every message until the answer would ask again.
             let diff = Diff::default();
@@ -99,7 +126,14 @@ impl Hidegit {
         let asked = without.asked;
         let backend = repo.backend.clone();
         Some(
-            blocking(move || backend.diff_with(&of, Whitespace::Ignored)).map(move |result| {
+            blocking(move || match changes {
+                None => backend.diff_with(&of, Whitespace::Ignored),
+                Some(changes) => Ok(Diff {
+                    files: backend.diff_of(&of, &changes, Whitespace::Ignored)?,
+                    ..Diff::default()
+                }),
+            })
+            .map(move |result| {
                 Message::Repo(index, RepoMessage::WhitespaceRead(asked, Box::new(result)))
             }),
         )
@@ -119,7 +153,11 @@ impl Hidegit {
             return Task::none();
         };
         match result {
-            Ok(diff) => read.diff = diff,
+            Ok(diff) => {
+                let is_other = |one: &FileDiff| diff.files.iter().all(|new| new.path != one.path);
+                read.diff.files.retain(is_other);
+                read.diff.files.extend(diff.files);
+            }
             Err(error) => {
                 // The whole diff is there, and is shown.
                 read.diff = Diff::default();

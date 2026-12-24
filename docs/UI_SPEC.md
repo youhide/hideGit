@@ -675,6 +675,11 @@ At 724px the two columns are back. The line at the top, the hunk and the lines t
   repository until it is closed. A file of which something is hidden says so in a line above it, with the way to show it
   again, and its lines have no checkboxes: a part of what is not all there cannot be staged, ticked or discarded. What
   was ticked goes into the commit as before. A file without such changes is as it always is
+- **A character that turns the direction of text is drawn as `⇄`**, in a diff as in the name of a file or a branch, a
+  message, and a field. Without a look of its own it has what comes after it drawn in another order than Git and a
+  compiler read it in. These are U+202A to U+202E and U+2066 to U+2069. It is copied, and goes to Git, as it is. Hebrew
+  and Arabic letters are drawn from right to left as ever. The menu bar of macOS and the title of the window are drawn
+  by the system, and have no such mark
 - Large-file and binary-file placeholders rather than a hang
 - **A file stored with Git LFS gets a placeholder too, and says what it can.** What Git stores for an
   LFS-tracked file *is* the pointer — three lines naming an object and a size — so a diff of one is a

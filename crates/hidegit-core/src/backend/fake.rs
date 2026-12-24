@@ -774,7 +774,7 @@ impl GitBackend for FakeBackend {
         Ok(self.sequence_outcome.clone())
     }
 
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
+    fn search(&self, query: &SearchQuery, _: &CancelToken) -> Result<SearchResults, GitError> {
         self.check()?;
         // The scripted history, filtered the same way the real one is, so a UI
         // test exercises the same shapes without a repository on disk.

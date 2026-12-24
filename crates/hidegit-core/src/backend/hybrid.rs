@@ -17,9 +17,9 @@ use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::ignore::IgnoreRule;
 use crate::model::{
-    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileDiff,
-    Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides, StageKind,
-    Stages, StashEntry, Stretch, Submodule, Uncommitted, Whitespace, Worktree, WorktreeStatus,
+    Blob, ChangeStatus, Commit, CommitDetail, Diff, DiffTarget, Discarded, Divergence, FileChange,
+    FileDiff, Head, LogPage, ObjectId, ReflogEntry, Refs, Remote, RepoState, RevSpec, Sides,
+    StageKind, Stages, StashEntry, Stretch, Submodule, Whitespace, Worktree, WorktreeStatus,
     both_names,
 };
 use crate::ops::{
@@ -760,8 +760,13 @@ impl GitBackend for HybridBackend {
         gix_read::diff(&self.repo(), target, whitespace)
     }
 
-    fn uncommitted(&self) -> Result<Uncommitted, GitError> {
-        gix_read::uncommitted(&self.repo())
+    fn diff_of(
+        &self,
+        target: &DiffTarget,
+        files: &[FileChange],
+        whitespace: Whitespace,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        gix_read::worktree_diff(&self.repo(), target, files, whitespace)
     }
 
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError> {
@@ -1765,12 +1770,12 @@ impl GitBackend for HybridBackend {
         self.with_stash(self.sequence_state()?, stash)
     }
 
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
+    fn search(&self, query: &SearchQuery, cancel: &CancelToken) -> Result<SearchResults, GitError> {
         if query.text.trim().is_empty() {
             return Ok(SearchResults::default());
         }
         let entries = self.walk(&RevSpec::All)?;
-        gix_read::search(&self.repo(), &entries, query)
+        gix_read::search(&self.repo(), &entries, query, cancel)
     }
 
     fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {

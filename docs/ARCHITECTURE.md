@@ -92,9 +92,13 @@ window move from one toolkit to another with `update` and its tests unchanged
   whether anybody is typing, write to the clipboard, pick a folder. A request with an answer carries
   the channel to send it down, so the answer arrives like any other message.
 - **`Hidegit::running`** lists what should be going on while the application looks the way it does: a
-  watch per repository, a timer per repository that polls, the pointer's position while a divider is
-  held. The window compares it with the last list and starts or stops the difference.
+  watch per repository, and a timer per repository that polls. The window compares it with the last list
+  and starts or stops the difference.
 - **`Hidegit::keys`** is a value that says what a key press means now.
+
+`hidegit-ui` gives GPUI its platform inside a wrapper, `marks`, that hands on everything and changes one thing: a
+character that turns the direction of text is shaped as `⇄`. So that holds for all text, with nothing to remember in
+a view.
 
 In `hidegit-ui`, `Model` holds the application and carries all three out. tokio polls every stream, and one
 channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every chord of the
@@ -175,6 +179,9 @@ pub trait GitBackend: Send + Sync + Debug {
     fn diff(&self, target: &DiffTarget) -> Result<Diff, GitError>;
     /// `Whitespace::Shown` is `diff`; `Ignored` leaves changes of whitespace out.
     fn diff_with(&self, target: &DiffTarget, whitespace: Whitespace) -> Result<Diff, GitError>;
+    /// Of some files of the working directory, out of a `status`.
+    fn diff_of(&self, target: &DiffTarget, files: &[FileChange], whitespace: Whitespace)
+        -> Result<Vec<FileDiff>, GitError>;
     fn read_blob(&self, id: ObjectId) -> Result<Blob, GitError>;
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
@@ -254,7 +261,11 @@ walk's topological order is memoised — it is the expensive part of drawing a g
 change until the repository does — and only the requested page is hydrated into full `Commit`
 values. After `invalidate` the next walk looks at the commits it would begin at, and where a shallow
 clone ends. While those are the same, the memo is used again: a checkout, or a fetch that brings
-nothing, does not order the history a second time. Search reads the same memo.
+nothing, does not order the history a second time. Search reads the same memo, and takes a `CancelToken`: another
+letter in its field, or closing it, stops the one that is being done.
+
+A page begins with the last commit of the one before it, which is not taken twice. Where it is another one, history was
+put in order again between the two, and it is read from the top.
 
 **The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
 of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
@@ -586,13 +597,19 @@ rather than from a traversal of their own, so the staging view's file list and t
 for a file cannot disagree about what changed. The side on disk goes through the filters `git add`
 would run, `core.autocrlf` among them, so both sides are what Git stores.
 
+The working directory is read again after every save, and thousands of files can have changed in it. So its status
+comes with the diffs of the file that is open and of those that are ticked in part, whose lines have to be found
+again. `hidegit_app::shown_diffs` asks for the files before and after the open one next, with `diff_of`, so that going
+through the list does not wait. The content of all others is `FileDiffContent::Unread` until they are opened. A file
+that was opened while the status was read stays on screen as it was until its new diff is there.
+
 ### A diff without changes of whitespace
 
 `diff_with(target, Whitespace::Ignored)` compares as `git diff --ignore-all-space` does: spaces, tabs and
 carriage returns are taken out of every line, wherever they are, and then lines are compared. So a line that was
 indented, or that got a Windows line end, has not changed. Neither has `a b` that became `ab`, which matters in a
 language where indentation or a space in a string does. A blank line that was added or removed is still shown,
-because `--ignore-blank-lines` is another option and is not taken. Nothing on screen asks for any of this yet.
+because `--ignore-blank-lines` is another option and is not taken.
 
 - **The list of files stays the same**, in the same order. Git leaves a file out of which only whitespace changed;
   here its content is `FileDiffContent::WhitespaceOnly`. One with the same content on both sides, where only the mode
@@ -603,8 +620,8 @@ because `--ignore-blank-lines` is another option and is not taken. Nothing on sc
   left of two columns.
 - **No patch can be made of it.** `patch::serialize` and `serialize_reverse` answer `GitError::AbridgedDiff`, and
   `FileDiff::is_divisible` is false. A file where nothing was left out is `Text`, and is the very diff that is made
-  without the option, so its lines can still be staged. `uncommitted` has no such option: the lines that somebody left
-  out of a commit are places in its diffs. Staging or discarding a whole file does not look at a diff.
+  without the option, so its lines can still be staged. The whole diff is kept beside this one: the lines that somebody
+  left out of a commit are places in it. Staging or discarding a whole file does not look at a diff.
 - What is not compared by the line is not touched: binary files, large ones, LFS pointers, submodules, and a file
   that became a link.
 

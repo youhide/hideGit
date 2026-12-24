@@ -22,10 +22,11 @@ use crate::model::{
     DiffStats, DiffTarget, Divergence, FileChange, FileDiff, FileDiffContent, Head, Hunk,
     LfsPointer, LineKind, Modes, ObjectId, PushSetting, RefKind, RefName, ReflogEntry, Refs,
     Remote, RepoState, RevSpec, Sides, Signature, Stage, Stages, StashEntry, Submodule, Tag,
-    Uncommitted, Whitespace, Worktree, WorktreeStatus,
+    Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
-    Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
+    Blame, BlameLine, CancelToken, RebasePreview, SearchField, SearchHit, SearchQuery,
+    SearchResults,
 };
 
 /// Files past this size get a placeholder instead of a diff.
@@ -776,6 +777,7 @@ pub(crate) fn search(
     repo: &gix::Repository,
     entries: &[WalkEntry],
     query: &SearchQuery,
+    cancel: &CancelToken,
 ) -> Result<SearchResults, GitError> {
     let needle = query.text.trim().to_lowercase();
     if needle.is_empty() {
@@ -791,6 +793,9 @@ pub(crate) fn search(
     // look at its message is the expensive part, and most searches match
     // something long before the end.
     for chunk in entries.chunks(512) {
+        if cancel.is_cancelled() {
+            return Err(GitError::Cancelled { stale_lock: None });
+        }
         for commit in hydrate(repo, chunk, &refs)? {
             let Some(field) = matches(&commit, &needle) else {
                 continue;
@@ -1430,9 +1435,16 @@ pub(crate) fn diff(
                 .map_err(|_| GitError::RefNotFound(to.to_hex()))?;
             (Some(from), Some(to))
         }
-        DiffTarget::Staged => return worktree_diff(repo, &status(repo)?, Half::Staged, whitespace),
-        DiffTarget::Unstaged => {
-            return worktree_diff(repo, &status(repo)?, Half::Unstaged, whitespace);
+        DiffTarget::Staged | DiffTarget::Unstaged => {
+            let status = status(repo)?;
+            let changes = match target {
+                DiffTarget::Staged => &status.staged,
+                _ => &status.unstaged,
+            };
+            let mut files = worktree_diff(repo, target, changes, whitespace)?;
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            let stats = summarise(&files);
+            return Ok(Diff { files, stats });
         }
     };
 
@@ -1678,45 +1690,24 @@ enum Half {
     Unstaged,
 }
 
-/// What is not committed, with both of its diffs. The working directory is looked over once
-/// for the three, which is most of the time that each of them takes.
-pub(crate) fn uncommitted(repo: &gix::Repository) -> Result<Uncommitted, GitError> {
-    let status = status(repo)?;
-    let all = Whitespace::Shown;
-    let (staged, unstaged) = std::thread::scope(|scope| {
-        let (sync, of) = (repo.clone().into_sync(), &status);
-        let staged =
-            scope.spawn(move || worktree_diff(&sync.to_thread_local(), of, Half::Staged, all));
-        let unstaged = worktree_diff(repo, of, Half::Unstaged, all);
-        let staged = staged
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (staged, unstaged)
-    });
-    Ok(Uncommitted {
-        staged: staged?,
-        unstaged: unstaged?,
-        status,
-    })
-}
-
-/// Diffs one half of the working directory.
+/// Diffs these files of one half of the working directory, and none for a `target` that
+/// is not one.
 ///
-/// The set of changed paths comes from [`status`] rather than from a second
+/// The changed paths come from [`status`] rather than from a second
 /// traversal, so the staging view's file list and the diff it shows for a file
 /// can never disagree about what changed. Content for each side is then loaded
 /// per path: from a tree, from the index, or from disk.
-fn worktree_diff(
+pub(crate) fn worktree_diff(
     repo: &gix::Repository,
-    status: &WorktreeStatus,
-    half: Half,
+    target: &DiffTarget,
+    changes: &[FileChange],
     whitespace: Whitespace,
-) -> Result<Diff, GitError> {
-    let changes = match half {
-        Half::Staged => &status.staged,
-        Half::Unstaged => &status.unstaged,
+) -> Result<Vec<FileDiff>, GitError> {
+    let half = match target {
+        DiffTarget::Staged => Half::Staged,
+        DiffTarget::Unstaged => Half::Unstaged,
+        DiffTarget::Commit(_) | DiffTarget::Range { .. } => return Ok(Vec::new()),
     };
-
     let head_tree = match repo.head_tree_id_or_empty() {
         Ok(id) => Some(
             repo.find_tree(id)
@@ -1764,10 +1755,7 @@ fn worktree_diff(
         diff.modes = modes;
         files.push(diff);
     }
-
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let stats = summarise(&files);
-    Ok(Diff { files, stats })
+    Ok(files)
 }
 
 /// The content a path has in a tree, or nothing if it is absent from it.

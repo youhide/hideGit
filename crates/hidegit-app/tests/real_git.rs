@@ -769,6 +769,57 @@ fn a_line_without_a_tick_stays_out_of_the_commit_wherever_it_moves() {
     );
 }
 
+/// Every save read the diffs of everything that had changed.
+#[test]
+fn of_many_changed_files_those_are_read_that_are_looked_at_or_taken_in_part() {
+    let repo = Repo::holding("for f in a b c d e f; do printf '1\\n2\\n' > $f; done");
+    repo.sh("for f in a b c d e f; do printf '1\\n2\\nin\\nout\\n' > $f; done; git add f");
+    // Whether all of `wanted` are, and none of `others`.
+    let read = |app: &Hidegit, wanted: &[&str], others: &[&str]| {
+        let DetailPane::WorkingDirectory {
+            staged, unstaged, ..
+        } = &app.app.repos[0].detail
+        else {
+            return false;
+        };
+        let files = || unstaged.files.iter().chain(&staged.files);
+        let is_read = |name: &&str| {
+            files()
+                .any(|file| file.path == Path::new(name) && file.content != FileDiffContent::Unread)
+        };
+        wanted.iter().all(is_read) && !others.iter().any(is_read)
+    };
+    let mut app = repo.opened();
+    app.until("the next one is read", |app| {
+        read(app, &["a", "b"], &["c", "d", "e", "f"])
+    });
+    app.open("f");
+    app.until("what is staged is read", |app| {
+        read(app, &["f"], &["c", "d", "e"])
+    });
+    repo.sh("git restore --staged f");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    app.until("it is not staged", |app| {
+        app.app.repos[0].status.staged.is_empty() && read(app, &["e", "f"], &["a", "c", "d"])
+    });
+
+    app.open("a");
+    app.until("it is read", |app| read(app, &["a", "b"], &["c", "d"]));
+    app.send(RepoMessage::LinesPicked(vec![(0, 3)], false));
+    assert_eq!(app.ticked().1, ["a"]);
+    // It is saved while another one is open, and its line without a tick moves.
+    app.open("d");
+    repo.sh("printf 'top\n1\n2\nin\nout\n' > a");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    app.until("the save is read", |app| {
+        read(app, &["a", "c", "d", "e"], &["b", "f"])
+    });
+    app.commits("in part");
+    assert_eq!(repo.sh("git show HEAD:a"), "top\n1\n2\nin");
+    assert_eq!(repo.sh("git show HEAD:d"), "1\n2\nin\nout");
+    assert_eq!(repo.sh("git status --porcelain"), " M a");
+}
+
 /// A click was a `git` and a whole look at the repository, and a second one before that
 /// was over met the lock of the first.
 #[test]

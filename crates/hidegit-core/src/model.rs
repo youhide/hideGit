@@ -728,14 +728,6 @@ pub fn both_names(paths: &[PathBuf], changes: &[FileChange]) -> Vec<PathBuf> {
     all
 }
 
-/// What is not committed: the files, what of them is staged and what is not.
-#[derive(Debug, Clone, Default)]
-pub struct Uncommitted {
-    pub status: WorktreeStatus,
-    pub staged: Diff,
-    pub unstaged: Diff,
-}
-
 /// What a diff is being computed between.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffTarget {
@@ -838,6 +830,9 @@ pub enum FileDiffContent {
     TooLarge {
         bytes: u64,
     },
+    /// Not read yet. The working directory can have thousands of changed files, and one
+    /// is looked at.
+    Unread,
     /// At least one side is a Git LFS pointer.
     ///
     /// `None` on a side means that side was not a pointer, which is how a file

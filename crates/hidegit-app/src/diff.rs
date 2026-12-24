@@ -207,7 +207,9 @@ pub fn instead(file: &FileDiff, text: &Catalogue) -> Option<String> {
             };
             Some(text.get(what).to_owned())
         }
-        FileDiffContent::Text { .. } | FileDiffContent::Abridged { .. } => None,
+        FileDiffContent::Text { .. }
+        | FileDiffContent::Abridged { .. }
+        | FileDiffContent::Unread => None,
         FileDiffContent::WhitespaceOnly => Some(text.get("diff.whitespace-only").to_owned()),
         FileDiffContent::Binary => Some(text.get("diff.binary").to_owned()),
         FileDiffContent::TooLarge { bytes } => {

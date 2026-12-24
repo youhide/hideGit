@@ -122,6 +122,7 @@ mod paging {
             reading: 0,
             commits: commits(count),
             more,
+            is_other: false,
         }))
     }
 

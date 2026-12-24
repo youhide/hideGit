@@ -180,6 +180,23 @@ impl Ticks {
         }
     }
 
+    /// The files that go in without some of their lines.
+    pub(crate) fn parts(&self) -> impl Iterator<Item = &PathBuf> {
+        self.parts.keys()
+    }
+
+    /// The same for one of them, once its diff is there.
+    pub(crate) fn move_part(&mut self, file: &FileDiff) {
+        if file.content == FileDiffContent::Unread {
+            return;
+        }
+        if let Some(part) = self.parts.remove(&file.path)
+            && file.is_divisible()
+        {
+            self.keep(file.path.clone(), part.moved_to(file));
+        }
+    }
+
     /// A part of a file is about to be staged or unstaged, or what is staged committed.
     pub(crate) fn by_hand(&mut self) {
         self.by_hand = true;
@@ -357,10 +374,10 @@ impl OpenRepo {
 
     /// Finds the lines that are left out again in the files as they are now.
     pub(crate) fn move_ticks(&mut self, unstaged: &Diff) {
-        for (path, part) in std::mem::take(&mut self.ticks.parts) {
-            let file = unstaged.files.iter().find(|file| file.path == path);
-            if let Some(file) = file.filter(|file| file.is_divisible()) {
-                self.ticks.keep(path, part.moved_to(file));
+        for path in self.ticks.parts().cloned().collect::<Vec<_>>() {
+            match unstaged.files.iter().find(|file| file.path == path) {
+                Some(file) => self.ticks.move_part(file),
+                None => _ = self.ticks.parts.remove(&path),
             }
         }
     }
