@@ -1770,12 +1770,12 @@ impl GitBackend for HybridBackend {
         self.with_stash(self.sequence_state()?, stash)
     }
 
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError> {
+    fn search(&self, query: &SearchQuery, cancel: &CancelToken) -> Result<SearchResults, GitError> {
         if query.text.trim().is_empty() {
             return Ok(SearchResults::default());
         }
         let entries = self.walk(&RevSpec::All)?;
-        gix_read::search(&self.repo(), &entries, query)
+        gix_read::search(&self.repo(), &entries, query, cancel)
     }
 
     fn rebase_preview(&self, onto: &str) -> Result<RebasePreview, GitError> {

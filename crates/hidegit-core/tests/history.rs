@@ -12,8 +12,8 @@ use hidegit_core::error::GitError;
 use hidegit_core::fixture::fixture;
 use hidegit_core::model::{ObjectId, RepoState};
 use hidegit_core::ops::{
-    CommitOpts, FastForward, MergeOpts, MergeOutcome, RebaseAction, RebasePlan, RebaseStep,
-    ResetMode, SearchField, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
+    CancelToken, CommitOpts, FastForward, MergeOpts, MergeOutcome, RebaseAction, RebasePlan,
+    RebaseStep, ResetMode, SearchField, SearchQuery, SequenceControl, SequenceOutcome, StartPoint,
 };
 use hidegit_core::process::GitCommand;
 use hidegit_core::reword::{self, Messages};
@@ -1696,7 +1696,7 @@ fn search_finds_a_commit_by_its_summary_and_says_why() {
 
     let found = repo
         .backend()
-        .search(&query("parser", 50))
+        .search(&query("parser", 50), &CancelToken::new())
         .expect("the search runs");
 
     assert_eq!(
@@ -1721,12 +1721,14 @@ fn search_matches_the_author_and_the_hash_too() {
     let head = head_of(repo.path());
 
     // The fixture commits as "hideGit Fixture".
-    let by_author = backend.search(&query("fixture", 10)).expect("it runs");
+    let by_author = backend
+        .search(&query("fixture", 10), &CancelToken::new())
+        .expect("it runs");
     assert_eq!(by_author.hits.len(), 1);
     assert_eq!(by_author.hits[0].field, SearchField::Author);
 
     let by_hash = backend
-        .search(&query(&head.to_hex()[..7], 10))
+        .search(&query(&head.to_hex()[..7], 10), &CancelToken::new())
         .expect("it runs");
     assert_eq!(by_hash.hits.len(), 1);
     assert_eq!(by_hash.hits[0].field, SearchField::Hash);
@@ -1743,7 +1745,7 @@ fn a_hash_matches_as_a_prefix_rather_than_anywhere_in_the_id() {
     let middle = &head.to_hex()[10..17];
     let found = repo
         .backend()
-        .search(&query(middle, 10))
+        .search(&query(middle, 10), &CancelToken::new())
         .expect("the search runs");
 
     assert!(
@@ -1762,14 +1764,14 @@ fn search_says_when_it_stopped_at_the_limit() {
 
     let all = repo
         .backend()
-        .search(&query("match", 50))
+        .search(&query("match", 50), &CancelToken::new())
         .expect("the search runs");
     assert_eq!(all.hits.len(), 3);
     assert!(!all.truncated, "it reached the end of history");
 
     let capped = repo
         .backend()
-        .search(&query("match", 2))
+        .search(&query("match", 2), &CancelToken::new())
         .expect("the search runs");
     assert_eq!(capped.hits.len(), 2);
     assert!(
@@ -1787,7 +1789,7 @@ fn an_empty_query_finds_nothing_rather_than_everything() {
 
     assert!(
         repo.backend()
-            .search(&query("   ", 50))
+            .search(&query("   ", 50), &CancelToken::new())
             .expect("the search runs")
             .hits
             .is_empty()
@@ -1799,8 +1801,22 @@ fn search_ignores_case_in_both_directions() {
     let repo = fixture().commit("Fix the Parser").build();
     let backend = repo.backend();
 
-    assert_eq!(backend.search(&query("parser", 10)).unwrap().hits.len(), 1);
-    assert_eq!(backend.search(&query("FIX", 10)).unwrap().hits.len(), 1);
+    assert_eq!(
+        backend
+            .search(&query("parser", 10), &CancelToken::new())
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+    assert_eq!(
+        backend
+            .search(&query("FIX", 10), &CancelToken::new())
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
 }
 
 // ---- autosquash ----------------------------------------------------------
@@ -1883,4 +1899,14 @@ fn autosquash_with_nothing_to_squash_is_an_ordinary_replay() {
             .collect::<Vec<_>>(),
         vec!["C", "B"]
     );
+}
+
+#[test]
+fn a_search_that_is_not_wanted_any_more_stops() {
+    let repo = fixture().commit("a").build();
+    let backend = repo.backend();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = backend.search(&query("a", 10), &cancel);
+    assert!(matches!(stopped, Err(GitError::Cancelled { .. })));
 }

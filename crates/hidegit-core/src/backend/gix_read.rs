@@ -25,7 +25,8 @@ use crate::model::{
     Whitespace, Worktree, WorktreeStatus,
 };
 use crate::ops::{
-    Blame, BlameLine, RebasePreview, SearchField, SearchHit, SearchQuery, SearchResults,
+    Blame, BlameLine, CancelToken, RebasePreview, SearchField, SearchHit, SearchQuery,
+    SearchResults,
 };
 
 /// Files past this size get a placeholder instead of a diff.
@@ -776,6 +777,7 @@ pub(crate) fn search(
     repo: &gix::Repository,
     entries: &[WalkEntry],
     query: &SearchQuery,
+    cancel: &CancelToken,
 ) -> Result<SearchResults, GitError> {
     let needle = query.text.trim().to_lowercase();
     if needle.is_empty() {
@@ -791,6 +793,9 @@ pub(crate) fn search(
     // look at its message is the expensive part, and most searches match
     // something long before the end.
     for chunk in entries.chunks(512) {
+        if cancel.is_cancelled() {
+            return Err(GitError::Cancelled { stale_lock: None });
+        }
         for commit in hydrate(repo, chunk, &refs)? {
             let Some(field) = matches(&commit, &needle) else {
                 continue;

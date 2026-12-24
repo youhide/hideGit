@@ -48,7 +48,7 @@ use crate::running::Running;
 use crate::state::{
     ActionSheet, App, Confirmation, DetailPane, Draft, GraphView, LastCommit, OpenRepo, Operation,
     PAGE_SIZE, PROMPT_FIELD_IDS, PrPanel, PrState, Prompt, PromptKind, PushTarget, RebaseEditor,
-    Section, Selection, SignIn,
+    Section, Selection, SignIn, UntilDropped,
 };
 use crate::task::{Task, UiRequest};
 use crate::workspaces::WorkspaceMessage;
@@ -2838,6 +2838,7 @@ impl Hidegit {
                     return Task::none();
                 }
 
+                search.under_way = UntilDropped::default();
                 // From here on what is listed answers another question, also while
                 // nothing walks yet.
                 search.running = true;
@@ -2864,13 +2865,17 @@ impl Hidegit {
                     return Task::none();
                 }
 
+                // There is one for the same word when it was typed, changed and typed again.
+                search.under_way = UntilDropped::default();
+                let cancel = search.under_way.0.clone();
                 let backend = Arc::clone(&repo.backend);
                 let answered = query.clone();
                 blocking(move || {
-                    backend.search(&SearchQuery {
+                    let query = SearchQuery {
                         text: query,
                         limit: SEARCH_LIMIT,
-                    })
+                    };
+                    backend.search(&query, &cancel)
                 })
                 .map(move |results| {
                     Message::Repo(
@@ -2890,7 +2895,11 @@ impl Hidegit {
                 // A slow search for a query the user has already moved on from
                 // must not overwrite the results of a newer one. Typing is
                 // faster than a walk of a large history, so this happens.
-                if search.query != query {
+                let is_stopped = matches!(
+                    &*results,
+                    Err(error) if matches!(error.kind, ErrorKind::Cancelled { .. })
+                );
+                if search.query != query || is_stopped {
                     return Task::none();
                 }
                 search.running = false;
@@ -6806,6 +6815,39 @@ mod tests {
 
     fn search_of(app: &Hidegit) -> &crate::state::Search {
         app.app.active_repo().unwrap().search.as_ref().unwrap()
+    }
+
+    #[test]
+    fn a_search_stops_when_it_is_overtaken_and_nothing_is_said_of_that() {
+        let mut app = app_searching();
+        let type_in = |app: &mut Hidegit, text: &str| {
+            let _ = app.update(Message::Repo(0, RepoMessage::SearchChanged(text.into())));
+        };
+        let begin = |app: &mut Hidegit, text: &str| {
+            let waited = RepoMessage::SearchDebounceElapsed(text.into());
+            let _ = app.update(Message::Repo(0, waited));
+            search_of(app).under_way.0.clone()
+        };
+        type_in(&mut app, "ab");
+        let first = begin(&mut app, "ab");
+        assert!(!first.is_cancelled());
+        type_in(&mut app, "abc");
+        assert!(first.is_cancelled());
+
+        // The same word again, when the answer of the one that was stopped arrives.
+        type_in(&mut app, "ab");
+        let second = begin(&mut app, "ab");
+        let stopped = GitError::Cancelled { stale_lock: None };
+        let answer = RepoMessage::SearchFinished {
+            query: "ab".into(),
+            results: Box::new(Err(stopped.into())),
+        };
+        let _ = app.update(Message::Repo(0, answer));
+        assert!(app.app.toasts.is_empty() && search_of(&app).running);
+        assert!(!second.is_cancelled());
+
+        let _ = app.update(Message::Repo(0, RepoMessage::SearchDismissed));
+        assert!(second.is_cancelled(), "nobody waits for it");
     }
 
     #[test]

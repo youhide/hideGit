@@ -1177,6 +1177,19 @@ pub struct Search {
     pub running: bool,
     /// Which hit the keyboard is on.
     pub selected: usize,
+    /// Stops the search that is being done. It would read the whole history for an
+    /// answer that nobody waits for.
+    pub under_way: UntilDropped,
+}
+
+/// A token that is cancelled when another one takes its place, or when what holds it goes.
+#[derive(Debug, Default)]
+pub struct UntilDropped(pub CancelToken);
+
+impl Drop for UntilDropped {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 impl Search {

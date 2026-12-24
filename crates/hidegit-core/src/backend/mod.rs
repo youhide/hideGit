@@ -387,7 +387,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// stopped at the limit rather than at the end of history — a list that
     /// cannot distinguish "these are the matches" from "these are the first
     /// matches" lies by omission.
-    fn search(&self, query: &SearchQuery) -> Result<SearchResults, GitError>;
+    ///
+    /// Answers [`GitError::Cancelled`] soon after `cancel`: another letter was typed, and
+    /// what comes of this one is not wanted.
+    fn search(&self, query: &SearchQuery, cancel: &CancelToken) -> Result<SearchResults, GitError>;
 
     /// The commits a rebase onto `onto` would replay, **oldest first**.
     ///

@@ -257,7 +257,8 @@ walk's topological order is memoised — it is the expensive part of drawing a g
 change until the repository does — and only the requested page is hydrated into full `Commit`
 values. After `invalidate` the next walk looks at the commits it would begin at, and where a shallow
 clone ends. While those are the same, the memo is used again: a checkout, or a fetch that brings
-nothing, does not order the history a second time. Search reads the same memo.
+nothing, does not order the history a second time. Search reads the same memo, and takes a `CancelToken`: another
+letter in its field, or closing it, stops the one that is being done.
 
 **The watcher covers what Git keeps, wherever that is, and leaves out what is ignored.** The branches
 of a linked worktree are in the folder of the first one, so that folder is watched as well. A change
