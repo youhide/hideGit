@@ -1503,3 +1503,28 @@ async fn a_fork_of_the_same_owner_is_named_too() {
     assert_eq!(sent(same).await, "hideGit-next");
     assert_eq!(sent(fork()).await, Value::Null);
 }
+
+/// GitHub sent a token in a shape that is not known here. The answer went into the error
+/// whole, and from there into the window and the log.
+#[tokio::test]
+async fn a_token_in_an_answer_that_is_not_understood_is_not_shown() {
+    let server = MockServer::start().await;
+    let code = json!({
+        "device_code": "dc", "user_code": "AAAA-BBBB", "interval": 1, "expires_in": 900,
+        "verification_uri": "https://github.com/login/device",
+    });
+    Mock::given(path("/login/device/code"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(code))
+        .mount(&server)
+        .await;
+    let odd = json!({ "access_token": "ghu_secret", "expires_in": "28800" });
+    Mock::given(path("/login/oauth/access_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(odd))
+        .mount(&server)
+        .await;
+    let github = signed_out(&server, Arc::new(MemoryStore::default()));
+    let flow = AuthFlow::Device(Box::new(|_| {}));
+    let error = github.authenticate(flow).await.unwrap_err();
+    assert!(matches!(error, ForgeError::Malformed { .. }), "{error:?}");
+    assert!(!format!("{error} {error:?}").contains("ghu_secret"));
+}

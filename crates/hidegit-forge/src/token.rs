@@ -214,9 +214,11 @@ impl TokenStore for Keychain {
                 // A keychain entry hideGit cannot read is treated as absent
                 // rather than fatal: the shape changed between versions, and
                 // asking somebody to sign in again beats refusing to start.
-                // The entry's *contents* are never logged.
+                // The entry's *contents* are never logged, and what serde says of a value
+                // that is of another kind has that value in it.
                 Err(error) => {
-                    tracing::warn!(%error, account, "stored token is unreadable; ignoring it");
+                    let what = error.classify();
+                    tracing::warn!(?what, account, "stored token is unreadable; ignoring it");
                     Ok(None)
                 }
             },

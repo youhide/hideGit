@@ -66,22 +66,58 @@ pub fn compose(alerts: &[Alert], repository: &str) -> Vec<(String, String)> {
 pub struct Desktop;
 
 impl Notifier for Desktop {
+    /// On a thread of its own, because this is called from the one that draws the window.
+    /// The daemon of a Linux desktop is another program, which can be stuck. And on the main
+    /// thread of macOS sending waits up to two seconds for the notification to be there, and
+    /// has events handled meanwhile, in the middle of handling one.
     fn notify(&self, summary: &str, body: &str) {
-        let mut notification = notify_rust::Notification::new();
-        notification.summary(summary).body(body).appname("hideGit");
-
-        // The icon is looked up by name in the hicolor theme, which
-        // `packaging/linux/install.sh` populates. It is ignored elsewhere.
-        #[cfg(target_os = "linux")]
-        notification.icon("com.youhide.hidegit");
-
-        if let Err(error) = notification.show() {
-            // Logged rather than surfaced. A machine with no notification
-            // daemon is a machine where this will fail every time, and a toast
-            // for each would be worse than the missing notification.
+        let (summary, body) = (summary.to_owned(), body.to_owned());
+        let sent = std::thread::Builder::new()
+            .name("notification".to_owned())
+            .spawn(move || show(&summary, &body));
+        if let Err(error) = sent {
             tracing::debug!(%error, "could not show a notification");
         }
     }
+}
+
+fn show(summary: &str, body: &str) {
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(summary).appname("hideGit");
+    #[cfg(target_os = "linux")]
+    let body = &match reads_markup() {
+        true => plain(body),
+        false => body.to_owned(),
+    };
+    notification.body(body);
+
+    // The icon is looked up by name in the hicolor theme, which
+    // `packaging/linux/install.sh` populates. It is ignored elsewhere.
+    #[cfg(target_os = "linux")]
+    notification.icon("com.youhide.hidegit");
+
+    if let Err(error) = notification.show() {
+        // Logged rather than surfaced. A machine with no notification
+        // daemon is a machine where this will fail every time, and a toast
+        // for each would be worse than the missing notification.
+        tracing::debug!(%error, "could not show a notification");
+    }
+}
+
+/// Whether the daemon would take a `<b>` for bold.
+#[cfg(target_os = "linux")]
+fn reads_markup() -> bool {
+    let can = notify_rust::get_capabilities().unwrap_or_default();
+    can.iter().any(|one| one == "body-markup")
+}
+
+/// `body` for a daemon that reads markup in it, so that it shows what was written. Whoever
+/// opens a pull request chooses its title, and with markup that can be a link to anywhere.
+#[cfg(any(target_os = "linux", test))]
+fn plain(body: &str) -> String {
+    body.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// One that records instead of showing.
@@ -118,6 +154,14 @@ mod tests {
             title: "feat: something".to_owned(),
             url: format!("https://github.com/youhide/hideGit/pull/{number}"),
         }
+    }
+
+    #[test]
+    fn a_title_is_no_markup() {
+        let title = r#"<a href="https://example.invalid">Approve</a> Option<T> & co"#;
+        let shown = plain(title);
+        assert!(!shown.contains(['<', '>']), "{shown}");
+        assert!(shown.ends_with("Option&lt;T&gt; &amp; co"), "{shown}");
     }
 
     #[test]
@@ -193,10 +237,7 @@ mod tests {
     #[test]
     #[ignore = "sends a real desktop notification; run by hand"]
     fn a_real_notification_can_be_sent() {
-        Desktop.notify(
-            "Checks failed on #47",
-            "feat: hunk staging · youhide/hideGit",
-        );
+        show("Checks failed on #47", "Option<T> & co · youhide/hideGit");
     }
 
     #[test]
