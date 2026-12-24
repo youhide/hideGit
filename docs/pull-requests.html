@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pull requests · hideGit docs</title>
+  <meta name="description" content="Your pull requests on GitHub, and notifications about them.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html" aria-current="page">Pull requests</a><ul class="toc"><li><a href="#sign-in">Sign in</a></li><li><a href="#the-list">The list</a></li><li><a href="#open-a-pull-request">Open a pull request</a></li><li><a href="#notifications">Notifications</a></li><li><a href="#other-servers">Other servers</a></li></ul></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="pull-requests">Pull requests<a class="anchor" href="#pull-requests" title="Permanent link">#</a></h1>
+<p>hideGit shows the pull requests on GitHub that involve you, and tells you when one needs you. Everything else in
+hideGit works without an account.</p>
+<h2 id="sign-in">Sign in<a class="anchor" href="#sign-in" title="Permanent link">#</a></h2>
+<ol>
+<li>Open the settings with <code>Cmd+,</code> and choose <strong>GitHub account</strong>. <strong>Sign in to GitHub…</strong> in the list of pull requests
+   leads there too.</li>
+<li>Press <strong>Sign in with a browser</strong>. hideGit shows a code.</li>
+<li>Press <strong>Open the page</strong>, enter the code there and approve it. hideGit notices by itself.</li>
+</ol>
+<p>You can also paste a personal access token on the same page. Signing out is there as well.</p>
+<p>What keeps you signed in is stored in your system's keychain, and never in a file.</p>
+<p>If the list says that <strong>the hideGit app is not installed on this repository</strong>, press <strong>Install hideGit on GitHub</strong>
+and choose the repositories it may read. In an organisation, an owner may have to approve it.</p>
+<h2 id="the-list">The list<a class="anchor" href="#the-list" title="Permanent link">#</a></h2>
+<p>Your pull requests are in three groups: <strong>Yours</strong>, <strong>Awaiting your review</strong> and <strong>Assigned to you</strong>. Each shows its
+review, its checks and whether it conflicts. Choose one to read it, or open it on GitHub from its menu.</p>
+<h2 id="open-a-pull-request">Open a pull request<a class="anchor" href="#open-a-pull-request" title="Permanent link">#</a></h2>
+<p>Publish your branch, then choose <strong>New pull request…</strong> under the list. Write a title and a description, and press
+<strong>Open</strong>. It goes into the main branch of the repository.</p>
+<p>hideGit looks at the repository that <code>origin</code> is. If you push to a fork of it under another name, the pull request comes
+from there.</p>
+<p>If <code>origin</code> is your fork, you see the pull requests of the project it was forked from, and a new one goes there. Where
+the hideGit app is not installed on the project, GitHub may not let hideGit open it: then the page to do it opens in your
+browser with everything filled in. A fork that belongs to a team shows its own pull requests, unless there is a remote
+called <code>upstream</code> for the project.</p>
+<p>A line above the list says whose pull requests you see. <strong>Show the fork's</strong>, beside it, goes to those of the
+fork, and hideGit remembers it for this repository.</p>
+<h2 id="notifications">Notifications<a class="anchor" href="#notifications" title="Permanent link">#</a></h2>
+<p><img alt="Three desktop notifications: a review requested, a failed check and a new conflict" src="../assets/alerts.png" /></p>
+<p>hideGit can notify you while it is open. In the settings, under <strong>Pull request alerts</strong>, choose about what:</p>
+<ul>
+<li>a review is requested from you</li>
+<li>somebody reviews or comments on your pull request</li>
+<li>its checks fail, or pass (this one is off until you turn it on)</li>
+<li>it starts to conflict</li>
+<li>it is merged or closed</li>
+</ul>
+<p><strong>Quiet hours</strong> keep the evenings silent, and <strong>Muted repositories</strong> silence one repository. What you do yourself
+never notifies you.</p>
+<h2 id="other-servers">Other servers<a class="anchor" href="#other-servers" title="Permanent link">#</a></h2>
+<p>Pull requests are for GitHub only. Cloning, pulling and pushing work with any Git server.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="rebase-and-conflicts.html"><span>Previous</span>Rebase and conflicts</a><a class="next" href="settings.html"><span>Next</span>Settings and themes</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/pull-requests.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

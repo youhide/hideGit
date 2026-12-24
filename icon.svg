@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="hideGit logo">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#363949"/>
+      <stop offset="1" stop-color="#1f2029"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="graph" gradientUnits="userSpaceOnUse" x1="360" y1="320" x2="600" y2="720">
+      <stop offset="0" stop-color="#ffb86c"/>
+      <stop offset="1" stop-color="#ff79c6"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.3"/>
+    </filter>
+    <!-- The branch stops short of the green one, whatever the tile's colour is there. -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="634" cy="356" r="82" fill="#000"/>
+    </mask>
+  </defs>
+  <!-- The tile the sibling applications share. The shadow alone goes through
+       the filter, which would otherwise band the dark gradient. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1f2029" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#sheen)" stroke-width="3"/>
+  <!-- Two commits on a line, and a branch leaving it for the one HEAD is on. The
+       curve ends upright at both, and the three commits are of one size. -->
+  <g fill="none" stroke="url(#graph)" stroke-width="52" stroke-linecap="round">
+    <path d="M402 356 V668"/>
+    <path d="M402 668 C402 550 634 584 634 432 V356" mask="url(#gap)"/>
+  </g>
+  <circle cx="402" cy="356" r="62" fill="url(#graph)"/>
+  <circle cx="402" cy="668" r="62" fill="url(#graph)"/>
+  <circle cx="634" cy="356" r="62" fill="#50fa7b"/>
+</svg>

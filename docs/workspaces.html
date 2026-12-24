@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Several repositories together · hideGit docs</title>
+  <meta name="description" content="See, fetch and pull the repositories of a product, and clone them all.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html" aria-current="page">Several repositories together</a><ul class="toc"><li><a href="#the-overview">The overview</a></li><li><a href="#go-from-one-to-another">Go from one to another</a></li><li><a href="#fetch-and-pull-them-all">Fetch and pull them all</a></li><li><a href="#one-task-in-several-repositories">One task in several repositories</a></li><li><a href="#make-a-workspace">Make a workspace</a></li><li><a href="#clone-the-whole-workspace-somewhere-else">Clone the whole workspace somewhere else</a></li></ul></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="several-repositories-together">Several repositories together<a class="anchor" href="#several-repositories-together" title="Permanent link">#</a></h1>
+<p>A product is often more than one repository: <code>api</code>, <code>app</code> and <code>docs</code>, each with its own history, in one folder. When
+that folder is a repository too, hideGit shows them together. It calls this a <strong>workspace</strong>.</p>
+<p>There is nothing to set up. Open the outer repository, and hideGit finds the ones inside it, up to two folders deep.
+Submodules and worktrees do not count: they belong to the repository that has them.</p>
+<h2 id="the-overview">The overview<a class="anchor" href="#the-overview" title="Permanent link">#</a></h2>
+<p><img alt="The overview of a workspace with five repositories, and a task in three of them on the left" src="../assets/workspace.png" /></p>
+<p><strong>Overview</strong>, beside <strong>Changes</strong> and <strong>History</strong>, has a line for each repository:</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>It says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Branch</strong></td>
+<td>The branch it is on, or what is not finished in it, such as a rebase</td>
+</tr>
+<tr>
+<td><strong>Changes</strong></td>
+<td>How many files you have not committed</td>
+</tr>
+<tr>
+<td><strong>Remote</strong></td>
+<td>How many commits there are to push <code>↑</code> and to pull <code>↓</code></td>
+</tr>
+<tr>
+<td><strong>Fetched</strong></td>
+<td>When it last asked the server. The numbers of <strong>Remote</strong> are from then</td>
+</tr>
+</tbody>
+</table>
+<p>Press a line to open that repository. <code>Cmd+0</code> brings you back from any of them.</p>
+<p>Above the table is what there is to do: <strong>3 with changes</strong>, <strong>2 to push</strong>, <strong>1 to pull</strong>. Press one to see only
+those, and again to see all.</p>
+<h2 id="go-from-one-to-another">Go from one to another<a class="anchor" href="#go-from-one-to-another" title="Permanent link">#</a></h2>
+<p>Press the name at the top left. The list has each workspace as a group. The one you are in is open, and the others are
+folded until you press them. Type the name of a workspace to find everything in it.</p>
+<p>A dot means that something is not committed. On a folded group, it is in one of its repositories.</p>
+<p>A workspace stays in the list after you close it, and the next time you start hideGit. To take it off, press the right button on
+its name and choose <strong>Remove from the list</strong>. Nothing is deleted, and it is back when you open it again. While one of its repositories
+is open, it cannot be taken off.</p>
+<h2 id="fetch-and-pull-them-all">Fetch and pull them all<a class="anchor" href="#fetch-and-pull-them-all" title="Permanent link">#</a></h2>
+<ul>
+<li><strong>Fetch all</strong> asks every server for news, and changes none of your files.</li>
+<li><strong>Pull all</strong> fetches, and then brings in what is new wherever nothing of yours is in the way.</li>
+</ul>
+<p>Pull all never merges, rebases or stashes. A repository with changes, with commits of its own to bring together, or
+in the middle of something is left as it was, and its line says why. If one fails, the others go on.</p>
+<p>There is no button to push or commit in all of them. For a change that belongs together, there are
+<a href="#one-task-in-several-repositories">tasks</a>.</p>
+<h2 id="one-task-in-several-repositories">One task in several repositories<a class="anchor" href="#one-task-in-several-repositories" title="Permanent link">#</a></h2>
+<p>A change often takes a branch in <code>api</code> and one in <code>app</code>. When repositories of a workspace are on a branch with the same
+name, hideGit shows them as one task, to the left of the overview.</p>
+<h3 id="start-it">Start it<a class="anchor" href="#start-it" title="Permanent link">#</a></h3>
+<ol>
+<li>Press <strong>Start a task…</strong>.</li>
+<li>Type the name of the branch, and mark the repositories that take part.</li>
+<li>Press <strong>Start</strong>.</li>
+</ol>
+<p>The branch starts from the main one, as it was last fetched. Press <strong>from origin/main</strong> to choose another. hideGit says
+beforehand if a repository has files you did not commit, which go along, or a branch of that name, which it goes to.</p>
+<p>A task you began in a terminal is there too. All it takes is the same name.</p>
+<h3 id="commit">Commit<a class="anchor" href="#commit" title="Permanent link">#</a></h3>
+<p>The task has the changed files of each repository. Press one to read what changed, and <strong>Overview</strong> to go back.</p>
+<p>Write one message and press <strong>Commit in 2 repositories…</strong>. hideGit lists what goes where, and makes a commit in each once you
+agree. What you left without a tick in a repository that is open
+stays out, and if something is staged in one, only that goes in. To leave a repository out, clear the box beside its name.</p>
+<p>They are separate commits. If one is refused, by a hook for instance, the others stay. Its line says why, your message is
+kept, and pressing the button again is only about that one.</p>
+<h3 id="push-and-open-the-pull-requests">Push and open the pull requests<a class="anchor" href="#push-and-open-the-pull-requests" title="Permanent link">#</a></h3>
+<p><strong>Push</strong> sends the branch of each repository that is marked.</p>
+<p><strong>Pull requests…</strong> opens one in each repository on GitHub, with the same title and text, and links from each to the others.
+Turn <strong>Link them to each other</strong> off if one of the repositories is private and another is not, because a link has its name.
+Where hideGit may not open one, <strong>Open in the browser</strong> has the page ready with everything filled in.</p>
+<p>Below the name of each repository you then see its pull request, its checks and its review. For those that are not open
+in hideGit, choose <strong>Refresh pull requests</strong> in the menu beside the branch.</p>
+<p>Merge each on GitHub when it is ready. hideGit does not merge them together, because the order can matter.</p>
+<h2 id="make-a-workspace">Make a workspace<a class="anchor" href="#make-a-workspace" title="Permanent link">#</a></h2>
+<ol>
+<li>Press the repository's name at the top, and then <strong>New workspace…</strong>.</li>
+<li>Give it a name, and choose the folder it goes in.</li>
+<li>Add the repositories. Paste the address of each and press <strong>Add</strong>, or choose one with <strong>From this computer…</strong>.</li>
+<li>Press <strong>Create</strong>.</li>
+</ol>
+<p>hideGit makes the outer repository and clones the others into it. It also writes a <code>.gitignore</code>, so that the outer
+repository leaves the others alone, and a short README. The first commit is yours to make.</p>
+<p>A repository from your computer is cloned again, and its folder stays where it is. What you have not committed or
+pushed stays only there, and the dialog says how much that is. To take the folder itself, with everything in it, turn on
+<strong>Move the folder here instead</strong>.</p>
+<p>If one cannot be cloned, its line says what went wrong. Press <strong>Try again</strong> once it is settled.</p>
+<h3 id="add-a-repository">Add a repository<a class="anchor" href="#add-a-repository" title="Permanent link">#</a></h3>
+<p>Press <strong>+</strong> in the overview. It works in the same way.</p>
+<h2 id="clone-the-whole-workspace-somewhere-else">Clone the whole workspace somewhere else<a class="anchor" href="#clone-the-whole-workspace-somewhere-else" title="Permanent link">#</a></h2>
+<p>Whoever clones the outer repository gets an empty workspace, because Git does not record what is in the others' folders.
+A list solves that:</p>
+<ol>
+<li>Press <strong>Save the list of repositories</strong>, below the table.</li>
+<li>Commit the new file, <code>workspace.toml</code>, and push it.</li>
+</ol>
+<p>Whoever clones it then sees every repository in the overview, with a <strong>Clone</strong> button. <strong>Clone all…</strong> shows all the
+addresses first, and clones them once you agree.</p>
+<p>The file is text, and you can edit it:</p>
+<pre><code class="language-toml">[[repository]]
+path = &quot;api&quot;
+url = &quot;https://git.example/team/api.git&quot;
+
+[[repository]]
+path = &quot;docs&quot;
+url = &quot;git@git.example:team/docs.git&quot;
+branch = &quot;next&quot;             # optional
+</code></pre>
+<p>hideGit adds to it when you press the button again, and changes nothing that is there. It leaves passwords out of the
+addresses.</p>
+<p>Look at the addresses before you clone a list that somebody else made. hideGit clones nothing by itself, and refuses an
+entry that would leave the folder or run a program. It then says which one, and why.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="branches.html"><span>Previous</span>Branches and syncing</a><a class="next" href="monorepos.html"><span>Next</span>Several packages in one repository</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/workspaces.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

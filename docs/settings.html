@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings and themes · hideGit docs</title>
+  <meta name="description" content="Editor, terminal, themes and the settings file.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html" aria-current="page">Settings and themes</a><ul class="toc"><li><a href="#appearance">Appearance</a></li><li><a href="#editor-and-terminal">Editor and terminal</a></li><li><a href="#git">Git</a></li><li><a href="#the-settings-file">The settings file</a></li><li><a href="#make-a-theme">Make a theme</a></li><li><a href="#privacy">Privacy</a></li></ul></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="settings-and-themes">Settings and themes<a class="anchor" href="#settings-and-themes" title="Permanent link">#</a></h1>
+<p><code>Cmd+,</code> opens the settings. A change applies at once, with nothing to save.</p>
+<h2 id="appearance">Appearance<a class="anchor" href="#appearance" title="Permanent link">#</a></h2>
+<p>hideGit follows your system between <strong>Dark</strong> and <strong>Light</strong>, or keeps the one you choose. Its language is your
+system's: English or Brazilian Portuguese.</p>
+<p><strong>Reduce motion</strong> takes away the animations: menus and marks are where they end up at once. On macOS hideGit also does so
+when the system asks for it.</p>
+<h2 id="editor-and-terminal">Editor and terminal<a class="anchor" href="#editor-and-terminal" title="Permanent link">#</a></h2>
+<p><code>Cmd+Shift+E</code> opens the repository in your editor, and <code>Cmd+Shift+T</code> in your terminal. hideGit finds the ones you
+have. Under <strong>Programs</strong>, choose which to use.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>It knows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Editors</td>
+<td>Visual Studio Code, Cursor, Zed, Sublime Text, VSCodium, IntelliJ IDEA, RustRover, Nova, Xcode</td>
+</tr>
+<tr>
+<td>Terminals</td>
+<td>hideTerm, Ghostty, iTerm, Warp, WezTerm, Alacritty, kitty, Terminal, Windows Terminal, GNOME Terminal, Konsole, xterm</td>
+</tr>
+</tbody>
+</table>
+<h2 id="git">Git<a class="anchor" href="#git" title="Permanent link">#</a></h2>
+<p>hideGit uses the Git on your computer, with your own configuration: your name, your credentials, your hooks, Git
+LFS. On macOS and Windows it brings one too, for when yours is missing or older than 2.39. <strong>Programs</strong> says
+which is in use, and lets you choose.</p>
+<h2 id="the-settings-file">The settings file<a class="anchor" href="#the-settings-file" title="Permanent link">#</a></h2>
+<p>The settings are also in a text file, <code>config.toml</code>, which you can edit or copy to another computer:</p>
+<table>
+<thead>
+<tr>
+<th>System</th>
+<th>Folder</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS</td>
+<td><code>~/Library/Application Support/com.youhide.hidegit/</code></td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><code>%APPDATA%\youhide\hidegit\config\</code></td>
+</tr>
+<tr>
+<td>Linux</td>
+<td><code>~/.config/hidegit/</code></td>
+</tr>
+</tbody>
+</table>
+<p>Every line is optional:</p>
+<pre><code class="language-toml">[theme]
+name = &quot;system&quot;             # or &quot;hidegit-dark&quot;, &quot;hidegit-light&quot;, or a theme of yours
+
+[tools]
+editor = &quot;zed&quot;
+terminal = &quot;ghostty&quot;
+git = &quot;installed&quot;           # or &quot;bundled&quot;; without it, hideGit chooses
+
+[window]
+remember_geometry = true    # reopen where the window was
+reduce_motion = false       # no animations
+
+[pull_requests.forks]
+&quot;you/app&quot; = &quot;own&quot;           # the fork's own pull requests, and not the project's
+
+[alerts]
+enabled = true
+muted = [&quot;owner/noisy&quot;]     # say nothing about these repositories
+
+[alerts.events]
+checks_passed = true
+
+[alerts.quiet_hours]
+enabled = true
+from = 22
+to = 8
+
+[diagnostics]
+check_for_updates = true
+panic_reports = false       # write a report to this computer when hideGit fails
+</code></pre>
+<p>hideGit reads the file when it starts. Changes made in the settings keep your comments in it.</p>
+<h2 id="make-a-theme">Make a theme<a class="anchor" href="#make-a-theme" title="Permanent link">#</a></h2>
+<p>Put a file in the folder <code>themes</code>, beside <code>config.toml</code>. Its name is the theme's name: <code>themes/ocean.toml</code> is
+<code>ocean</code>.</p>
+<pre><code class="language-toml">based_on = &quot;hidegit-dark&quot;
+background = &quot;#0f1b2d&quot;
+text = &quot;#e6edf3&quot;
+accent = &quot;#4cc2ff&quot;
+lanes = [&quot;#4cc2ff&quot;, &quot;#7ee787&quot;, &quot;#d2a8ff&quot;, &quot;#ffa657&quot;, &quot;#ff7b72&quot;, &quot;#f2cc60&quot;]
+</code></pre>
+<p>Say only what you want to change: the rest comes from <code>based_on</code>. The other names are <code>surface</code>, <code>border</code>, <code>muted</code>,
+<code>success</code>, <code>warning</code>, <code>danger</code>, <code>added</code>, <code>removed</code>, <code>selection</code> and <code>selection_idle</code>. <code>lanes</code> are the colours of the
+history's lines, and there have to be six.</p>
+<p>Then choose it under <strong>Appearance</strong>, or with <code>name</code> in <code>config.toml</code>. If a theme cannot be used, hideGit says why.</p>
+<h2 id="privacy">Privacy<a class="anchor" href="#privacy" title="Permanent link">#</a></h2>
+<p>hideGit sends no usage data. It talks to the servers of your repositories, and to GitHub for pull requests and to
+look for a new version. A failure report, if you turn that on, stays on your computer.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="pull-requests.html"><span>Previous</span>Pull requests</a><a class="next" href="shortcuts.html"><span>Next</span>Keyboard shortcuts</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/settings.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Committing changes · hideGit docs</title>
+  <meta name="description" content="Choose what goes in, by file or by line, and undo it.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html" aria-current="page">Committing changes</a><ul class="toc"><li><a href="#choose-what-goes-in">Choose what goes in</a></li><li><a href="#commit-part-of-a-file">Commit part of a file</a></li><li><a href="#if-you-use-git-add-too">If you use git add too</a></li><li><a href="#write-the-message">Write the message</a></li><li><a href="#undo-a-commit">Undo a commit</a></li><li><a href="#discard-changes">Discard changes</a></li><li><a href="#keep-a-file-out-of-git">Keep a file out of Git</a></li><li><a href="#open-a-file-or-copy-where-it-is">Open a file, or copy where it is</a></li><li><a href="#put-changes-aside">Put changes aside</a></li></ul></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="committing-changes">Committing changes<a class="anchor" href="#committing-changes" title="Permanent link">#</a></h1>
+<p><strong>Changes</strong> lists every file that is different from the last commit. Choose one to see what changed in it.</p>
+<h2 id="choose-what-goes-in">Choose what goes in<a class="anchor" href="#choose-what-goes-in" title="Permanent link">#</a></h2>
+<p>Ticked files go into the next commit. Every file starts ticked, so take the tick from what should wait. The button says
+how many go in: <strong>Commit 5 files</strong>.</p>
+<p>The checkbox at the top ticks all of them or none. A half-ticked file goes in without some of its lines.</p>
+<p>What you leave out of one commit stays without a tick for the next.</p>
+<table>
+<thead>
+<tr>
+<th>Letter</th>
+<th>The file is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>M</code></td>
+<td>Changed</td>
+</tr>
+<tr>
+<td><code>A</code></td>
+<td>Added</td>
+</tr>
+<tr>
+<td><code>D</code></td>
+<td>Deleted</td>
+</tr>
+<tr>
+<td><code>R</code></td>
+<td>Renamed</td>
+</tr>
+<tr>
+<td><code>C</code></td>
+<td>Copied</td>
+</tr>
+<tr>
+<td><code>T</code></td>
+<td>Another kind of file than it was</td>
+</tr>
+<tr>
+<td><code>?</code></td>
+<td>New, and not known to Git yet</td>
+</tr>
+<tr>
+<td><code>!</code></td>
+<td>In conflict</td>
+</tr>
+</tbody>
+</table>
+<h2 id="commit-part-of-a-file">Commit part of a file<a class="anchor" href="#commit-part-of-a-file" title="Permanent link">#</a></h2>
+<p><img alt="A diff with a checkbox beside each changed line and each block of them" src="../assets/lines.png" /></p>
+<p>Two unrelated changes in one file can be two commits:</p>
+<ul>
+<li><strong>Some lines:</strong> take the tick from those that should wait. Drag down the margin to do several at once.</li>
+<li><strong>A block of changes:</strong> the checkbox above it is for all of its lines.</li>
+<li><strong>With the keyboard:</strong> press <code>Enter</code> to go into the diff, <code>↑</code> and <code>↓</code> to go from line to line, and <code>Space</code> to tick one
+  or leave it out. Hold <code>Shift</code> to do the same to the next lines. <code>Esc</code> goes back to the files.</li>
+</ul>
+<p>To see what really changed in a file that was only indented again, press <code>⋯</code> above the diff and choose
+<strong>Hide changes of whitespace</strong>. While some are hidden you cannot tick single lines of that file.</p>
+<p>A <code>⇄</code> that is not in your editor stands for a character that you cannot see, and that has the text after it shown in
+another order. Look twice at a line with one.</p>
+<h2 id="if-you-use-git-add-too">If you use <code>git add</code> too<a class="anchor" href="#if-you-use-git-add-too" title="Permanent link">#</a></h2>
+<p>What you stage in a terminal shows up here. While something is staged, only that is ticked, and ticking a file stages
+it. That is also so when you <strong>Amend</strong>, and in the middle of a merge or a rebase.</p>
+<p>A file that is staged in part has two halves then. <strong>Not staged</strong> and <strong>Staged</strong> above the diff go from one to the other,
+and buttons stage or unstage a block, or the lines you pick.</p>
+<h2 id="write-the-message">Write the message<a class="anchor" href="#write-the-message" title="Permanent link">#</a></h2>
+<p><strong>Summary</strong> is the line everybody sees. <strong>Description</strong> is for the reasons, and is optional. <code>Cmd+Enter</code> commits,
+and <code>Cmd+Shift+Enter</code> commits and pushes.</p>
+<ul>
+<li><strong>Amend</strong> changes the last commit, and does not make a new one. Use it for a file you forgot, or a typo in the message.</li>
+<li><strong>Sign off</strong> adds the <code>Signed-off-by</code> line that some projects ask for.</li>
+</ul>
+<p>If your Git is set up to sign commits, hideGit signs them too.</p>
+<h2 id="undo-a-commit">Undo a commit<a class="anchor" href="#undo-a-commit" title="Permanent link">#</a></h2>
+<p>Just after a commit, a line under the button names it and offers <strong>Undo</strong>. The commit goes, the changes stay
+staged, and the message is back where you wrote it. That works until you push or close hideGit.</p>
+<p>For an older commit, see <a href="history.html#undo-something">Undo something</a>.</p>
+<h2 id="discard-changes">Discard changes<a class="anchor" href="#discard-changes" title="Permanent link">#</a></h2>
+<p>Click a file with the right button and choose <strong>Discard changes…</strong>, or press <code>Cmd+Backspace</code>. A hunk can be
+discarded too, from the diff, and so can the lines you left out.</p>
+<p>To discard everything at once, press the bin above the files, or click that line with the right button and choose
+<strong>Discard all changes…</strong>. All files go back to the last commit, and new files are deleted. If a filter hides some of
+them, only those you see are discarded.</p>
+<p><strong>A discarded change is gone.</strong> It was never committed, so Git cannot bring it back. hideGit always asks first and says
+what goes. For one file, what is staged in Git is kept; for all of them it goes too. To have your changes back later,
+stash them instead, with the button beside the bin.</p>
+<h2 id="keep-a-file-out-of-git">Keep a file out of Git<a class="anchor" href="#keep-a-file-out-of-git" title="Permanent link">#</a></h2>
+<p>Files that your system or your tools leave behind, such as <code>.DS_Store</code> or logs, do not belong in a commit. Click one
+with the right button:</p>
+<ul>
+<li><strong>Ignore file</strong> ignores this one. For a new folder it is <strong>Ignore folder</strong>.</li>
+<li><strong>Ignore all .log files</strong> ignores every file with that ending. For a name that begins with a dot it is
+  <strong>Ignore every .DS_Store</strong>, in all folders.</li>
+</ul>
+<p>hideGit adds a line to <code>.gitignore</code>, which then shows up in the list. Commit it, and it is ignored for everybody.</p>
+<p>This is for new files. One that is in Git already stays there, and hideGit says so.</p>
+<h2 id="open-a-file-or-copy-where-it-is">Open a file, or copy where it is<a class="anchor" href="#open-a-file-or-copy-where-it-is" title="Permanent link">#</a></h2>
+<p>The same menu opens the file in your editor, shows it in its folder, or opens it with the program your system has for it.
+<strong>Copy path</strong> copies the whole path, and <strong>Copy relative path</strong> the one inside the repository.</p>
+<p>Files that could run something, such as <code>.exe</code> or <code>.command</code>, are not opened from here.</p>
+<h2 id="put-changes-aside">Put changes aside<a class="anchor" href="#put-changes-aside" title="Permanent link">#</a></h2>
+<p>A stash keeps your changes for later and gives you a clean folder. Press the tray at the right of the count of
+changed files, and choose <strong>Stash changes…</strong>, or <strong>Stash with untracked…</strong> to take new files too.</p>
+<p>To get them back, press the current branch and go to <strong>Stashes</strong>. <strong>Pop</strong> brings the changes back and removes the
+stash. <strong>Apply</strong> brings them back and keeps it.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="index.html"><span>Previous</span>Getting started</a><a class="next" href="branches.html"><span>Next</span>Branches and syncing</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/committing.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

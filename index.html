@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hideGit: a Git client that gets out of the way</title>
+  <meta name="description" content="A native Git client for macOS, Windows and Linux, written in Rust. Commit, branch, push, rebase and resolve conflicts, in one repository or in several at once, with pull request alerts built in. Free and open source, no account needed.">
+  <meta name="theme-color" content="#16171f">
+  <meta property="og:title" content="hideGit">
+  <meta property="og:description" content="Commit, branch, push, rebase and resolve conflicts, with pull request alerts built in. Native, written in Rust, no account needed.">
+  <meta property="og:image" content="https://youhide.github.io/hideGit/assets/window.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="#top"><img src="icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#themes">Themes</a>
+      <a href="#download">Download</a>
+      <a href="docs/">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span><span class="stars" data-stars hidden></span>
+    </a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <a class="pill" href="https://github.com/youhide/hideGit/releases" data-release-pill>
+        <span class="dot"></span><span data-release-label>Open source · written in Rust</span><span class="arrow">→</span>
+      </a>
+      <h1>Git, without<br><span class="grad">the ceremony.</span></h1>
+      <p class="lede">See what changed, commit it, push it. When it gets complicated, the graph, the rebase and the conflict resolver are one click further in.</p>
+      <div class="cta">
+        <a class="btn primary" href="#download" data-primary-download>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+          <span data-primary-label>Download hideGit</span>
+        </a>
+        <a class="btn ghost" href="https://github.com/youhide/hideGit">Star on GitHub</a>
+      </div>
+      <p class="fine">Free · MIT or Apache-2.0 · No account needed · macOS, Windows and Linux</p>
+
+      <div class="showcase" data-tilt>
+        <div class="window">
+          <img src="assets/window.png" width="1040" height="660" alt="hideGit's window: changed files and the commit form on the left, the selected file's diff on the right">
+        </div>
+        <div class="glow" aria-hidden="true"></div>
+      </div>
+      <p class="note">hideGit is young, and does ordinary work every day. The notifications on this page are a drawing; the other pictures are hideGit 0.3.0.</p>
+    </section>
+
+    <section class="stats reveal">
+      <div><strong>Native</strong><span>drawn on the GPU, no web view</span></div>
+      <div><strong>Rust</strong><span>down to reading the repository</span></div>
+      <div><strong>100k</strong><span>commits in the history it is benchmarked on</span></div>
+      <div><strong>0</strong><span>accounts to create</span></div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="head reveal">
+        <p class="kicker">Features</p>
+        <h2>Simple on the surface.<br><span class="muted">All of Git underneath.</span></h2>
+      </div>
+
+      <div class="bento">
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Commit exactly what you mean</h3>
+            <p>Everything you changed is ticked. Take the tick from a file, a hunk or a single line, and it waits for the next commit. What you <code>git add</code> in a terminal shows up here too.</p>
+          </div>
+          <img src="assets/lines.png" width="760" height="400" alt="A diff with a checkbox on each changed line" loading="lazy">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>History you can read</h3>
+            <p>Every branch keeps its colour as you scroll. Search by message, author or hash, blame any file at any revision, or drag one branch onto another to merge it.</p>
+          </div>
+          <img src="assets/graph.png" width="760" height="400" alt="A commit list with coloured branch lines beside it" loading="lazy">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Pull requests that find you</h3>
+            <p>A desktop notification when somebody asks for your review, when CI turns red and when your pull request starts to conflict.</p>
+          </div>
+          <img src="assets/alerts.png" width="760" height="400" alt="Three notifications: a review request, a CI failure and a conflict" loading="lazy">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Conflicts, without the dread</h3>
+            <p>Ours, theirs and the result side by side. Take one, take both, or type the answer. A rebase that stops three times can be finished without a terminal.</p>
+          </div>
+          <img src="assets/resolver.png" width="760" height="400" alt="A three-pane conflict resolver" loading="lazy">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Rebase with a plan</h3>
+            <p>Reorder, squash, fix up, edit and drop. Nothing runs until you press start, and abort takes you back to where you were.</p>
+          </div>
+          <img src="assets/rebase.png" width="760" height="400" alt="A list of commits, each with the action a rebase will take" loading="lazy">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Everything a branch away</h3>
+            <p>Branches, pull requests, tags and stashes behind one search field, with merge and rebase right there.</p>
+          </div>
+          <img src="assets/branches.png" width="1040" height="660" alt="The branch selector, open over the window" loading="lazy">
+        </article>
+      </div>
+
+      <ul class="grid-list reveal">
+        <li><b>Clone, fetch, pull and push</b> with progress you can watch and cancel.</li>
+        <li><b>Asks for what Git would ask:</b> a password, a passphrase, whether to trust a server.</li>
+        <li><b>Signed commits and tags,</b> with your SSH or GPG key.</li>
+        <li><b>Branches, tags and stashes</b> with every action beside the thing it acts on.</li>
+        <li><b>Your Git, as you set it up:</b> credential helpers, hooks and LFS keep working.</li>
+        <li><b>Merge, cherry-pick, revert and reset,</b> and undo for the last commit.</li>
+        <li><b>Worktrees and submodules,</b> with only the actions Git would allow.</li>
+        <li><b>The reflog,</b> to find a commit that no branch leads to and bring it back.</li>
+        <li><b>Changes of whitespace</b> out of the way, for a file that was only indented again.</li>
+        <li><b>Pull requests from a fork:</b> those of the project, and of the fork when you ask.</li>
+        <li><b>Pictures</b> before and after, and Git LFS files as sizes, not as pointers.</li>
+        <li><b>Your editor and your terminal</b> one click away.</li>
+        <li><b>Ignore a file,</b> its folder or all like it, from its menu.</li>
+        <li><b>Command palette,</b> shortcuts you can remap, and lines picked with the keyboard.</li>
+        <li><b>Syntax highlighting</b> in unified and side-by-side diffs.</li>
+        <li><b>Several repositories</b> open at once, or seen as one, in a list that folds.</li>
+        <li><b>Monorepos by package:</b> the changes and the history of only one.</li>
+        <li><b>In English</b> and in Brazilian Portuguese.</li>
+        <li><b>For a screen reader too:</b> every screen has names and text for one.</li>
+        <li><b>Your token</b> stays in the system keychain.</li>
+        <li><b>Updates itself,</b> when you press Install and not before.</li>
+        <li><b>No telemetry.</b> It asks GitHub for a newer version, with a switch to turn that off.</li>
+      </ul>
+    </section>
+
+    <section id="workspaces" class="section split reveal">
+      <div>
+        <p class="kicker">New in 0.2.0</p>
+        <h2>One product,<br>several repositories.</h2>
+        <p class="sub">Open the repository whose folder they are in, and hideGit shows them together: what is not committed, what to push and what to pull in each. Fetch them all, and pull where nothing of yours is in the way.</p>
+        <p class="sub">Start a task in the ones it touches. One message makes a commit in each, and each gets a pull request with links to the others. They stay separate: if one refuses, its line says why and the others are done.</p>
+        <a class="link" href="docs/workspaces.html">Several repositories together →</a>
+      </div>
+      <div class="window">
+        <img src="assets/workspace.png" width="1040" height="660" alt="The overview of a workspace: five repositories with their branch, changes and commits to push and pull, and a task in three of them on the left" loading="lazy">
+      </div>
+    </section>
+
+    <section id="themes" class="section themes">
+      <div class="head reveal">
+        <p class="kicker">Themes</p>
+        <h2>Dracula by night.<br><span class="muted">Alucard by day.</span></h2>
+        <p class="sub">hideGit shares its two themes with <a href="https://youhide.github.io/hideTerm/">hideTerm</a>. It follows your system from one to the other. The light one is designed, not inverted, and the contrast of both is tested.</p>
+      </div>
+      <div class="theme-switch reveal" role="tablist">
+        <button role="tab" aria-selected="true" data-theme-shot="assets/history.png">Dracula</button>
+        <button role="tab" aria-selected="false" data-theme-shot="assets/window-light.png">Alucard</button>
+      </div>
+      <div class="window theme-window reveal">
+        <img data-theme-img src="assets/history.png" width="1040" height="660" alt="hideGit in the selected theme" loading="lazy">
+      </div>
+    </section>
+
+    <section class="section split reveal">
+      <div>
+        <p class="kicker">Built right</p>
+        <h2>It never pretends.</h2>
+        <p class="sub">When Git refuses, you see Git's own words and nothing is retried with <code>--force</code> behind your back. Reading runs on <a href="https://github.com/GitoxideLabs/gitoxide">gitoxide</a>; everything that writes runs through your own <code>git</code>, so it behaves the way you configured it.</p>
+        <a class="link" href="docs/">Read the guide →</a>
+      </div>
+      <div class="term" aria-label="A push that Git rejected, as hideGit shows it">
+        <div class="titlebar"><i></i><i></i><i></i><span>Push rejected</span></div>
+<pre><code><span class="h"> ! [rejected]</span>  main -&gt; main (fetch first)
+<span class="k">error:</span> failed to push some refs to <span class="s">'origin'</span>
+<span class="c">hint: Updates were rejected because the
+hint: remote contains work that you do not
+hint: have locally. If you want to integrate
+hint: the remote changes, use 'git pull'
+hint: before pushing again.</span></code></pre>
+      </div>
+    </section>
+
+    <section id="download" class="section download">
+      <div class="head reveal">
+        <p class="kicker">Download</p>
+        <h2>Get hideGit.</h2>
+        <p class="sub" data-version-note>Free and open source. Pick your system.</p>
+      </div>
+      <div class="dl-grid">
+        <a class="dl reveal" data-os="mac" data-asset="mac" href="https://github.com/youhide/hideGit/releases">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.6c-.02-2.24 1.83-3.32 1.91-3.37-1.04-1.52-2.66-1.73-3.24-1.75-1.38-.14-2.69.81-3.39.81-.7 0-1.78-.79-2.92-.77-1.5.02-2.89.87-3.66 2.22-1.56 2.71-.4 6.72 1.12 8.92.74 1.07 1.63 2.28 2.8 2.24 1.12-.05 1.55-.73 2.9-.73 1.36 0 1.74.73 2.92.7 1.21-.02 1.97-1.09 2.71-2.17.85-1.25 1.2-2.45 1.22-2.52-.03-.01-2.34-.9-2.37-3.58zM14.14 6.03c.62-.75 1.04-1.79.92-2.83-.89.04-1.97.59-2.61 1.34-.57.66-1.07 1.72-.94 2.74 1 .08 2.01-.5 2.63-1.25z"/></svg>
+          <h3>macOS</h3>
+          <p>Universal, for Apple silicon and Intel. macOS 11 or newer</p>
+          <span class="go">Download</span>
+        </a>
+        <a class="dl reveal" data-os="win" data-asset="windows" href="https://github.com/youhide/hideGit/releases">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.1l7.4-1v7.1H3V5.1zm8.3-1.1L21 2.6v8.6h-9.7V4zM3 12.1h7.4v7.1L3 18.2v-6.1zm8.3 0H21v8.6l-9.7-1.4v-7.2z"/></svg>
+          <h3>Windows</h3>
+          <p>For Windows 10 and 11, x64</p>
+          <span class="go">Download</span>
+        </a>
+        <a class="dl reveal" data-os="linux" data-asset="appimage" href="https://github.com/youhide/hideGit/releases">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2.2 0-3.6 1.9-3.6 4.6 0 1.4.4 2.3.2 3.3-.3 1.4-2.6 3.3-3.3 5.6-.5 1.7.1 2.6.6 2.9-.3.6-.4 1.4.4 1.8 1 .5 2.4-.2 3.3.3.9.6 1.6.6 2.4.6s1.6 0 2.4-.6c.9-.5 2.3.2 3.3-.3.8-.4.7-1.2.4-1.8.5-.3 1.1-1.2.6-2.9-.7-2.3-3-4.2-3.3-5.6-.2-1 .2-1.9.2-3.3C15.6 3.9 14.2 2 12 2zm-1.4 4c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zm2.8 0c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zM12 9c.9 0 2 .5 2 .9s-1.1 1.1-2 1.1-2-.7-2-1.1.1-.9 2-.9z"/></svg>
+          <h3>Linux</h3>
+          <p><code>AppImage</code>, x64, glibc 2.35 or newer</p>
+          <span class="go">Download</span>
+        </a>
+      </div>
+      <p class="fine center">macOS with Homebrew: <code>brew install --cask youhide/tap/hidegit</code></p>
+      <p class="fine center">Runs your own Git, 2.30 or newer. The macOS and Windows downloads bring one for a machine without. Other Linux packages: <a data-asset-link="tar" href="https://github.com/youhide/hideGit/releases">.tar.gz</a><span data-optional hidden>, <a data-asset-link="deb" href="https://github.com/youhide/hideGit/releases">.deb</a></span><span data-optional hidden>, <a data-asset-link="rpm" href="https://github.com/youhide/hideGit/releases">.rpm</a></span> · <a href="https://github.com/youhide/hideGit#building-from-source">Build it yourself</a> · <a href="https://github.com/youhide/hideGit/releases">All releases and checksums</a></p>
+      <p class="fine center" data-mac-unsigned hidden>This macOS build is not signed yet. The first time you open it, allow it in System Settings → Privacy &amp; Security → Open Anyway.</p>
+      <p class="fine center">The Windows build is not signed: if SmartScreen stops it, choose More info → Run anyway.</p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="brand"><img src="icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="docs/">Docs</a>
+      <a href="https://github.com/youhide/hideGit/blob/main/docs/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
