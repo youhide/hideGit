@@ -952,17 +952,15 @@ fn the_button_of_a_heading_opens_its_menu_and_leaves_it_folded(cx: &mut TestAppC
 
 #[gpui::test]
 fn the_list_is_not_read_again_while_it_is_being_read(cx: &mut TestAppContext) {
-    fn not_installed() -> Hidegit {
+    fn without_a_remote() -> Hidegit {
         let mut state = sample::pull_requests();
-        state.app.repos[0].prs.state = PrState::NotInstalled {
-            install_url: String::new(),
-        };
+        state.app.repos[0].remotes.clear();
         state
     }
     // Beside "New pull request" it is an icon, and first in the row it has its words.
     let both: [(fn() -> Hidegit, _); 2] = [
         (sample::pull_requests, "picker-action-1"),
-        (not_installed, "picker-action-0"),
+        (without_a_remote, "picker-action-0"),
     ];
     for (state, refresh) in both {
         for is_busy in [true, false] {
