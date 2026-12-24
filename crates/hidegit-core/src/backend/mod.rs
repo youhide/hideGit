@@ -21,6 +21,7 @@ pub(crate) mod gix_read;
 mod hybrid;
 mod members;
 mod overwrites;
+mod refresh;
 mod tasks;
 mod whitespace;
 
@@ -161,6 +162,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Working directory state.
     fn status(&self) -> Result<WorktreeStatus, GitError>;
+
+    /// Whether the last [`Self::status`] read files that did not change, because the index
+    /// has another time for them. Who gets `true` calls [`Self::refresh_index`], and nobody
+    /// else is told until then.
+    fn is_index_behind(&self) -> bool;
+
+    /// Writes the times of such files to the index, as `git status` does. It does nothing
+    /// if the index is locked. `git` runs for it, with nothing the repository would start
+    /// but the filters of those files, which [`Self::status`] runs as well.
+    fn refresh_index(&self) -> Result<(), GitError>;
 
     /// The remotes `git remote` would list, with their URLs.
     ///

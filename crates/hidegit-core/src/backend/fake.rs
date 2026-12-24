@@ -533,6 +533,14 @@ impl GitBackend for FakeBackend {
         })
     }
 
+    fn is_index_behind(&self) -> bool {
+        false
+    }
+
+    fn refresh_index(&self) -> Result<(), GitError> {
+        self.check()
+    }
+
     fn remotes(&self) -> Result<Vec<Remote>, GitError> {
         self.check()?;
         Ok(self.remotes.clone())

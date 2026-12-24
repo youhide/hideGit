@@ -728,7 +728,11 @@ impl Hidegit {
             }
 
             Message::RepositoryOpened(result) => match *result {
-                Ok(opened) => self.insert_repository(opened),
+                Ok(opened) => {
+                    let opened = self.insert_repository(opened);
+                    let all = (0..self.app.repos.len()).map(|index| self.refresh_index(index));
+                    Task::batch([opened].into_iter().chain(all))
+                }
                 Err(error) => {
                     self.app.toast(&error);
                     Task::none()
@@ -2197,6 +2201,7 @@ impl Hidegit {
                 if is_other {
                     next.push(self.read_area_again(index));
                 }
+                next.push(self.refresh_index(index));
                 Task::batch(next)
             }
 
@@ -4295,6 +4300,7 @@ impl Hidegit {
                 if is_moved || is_other {
                     tasks.push(self.read_area_again(index));
                 }
+                tasks.push(self.refresh_index(index));
                 Task::batch(tasks)
             }
 

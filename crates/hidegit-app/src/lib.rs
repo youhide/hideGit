@@ -26,6 +26,7 @@ pub mod format;
 pub mod git;
 pub mod highlight;
 pub mod i18n;
+mod index_refresh;
 pub mod keyboard;
 pub mod keymap;
 pub mod layout;

@@ -939,3 +939,26 @@ fn all_of_a_long_history_is_there_after_a_refresh() {
     });
     assert_eq!(app.repo().graph.commits.len(), 4503);
 }
+
+#[test]
+fn a_file_that_was_only_touched_is_read_once() {
+    let repo = Repo::holding("echo a > a.txt && echo b > b.txt");
+    if repo.machine_says("core.fsmonitor") {
+        return;
+    }
+    let mut app = repo.opened();
+    // Git's plumbing lists what the index has another time for.
+    let touched = || repo.sh("git diff-files --name-only");
+    repo.sh("touch -t 200101010000 a.txt b.txt");
+    assert_eq!(touched(), "a.txt\nb.txt");
+    app.send(RepoMessage::RepositoryChanged(Change::Worktree));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !touched().is_empty() {
+        assert!(Instant::now() < end, "the index is as it was");
+        while let Ok(message) = app.arrived.recv_timeout(Duration::from_millis(100)) {
+            let task = app.app.update(message);
+            app.run(task);
+        }
+    }
+    assert!(app.app.app.toasts.is_empty() && !app.repo().backend.is_index_behind());
+}

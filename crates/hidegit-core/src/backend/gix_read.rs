@@ -1903,6 +1903,14 @@ pub(crate) fn ignored_everywhere(workdir: &Path) -> Option<PathBuf> {
     said.ok()?.or_else(usual)
 }
 
+/// Whether Git asks a program which files changed. What that said is kept in the index.
+pub(crate) fn has_a_monitor(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    // It is a program or a boolean.
+    let said = config.string("core.fsmonitor");
+    said.is_some() && config.boolean("core.fsmonitor") != Some(false)
+}
+
 /// The index, with every file as an entry of its own.
 ///
 /// A sparse one has a folder that is not checked out as a single entry, which
@@ -2424,6 +2432,14 @@ fn summarise(files: &[FileDiff]) -> DiffStats {
 /// `staged` and `unstaged`. That is not double-counting — those are two
 /// different diffs, and the staging view offers a different action for each.
 pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError> {
+    Ok(status_and_read_again(repo)?.0)
+}
+
+/// With how many files were read although nothing in them changed, because the index has
+/// another time for them.
+pub(crate) fn status_and_read_again(
+    repo: &gix::Repository,
+) -> Result<(WorktreeStatus, usize), GitError> {
     let platform = repo
         .status(gix::progress::Discard)
         .map_err(|e| GitError::gix("reading the working tree status", e))?
@@ -2444,7 +2460,7 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
             gix::diff::Rewrites::default(),
         ));
 
-    let iter = platform
+    let mut iter = platform
         .into_iter(std::iter::empty())
         .map_err(|e| GitError::gix("walking the working tree", e))?;
 
@@ -2453,7 +2469,7 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
         ..WorktreeStatus::default()
     };
 
-    for item in iter {
+    for item in iter.by_ref() {
         let item = item.map_err(|e| GitError::gix("reading a status entry", e))?;
 
         match item {
@@ -2465,6 +2481,11 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
             }
         }
     }
+
+    let read_again = iter.into_outcome().map_or(0, |out| {
+        let files = out.index_worktree.tracked_file_modification;
+        files.entries_to_update
+    });
 
     for path in moved_repositories(repo)? {
         status.nested.push(path.clone());
@@ -2485,7 +2506,7 @@ pub(crate) fn status(repo: &gix::Repository) -> Result<WorktreeStatus, GitError>
     status.untracked.sort();
     status.conflicted.sort_by(|a, b| a.path.cmp(&b.path));
 
-    Ok(status)
+    Ok((status, read_again))
 }
 
 /// Takes out the folders with nothing in them for Git: what is ignored, and empty folders

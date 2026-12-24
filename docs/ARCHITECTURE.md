@@ -188,6 +188,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
     fn status(&self) -> Result<WorktreeStatus, GitError>;
+    /// Whether that read files that did not change. Said once, until `refresh_index`.
+    fn is_index_behind(&self) -> bool;
     /// The files in no commit that Git would replace, without refusing, if it did `by`.
     fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError>;
     fn remotes(&self) -> Result<Vec<Remote>, GitError>;
@@ -201,6 +203,7 @@ pub trait GitBackend: Send + Sync + Debug {
     fn invalidate(&self);
 
     // ---- write: git CLI -----------------------------------------------
+    fn refresh_index(&self) -> Result<(), GitError>;
     fn stage(&self, paths: &[&Path]) -> Result<(), GitError>;
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError>;
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError>;
@@ -286,6 +289,11 @@ and the log says that too.
 
 Two limits on Linux: a rule in `core.excludesFile` is noticed only if the folder of that file was
 there when the repository was opened, and another value of that setting only when it is opened again.
+
+**A status can lead to a write.** A file with another time than the index has and the same content is read at every
+status, until the index has its time. So `git status` runs two seconds after a status that found such files, and
+writes them. It is silent, gives way to whatever has the index locked, and does not follow on itself.
+[ADR-0020](./adr/0020-the-index-learns-from-a-status.md) has the rules.
 
 **Both locks around those caches recover from poisoning rather than honouring it.** A `Mutex` is
 poisoned when a thread panics while holding it, and every later `lock()` fails from then on. Every
@@ -462,7 +470,7 @@ helper wraps every invocation and enforces:
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
 | `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
 | `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md), and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md) for Windows) |
-| `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
+| `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations do not contend for `index.lock`, but for the one that [refreshes the index](./adr/0020-the-index-learns-from-a-status.md) |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
 | Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration. What reaches Git is listed in `process.rs`: the SSH agent and command, who asks for a password, where credential helpers keep theirs, proxies and certificates |
