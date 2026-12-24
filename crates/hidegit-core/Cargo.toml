@@ -48,3 +48,7 @@ workspace = true
 [[bench]]
 name = "graph"
 harness = false
+
+[[bench]]
+name = "diff"
+harness = false
