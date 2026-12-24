@@ -122,7 +122,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
         std::process::exit(1);
     }
 
-    let application = gpui_platform::application().with_assets(Assets);
+    let application = crate::marks::application().with_assets(Assets);
     application.run(move |cx: &mut App| {
         #[cfg(target_os = "linux")]
         crate::fonts::lend(cx);

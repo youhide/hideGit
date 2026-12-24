@@ -92,9 +92,13 @@ window move from one toolkit to another with `update` and its tests unchanged
   whether anybody is typing, write to the clipboard, pick a folder. A request with an answer carries
   the channel to send it down, so the answer arrives like any other message.
 - **`Hidegit::running`** lists what should be going on while the application looks the way it does: a
-  watch per repository, a timer per repository that polls, the pointer's position while a divider is
-  held. The window compares it with the last list and starts or stops the difference.
+  watch per repository, and a timer per repository that polls. The window compares it with the last list
+  and starts or stops the difference.
 - **`Hidegit::keys`** is a value that says what a key press means now.
+
+`hidegit-ui` gives GPUI its platform inside a wrapper, `marks`, that hands on everything and changes one thing: a
+character that turns the direction of text is shaped as `⇄`. So that holds for all text, with nothing to remember in
+a view.
 
 In `hidegit-ui`, `Model` holds the application and carries all three out. tokio polls every stream, and one
 channel hands what they produce to GPUI's thread in the order it arrived. `keys` binds every chord of the
