@@ -43,7 +43,7 @@ impl Render for Host {
             (None, Some((_, handle))) => Some(div().track_focus(handle)),
             (None, None) => None,
         };
-        keys::shell(&self.model, &self.focus, |_, _, _| false, |_, _, _| {}, cx).children(field)
+        keys::shell(&self.model, &self.focus, |_, _, _| false, |_, _, _| {}).children(field)
     }
 }
 
