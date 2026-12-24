@@ -1,6 +1,7 @@
 //! What reaches the two files hideGit writes, and what it starts with.
 
 use hidegit_app::updates::UpdateMessage;
+use hidegit_forge::ForkShows;
 use hidegit_forge::update::Update;
 use hidegit_ui::model::Keeper as _;
 
@@ -72,6 +73,27 @@ fn less_motion_is_kept() {
     assert!(!bench.config().window.reduce_motion);
     bench.send(Message::ReduceMotionToggled);
     assert!(bench.config().window.reduce_motion);
+}
+
+#[test]
+fn whose_pull_requests_a_fork_shows_is_kept() {
+    let mut bench = bench();
+    let fork = hidegit_forge::RepoRef {
+        host: "github.com".to_owned(),
+        owner: "ana".to_owned(),
+        name: "api.js".to_owned(),
+    };
+    bench.app.app.forks.choose(&fork, ForkShows::Own);
+    bench.send(Message::ReduceMotionToggled);
+    let file = || std::fs::read_to_string(bench.dir.path().join("config.toml")).unwrap();
+    assert!(
+        file().contains("[pull_requests.forks]\n\"ana/api.js\" = \"own\""),
+        "{}",
+        file()
+    );
+    assert!(!file().contains("[pull_requests]"), "{}", file());
+    let forks = bench.config().pull_requests.forks;
+    assert_eq!(forks.shows(&fork, Some("ana"), true), ForkShows::Own);
 }
 
 #[test]

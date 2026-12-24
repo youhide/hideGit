@@ -1269,7 +1269,11 @@ impl Hidegit {
             false => Selection::WorkingDirectory,
         };
         // Read before the remotes move into the repository.
-        let forge_repo = forge::detect(&opened.remotes);
+        let mut prs = PrPanel {
+            origin: forge::Origin::of(&opened.remotes),
+            ..PrPanel::default()
+        };
+        prs.settle(&self.app.forks, self.app.forge.login());
 
         // Said on the way in, because the symptom arrives before any question
         // does: an LFS repository checked out without the tool has pointer
@@ -1310,10 +1314,7 @@ impl Hidegit {
             ticks: Default::default(),
             draft: Draft::default(),
             last_commit: None,
-            prs: PrPanel {
-                repo: forge_repo,
-                ..PrPanel::default()
-            },
+            prs,
             resolver: None,
             whole: None,
             parked: Vec::new(),
@@ -1693,7 +1694,27 @@ impl Hidegit {
         self.app.forge.polls += 1;
         panel.asked.insert(self.app.forge.polls);
 
-        forge::poll(client, index, repo, self.app.forge.polls)
+        let origin = &panel.origin;
+        let asks = origin.own.clone();
+        let asks = asks.filter(|_| origin.lineage == forge::Lineage::Unasked);
+        forge::poll(client, index, asks, repo, self.app.forge.polls)
+    }
+
+    /// Asks for the pull requests of another repository than those that were shown.
+    fn poll_other(&mut self, index: usize) -> Task<Message> {
+        let connected = self.app.forge.is_connected();
+        let Some(repo) = self.app.repos.get_mut(index) else {
+            return Task::none();
+        };
+        if connected && repo.prs.repo.is_some() {
+            repo.prs.state = PrState::Loading;
+        }
+        // The number of the one that is open means another one there.
+        let leaves = matches!(repo.selection, Some(Selection::PullRequest(_)));
+        let leave = Selection::WorkingDirectory;
+        let leave = leaves.then(|| Task::done(Message::Repo(index, RepoMessage::Selected(leave))));
+        let polled = self.poll_task(index);
+        Task::batch(leave.into_iter().chain([polled]))
     }
 
     /// Polls every open repository, and marks each as loading.
@@ -1704,17 +1725,14 @@ impl Hidegit {
     fn poll_every_repository(&mut self) -> Task<Message> {
         let indices: Vec<usize> = (0..self.app.repos.len()).collect();
 
-        for index in &indices {
-            if let Some(repo) = self.app.repos.get_mut(*index)
-                && repo.prs.repo.is_some()
-            {
-                repo.prs.state = PrState::Loading;
-            }
+        // Whose they are can depend on who asks.
+        let login = self.app.forge.login();
+        for repo in &mut self.app.repos {
+            repo.prs.settle(&self.app.forks, login);
         }
-
         let mut polls = Vec::new();
         for index in indices {
-            let poll = self.poll_task(index);
+            let poll = self.poll_other(index);
             polls.push(Self::begun(Some(self.app.repos[index].serial), poll));
         }
         Task::batch(polls)
@@ -4134,7 +4152,15 @@ impl Hidegit {
                 // A remote may have been added, removed or repointed, so which
                 // forge repository this is can change without the app
                 // restarting.
-                repo.prs.repo = forge::detect(&refreshed.remotes);
+                let origin = forge::Origin::of(&refreshed.remotes);
+                let known = &repo.prs.origin;
+                let is_repointed = (&origin.own, &origin.upstream) != (&known.own, &known.upstream);
+                let mut is_elsewhere = false;
+                if is_repointed {
+                    repo.prs.origin = origin;
+                    let login = self.app.forge.login();
+                    is_elsewhere = repo.prs.settle(&self.app.forks, login);
+                }
                 repo.remotes = refreshed.remotes;
                 repo.submodules = refreshed.submodules;
                 repo.worktrees = refreshed.worktrees;
@@ -4204,6 +4230,9 @@ impl Hidegit {
                     )));
                 }
                 tasks.extend(once_more);
+                if is_elsewhere {
+                    tasks.push(self.poll_other(index));
+                }
                 if is_moved || is_other {
                     tasks.push(self.read_area_again(index));
                 }
@@ -4218,13 +4247,46 @@ impl Hidegit {
                 self.poll_task(index)
             }
 
+            RepoMessage::PrsOfForkChosen(shows) => {
+                let Some(own) = &repo.prs.origin.own else {
+                    return Task::none();
+                };
+                self.app.forks.choose(own, shows);
+                // A fork can be open more than once.
+                let login = self.app.forge.login();
+                let all = self.app.repos.iter_mut().enumerate();
+                let other = all.filter_map(|(at, repo)| {
+                    let is_other = repo.prs.settle(&self.app.forks, login);
+                    is_other.then_some((at, repo.serial))
+                });
+                let other: Vec<_> = other.collect();
+                let polls = other.into_iter();
+                let polls =
+                    polls.map(|(at, serial)| Self::begun(Some(serial), self.poll_other(at)));
+                Task::batch(polls.collect::<Vec<_>>())
+            }
+
             RepoMessage::PrsLoaded(number, result) => {
                 if !repo.prs.takes(number) {
                     return Task::none();
                 }
                 match *result {
+                    Ok(PrsLoad::Lineage(lineage)) => {
+                        repo.prs.origin.lineage = lineage;
+                        let login = self.app.forge.login();
+                        return match repo.prs.settle(&self.app.forks, login) {
+                            true => self.poll_other(index),
+                            false => self.poll_task(index),
+                        };
+                    }
                     Ok(PrsLoad::Loaded { items, budget }) => {
                         repo.prs.schedule.succeeded(budget);
+                        // hideGit may see it by now, so GitHub can say what it is a fork of.
+                        let origin = &mut repo.prs.origin;
+                        if origin.lineage == forge::Lineage::Unknown && origin.own == repo.prs.repo
+                        {
+                            origin.lineage = forge::Lineage::Unasked;
+                        }
                         // Compared *before* the list is replaced, because the
                         // comparison is against what was there.
                         let observed = repo.prs.watcher.observe(&items);

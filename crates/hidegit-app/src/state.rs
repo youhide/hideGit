@@ -27,10 +27,11 @@ use hidegit_core::ops::{
 use hidegit_core::reword::Messages;
 use hidegit_core::{AuthProblem, GitBackend, LogPage, SigningProblem};
 use hidegit_forge::{
-    Activity, Alert, AlertPrefs, DeviceCode, GitHub, Identity, Notifier, PrRole, PullRequest,
-    PullRequestDetail, RepoRef, Schedule, Watcher,
+    Activity, Alert, AlertPrefs, DeviceCode, ForkPrefs, ForkShows, GitHub, Identity, Notifier,
+    PrRole, Project, PullRequest, PullRequestDetail, RepoRef, Schedule, Watcher,
 };
 
+use crate::forge::{Lineage, Origin};
 use crate::i18n::Catalogue;
 use crate::message::{ErrorKind, Message, RepoMessage, UiError};
 use crate::theme::Theme;
@@ -162,6 +163,12 @@ pub enum SignIn {
 }
 
 impl ForgeSession {
+    pub fn login(&self) -> Option<&str> {
+        self.identity
+            .as_ref()
+            .map(|identity| identity.login.as_str())
+    }
+
     pub fn is_connected(&self) -> bool {
         self.identity.is_some()
     }
@@ -170,11 +177,13 @@ impl ForgeSession {
 /// Pull requests for one repository.
 #[derive(Debug, Default)]
 pub struct PrPanel {
-    /// Which forge repository the remotes point at.
+    /// Whose pull requests these are, and where a new one goes.
     ///
     /// `None` when no remote names one — a repository with only a local remote
     /// has no pull requests to have, which is different from having none.
     pub repo: Option<RepoRef>,
+    /// What the remotes name, and the project that is a fork of. `repo` is one of the two.
+    pub origin: Origin,
     /// The last successful poll's list, kept across a failed one so the panel
     /// can go stale rather than empty.
     pub items: Vec<PullRequest>,
@@ -205,6 +214,45 @@ impl PrPanel {
     pub fn forget(&mut self) {
         self.watcher.reset();
         self.asked.clear();
+        if self.origin.lineage == Lineage::Unknown {
+            self.origin.lineage = Lineage::Unasked;
+        }
+    }
+
+    /// Decides whose pull requests are shown, and says whether that is another repository
+    /// than before. Its numbers mean other pull requests then, so nothing is kept.
+    pub fn settle(&mut self, forks: &ForkPrefs, login: Option<&str>) -> bool {
+        let now = self.origin.chosen(forks, login).map(|project| project.repo);
+        if self.repo == now {
+            return false;
+        }
+        self.repo = now;
+        self.items.clear();
+        self.watcher.reset();
+        self.asked.clear();
+        self.state = PrState::Idle;
+        true
+    }
+
+    /// The branch of `repo` that others are merged into, where GitHub has said it.
+    pub fn trunk(&self) -> Option<String> {
+        self.project_shown()?.trunk
+    }
+
+    /// The project that the repository is a fork of, if that is the one shown.
+    pub fn project_shown(&self) -> Option<Project> {
+        let project = self.origin.project()?;
+        (self.repo.as_ref() == Some(&project.repo)).then_some(project)
+    }
+
+    /// The two that there are to choose from, in a fork.
+    pub fn fork(&self) -> Option<ForkChoice> {
+        let (project, fork) = (self.origin.project()?.repo, self.origin.own.clone()?);
+        Some(ForkChoice {
+            shows_own: self.repo.as_ref() == Some(&fork),
+            project,
+            fork,
+        })
     }
 
     pub fn find(&self, number: u64) -> Option<&PullRequest> {
@@ -228,6 +276,40 @@ impl PrPanel {
                 (!items.is_empty()).then_some((role, items))
             })
             .collect()
+    }
+}
+
+/// In a fork: the pull requests of the project, or those of the fork itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkChoice {
+    pub project: RepoRef,
+    pub fork: RepoRef,
+    /// Whether those of the fork are the ones on screen.
+    pub shows_own: bool,
+}
+
+impl ForkChoice {
+    /// Whose are on screen, in a line.
+    pub fn said(&self, text: &Catalogue) -> String {
+        self.fill("pr.fork.shows-project", "pr.fork.shows-own", text)
+    }
+
+    /// The name of what [`Self::other`] does.
+    pub fn offer(&self, text: &Catalogue) -> String {
+        self.fill("pr.fork.show-own", "pr.fork.show-project", text)
+    }
+
+    /// Shows those of the other one.
+    pub fn other(&self) -> RepoMessage {
+        RepoMessage::PrsOfForkChosen(match self.shows_own {
+            true => ForkShows::Project,
+            false => ForkShows::Own,
+        })
+    }
+
+    fn fill(&self, project: &str, own: &str, text: &Catalogue) -> String {
+        let key = if self.shows_own { own } else { project };
+        text.fill(key, &[("project", &self.project), ("fork", &self.fork)])
     }
 }
 
@@ -1871,6 +1953,8 @@ pub struct App {
     pub remember_geometry: bool,
     /// Nothing moves by itself, whatever the system asks for.
     pub reduce_motion: bool,
+    /// Whose pull requests to show in a fork, where somebody chose.
+    pub forks: ForkPrefs,
     /// The editors and terminals found when hideGit started.
     pub installed: crate::tools::Installed,
     /// Which of them to use.
@@ -1921,6 +2005,7 @@ impl Default for App {
             layout: crate::layout::Layout::default(),
             remember_geometry: true,
             reduce_motion: false,
+            forks: ForkPrefs::default(),
             installed: crate::tools::Installed::default(),
             tools: crate::tools::Chosen::default(),
             git: crate::git::Choice::default(),

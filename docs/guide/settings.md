@@ -51,6 +51,9 @@ git = "installed"           # or "bundled"; without it, hideGit chooses
 remember_geometry = true    # reopen where the window was
 reduce_motion = false       # no animations
 
+[pull_requests.forks]
+"you/app" = "own"           # the fork's own pull requests, and not the project's
+
 [alerts]
 enabled = true
 muted = ["owner/noisy"]     # say nothing about these repositories

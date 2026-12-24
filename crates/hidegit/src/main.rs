@@ -18,7 +18,7 @@ use hidegit_app::i18n::Catalogue;
 use hidegit_app::message::LayoutMessage;
 use hidegit_app::state::App;
 use hidegit_app::workspaces::WorkspaceMessage;
-use hidegit_app::{Hidegit, Message, Task};
+use hidegit_app::{Hidegit, Message, RepoMessage, Task};
 use hidegit_core::{GitError, MINIMUM_GIT_VERSION, ask, choose_git, is_repository, program};
 use hidegit_ui::model::Placement;
 
@@ -233,6 +233,7 @@ fn application(
     // shows this one, and the shell is what acts on it.
     ui.app.remember_geometry = config.window.remember_geometry;
     ui.app.reduce_motion = config.window.reduce_motion;
+    ui.app.forks = config.pull_requests.forks.clone();
     ui.app.git = session.git.clone();
     ui.app.tools = hidegit_app::tools::Chosen {
         editor: config.tools.editor.clone(),
@@ -314,6 +315,7 @@ impl Keeper {
                 | Message::UpdateCheckToggled
                 | Message::ToolChosen(..)
                 | Message::GitChosen(_)
+                | Message::Repo(_, RepoMessage::PrsOfForkChosen(_))
         );
         // What changes the list of repositories, and which one is first in it.
         // Written at once rather than at exit, because there are ordinary ways to
@@ -353,6 +355,7 @@ impl Keeper {
             self.config.alerts = app.alerts.clone();
             self.config.window.remember_geometry = app.remember_geometry;
             self.config.window.reduce_motion = app.reduce_motion;
+            self.config.pull_requests.forks = app.forks.clone();
             self.config.tools.editor = app.tools.editor.clone();
             self.config.tools.terminal = app.tools.terminal.clone();
             self.config.tools.git = hidegit_app::git::name(app.git.preference).to_owned();
@@ -367,6 +370,7 @@ impl Keeper {
                     &config::Settings {
                         theme: self.config.theme.name.clone(),
                         alerts: self.config.alerts.clone(),
+                        forks: self.config.pull_requests.forks.clone(),
                         remember_geometry: self.config.window.remember_geometry,
                         reduce_motion: self.config.window.reduce_motion,
                         panic_reports: self.config.diagnostics.panic_reports,

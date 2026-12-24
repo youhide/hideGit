@@ -57,6 +57,7 @@ pub struct Config {
     /// Defined in `hidegit-forge` rather than here, so there is one definition
     /// rather than a config copy and a UI copy that drift apart.
     pub alerts: hidegit_forge::AlertPrefs,
+    pub pull_requests: PullRequestsConfig,
     pub diagnostics: DiagnosticsConfig,
     pub tools: ToolsConfig,
     /// `command = "chord"`, overriding the built-in bindings.
@@ -65,6 +66,15 @@ pub struct Config {
     /// say belongs to `hidegit-app`, which owns the bindings, and validating it
     /// twice would mean two answers to the same question.
     pub shortcuts: std::collections::BTreeMap<String, String>,
+}
+
+/// Whose pull requests to show.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PullRequestsConfig {
+    /// `"owner/name" = "own"` for a fork that shows its own, and `"project"` for one that
+    /// shows those of the project it was forked from.
+    pub forks: hidegit_forge::ForkPrefs,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -606,6 +616,21 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
         tools["git"] = value(settings.git.clone());
     }
 
+    // As with the tools: once there is one.
+    if !settings.forks.0.is_empty() {
+        // Without a heading for the outer one, which has nothing else in it.
+        let mut around = toml_edit::Table::new();
+        around.set_implicit(true);
+        let pulls = doc["pull_requests"].or_insert(Item::Table(around));
+        let forks = pulls["forks"].or_insert(Item::Table(toml_edit::Table::new()));
+        for (fork, shows) in &settings.forks.0 {
+            forks[fork.as_str()] = value(match shows {
+                hidegit_forge::ForkShows::Own => "own",
+                hidegit_forge::ForkShows::Project => "project",
+            });
+        }
+    }
+
     let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
     alerts["enabled"] = value(settings.alerts.enabled);
 
@@ -675,6 +700,7 @@ pub enum SaveError {
 pub struct Settings {
     pub theme: String,
     pub alerts: hidegit_forge::AlertPrefs,
+    pub forks: hidegit_forge::ForkPrefs,
     /// Reopen at the size and position the window was last closed at.
     pub remember_geometry: bool,
     pub reduce_motion: bool,
@@ -696,6 +722,7 @@ mod settings_tests {
         Settings {
             theme: theme.to_owned(),
             alerts: hidegit_forge::AlertPrefs::default(),
+            forks: Default::default(),
             remember_geometry: true,
             reduce_motion: false,
             panic_reports: false,
@@ -835,6 +862,7 @@ mod settings_tests {
             &Settings {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
+                forks: Default::default(),
                 remember_geometry: true,
                 reduce_motion: false,
                 panic_reports: false,
@@ -879,6 +907,7 @@ mod settings_tests {
             &Settings {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
+                forks: Default::default(),
                 remember_geometry: true,
                 reduce_motion: false,
                 panic_reports: false,
@@ -957,6 +986,7 @@ mod settings_tests {
         save_settings(
             &path,
             &Settings {
+                forks: Default::default(),
                 remember_geometry: false,
                 reduce_motion: false,
                 ..settings("hidegit-dark")
@@ -987,6 +1017,7 @@ mod settings_tests {
             &Settings {
                 theme: "hidegit-dark".to_owned(),
                 alerts,
+                forks: Default::default(),
                 remember_geometry: true,
                 reduce_motion: false,
                 panic_reports: false,
@@ -1019,6 +1050,7 @@ mod settings_tests {
             &Settings {
                 theme: "hidegit-dark".to_owned(),
                 alerts: hidegit_forge::AlertPrefs::default(),
+                forks: Default::default(),
                 remember_geometry: true,
                 reduce_motion: false,
                 panic_reports: false,
