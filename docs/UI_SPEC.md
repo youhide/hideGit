@@ -132,6 +132,8 @@ close, hideGit does, over a dialog too, and gives the settings a title bar where
 acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a shadow of 12 pixels round
 the window, a line of one pixel, and round upper corners. The shadow is where a press resizes. A side that is maximised or
 tiled has none of it, and a corner there is square, so the corner of the close button closes.
+A press on the bar moves the window there once the pointer has gone 4 pixels, because a window that is being moved no
+longer hears of the second click. On Wayland a window is opened at nine tenths of the largest display at the most.
 
 **The first cell is the repository.** It lists the open ones under *Repositories*, then the recent ones, up to a hundred, and opens or
 clones another, or begins a workspace. An open one says its branch, how far it is from its upstream, and has a dot when
