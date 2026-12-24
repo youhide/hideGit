@@ -659,6 +659,45 @@ fn the_reflog_honours_its_limit_and_is_newest_first() {
 }
 
 #[test]
+fn the_reflog_knows_what_no_branch_leads_to() {
+    let repo = fixture()
+        .commit("one")
+        .commit("two")
+        .commit("three")
+        .build();
+    let backend = repo.backend();
+    let lost = head_of(repo.path());
+    let to = StartPoint::Ref("HEAD~2".to_owned());
+    backend.reset(&to, ResetMode::Hard).expect("resets");
+
+    let read = || {
+        let log = backend.reflog("HEAD", 100).expect("the reflog reads");
+        let of = |entry: &hidegit_core::model::ReflogEntry| {
+            let summary = entry.summary.clone().expect("it is still there");
+            (summary, entry.is_lost)
+        };
+        log.iter().map(of).collect::<Vec<_>>()
+    };
+    let said = |rows: &[(&str, bool)]| {
+        let rows = rows.iter().map(|(name, lost)| ((*name).to_owned(), *lost));
+        rows.collect::<Vec<_>>()
+    };
+    let one = [
+        ("one", false),
+        ("three", true),
+        ("two", true),
+        ("one", false),
+    ];
+    assert_eq!(read(), said(&one), "both that the reset left behind");
+
+    // A branch there leads to both of them again.
+    let branch = backend.create_branch("found", &StartPoint::Commit(lost));
+    branch.expect("a branch can be made there");
+    backend.invalidate();
+    assert!(read().iter().all(|(_, is_lost)| !is_lost));
+}
+
+#[test]
 fn a_reflog_for_an_unknown_ref_is_an_error_not_an_empty_list() {
     let repo = fixture().commit("one").build();
     let backend = repo.backend();

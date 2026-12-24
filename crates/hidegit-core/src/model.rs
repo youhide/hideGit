@@ -340,6 +340,12 @@ pub struct ReflogEntry {
     /// Shown verbatim rather than re-worded: the vocabulary is Git's, and a
     /// user who searches for what it says will find Git's documentation.
     pub message: String,
+    /// The first line of the commit it pointed at after. `None` once Git has cleaned
+    /// that commit away, and then there is nothing left to go back to.
+    pub summary: Option<String>,
+    /// The commit is there and no branch or tag leads to it: this log is what still
+    /// knows it, until Git cleans it away.
+    pub is_lost: bool,
 }
 
 /// A tag. Annotated tags carry their own object; lightweight ones do not.

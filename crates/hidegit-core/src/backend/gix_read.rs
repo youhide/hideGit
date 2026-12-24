@@ -6,7 +6,7 @@
 //! toolchain from the build. See `docs/adr/0002-git-backend-hybrid.md`.
 
 use std::borrow::Cow;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -965,7 +965,18 @@ pub(crate) fn reflog(
                 time: to_time(line.signature.time),
             },
             message: line.message.to_str_lossy().trim().to_owned(),
+            summary: summary_of(repo, line.new_oid),
+            is_lost: false,
         });
+    }
+
+    let mut kept: Vec<_> = out.iter().filter(|entry| entry.summary.is_some()).collect();
+    kept.sort_by_key(|entry| entry.new_id);
+    kept.dedup_by_key(|entry| entry.new_id);
+    let kept = kept.into_iter().map(|entry| to_gix_id(entry.new_id));
+    let lost = lost(repo, kept.collect())?;
+    for entry in &mut out {
+        entry.is_lost = entry.summary.is_some() && lost.contains(&entry.new_id);
     }
 
     Ok(out)
@@ -1073,6 +1084,41 @@ pub(crate) fn repo_state(repo: &gix::Repository) -> RepoState {
             InProgress::Bisect => RepoState::Bisecting,
         },
     }
+}
+
+/// The first line of a commit, or `None` if there is no such commit any more.
+fn summary_of(repo: &gix::Repository, id: gix::ObjectId) -> Option<String> {
+    let commit = repo.try_find_object(id).ok()??.try_into_commit().ok()?;
+    let message = commit.message_raw().ok()?;
+    let summary = gix::objs::commit::MessageRef::from_bytes(message).summary();
+    Some(summary.to_str_lossy().into_owned())
+}
+
+/// Those of `commits` that no branch, no tag and not `HEAD` lead to.
+fn lost(
+    repo: &gix::Repository,
+    commits: Vec<gix::ObjectId>,
+) -> Result<HashSet<ObjectId>, GitError> {
+    let failed = |e| GitError::gix("looking for what no branch leads to", e);
+    if commits.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let wanted: HashSet<_> = commits.iter().copied().collect();
+    let walk = repo
+        .rev_walk(commits)
+        .with_hidden(tips(repo, &RevSpec::All)?)
+        .all()
+        .map_err(failed)?;
+    let mut lost = HashSet::new();
+    for info in walk {
+        let id = info
+            .map_err(|e| GitError::gix("looking for what no branch leads to", e))?
+            .id;
+        if wanted.contains(&id) {
+            lost.insert(to_id(&id));
+        }
+    }
+    Ok(lost)
 }
 
 /// Resolves a [`RevSpec`] to the commits a walk should start from.
