@@ -55,6 +55,9 @@ const INHERITED_VARS: &[&str] = &[
     "PATHEXT",
     "APPDATA",
     "LOCALAPPDATA",
+    // Where the `ssh` that Windows has looks for its settings. Without it, it ends and
+    // says nothing.
+    "PROGRAMDATA",
     // Temporary files.
     "TMPDIR",
     "TMP",
