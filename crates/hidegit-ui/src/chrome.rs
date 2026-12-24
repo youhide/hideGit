@@ -4,8 +4,8 @@
 
 use gpui::{
     App, ClickEvent, CursorStyle, Decorations, Div, ElementId, Hsla, IntoElement, MouseButton,
-    ResizeEdge, Role, SharedString, Stateful, Tiling, Window, WindowControlArea, div, prelude::*,
-    px,
+    ResizeEdge, Role, SharedString, Stateful, Tiling, Window, WindowControlArea, deferred, div,
+    prelude::*, px,
 };
 use hidegit_app::i18n::Catalogue;
 
@@ -19,6 +19,9 @@ pub const TRAFFIC_LIGHTS: f32 = 90.;
 
 /// The width of a caption button, as Windows draws its own.
 const CAPTION_WIDTH: f32 = 46.;
+
+/// Over a dialog, and over a list that was opened from one.
+const PRIORITY: usize = crate::layers::PRIORITY + 3;
 
 /// How far from an edge a press resizes the window.
 const RESIZE_MARGIN: f32 = 5.;
@@ -37,7 +40,8 @@ pub fn keeps_traffic_lights(window: &Window) -> bool {
     cfg!(target_os = "macos") && !window.is_fullscreen()
 }
 
-/// Minimize, maximize and close, where the system leaves them to the window.
+/// Minimize, maximize and close, where the system leaves them to the window. They are over
+/// whatever covers the window, a dialog included, as the ones a system draws are.
 pub fn captions(window: &Window, theme: Theme, text: &Catalogue) -> Option<impl IntoElement> {
     if !draws_captions(window) {
         return None;
@@ -51,34 +55,33 @@ pub fn captions(window: &Window, theme: Theme, text: &Catalogue) -> Option<impl 
     };
     let label = |key: &'static str| SharedString::from(text.get(key).to_owned());
 
-    Some(
-        div()
-            .flex()
-            .flex_none()
-            .h_full()
-            .when(windows || controls.minimize, |row| {
-                row.child(caption(
-                    Caption::Minimize,
-                    Icon::CaptionMinimize,
-                    label("window.minimize"),
-                    theme,
-                ))
-            })
-            .when(windows || controls.maximize, |row| {
-                row.child(caption(
-                    Caption::Maximize,
-                    maximize.0,
-                    label(maximize.1),
-                    theme,
-                ))
-            })
-            .child(caption(
-                Caption::Close,
-                Icon::CaptionClose,
-                label("window.close"),
+    let buttons = div()
+        .flex()
+        .flex_none()
+        .h_full()
+        .when(windows || controls.minimize, |row| {
+            row.child(caption(
+                Caption::Minimize,
+                Icon::CaptionMinimize,
+                label("window.minimize"),
                 theme,
-            )),
-    )
+            ))
+        })
+        .when(windows || controls.maximize, |row| {
+            row.child(caption(
+                Caption::Maximize,
+                maximize.0,
+                label(maximize.1),
+                theme,
+            ))
+        })
+        .child(caption(
+            Caption::Close,
+            Icon::CaptionClose,
+            label("window.close"),
+            theme,
+        ));
+    Some(deferred(buttons).priority(PRIORITY))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,6 +105,7 @@ fn caption(what: Caption, glyph: Icon, label: SharedString, theme: Theme) -> Sta
     };
     let button = div()
         .id(id)
+        .debug_selector(|| id.into())
         .group(id)
         .role(Role::Button)
         .aria_label(label)
@@ -112,14 +116,17 @@ fn caption(what: Caption, glyph: Icon, label: SharedString, theme: Theme) -> Sta
         .items_center()
         .justify_center()
         .hover(move |style| style.bg(hover))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        // The title bar is behind it, and is not what is pressed: Windows is told of the
+        // first of the two that is under the pointer.
+        .occlude()
         .child(
             icon(glyph, px(10.), theme.text).when(what == Caption::Close, |cross| {
                 cross.group_hover(id, |cross| cross.text_color(gpui::white()))
             }),
         );
 
-    // Windows acts on its caption buttons itself, once it knows where they are.
+    // Windows acts on its caption buttons itself, once it knows where they are, but not on
+    // a press that something here has stopped.
     if cfg!(target_os = "windows") {
         return button.window_control_area(area);
     }

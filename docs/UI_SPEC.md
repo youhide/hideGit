@@ -128,7 +128,8 @@ changed", rather than each operation remembering which views it invalidated.
 of it is empty however narrow the window is. The window can be made 900 by 560 pixels small, and then the three cells
 are narrower: the first gives up most, and the third least. A compositor that makes the window narrower all the same
 cuts off the end of the bar. Where the system draws no buttons to minimise, maximise and
-close, hideGit does, and gives the settings a title bar too. On Linux it then also draws a line of one pixel round
+close, hideGit does, over a dialog too, and gives the settings a title bar where they have none. On Windows the system
+acts on them, so nothing in hideGit stops a press there. On Linux it then also draws a line of one pixel round
 the window and resizes it from its edges. A side that is maximised or tiled has neither, so the corner of the close
 button closes.
 

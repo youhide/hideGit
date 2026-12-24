@@ -182,6 +182,25 @@ fn about_opens_once_and_leaves_this_window_working(cx: &mut TestAppContext) {
     assert_eq!(bench.cx.windows().len(), 2, "and it opens again");
 }
 
+/// Windows closes it, if the press gets that far.
+#[gpui::test]
+#[cfg_attr(not(target_os = "windows"), ignore = "the system draws its button")]
+fn a_press_on_the_close_button_of_about_is_left_to_windows(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    bench.run(&About);
+    let window = about_window(bench.cx).expect("it is open");
+    let mut about = VisualTestContext::from_window(window.into(), bench.cx);
+    about.run_until_parked();
+    let position = about.debug_bounds("caption-close").unwrap().center();
+    let press = gpui::MouseDownEvent {
+        position,
+        ..Default::default()
+    };
+    let press = gpui::InputEvent::to_platform_input(press);
+    let done = about.update(|window, cx| window.dispatch_event(press, cx));
+    assert!(done.propagate);
+}
+
 /// macOS prints the first chord bound to an entry's action, and turns off an
 /// entry whose action nothing listens for.
 #[gpui::test]
