@@ -145,7 +145,9 @@ states.
 | `async-trait` | 0.1 | `Forge`'s async methods, which have to be dyn-compatible | M4 |
 | `octocrab` | 0.54 | GitHub API, and the device flow | M4 |
 | `keyring` | 4 | OS keychain access for forge tokens | M4 |
-| `notify-rust` | 4 | Native desktop notifications | M4 |
+| `notify-rust` | 4 | Desktop notifications on Linux | M4 |
+| `mac-usernotifications` | 0.3 | Desktop notifications on macOS | M6 |
+| `tauri-winrt-notification`, `windows-registry` | 0.8, 0.6 | Desktop notifications on Windows, and who sends them | M6 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
 | `mimalloc` | 0.1 | On Linux, gives back the memory of a repository that is closed, which glibc keeps | M6 |
@@ -905,13 +907,21 @@ stops and that is said once, because alerts that have stopped look like no news.
 
 **Delivery is behind a `Notifier` trait.** Nothing in CI can receive a notification — a Linux runner
 has no notification daemon and a macOS runner has no bundle to send from — so everything that
-*decides* to notify is tested against a recorder. On macOS `notify-rust` goes through
-`mac-notification-sys`, which attributes a notification to whatever executable sent it: run from
-`cargo run`, macOS raises its authorization prompt naming that binary rather than hideGit, and any
-alert that follows is attributed to it. Checking alerts there therefore means
-`cargo run -p xtask -- bundle-macos` and running the bundle, whose identifier is what makes the
-notification say hideGit. `show()` returns `Ok` either way, so nothing in the code can detect the
-difference — `cargo test -p hidegit-forge -- --ignored a_real_notification` is the manual check.
+*decides* to notify is tested against a recorder, and what a click shows is tested without one. What sends is
+a library for each system ([ADR-0021](./adr/0021-a-notification-library-for-each-system.md)), on a thread of its own. A
+failure is logged and nothing else. To see a real one, press **Send Test Notification** in the settings; on macOS that takes the
+bundle, `cargo run -p xtask -- bundle-macos`.
+
+**What is on screen is not told.** `App::notify` leaves out the pull request that is selected in the repository in front
+while the window has the focus, and has its details read again instead.
+
+**A burst is counted over all repositories.** Each is polled by itself, and all of them after signing in, so a limit for each
+poll would let five open repositories show fifteen. `Burst` shows at most three within ten seconds, and what comes on top
+of them ten seconds later: as one summary, or one by one if it is three or fewer.
+
+**A click comes back as a message.** `Notifier` is given a `Subject` with each notification: a repository and a number, not
+an index, because repositories open and close meanwhile. `Running::Clicks` waits for them, and
+`Message::NotificationClicked` finds the place.
 
 ## Error taxonomy
 

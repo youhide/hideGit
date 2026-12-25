@@ -56,6 +56,7 @@ reduce_motion = false       # no animations
 
 [alerts]
 enabled = true
+sound = true                # false: notifications are silent
 muted = ["owner/noisy"]     # say nothing about these repositories
 
 [alerts.events]

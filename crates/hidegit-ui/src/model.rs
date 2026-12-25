@@ -82,6 +82,12 @@ impl std::fmt::Debug for Model {
     }
 }
 
+/// The list of pull requests has to open, which the bar does.
+#[derive(Debug)]
+pub struct PullRequestsWanted;
+
+impl gpui::EventEmitter<PullRequestsWanted> for Model {}
+
 struct Live {
     runtime: Runtime,
     /// Where every stream's items go, to be read on GPUI's thread.
@@ -326,6 +332,11 @@ impl Model {
                 }
                 None => cx.quit(),
             },
+            UiRequest::ToFront => {
+                cx.activate(true);
+                window.activate_window();
+            }
+            UiRequest::PullRequests => cx.emit(PullRequestsWanted),
             UiRequest::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             UiRequest::PickFolder { title, reply } => {
                 let picking = cx.prompt_for_paths(PathPromptOptions {
@@ -424,6 +435,16 @@ impl Live {
                     loop {
                         tokio::time::sleep(every).await;
                         if !say(Message::Repo(index, RepoMessage::PrsRefreshRequested)) {
+                            break;
+                        }
+                    }
+                }))
+            }
+            Running::Clicks(clicks) => {
+                let clicks = clicks.clone();
+                Some(self.runtime.spawn(async move {
+                    while let Some(subject) = clicks.next().await {
+                        if !say(Message::NotificationClicked(subject)) {
                             break;
                         }
                     }

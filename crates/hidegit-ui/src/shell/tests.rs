@@ -812,3 +812,13 @@ fn a_press_on_a_caption_button_is_left_to_windows(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn the_list_of_pull_requests_opens_when_it_is_asked_for(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, sample::changed());
+    assert!(!bench.drawn("picker"));
+    let model = bench.model.clone();
+    let ask = |_: &mut Model, cx: &mut Context<Model>| cx.emit(crate::model::PullRequestsWanted);
+    bench.cx.update(|_, cx| model.update(cx, ask));
+    assert!(bench.drawn("picker"));
+}

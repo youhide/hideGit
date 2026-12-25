@@ -107,7 +107,7 @@ pub struct Shell {
     /// Has it when what is on the right does and none of its controls: from here
     /// Tab goes on inside it, and not from the top of the window.
     side: FocusHandle,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl std::fmt::Debug for Shell {
@@ -131,6 +131,15 @@ impl Shell {
                 }
                 this.refresh(cx);
             }),
+            cx.subscribe_in(
+                &model,
+                window,
+                |this, _, _: &crate::model::PullRequestsWanted, window, cx| {
+                    this.bar.update(cx, |bar, cx| {
+                        bar.open_branches(crate::branches::PULL_REQUESTS, window, cx);
+                    });
+                },
+            ),
             // Something always has to have the keyboard, or no shortcut is heard
             // until the next click: a panel that closes takes its focus along.
             cx.on_focus_lost(window, |this, window, cx| {

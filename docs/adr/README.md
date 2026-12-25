@@ -73,3 +73,4 @@ passing.
 | [0018](./0018-one-task-in-several-repositories.md) | One task in several repositories is several commits | Accepted |
 | [0019](./0019-a-named-pipe-asks-on-windows.md) | A named pipe asks on Windows | Accepted |
 | [0020](./0020-the-index-learns-from-a-status.md) | The index learns from a status | Accepted |
+| [0021](./0021-a-notification-library-for-each-system.md) | A notification library for each system | Accepted |

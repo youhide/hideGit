@@ -518,3 +518,25 @@ fn quitting_while_the_window_moves_writes_it_down(cx: &mut TestAppContext) {
     cx.cx.clone().quit();
     assert_eq!(widths(&places), [1100.]);
 }
+
+#[gpui::test]
+fn a_click_on_a_notification_is_heard(cx: &mut TestAppContext) {
+    let repository = hidegit_forge::RepoRef {
+        host: "github.com".to_owned(),
+        owner: "acme".to_owned(),
+        name: "app".to_owned(),
+    };
+    let mut state = app_with_tabs(2);
+    state.app.active = Some(0);
+    state.app.repos[1].prs.repo = Some(repository.clone());
+    let (clicked, clicks) = hidegit_forge::Clicks::told();
+    state.app.clicks = Some(clicks);
+    let (view, cx) = live(cx, state);
+    // What is running is looked at again after each message, and this goes on.
+    send(&view, cx, Message::SettingsDismissed);
+    let subject = hidegit_forge::Subject::PullRequests(repository);
+    clicked.send(subject).expect("somebody listens");
+    until(&view, cx, "the repository is in front", |model| {
+        model.state().app.active == Some(1)
+    });
+}

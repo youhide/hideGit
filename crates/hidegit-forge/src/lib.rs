@@ -24,7 +24,7 @@ pub mod update;
 pub use error::{DeviceFlowError, ForgeError, Permission};
 pub use github::{Endpoint, GitHub};
 pub use model::*;
-pub use notify::{Desktop, Notifier};
+pub use notify::{Clicks, Desktop, Notification, Notifier, Subject};
 pub use poll::{Activity, Alert, AlertEvent, Next, Observed, Schedule, Watcher};
 pub use prefs::{AlertPrefs, EventPrefs, ForkPrefs, ForkShows, QuietHours};
 pub use secret::SecretString;

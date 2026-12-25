@@ -257,7 +257,7 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 | [dugite-native](https://github.com/desktop/dugite-native) `2.56.1` | The Git in reserve on macOS and Windows |
 | [octocrab](https://github.com/XAMPPRocky/octocrab) `0.54` | GitHub API client, and the device flow ([M4](./docs/ROADMAP.md#m4--pull-request-alerts)) |
 | [keyring](https://github.com/open-source-cooperative/keyring-rs) `4` | Tokens in the OS keychain — never in a file, never in a log |
-| [notify-rust](https://github.com/hoodie/notify-rust) `4` | Native desktop notifications |
+| [mac-usernotifications](https://github.com/hoodie/mac-usernotifications) `0.3`, [tauri-winrt-notification](https://github.com/tauri-apps/winrt-notification) `0.8`, [notify-rust](https://github.com/hoodie/notify-rust) `4` | Native desktop notifications on macOS, Windows and Linux — see [ADR-0021](./docs/adr/0021-a-notification-library-for-each-system.md) |
 
 ## Documentation
 

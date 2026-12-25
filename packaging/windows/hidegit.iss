@@ -59,6 +59,10 @@ Source: "{#Source}\git\*"; DestDir: "{app}\git"; Flags: ignoreversion recursesub
 Type: filesandordirs; Name: "{app}\git"
 Type: files; Name: "{app}\LICENSE.txt"
 
+[Registry]
+; hideGit writes this itself, before its first notification. It only has to go again.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\com.youhide.hidegit"; Flags: uninsdeletekey dontcreatekey
+
 [Icons]
 Name: "{autoprograms}\hideGit"; Filename: "{app}\hidegit.exe"
 Name: "{autodesktop}\hideGit"; Filename: "{app}\hidegit.exe"; Tasks: desktopicon

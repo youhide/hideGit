@@ -252,6 +252,7 @@ pub enum QuietBound {
 pub enum AlertToggle {
     /// The master switch.
     Enabled,
+    Sound,
     ReviewRequested,
     ReviewSubmitted,
     PrCommented,
@@ -263,9 +264,10 @@ pub enum AlertToggle {
 }
 
 impl AlertToggle {
-    /// Every switch, in the order the screen lists them.
-    pub const ALL: [Self; 9] = [
+    /// Every switch, in the order the screen lists them: how, and then about what.
+    pub const ALL: [Self; 10] = [
         Self::Enabled,
+        Self::Sound,
         Self::ReviewRequested,
         Self::ReviewSubmitted,
         Self::PrCommented,
@@ -281,6 +283,7 @@ impl AlertToggle {
     pub fn key(self) -> &'static str {
         match self {
             Self::Enabled => "alert.enabled",
+            Self::Sound => "alert.sound",
             Self::ReviewRequested => "alert.review-requested",
             Self::ReviewSubmitted => "alert.review-submitted",
             Self::PrCommented => "alert.commented",
@@ -295,6 +298,7 @@ impl AlertToggle {
     pub fn get(self, prefs: &hidegit_forge::AlertPrefs) -> bool {
         match self {
             Self::Enabled => prefs.enabled,
+            Self::Sound => prefs.sound,
             Self::ReviewRequested => prefs.events.review_requested,
             Self::ReviewSubmitted => prefs.events.review_submitted,
             Self::PrCommented => prefs.events.pr_commented,
@@ -309,6 +313,7 @@ impl AlertToggle {
     pub fn toggle(self, prefs: &mut hidegit_forge::AlertPrefs) {
         let slot = match self {
             Self::Enabled => &mut prefs.enabled,
+            Self::Sound => &mut prefs.sound,
             Self::ReviewRequested => &mut prefs.events.review_requested,
             Self::ReviewSubmitted => &mut prefs.events.review_submitted,
             Self::PrCommented => &mut prefs.events.pr_commented,
@@ -490,6 +495,12 @@ pub enum Message {
     ThemeChosen(String),
     /// One alert switch was flipped.
     AlertToggled(AlertToggle),
+    /// What was too much to show at once can be shown.
+    HeldNotificationsDue,
+    /// Somebody wants to see a notification.
+    TestNotificationRequested,
+    /// A notification was clicked, which was about this.
+    NotificationClicked(hidegit_forge::Subject),
     /// Quiet hours were turned on or off.
     QuietHoursToggled,
     /// One end of the quiet-hours window was set to an hour.

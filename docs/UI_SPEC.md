@@ -866,8 +866,23 @@ and nothing to dismiss, so it is not a toast — the list says so where somebody
 requests, which is where the question comes up.
 
 Notifications are native OS notifications, individually toggleable, with per-repository enable and
-quiet hours. A click on one does nothing of hideGit's own: it is sent and not listened to, so the pull request
-is found in the list.
+quiet hours. They come from hideGit, by name and icon, with a sound unless that is switched off.
+
+**None is about what somebody is looking at**: the window has the focus, that repository is in front, and that pull request is
+selected. Its view is read again instead. Everything else is told, also while hideGit is in front.
+
+**A click brings hideGit to the front, and shows what it was about.**
+
+| The notification is about | A click shows |
+|---|---|
+| A pull request in the list | It, in its repository. In the one in front, if that is open more than once |
+| One that was merged or closed | Its page on GitHub, as the list has only open ones |
+| Several of one repository | The list of its pull requests |
+| Several repositories, one that was closed meanwhile, or the test | Only hideGit |
+
+The settings have them on a page of their own, **Notifications**: the switch for all, with a line on when they come; **Play a
+sound**; under *Notify me* a switch for each event; quiet hours; the muted repositories; and under *Try it* **Send
+Test Notification**, which sends one at once, whatever is switched off and whatever the hour is.
 
 Preferences live in `config.toml` under `[alerts]`, and every value has a working default, so the
 section need not exist:
@@ -875,6 +890,7 @@ section need not exist:
 ```toml
 [alerts]
 enabled = true          # the master switch; the panel keeps working either way
+sound   = true          # whether they may be heard; the system can still keep them silent
 muted   = ["owner/noisy"]   # repositories to stay silent about, by owner/name
 
 [alerts.events]
@@ -899,8 +915,11 @@ rather than one that silently turns nothing on.
 | `PrConflicting` | Your open PR becomes conflicted | on |
 | `PrMerged` / `PrClosed` | A PR you authored is merged or closed | on |
 
-Actions you take yourself never notify you, and multiple events in one poll collapse into a single
-summary above a threshold.
+Actions you take yourself never notify you. At most three are shown within ten seconds, over all repositories. A poll
+with more than three events is one summary, and what is too much after that waits ten seconds and is one too.
+
+The title of a pull request is somebody else's text. It is shown on one line, without control characters and without those
+that turn the direction of text, up to 120 letters, and never as markup.
 
 **One gap worth knowing about.** `PrCommented` fires on a change in the number of issue comments
 plus review threads, so a *reply inside an existing review thread* does not produce a notification.

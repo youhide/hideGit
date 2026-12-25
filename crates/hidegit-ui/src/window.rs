@@ -7,7 +7,7 @@ use gpui::{
     WindowDecorations, WindowOptions, point, px, size,
 };
 use hidegit_app::{Hidegit, Message, Task};
-use hidegit_forge::notify::{Desktop, Notifier as _};
+use hidegit_forge::notify::last_words;
 
 use crate::chrome::{self, OUTSIDE};
 use crate::model::{Keeper, Placement};
@@ -183,7 +183,7 @@ pub fn run(app: Hidegit, task: Task<Message>, place: Placement, keeper: Box<dyn 
                     crate::drawing::give_vulkan_back();
                     // Whoever started it from an icon sees no terminal.
                     eprintln!("{closed}");
-                    Desktop.notify("hideGit", &closed);
+                    last_words("hideGit", &closed);
                     std::process::exit(1);
                 }
             }

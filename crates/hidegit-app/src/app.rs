@@ -279,6 +279,18 @@ impl Hidegit {
                 Task::none()
             }
 
+            Message::HeldNotificationsDue => {
+                self.app.notify_held();
+                Task::none()
+            }
+
+            Message::TestNotificationRequested => {
+                self.test_notification();
+                Task::none()
+            }
+
+            Message::NotificationClicked(subject) => self.notification_clicked(subject),
+
             Message::QuietHoursToggled => {
                 let quiet = &mut self.app.alerts.quiet_hours;
                 quiet.enabled = !quiet.enabled;
@@ -1232,8 +1244,9 @@ impl Hidegit {
             });
 
         let updates = self.app.check_for_updates.then_some(Running::Updates);
+        let clicks = self.app.clicks.clone().map(Running::Clicks);
 
-        watches.chain(polls).chain(updates).collect()
+        (watches.chain(polls).chain(updates).chain(clicks)).collect()
     }
 }
 

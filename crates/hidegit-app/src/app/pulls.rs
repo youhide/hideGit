@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use hidegit_forge::{NewPullRequest, WebTarget};
+use hidegit_forge::{NewPullRequest, Subject, WebTarget};
 
 use super::{Hidegit, unanswered};
 use crate::forge;
 use crate::message::{ErrorKind, Message, PrsLoad, RepoMessage};
 use crate::state::{DetailPane, PrState, Selection};
-use crate::task::Task;
+use crate::task::{Task, UiRequest};
 
 impl Hidegit {
     pub(super) fn pulls(&mut self, index: usize, message: RepoMessage) -> Task<Message> {
@@ -79,18 +79,26 @@ impl Hidegit {
 
                         let forge_repo = repo.prs.repo.clone();
 
-                        self.app.notify(&observed.alerts, index);
+                        let held = self.tell(&observed.alerts, index);
 
-                        // Each ending costs one more request, and only for pull
-                        // requests you wrote.
                         let Some((client, forge_repo)) =
                             self.app.forge.client.clone().zip(forge_repo)
                         else {
-                            return Task::none();
+                            return held;
                         };
-                        return Task::batch(observed.vanished.into_iter().map(|number| {
+                        // No notification tells of what happened to the one somebody has in
+                        // front of them, so that has to be on screen: also who reviewed it.
+                        let news = observed.alerts.iter().map(|alert| alert.number);
+                        let seen = news.filter(|at| self.app.is_looking_at(&forge_repo, *at));
+                        let seen = seen.take(1).map(|number| {
+                            forge::detail(Arc::clone(&client), index, forge_repo.clone(), number)
+                        });
+                        // Each ending costs one more request, and only for pull
+                        // requests you wrote.
+                        let endings = observed.vanished.into_iter().map(|number| {
                             forge::ending(Arc::clone(&client), index, forge_repo.clone(), number)
-                        }));
+                        });
+                        return Task::batch(seen.chain(endings).chain([held]).collect::<Vec<_>>());
                     }
                     // Its own state rather than a toast: it is about this
                     // repository, it persists until somebody installs the app,
@@ -142,16 +150,19 @@ impl Hidegit {
                     hidegit_forge::Lifecycle::Open => return Task::none(),
                 };
 
-                self.app.notify(
-                    &[hidegit_forge::Alert {
-                        event,
-                        number: detail.pr.number,
-                        title: detail.pr.title.clone(),
-                        url: detail.pr.url.clone(),
-                    }],
-                    index,
-                );
-                Task::none()
+                let alert = hidegit_forge::Alert {
+                    event,
+                    number: detail.pr.number,
+                    title: detail.pr.title.clone(),
+                    url: detail.pr.url.clone(),
+                };
+                // The one on screen, or it would say that it is open until it is selected again.
+                if let DetailPane::PullRequest(open) = &mut repo.detail
+                    && open.pr.number == number
+                {
+                    **open = detail;
+                }
+                self.tell(&[alert], index)
             }
 
             RepoMessage::PrDetailLoaded(result) => {
@@ -255,6 +266,60 @@ impl Hidegit {
 
             other => unanswered(&other),
         }
+    }
+
+    /// Tells of `alerts`, and later of those that would be too many at once.
+    fn tell(&mut self, alerts: &[hidegit_forge::Alert], index: usize) -> Task<Message> {
+        if !self.app.notify(alerts, index) {
+            return Task::none();
+        }
+        let later = tokio::time::sleep(hidegit_forge::notify::AT_ONCE);
+        Task::perform(later, |()| Message::HeldNotificationsDue)
+    }
+
+    /// Shows a notification now, whatever keeps the others back: somebody waits for it.
+    pub(super) fn test_notification(&self) {
+        let text = &self.app.text;
+        self.app.notifier.notify(hidegit_forge::Notification {
+            title: text.get("settings.try.title").to_owned(),
+            body: text.get("settings.try.body").to_owned(),
+            subject: Subject::Nothing,
+            sound: self.app.alerts.sound,
+        });
+    }
+
+    /// Shows what a notification was about, in front of whatever is there.
+    pub(super) fn notification_clicked(&self, subject: Subject) -> Task<Message> {
+        let front = Task::request(UiRequest::ToFront);
+        let (repository, one) = match subject {
+            Subject::PullRequest {
+                repository,
+                number,
+                url,
+            } => (repository, Some((number, url))),
+            Subject::PullRequests(repository) => (repository, None),
+            Subject::Nothing => return front,
+        };
+        // It can be open more than once. The one in front is where somebody is already.
+        let shows = |at: &usize| {
+            let repo = self.app.repos.get(*at).and_then(|r| r.prs.repo.as_ref());
+            repo.is_some_and(|repo| repo.is(&repository))
+        };
+        let mut all = self.app.active.into_iter().chain(0..self.app.repos.len());
+        let Some(index) = all.find(shows) else {
+            return front;
+        };
+        let next = match one {
+            Some((number, _)) if self.app.repos[index].prs.find(number).is_some() => {
+                let selected = RepoMessage::Selected(Selection::PullRequest(number));
+                Task::done(Message::Repo(index, selected))
+            }
+            // Merged or closed. Only GitHub shows it.
+            Some((_, url)) => Task::done(Message::OpenUrl(url)),
+            None => Task::request(UiRequest::PullRequests),
+        };
+        let there = Task::done(Message::RepositorySelected(index));
+        there.chain(front).chain(next)
     }
 
     /// Asks the forge for one repository's pull requests.
