@@ -50,9 +50,11 @@ to keep right. It is the way out if that library is given up.
 
 - Three libraries to follow. All but `mac-usernotifications` were in the lockfile already.
 - **macOS sends nothing without a bundle**, so `cargo run` shows none. While hideGit is in front, macOS shows a banner
-  and does not keep it in Notification Center.
-- **On Windows a click on a notification of an earlier run does nothing.** Starting a program from one takes a COM
-  server.
+  and does not keep it in Notification Center: the library asks for the one and not the other, and has no setting for it.
+- **On Windows a click on a notification of an earlier run does nothing**, also while hideGit is open. Hearing of it takes
+  a COM server.
+- On macOS such a click is not told to hideGit either, but the system itself opens an application for a click. On Linux
+  there is mostly nothing to click: GNOME takes them away when hideGit ends, and KDE Plasma takes the action off them.
 - **On Wayland the desktop decides whether the window comes to the front**, and may only mark it as asking for attention.
   The right place is shown in it all the same. The desktop gives a token for this with the click, and GPUI 0.3 cannot pass
   it on.
