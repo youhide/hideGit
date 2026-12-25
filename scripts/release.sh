@@ -40,7 +40,7 @@ export NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER
 [[ -f $NOTARY_KEY ]] || fail "the API key named in scripts/release.env is not there"
 probe=$(mktemp)
 cp /usr/bin/true "$probe"
-if ! codesign --force --sign "Developer ID Application" "$probe" 2>/dev/null; then
+if ! codesign --force --timestamp=none --sign "Developer ID Application" "$probe" 2>/dev/null; then
     rm -f "$probe"
     fail "cannot sign: is there a Developer ID Application certificate, and is its keychain unlocked? (docs/RELEASING.md)"
 fi
