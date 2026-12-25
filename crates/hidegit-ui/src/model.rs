@@ -157,10 +157,13 @@ impl Model {
 
         let inbox = cx.spawn_in(window, async move |model, cx| {
             while let Some(item) = arriving.next().await {
-                let received =
-                    model.update_in(cx, |model, window, cx| model.receive(item, window, cx));
+                // In this window. GPUI takes the one that drew from the model last for the
+                // model's own, and that is the settings once they were open.
+                let received = cx.update(|window, cx| {
+                    model.update(cx, |model, cx| model.receive(item, window, cx))
+                });
                 // The window has gone, and the application with it.
-                if received.is_err() {
+                if !matches!(received, Ok(Ok(()))) {
                     break;
                 }
             }

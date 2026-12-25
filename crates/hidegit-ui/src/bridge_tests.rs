@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext, Window, div, point,
-    px,
+    px, size,
 };
 use hidegit_app::fixtures::{app_with, app_with_tabs, commits, dirty, opened};
 use hidegit_app::keymap::Keymap;
@@ -534,6 +534,45 @@ fn a_click_on_a_notification_is_heard(cx: &mut TestAppContext) {
     let (view, cx) = live(cx, state);
     // What is running is looked at again after each message, and this goes on.
     send(&view, cx, Message::SettingsDismissed);
+    let subject = hidegit_forge::Subject::PullRequests(repository);
+    clicked.send(subject).expect("somebody listens");
+    until(&view, cx, "the repository is in front", |model| {
+        model.state().app.active == Some(1)
+    });
+}
+
+/// The settings are a window that draws from the model too, and GPUI takes the window that drew
+/// last for the model's own.
+#[gpui::test]
+fn work_goes_on_in_its_window_after_another_was_there(cx: &mut TestAppContext) {
+    struct Other(Entity<Model>);
+    impl Render for Other {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let count = self.0.read(cx).state().app.repos.len();
+            div().child(format!("{count}"))
+        }
+    }
+
+    let mut state = app_with_tabs(2);
+    state.app.active = Some(0);
+    let repository = hidegit_forge::RepoRef {
+        host: "github.com".to_owned(),
+        owner: "acme".to_owned(),
+        name: "app".to_owned(),
+    };
+    state.app.repos[1].prs.repo = Some(repository.clone());
+    let (clicked, clicks) = hidegit_forge::Clicks::told();
+    state.app.clicks = Some(clicks);
+    let (view, cx) = live(cx, state);
+    let model = view.read_with(cx, |view, _| view.model.clone());
+    send(&view, cx, Message::SettingsDismissed);
+
+    let other = cx.open_window(size(px(300.), px(300.)), |_, _| Other(model));
+    cx.run_until_parked();
+    other
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("it is there");
+
     let subject = hidegit_forge::Subject::PullRequests(repository);
     clicked.send(subject).expect("somebody listens");
     until(&view, cx, "the repository is in front", |model| {
