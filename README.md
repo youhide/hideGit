@@ -76,7 +76,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 **Pull requests on GitHub**
 - Open pull requests with their review and CI state
-- Desktop notifications for a review request, a CI failure or a new conflict
+- Desktop notifications for a review request, a CI failure or a new conflict, and a click goes to the pull request
 
 **The rest**
 - Tells you when there is a newer hideGit, and installs it when you say so
