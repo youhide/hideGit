@@ -85,6 +85,12 @@ data and let `hidegit-ui` decide, not to reach upward.
 window move from one toolkit to another with `update` and its tests unchanged
 ([ADR-0010](./adr/0010-gpui-for-the-ui.md)).
 
+`update` is in `app.rs`, with opening and closing, what runs beside it, and what asks before something is overwritten.
+A message about one repository that goes further is answered in the file of its subject under `app/`: `reading`,
+`staging`, `committing`, `references`, `remotes`, `resolving`, `rewriting`, `searching` or `pulls`. `asks` has the
+words of the questions, `keys` what a key does, and `work` how something blocking is run. A new message goes in the
+list in `do_in_repo` and gets an arm in that file.
+
 `update` cannot do everything itself, and what it cannot do it describes:
 
 - **A [`Task`](../crates/hidegit-app/src/task.rs)** is a stream of messages still to come. An item is
@@ -139,7 +145,9 @@ states.
 | `async-trait` | 0.1 | `Forge`'s async methods, which have to be dyn-compatible | M4 |
 | `octocrab` | 0.54 | GitHub API, and the device flow | M4 |
 | `keyring` | 4 | OS keychain access for forge tokens | M4 |
-| `notify-rust` | 4 | Native desktop notifications | M4 |
+| `notify-rust` | 4 | Desktop notifications on Linux | M4 |
+| `mac-usernotifications` | 0.3 | Desktop notifications on macOS | M6 |
+| `tauri-winrt-notification`, `windows-registry` | 0.8, 0.6 | Desktop notifications on Windows, and who sends them | M6 |
 | `open` | 5 | Handing a URL to the platform's browser | M4 |
 | `futures` | 0.3 | The streams behind `Task` | M6 |
 | `mimalloc` | 0.1 | On Linux, gives back the memory of a repository that is closed, which glibc keeps | M6 |
@@ -188,6 +196,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn sides(&self, target: &DiffTarget, from: &Path, path: &Path) -> Result<Sides, GitError>;
     fn untracked(&self, path: &Path) -> Result<Option<FileDiff>, GitError>;
     fn status(&self) -> Result<WorktreeStatus, GitError>;
+    /// Whether that read files that did not change. Said once, until `refresh_index`.
+    fn is_index_behind(&self) -> bool;
     /// The files in no commit that Git would replace, without refusing, if it did `by`.
     fn overwrites(&self, by: &Incoming) -> Result<Vec<PathBuf>, GitError>;
     fn remotes(&self) -> Result<Vec<Remote>, GitError>;
@@ -201,6 +211,7 @@ pub trait GitBackend: Send + Sync + Debug {
     fn invalidate(&self);
 
     // ---- write: git CLI -----------------------------------------------
+    fn refresh_index(&self) -> Result<(), GitError>;
     fn stage(&self, paths: &[&Path]) -> Result<(), GitError>;
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError>;
     fn unstage(&self, paths: &[&Path]) -> Result<(), GitError>;
@@ -286,6 +297,11 @@ and the log says that too.
 
 Two limits on Linux: a rule in `core.excludesFile` is noticed only if the folder of that file was
 there when the repository was opened, and another value of that setting only when it is opened again.
+
+**A status can lead to a write.** A file with another time than the index has and the same content is read at every
+status, until the index has its time. So `git status` runs two seconds after a status that found such files, and
+writes them. It is silent, gives way to whatever has the index locked, and does not follow on itself.
+[ADR-0020](./adr/0020-the-index-learns-from-a-status.md) has the rules.
 
 **Both locks around those caches recover from poisoning rather than honouring it.** A `Mutex` is
 poisoned when a thread panics while holding it, and every later `lock()` fails from then on. Every
@@ -462,7 +478,7 @@ helper wraps every invocation and enforces:
 | `GIT_TERMINAL_PROMPT=0` | A subprocess blocking on a hidden prompt is an app that appears to hang |
 | `SSH_ASKPASS_REQUIRE=force` | `ssh` does not go by the row above, and asks in the terminal hideGit was started from |
 | `SSH_ASKPASS` is hideGit itself, for an operation that somebody started | Git and `ssh` have somebody to ask, and the answer is in no argument, variable, log or file ([ADR-0013](./adr/0013-ask-what-git-would-ask.md), and [ADR-0019](./adr/0019-a-named-pipe-asks-on-windows.md) for Windows) |
-| `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations never contend for `index.lock` |
+| `GIT_OPTIONAL_LOCKS=0` for read-adjacent commands | Background invocations do not contend for `index.lock`, but for the one that [refreshes the index](./adr/0020-the-index-learns-from-a-status.md) |
 | `LC_ALL=C` | Git's output does not shift under the user's locale |
 | Machine formats where they exist: `--porcelain=v2`, `-z`, `--null` | Human output is not a stable interface |
 | Controlled environment, not inherited wholesale | Fewer surprises from the user's shell configuration. What reaches Git is listed in `process.rs`: the SSH agent and command, who asks for a password, where credential helpers keep theirs, proxies and certificates |
@@ -891,13 +907,21 @@ stops and that is said once, because alerts that have stopped look like no news.
 
 **Delivery is behind a `Notifier` trait.** Nothing in CI can receive a notification — a Linux runner
 has no notification daemon and a macOS runner has no bundle to send from — so everything that
-*decides* to notify is tested against a recorder. On macOS `notify-rust` goes through
-`mac-notification-sys`, which attributes a notification to whatever executable sent it: run from
-`cargo run`, macOS raises its authorization prompt naming that binary rather than hideGit, and any
-alert that follows is attributed to it. Checking alerts there therefore means
-`cargo run -p xtask -- bundle-macos` and running the bundle, whose identifier is what makes the
-notification say hideGit. `show()` returns `Ok` either way, so nothing in the code can detect the
-difference — `cargo test -p hidegit-forge -- --ignored a_real_notification` is the manual check.
+*decides* to notify is tested against a recorder, and what a click shows is tested without one. What sends is
+a library for each system ([ADR-0021](./adr/0021-a-notification-library-for-each-system.md)), on a thread of its own. A
+failure is logged and nothing else. To see a real one, press **Send Test Notification** in the settings; on macOS that takes the
+bundle, `cargo run -p xtask -- bundle-macos`.
+
+**What is on screen is not told.** `App::notify` leaves out the pull request that is selected in the repository in front
+while the window has the focus, and has its details read again instead.
+
+**A burst is counted over all repositories.** Each is polled by itself, and all of them after signing in, so a limit for each
+poll would let five open repositories show fifteen. `Burst` shows at most three within ten seconds, and what comes on top
+of them ten seconds later: as one summary, or one by one if it is three or fewer.
+
+**A click comes back as a message.** `Notifier` is given a `Subject` with each notification: a repository and a number, not
+an index, because repositories open and close meanwhile. `Running::Clicks` waits for them, and
+`Message::NotificationClicked` finds the place.
 
 ## Error taxonomy
 

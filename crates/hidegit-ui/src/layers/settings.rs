@@ -552,15 +552,20 @@ impl Settings {
         // The switches keep their own value while the first one is off, so that
         // turning it on again brings back what was chosen.
         for (at, which) in AlertToggle::ALL.into_iter().enumerate() {
+            if which == AlertToggle::ReviewRequested {
+                let about = caption(text.get("settings.notify-me").to_owned(), cx).pt_4();
+                all.push(about.into_any_element());
+            }
             let on = which.get(&app.alerts);
             let label = text.get(which.key());
+            let note = (which == AlertToggle::Enabled).then(|| text.get("alert.enabled.note"));
             let row = if live || which == AlertToggle::Enabled {
                 let toggle = self.sends(Message::AlertToggled(which));
                 let control =
                     Toggle::new(("alert", at), label.to_owned(), on, move |_, window, cx| {
                         toggle(window, cx);
                     });
-                self.setting(label, None, control, theme)
+                self.setting(label, note, control, theme)
             } else {
                 self.setting(label, None, still(on, theme), theme)
                     .opacity(0.45)
@@ -618,6 +623,22 @@ impl Settings {
                 .into_any_element(),
         );
         all.extend(self.muted(app, theme));
+
+        let test = self.sends(Message::TestNotificationRequested);
+        let test = Button::new("test-notification", text.get("settings.try.send"))
+            .on_click(move |_, window, cx| test(window, cx));
+        let note = text.get("settings.try.note");
+        let note = div()
+            .text_xs()
+            .text_color(theme.muted)
+            .reads("try-note", note.to_owned());
+        all.push(
+            caption(text.get("settings.try").to_owned(), cx)
+                .pt_4()
+                .into_any_element(),
+        );
+        all.push(div().py_2().flex().child(test).into_any_element());
+        all.push(note.into_any_element());
         all
     }
 

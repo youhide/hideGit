@@ -682,6 +682,17 @@ fn alerts_that_are_off_keep_what_was_chosen_and_cannot_be_changed(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_notification_can_be_tried_while_they_are_off(cx: &mut TestAppContext) {
+    let recorder = std::sync::Arc::new(hidegit_forge::Recorder::default());
+    let mut state = sample::changed();
+    state.app.alerts.enabled = false;
+    state.app.notifier = recorder.clone();
+    let mut bench = settings(cx, state, 4);
+    bench.click("test-notification");
+    assert_eq!(recorder.sent().len(), 1);
+}
+
+#[gpui::test]
 fn the_keyboard_reaches_every_setting(cx: &mut TestAppContext) {
     let mut bench = settings(cx, sample::changed(), 0);
     // The six sections, and then the first theme.

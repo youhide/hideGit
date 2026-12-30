@@ -76,7 +76,7 @@ A native Git client for macOS, Windows and Linux, written in Rust, with pull req
 
 **Pull requests on GitHub**
 - Open pull requests with their review and CI state
-- Desktop notifications for a review request, a CI failure or a new conflict
+- Desktop notifications for a review request, a CI failure or a new conflict, and a click goes to the pull request
 
 **The rest**
 - Tells you when there is a newer hideGit, and installs it when you say so
@@ -257,7 +257,7 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 | [dugite-native](https://github.com/desktop/dugite-native) `2.56.1` | The Git in reserve on macOS and Windows |
 | [octocrab](https://github.com/XAMPPRocky/octocrab) `0.54` | GitHub API client, and the device flow ([M4](./docs/ROADMAP.md#m4--pull-request-alerts)) |
 | [keyring](https://github.com/open-source-cooperative/keyring-rs) `4` | Tokens in the OS keychain — never in a file, never in a log |
-| [notify-rust](https://github.com/hoodie/notify-rust) `4` | Native desktop notifications |
+| [mac-usernotifications](https://github.com/hoodie/mac-usernotifications) `0.3`, [tauri-winrt-notification](https://github.com/tauri-apps/winrt-notification) `0.8`, [notify-rust](https://github.com/hoodie/notify-rust) `4` | Native desktop notifications on macOS, Windows and Linux — see [ADR-0021](./docs/adr/0021-a-notification-library-for-each-system.md) |
 
 ## Documentation
 
@@ -265,7 +265,6 @@ enough for Explorer, the taskbar and Alt-Tab to show it. There is nothing else t
 |---|---|
 | [ARCHITECTURE](./docs/ARCHITECTURE.md) | Crate layout, the `GitBackend` seam, forge integration, concurrency, known limits |
 | [ROADMAP](./docs/ROADMAP.md) | Milestones M0–M6 with acceptance criteria |
-| [GPUI_MIGRATION](./docs/GPUI_MIGRATION.md) | The move to GPUI: the new window, the design system and the order of work |
 | [UI_SPEC](./docs/UI_SPEC.md) | Screens, state and message shapes, keyboard shortcuts, theming |
 | [COMMIT_GRAPH](./docs/COMMIT_GRAPH.md) | Lane assignment algorithm and rendering |
 | [RELEASING](./docs/RELEASING.md) | How a release is cut, signed and published |

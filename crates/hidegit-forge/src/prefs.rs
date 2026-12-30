@@ -22,6 +22,8 @@ pub struct AlertPrefs {
     /// The master switch. Off means the panel still works — pull requests are
     /// still listed and still polled — and nothing is shown on the desktop.
     pub enabled: bool,
+    /// Whether a notification may be heard. The system can still keep it silent.
+    pub sound: bool,
     pub events: EventPrefs,
     pub quiet_hours: QuietHours,
     /// Repositories to stay silent about, as `owner/name`.
@@ -35,6 +37,7 @@ impl Default for AlertPrefs {
     fn default() -> Self {
         Self {
             enabled: true,
+            sound: true,
             events: EventPrefs::default(),
             quiet_hours: QuietHours::default(),
             muted: Vec::new(),
@@ -204,7 +207,7 @@ mod tests {
     fn the_defaults_are_the_table_in_the_spec() {
         let prefs = AlertPrefs::default();
 
-        assert!(prefs.enabled);
+        assert!(prefs.enabled && prefs.sound);
         assert!(prefs.events.review_requested);
         assert!(prefs.events.review_submitted);
         assert!(prefs.events.pr_commented);
@@ -328,6 +331,7 @@ mod tests {
     #[test]
     fn preferences_round_trip_through_toml() {
         let prefs = AlertPrefs {
+            sound: true,
             enabled: true,
             events: EventPrefs {
                 checks_passed: true,

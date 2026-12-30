@@ -55,7 +55,8 @@
 "settings.section.window" = "Window"
 "settings.section.account" = "GitHub account"
 "settings.section.diagnostics" = "Diagnostics"
-"settings.section.alerts" = "Pull request alerts"
+"settings.section.alerts" = "Notifications"
+"settings.notify-me" = "Notify me"
 "settings.section.muted" = "Muted repositories"
 
 "settings.appearance.motion" = "Reduce motion"
@@ -80,6 +81,12 @@
 "settings.quiet.empty" = "A window that starts and ends at the same hour silences nothing."
 
 # Shown when no repository can be named yet, so the list is not an empty box.
+"settings.try" = "Try it"
+"settings.try.send" = "Send Test Notification"
+"settings.try.note" = "If none appears, look for hideGit under notifications in the settings of the system."
+"settings.try.title" = "This is a test"
+"settings.try.body" = "A notification of hideGit looks like this."
+
 "settings.muted.none" = "Repositories appear here once one is open with a GitHub remote, or is muted in config.toml."
 "settings.muted.note" = "A repository that is switched on here sends no notifications."
 "account.why" = "For your pull requests, and to be told when one needs you. Everything else works without an account."
@@ -415,6 +422,8 @@
 # ---- The switches for pull request alerts: things that happen to the reader ----
 
 "alert.enabled" = "Show desktop notifications"
+"alert.enabled.note" = "While hideGit is open, and not about the pull request in front of you."
+"alert.sound" = "Play a sound"
 "alert.review-requested" = "A review is requested from you"
 "alert.review-submitted" = "Someone reviews your pull request"
 "alert.commented" = "Someone comments on your pull request"

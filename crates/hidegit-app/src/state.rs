@@ -1978,6 +1978,10 @@ pub struct App {
     /// receive one, so everything that *decides* to notify is tested against a
     /// recorder instead.
     pub notifier: Arc<dyn Notifier>,
+    /// What of it was shown lately, and what waits.
+    pub burst: hidegit_forge::notify::Burst,
+    /// What was clicked of what `notifier` has shown.
+    pub clicks: Option<hidegit_forge::Clicks>,
     /// Whether the window has focus. Half of what decides the poll interval.
     pub focused: bool,
     /// Which alerts to send, and when not to.
@@ -2049,7 +2053,9 @@ impl Default for App {
             diff_is_narrow: false,
             prompt: None,
             forge: ForgeSession::default(),
-            notifier: Arc::new(hidegit_forge::Desktop),
+            notifier: Arc::new(hidegit_forge::notify::Silent),
+            burst: Default::default(),
+            clicks: None,
             // Assumed focused until told otherwise: a window that has just
             // opened is being looked at, and focus is reported as it changes
             // rather than on demand.
@@ -2116,32 +2122,59 @@ impl App {
     ///
     /// The same one can be open more than once, such as with a worktree, and each polls.
     /// Only the first of them speaks.
-    pub fn notify(&self, alerts: &[Alert], index: usize) {
+    ///
+    /// True when some wait, and [`notify_held`](Self::notify_held) has to be called later.
+    pub fn notify(&mut self, alerts: &[Alert], index: usize) -> bool {
         let of = |repo: &OpenRepo| repo.prs.repo.clone();
         let Some(about) = self.repos.get(index).and_then(of) else {
-            return;
+            return false;
         };
         let mut before = self.repos.iter().take(index).filter_map(of);
         if before.any(|one| one.is(&about)) {
-            return;
+            return false;
         }
-        let repository = &about.to_string();
+        let allowed: Vec<Alert> = alerts
+            .iter()
+            .filter(|alert| self.is_to_be_told(&about, alert))
+            .cloned()
+            .collect();
+
+        let (sound, now) = (self.alerts.sound, std::time::Instant::now());
+        let (shown, some_wait) = self.burst.take(&allowed, &about, sound, now);
+        for notification in shown {
+            self.notifier.notify(notification);
+        }
+        some_wait
+    }
+
+    /// Sends what was too much at once.
+    pub fn notify_held(&mut self) {
+        let mut burst = std::mem::take(&mut self.burst);
+        let still = |about: &RepoRef, alert: &Alert| self.is_to_be_told(about, alert);
+        for one in burst.release(still, self.alerts.sound, std::time::Instant::now()) {
+            self.notifier.notify(one);
+        }
+        self.burst = burst;
+    }
+
+    fn is_to_be_told(&self, about: &RepoRef, alert: &Alert) -> bool {
         // The local hour, because quiet hours are the user's evening rather
         // than UTC's. A machine with no discoverable offset falls back to UTC:
         // being an hour out on a quiet-hours boundary beats not applying them.
         let hour = time::OffsetDateTime::now_local()
             .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
             .hour();
+        self.alerts.allows(alert.event, &about.to_string(), hour)
+            && !self.is_looking_at(about, alert.number)
+    }
 
-        let allowed: Vec<Alert> = alerts
-            .iter()
-            .filter(|alert| self.alerts.allows(alert.event, repository, hour))
-            .cloned()
-            .collect();
-
-        for (summary, body) in hidegit_forge::notify::compose(&allowed, repository) {
-            self.notifier.notify(&summary, &body);
-        }
+    /// Whether a pull request is in front of somebody: its window has the focus, and shows it.
+    pub fn is_looking_at(&self, repository: &RepoRef, number: u64) -> bool {
+        self.focused
+            && self.active_repo().is_some_and(|front| {
+                let is_there = front.prs.repo.as_ref().is_some_and(|r| r.is(repository));
+                is_there && front.selection == Some(Selection::PullRequest(number))
+            })
     }
 
     /// The theme as `config.toml` names it.

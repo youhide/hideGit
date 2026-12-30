@@ -229,6 +229,12 @@ fn application(
         ui.app.settings_error = Some(config::SaveError::NoConfigDirectory.to_string());
     }
 
+    // The state's folder is hideGit's own.
+    let folder = paths.and_then(|paths| Some(paths.state.parent()?.to_owned()));
+    let (desktop, clicks) = hidegit_forge::Desktop::new(folder);
+    ui.app.notifier = std::sync::Arc::new(desktop);
+    ui.app.clicks = Some(clicks);
+
     // Set here rather than passed through `Hidegit::new`: the interface only
     // shows this one, and the shell is what acts on it.
     ui.app.remember_geometry = config.window.remember_geometry;

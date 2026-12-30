@@ -47,6 +47,7 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 hidegit-app = { workspace = true, features = ["fixtures"] }
 hidegit-core = { workspace = true, features = ["fake"] }
+hidegit-forge = { workspace = true, features = ["fake"] }
 time.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

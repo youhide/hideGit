@@ -11,9 +11,13 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
+};
+use std::time::Instant;
 
 use super::overwrites::Plan;
+use super::refresh::Refresh;
 use super::{GitBackend, areas, gix_read};
 use crate::error::{GitError, SigningProblem, classify_remote_failure, classify_signing_failure};
 use crate::ignore::IgnoreRule;
@@ -61,6 +65,9 @@ pub struct HybridBackend {
     walks: Mutex<HashMap<RevSpec, Walked>>,
     /// How often the repository may have changed.
     changes: AtomicUsize,
+    refresh: Mutex<Refresh>,
+    /// Read by whatever writes, and written while the index is refreshed.
+    refreshing: RwLock<()>,
 }
 
 /// A traversal that is kept.
@@ -146,11 +153,46 @@ impl HybridBackend {
     /// file so the UI can say which process to look for — and hideGit never
     /// deletes a lock it did not create, because the process holding it may
     /// still be working.
-    fn guard_index(&self) -> Result<(), GitError> {
+    ///
+    /// Waits for a refresh of the index that hideGit is doing itself. None begins while
+    /// what this returns is kept.
+    fn guard_index(&self) -> Result<RwLockReadGuard<'_, ()>, GitError> {
+        let writing = self.refreshing.read();
         match crate::process::index_lock(&self.git_dir) {
             Some(lock) => Err(GitError::IndexLocked(lock)),
-            None => Ok(()),
+            None => Ok(writing.unwrap_or_else(PoisonError::into_inner)),
         }
+    }
+
+    fn refresh(&self) -> MutexGuard<'_, Refresh> {
+        self.refresh.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether Git was asked to refresh the index.
+    fn ask_for_a_refresh(&self) -> Result<bool, GitError> {
+        // Nobody waits for this one, so it does not wait either. What writes may be in
+        // itself again, and that is only safe while nobody is in line.
+        let _refreshing = match self.refreshing.try_write() {
+            Ok(refreshing) => refreshing,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+        };
+        let is_locked = crate::process::index_lock(&self.git_dir).is_some();
+        if is_locked || gix_read::has_a_monitor(&self.repo()) {
+            return Ok(false);
+        }
+        // Git compares first and takes the lock at the end, for as long as it takes to
+        // write, or does without. `update-index --refresh` has it all the time.
+        GitCommand::new("-c")
+            .arg("core.fsmonitor=false")
+            // Nobody asked for this, so nothing of the repository is started for it.
+            .args(["-c", "core.hooksPath=/dev/null", "status"])
+            .args(["--porcelain", "--untracked-files=no", "--no-renames"])
+            .args(["--ignore-submodules=all", "--no-ahead-behind"])
+            .cwd(&self.workdir)
+            .takes_locks()
+            .run()?;
+        Ok(true)
     }
 
     /// Runs a command that changes the repository, then drops stale reads.
@@ -625,7 +667,7 @@ impl HybridBackend {
         subcommand: &'static str,
         ids: &[ObjectId],
     ) -> Result<SequenceOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         // A rebase may have been given up in a terminal.
         self.dropped.store(0, Ordering::Relaxed);
 
@@ -736,6 +778,8 @@ impl GitBackend for HybridBackend {
             dropped: AtomicUsize::new(0),
             walks: Mutex::new(HashMap::new()),
             changes: AtomicUsize::new(0),
+            refresh: Mutex::default(),
+            refreshing: RwLock::default(),
         })
     }
 
@@ -892,7 +936,20 @@ impl GitBackend for HybridBackend {
     }
 
     fn status(&self) -> Result<WorktreeStatus, GitError> {
-        gix_read::status(&self.repo())
+        let (status, read_again) = gix_read::status_and_read_again(&self.repo())?;
+        self.refresh().found(read_again);
+        Ok(status)
+    }
+
+    fn is_index_behind(&self) -> bool {
+        self.refresh().is_due(Instant::now())
+    }
+
+    fn refresh_index(&self) -> Result<(), GitError> {
+        let done = self.ask_for_a_refresh();
+        let was_done = !matches!(done, Ok(false));
+        self.refresh().is_over(Instant::now(), was_done);
+        done.map(drop)
     }
 
     fn remotes(&self) -> Result<Vec<Remote>, GitError> {
@@ -961,7 +1018,7 @@ impl GitBackend for HybridBackend {
         if paths.is_empty() {
             return Ok(());
         }
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // `--all` so a path that names a deleted file records the deletion
         // rather than being skipped for not existing.
@@ -969,7 +1026,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn stage_patch(&self, patch: &Patch) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         self.apply(GitCommand::new("apply").arg("--cached"), patch)
     }
 
@@ -977,7 +1034,7 @@ impl GitBackend for HybridBackend {
         if paths.is_empty() {
             return Ok(());
         }
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // `git restore --staged` needs something to restore *from*, and an
         // unborn HEAD has no commit to name. `git rm --cached` is the only way
@@ -997,7 +1054,7 @@ impl GitBackend for HybridBackend {
         if paths.is_empty() {
             return Ok(());
         }
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // Two different operations wear one name. A tracked file is restored
         // from the index; an untracked one has no index entry to restore from
@@ -1050,7 +1107,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn discard_all(&self, paths: &[&Path]) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         let status = gix_read::status(&self.repo())?;
         let owned: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
         let owned = both_names(&owned, &status.staged);
@@ -1089,7 +1146,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn create_commit(&self, message: &str, opts: CommitOpts) -> Result<ObjectId, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // `--file -` rather than `-m`: a commit message is arbitrary text from
         // the user, and passing it on stdin means no length limit, no encoding
@@ -1147,7 +1204,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn checkout(&self, target: &CheckoutTarget) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // `git switch`, not `git checkout`. `switch` only ever switches
         // branches, so a ref named like a path cannot be read as one — the
@@ -1190,7 +1247,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn create_branch(&self, name: &str, from: &StartPoint) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         self.write(
             GitCommand::new("branch")
                 .args(Self::following(name, from))
@@ -1199,7 +1256,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn rename_branch(&self, from: &str, to: &str) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         // Without `--force`, which is deliberate: renaming onto a name that
         // already exists would destroy that branch, and nothing in the UI asks
         // for that.
@@ -1207,7 +1264,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn delete_branch(&self, name: &str, force: bool) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let mut command = GitCommand::new("branch").arg("--delete");
         if force {
@@ -1220,7 +1277,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn create_tag(&self, spec: &TagSpec) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let start = Self::start_point(&spec.at);
         match &spec.message {
@@ -1257,12 +1314,12 @@ impl GitBackend for HybridBackend {
     }
 
     fn delete_tag(&self, name: &str) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         self.write(GitCommand::new("tag").arg("--delete").operands([name]))
     }
 
     fn add_worktree(&self, path: &Path, spec: &WorktreeSpec) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let mut command = GitCommand::new("worktree").arg("add");
         if let Some(branch) = &spec.new_branch {
@@ -1285,7 +1342,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let mut command = GitCommand::new("worktree").arg("remove");
         if force {
@@ -1295,7 +1352,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         // No operands at all, so no separator: `git worktree prune` takes none,
         // and a bare `--` on a command that accepts nothing after it is noise.
         //
@@ -1307,14 +1364,14 @@ impl GitBackend for HybridBackend {
     }
 
     fn add_remote(&self, name: &str, url: &str) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         // A URL comes from whatever the user pasted, so it goes after `--` like
         // any other operand — one beginning with `-` must not become a flag.
         self.write(GitCommand::new("remote").arg("add").operands([name, url]))
     }
 
     fn set_remote_url(&self, name: &str, url: &str) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         self.write(
             GitCommand::new("remote")
                 .arg("set-url")
@@ -1323,7 +1380,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn remove_remote(&self, name: &str) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         // Takes the remote's tracking refs and its `branch.*.remote` config with
         // it, which is why the gitoxide snapshot has to be dropped afterwards —
         // `write` does that.
@@ -1380,7 +1437,7 @@ impl GitBackend for HybridBackend {
         progress: &dyn ProgressSink,
         cancel: &CancelToken,
     ) -> Result<PullOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let before = self.head()?.target();
         // For what to say when it cannot be reached.
@@ -1594,7 +1651,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn stash(&self, op: &StashOp) -> Result<StashOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         match op {
             StashOp::Push {
@@ -1671,7 +1728,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn merge(&self, from: &str, opts: &MergeOpts) -> Result<MergeOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // On a branch with no commit yet, Git takes the other one as it is.
         let before = gix_read::head(&self.repo())?.target();
@@ -1739,7 +1796,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn rebase(&self, onto: &str, plan: &RebasePlan) -> Result<SequenceOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         let onto = &*self.branch_called(onto);
 
         let squashed = match plan {
@@ -1840,7 +1897,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn reset(&self, target: &StartPoint, mode: ResetMode) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         // By id, never by name. A name that begins with a dash would be read as
         // an option, and `git reset` refused the `--end-of-options` that says
@@ -1866,7 +1923,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn control_sequence(&self, control: SequenceControl) -> Result<SequenceOutcome, GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
 
         let state = self.repo_state()?;
         // Git has no single verb for "continue what is in progress", so the
@@ -1956,7 +2013,7 @@ impl GitBackend for HybridBackend {
     }
 
     fn take(&self, path: &Path, take: Take) -> Result<(), GitError> {
-        self.guard_index()?;
+        let _writing = self.guard_index()?;
         let stages = self.conflict_stages(path)?;
         let stage = match take {
             Take::Ours => stages.ours,
@@ -2137,6 +2194,18 @@ fn parse_push(stderr: &str) -> PushOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_index_is_not_refreshed_while_something_writes() {
+        let repo = crate::fixture::fixture().commit("one").build();
+        let backend = repo.backend();
+        let writing = backend.guard_index().unwrap();
+        assert!(!backend.ask_for_a_refresh().unwrap());
+        // What writes can do so in steps that ask for themselves.
+        drop((backend.guard_index().unwrap(), writing));
+        let is_monitored = gix_read::has_a_monitor(&backend.repo());
+        assert_eq!(backend.ask_for_a_refresh().unwrap(), !is_monitored);
+    }
 
     #[test]
     fn names_go_to_a_command_in_shares_that_fit() {

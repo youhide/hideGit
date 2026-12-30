@@ -432,6 +432,7 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SaveError> 
 
     let alerts = doc["alerts"].or_insert(Item::Table(toml_edit::Table::new()));
     alerts["enabled"] = value(settings.alerts.enabled);
+    alerts["sound"] = value(settings.alerts.sound);
 
     // An array of strings, which is what the file has always held — the panel
     // is a second way to edit it, not a different format.
@@ -655,6 +656,7 @@ mod settings_tests {
         alerts.quiet_hours.enabled = true;
         alerts.quiet_hours.from = 23;
         alerts.quiet_hours.to = 7;
+        alerts.sound = false;
 
         save_settings(
             &path,
@@ -677,6 +679,7 @@ mod settings_tests {
         assert!(reloaded.alerts.quiet_hours.enabled);
         assert_eq!(reloaded.alerts.quiet_hours.from, 23);
         assert_eq!(reloaded.alerts.quiet_hours.to, 7);
+        assert!(!reloaded.alerts.sound);
     }
 
     #[test]
@@ -922,7 +925,7 @@ mod tests {
     fn alert_preferences_default_to_the_table_in_the_spec() {
         let config: Config = load(Path::new("/definitely/not/here/config.toml"));
 
-        assert!(config.alerts.enabled);
+        assert!(config.alerts.enabled && config.alerts.sound);
         assert!(config.alerts.events.checks_failed);
         assert!(
             !config.alerts.events.checks_passed,

@@ -33,6 +33,16 @@ http = "1.5.0"
 # versions octocrab and gitoxide bring already.
 http-body-util = "0.1"
 sha2 = "0.10"
+
+# Desktop notifications: `docs/adr/0021-a-notification-library-for-each-system.md`.
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-usernotifications = { version = "0.3.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+windows-registry = "0.6"
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 notify-rust = "4.17.0"
 
 [dev-dependencies]

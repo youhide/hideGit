@@ -45,7 +45,8 @@ the same tile.
 
 **`update` leaves the toolkit first.** State, messages, `update`, the keymap and theme colours move
 to a crate that depends on no toolkit, `hidegit-app`, and GPUI becomes a second view of it before it
-becomes the only one. The order of work is in [GPUI_MIGRATION.md](../GPUI_MIGRATION.md).
+becomes the only one. The order of work was in a plan that went when it was done:
+[GPUI_MIGRATION.md](https://github.com/youhide/hideGit/blob/v0.3.0/docs/GPUI_MIGRATION.md), as of 0.3.0.
 
 **The window gets simpler on the way.** Changes and History in one column, the selected file or commit
 beside it, and one bar for repository, branch and sync. The sidebar tree becomes a branch selector.

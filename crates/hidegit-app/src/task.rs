@@ -30,6 +30,10 @@ pub enum UiRequest {
     /// Asked rather than tracked: focus belongs to the field, and a click into
     /// one says nothing to `update`.
     IsTyping(Reply<bool>),
+    /// Brings the window in front of all others.
+    ToFront,
+    /// Opens the list of the pull requests of the repository in front.
+    PullRequests,
     /// Puts text on the clipboard.
     Copy(String),
     /// Quits, and opens `opens` once this hideGit is gone.

@@ -42,7 +42,7 @@ fork, and hideGit remembers it for this repository.
 
 ![Three desktop notifications: a review requested, a failed check and a new conflict](../../site/assets/alerts.png)
 
-hideGit can notify you while it is open. In the settings, under **Pull request alerts**, choose about what:
+hideGit can notify you while it is open. In the settings, under **Notifications**, choose about what:
 
 - a review is requested from you
 - somebody reviews or comments on your pull request
@@ -51,7 +51,15 @@ hideGit can notify you while it is open. In the settings, under **Pull request a
 - it is merged or closed
 
 **Quiet hours** keep the evenings silent, and **Muted repositories** silence one repository. What you do yourself
-never notifies you.
+never notifies you, and neither does what happens to the pull request in front of you.
+
+Click a notification to go to its pull request. One that is merged or closed opens on GitHub.
+
+If you see none, press **Send Test Notification** at the end of that page. If that shows nothing either, the system
+keeps them back: look for hideGit in its settings for notifications. Turn off **Play a sound** to have them silent.
+
+On Linux, some desktops do not bring the window to the front after a click but only mark it. The pull request is
+shown in it all the same.
 
 ## Other servers
 

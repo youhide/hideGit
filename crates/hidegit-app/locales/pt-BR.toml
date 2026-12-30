@@ -47,7 +47,8 @@
 "settings.section.window" = "Janela"
 "settings.section.account" = "Conta do GitHub"
 "settings.section.diagnostics" = "Diagnóstico"
-"settings.section.alerts" = "Avisos"
+"settings.section.alerts" = "Notificações"
+"settings.notify-me" = "Me avise de"
 "settings.section.muted" = "Repositórios silenciados"
 
 "settings.appearance.motion" = "Reduzir movimento"
@@ -66,6 +67,12 @@
 "settings.quiet.earlier" = "Uma hora antes"
 "settings.quiet.later" = "Uma hora depois"
 "settings.quiet.empty" = "Um intervalo que começa e termina na mesma hora não silencia nada."
+
+"settings.try" = "Testar"
+"settings.try.send" = "Enviar notificação de teste"
+"settings.try.note" = "Se nenhuma aparecer, procure o hideGit nas notificações, nos ajustes do sistema."
+"settings.try.title" = "Isto é um teste"
+"settings.try.body" = "Uma notificação do hideGit é assim."
 
 "settings.muted.none" = "Os repositórios aparecem aqui quando um com remoto no GitHub estiver aberto, ou quando estiverem silenciados no config.toml."
 "settings.muted.note" = "Um repositório ligado aqui não manda notificações."
@@ -396,6 +403,8 @@
 # ---- Os botões dos avisos de pull request: coisas que acontecem com quem lê ----
 
 "alert.enabled" = "Mostrar notificações na área de trabalho"
+"alert.enabled.note" = "Com o hideGit aberto, e não sobre o pull request que está na sua frente."
+"alert.sound" = "Tocar um som"
 "alert.review-requested" = "Pedido de revisão para você"
 "alert.review-submitted" = "Revisão do seu pull request"
 "alert.commented" = "Comentário no seu pull request"

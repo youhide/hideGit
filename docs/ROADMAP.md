@@ -247,10 +247,9 @@ conflict only when one is known.
 `mac-notification-sys`, which credits whatever executable sent the notification: run from
 `cargo run`, macOS raises its permission prompt naming *that binary* — observed here as
 `"hidegit_forge-22ed2ace8b2e02be" would like to send you notifications` — rather than naming hideGit.
-`show()` returns `Ok` either way, so nothing in the code can tell. The bundle is what fixes it, and
-`cargo test -p hidegit-forge -- --ignored a_real_notification` is the manual check. That settles half
-of the open question about whether a platform shim is needed; actionable buttons on the alert are
-the other half and are still open.
+The bundle alone did not fix it, as was thought here: up to 0.3.0 the notifications of the bundle were the Finder's. Since then
+each system has a library of its own ([ADR-0021](./adr/0021-a-notification-library-for-each-system.md)), a click shows the pull
+request, and a button in the settings sends one to try. Buttons on the notification itself are still open.
 
 One smaller thing. **`cargo run -p xtask -- bundle-macos` wraps an already-built release binary; it
 does not build one.** A stale `target/release/hidegit` produces a bundle of the previous milestone

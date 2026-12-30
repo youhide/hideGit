@@ -26,4 +26,7 @@ pub enum Running {
     /// Look for a newer hideGit now, and again every
     /// [`INTERVAL`](hidegit_forge::update::INTERVAL).
     Updates,
+    /// Hear of the notifications that are clicked, with
+    /// [`Message::NotificationClicked`](crate::Message::NotificationClicked).
+    Clicks(hidegit_forge::Clicks),
 }
