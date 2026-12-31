@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Troubleshooting · hideGit docs</title>
+  <meta name="description" content="Passwords, SSH keys, missing pull requests and Linux.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a><ul class="toc"><li><a href="#it-asks-for-a-password-every-time">It asks for a password every time</a></li><li><a href="#the-server-accepts-none-of-my-ssh-keys">The server accepts none of my SSH keys</a></li><li><a href="#it-asks-whether-to-trust-a-server">It asks whether to trust a server</a></li><li><a href="#my-pull-requests-do-not-appear">My pull requests do not appear</a></li><li><a href="#files-are-full-of-strange-text">Files are full of strange text</a></li><li><a href="#a-commit-fails-with-could-not-be-signed">A commit fails with "could not be signed"</a></li><li><a href="#the-window-does-not-open-on-linux">The window does not open on Linux</a></li><li><a href="#what-hidegit-does-not-do-yet">What hideGit does not do yet</a></li><li><a href="#report-a-problem">Report a problem</a></li></ul></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="troubleshooting">Troubleshooting<a class="anchor" href="#troubleshooting" title="Permanent link">#</a></h1>
+<p>When Git refuses something, hideGit shows what Git said. <strong>Copy details</strong> in the message copies it all.</p>
+<h2 id="it-asks-for-a-password-every-time">It asks for a password every time<a class="anchor" href="#it-asks-for-a-password-every-time" title="Permanent link">#</a></h2>
+<p>hideGit does not keep your password. Git does, when it has a credential helper. In a terminal:</p>
+<pre><code class="language-sh">git config --global credential.helper osxkeychain   # macOS
+git config --global credential.helper manager       # Windows
+</code></pre>
+<p>Most servers, GitHub among them, want an access token in the place of a password.</p>
+<h2 id="the-server-accepts-none-of-my-ssh-keys">The server accepts none of my SSH keys<a class="anchor" href="#the-server-accepts-none-of-my-ssh-keys" title="Permanent link">#</a></h2>
+<p>Add your public key to your account on the server. If the key has a passphrase, hideGit asks for it. An SSH agent
+remembers it: load the key there with <code>ssh-add</code>.</p>
+<p>If it waits and nothing asks, your SSH may be older than OpenSSH 8.4, which <code>ssh -V</code> tells. Press <strong>Cancel</strong>, and update
+it or load the key into the agent. On Windows this is about the SSH of Windows itself. The one of Git for Windows is
+newer.</p>
+<p>If it asks for the server's password instead of your key's passphrase, SSH may have skipped the key. The one of Windows
+does that without a word when other users of the computer may read the file. Open the file's <strong>Properties</strong>, then
+<strong>Security</strong>, and leave only yourself in the list.</p>
+<h2 id="it-asks-whether-to-trust-a-server">It asks whether to trust a server<a class="anchor" href="#it-asks-whether-to-trust-a-server" title="Permanent link">#</a></h2>
+<p>SSH has not seen this server before. Compare the fingerprint with the one the server's owner publishes, and accept
+it if they are the same. If hideGit says that the key of a server you know has <strong>changed</strong>, ask whoever runs it
+before you go on.</p>
+<h2 id="my-pull-requests-do-not-appear">My pull requests do not appear<a class="anchor" href="#my-pull-requests-do-not-appear" title="Permanent link">#</a></h2>
+<ul>
+<li><strong>"No remote of this repository is on GitHub":</strong> the list is for repositories on GitHub.</li>
+<li><strong>"The hideGit app is not installed on this repository":</strong> press <strong>Install hideGit on GitHub</strong> and allow it.</li>
+<li><strong>"The hideGit app may not read pull requests here":</strong> press <strong>hideGit's settings on GitHub</strong>, open the account that
+  has the repository, and accept the permissions that wait there. In an organization, an owner has to do it.</li>
+<li><strong>"hideGit has nowhere safe to keep a token":</strong> on Linux, install a keyring such as GNOME Keyring or KWallet.</li>
+<li><strong>"GitHub could not be reached":</strong> what you see is the last answer. hideGit goes on trying.</li>
+</ul>
+<h2 id="files-are-full-of-strange-text">Files are full of strange text<a class="anchor" href="#files-are-full-of-strange-text" title="Permanent link">#</a></h2>
+<p>If a file starts with <code>version https://git-lfs.github.com</code>, it is in Git LFS and its content was not downloaded.
+Install <a href="https://git-lfs.com">Git LFS</a> and run <code>git lfs pull</code> in the repository.</p>
+<h2 id="a-commit-fails-with-could-not-be-signed">A commit fails with "could not be signed"<a class="anchor" href="#a-commit-fails-with-could-not-be-signed" title="Permanent link">#</a></h2>
+<p>Your Git is set up to sign commits, and the key could not be used. For an SSH key, run <code>ssh-add</code>. For GPG, install
+a pinentry program that opens a window. What you wrote and staged is kept.</p>
+<h2 id="the-window-does-not-open-on-linux">The window does not open on Linux<a class="anchor" href="#the-window-does-not-open-on-linux" title="Permanent link">#</a></h2>
+<p>hideGit needs Vulkan or OpenGL. Install the driver for your graphics card. On a virtual machine, install <code>libegl1</code>
+on Debian and Ubuntu, or <code>mesa-libEGL</code> on Fedora.</p>
+<p>If the folder picker does not open, install <code>xdg-desktop-portal</code> and the part for your desktop, such as
+<code>xdg-desktop-portal-gtk</code>. Meanwhile, <code>hidegit /path/to/repository</code> opens one.</p>
+<h2 id="what-hidegit-does-not-do-yet">What hideGit does not do yet<a class="anchor" href="#what-hidegit-does-not-do-yet" title="Permanent link">#</a></h2>
+<ul>
+<li>Pull requests on servers other than GitHub.</li>
+<li>Bisecting. hideGit shows that one is in progress, and you finish it in a terminal.</li>
+</ul>
+<h2 id="report-a-problem">Report a problem<a class="anchor" href="#report-a-problem" title="Permanent link">#</a></h2>
+<p><a href="https://github.com/youhide/hideGit/issues">Open an issue</a>, and say your system and the version. The version is in
+<strong>About hideGit</strong>: a click copies it.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="shortcuts.html"><span>Previous</span>Keyboard shortcuts</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/troubleshooting.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

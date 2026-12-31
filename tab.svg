@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="212 212 600 600">
+  <!-- The mark of icon.svg for a browser's tab, with no margin around the tile.
+       The tile is lighter than the application's on purpose: Safari puts a white
+       plate behind an icon it finds too dark for a dark tab bar. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#44475a"/>
+      <stop offset="1" stop-color="#2c2e3b"/>
+    </linearGradient>
+    <linearGradient id="graph" gradientUnits="userSpaceOnUse" x1="360" y1="320" x2="600" y2="720">
+      <stop offset="0" stop-color="#ffb86c"/>
+      <stop offset="1" stop-color="#ff79c6"/>
+    </linearGradient>
+    <!-- The branch stops short of the green one, whatever the tile's colour is there. -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="634" cy="356" r="82" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="212" y="212" width="600" height="600" rx="134" fill="url(#body)"/>
+  <g fill="none" stroke="url(#graph)" stroke-width="52" stroke-linecap="round">
+    <path d="M402 356 V668"/>
+    <path d="M402 668 C402 550 634 584 634 432 V356" mask="url(#gap)"/>
+  </g>
+  <circle cx="402" cy="356" r="62" fill="url(#graph)"/>
+  <circle cx="402" cy="668" r="62" fill="url(#graph)"/>
+  <circle cx="634" cy="356" r="62" fill="#50fa7b"/>
+</svg>

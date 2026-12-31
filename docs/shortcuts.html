@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keyboard shortcuts · hideGit docs</title>
+  <meta name="description" content="Every shortcut, and how to use your own.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html" aria-current="page">Keyboard shortcuts</a><ul class="toc"><li><a href="#everywhere">Everywhere</a></li><li><a href="#changes-and-history">Changes and history</a></li><li><a href="#syncing">Syncing</a></li><li><a href="#conflicts-and-rebase">Conflicts and rebase</a></li><li><a href="#use-your-own">Use your own</a></li></ul></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="keyboard-shortcuts">Keyboard shortcuts<a class="anchor" href="#keyboard-shortcuts" title="Permanent link">#</a></h1>
+<p><code>Cmd</code> is for macOS. On Windows and Linux, press <code>Ctrl</code>. <code>Cmd+/</code> shows this list in hideGit.</p>
+<h2 id="everywhere">Everywhere<a class="anchor" href="#everywhere" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Press</th>
+<th>To</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Cmd+P</code></td>
+<td>Open the command palette, and do anything by its name</td>
+</tr>
+<tr>
+<td><code>Cmd+O</code></td>
+<td>Open a repository</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+O</code></td>
+<td>Clone a repository</td>
+</tr>
+<tr>
+<td><code>Cmd+1</code> … <code>Cmd+9</code></td>
+<td>Go to an open repository</td>
+</tr>
+<tr>
+<td><code>Cmd+0</code></td>
+<td>Go to the overview of the <a href="workspaces.html">workspace</a></td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+E</code></td>
+<td>Open it in your editor</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+T</code></td>
+<td>Open it in your terminal</td>
+</tr>
+<tr>
+<td><code>Cmd+,</code></td>
+<td>Open the settings</td>
+</tr>
+<tr>
+<td><code>Esc</code></td>
+<td>Close what is open</td>
+</tr>
+</tbody>
+</table>
+<h2 id="changes-and-history">Changes and history<a class="anchor" href="#changes-and-history" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Press</th>
+<th>To</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>↑</code> <code>↓</code></td>
+<td>Move through the files or the commits</td>
+</tr>
+<tr>
+<td><code>Page Up</code> <code>Page Down</code></td>
+<td>Move by twenty</td>
+</tr>
+<tr>
+<td><code>Tab</code> <code>Shift+Tab</code></td>
+<td>Go to the next or the previous control</td>
+</tr>
+<tr>
+<td><code>Space</code></td>
+<td>Put the open file in the commit, or leave it out</td>
+</tr>
+<tr>
+<td><code>Cmd+Enter</code></td>
+<td>Commit</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+Enter</code></td>
+<td>Commit and push</td>
+</tr>
+<tr>
+<td><code>Cmd+Backspace</code></td>
+<td>Discard the changes of the open file. It asks first</td>
+</tr>
+<tr>
+<td><code>Cmd+F</code></td>
+<td>Search the commits</td>
+</tr>
+<tr>
+<td><code>G</code>, then <code>W</code></td>
+<td>Go to your changes</td>
+</tr>
+<tr>
+<td><code>J</code> <code>K</code></td>
+<td>Go to the next or the previous change in a diff</td>
+</tr>
+<tr>
+<td><code>Enter</code></td>
+<td>Go from the files into the lines of the diff</td>
+</tr>
+<tr>
+<td><code>↑</code> <code>↓</code>, in the diff</td>
+<td>Go to the next or the previous changed line</td>
+</tr>
+<tr>
+<td><code>Space</code>, in the diff</td>
+<td>Put the line in the commit, or leave it out</td>
+</tr>
+<tr>
+<td><code>Shift+↑</code> <code>Shift+↓</code>, in the diff</td>
+<td>Do the same to the next lines</td>
+</tr>
+<tr>
+<td><code>Cmd+D</code></td>
+<td>Show the diff in one column or side by side</td>
+</tr>
+</tbody>
+</table>
+<h2 id="syncing">Syncing<a class="anchor" href="#syncing" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Press</th>
+<th>To</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Cmd+Shift+F</code></td>
+<td>Fetch</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+P</code></td>
+<td>Pull</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+U</code></td>
+<td>Push</td>
+</tr>
+</tbody>
+</table>
+<h2 id="conflicts-and-rebase">Conflicts and rebase<a class="anchor" href="#conflicts-and-rebase" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Press</th>
+<th>To</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Cmd+]</code> <code>Cmd+[</code></td>
+<td>Go to the next or the previous conflict</td>
+</tr>
+<tr>
+<td><code>Cmd+Shift+.</code></td>
+<td>Continue the merge or the rebase</td>
+</tr>
+<tr>
+<td><code>P</code> <code>R</code> <code>E</code> <code>S</code> <code>F</code> <code>D</code></td>
+<td>In the rebase plan: pick, reword, edit, squash, fixup, drop</td>
+</tr>
+<tr>
+<td><code>Cmd+↑</code> <code>Cmd+↓</code></td>
+<td>In the rebase plan: move the commit</td>
+</tr>
+</tbody>
+</table>
+<h2 id="use-your-own">Use your own<a class="anchor" href="#use-your-own" title="Permanent link">#</a></h2>
+<p>Add them to <a href="settings.html#the-settings-file">the settings file</a>, under <code>[shortcuts]</code>:</p>
+<pre><code class="language-toml">[shortcuts]
+push = &quot;Cmd+U&quot;
+refresh-pull-requests = &quot;Cmd+R&quot;
+</code></pre>
+<p>The names you can use are <code>open</code>, <code>clone</code>, <code>settings</code>, <code>updates</code>, <code>shortcuts</code>, <code>open-editor</code>, <code>open-terminal</code>,
+<code>show-files</code>, <code>fetch</code>, <code>pull</code>, <code>push</code>, <code>commit</code>, <code>commit-and-push</code>, <code>undo-commit</code>, <code>discard</code>, <code>discard-all</code>, <code>search</code>,
+<code>reflog</code>, <code>diff-mode</code>, <code>continue</code>, <code>refresh-pull-requests</code>, <code>connect</code>, <code>workspace</code>, <code>new-workspace</code>, <code>add-repository</code>, <code>save-list</code>,
+<code>start-task</code>, <code>fetch-all</code> and <code>pull-all</code>.</p>
+<p>The new shortcut takes the place of the old one. The arrows, <code>Tab</code>, <code>Space</code>, <code>J</code> and <code>K</code> cannot be changed.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="settings.html"><span>Previous</span>Settings and themes</a><a class="next" href="troubleshooting.html"><span>Next</span>Troubleshooting</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/shortcuts.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

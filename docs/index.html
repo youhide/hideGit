@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting started · hideGit docs</title>
+  <meta name="description" content="Install hideGit, open a repository and make your first commit.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html" aria-current="page">Getting started</a><ul class="toc"><li><a href="#install">Install</a></li><li><a href="#open-a-repository">Open a repository</a></li><li><a href="#the-window">The window</a></li><li><a href="#your-first-commit">Your first commit</a></li><li><a href="#updates">Updates</a></li></ul></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html">Branches and syncing</a></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="getting-started">Getting started<a class="anchor" href="#getting-started" title="Permanent link">#</a></h1>
+<p>hideGit shows what changed in your project, and lets you commit it, share it and look back at it. This page takes
+you from the download to the first push.</p>
+<p><img alt="The hideGit window: the changed files on the left, and what changed in one of them on the right" src="../assets/window.png" /></p>
+<h2 id="install">Install<a class="anchor" href="#install" title="Permanent link">#</a></h2>
+<p><strong>macOS 11 or newer.</strong> <a href="https://github.com/youhide/hideGit/releases/latest">Download the disk image</a>, open it and
+drag hideGit to Applications. With <a href="https://brew.sh">Homebrew</a>:</p>
+<pre><code class="language-sh">brew install --cask youhide/tap/hidegit
+</code></pre>
+<p><strong>Windows 10 or newer.</strong> <a href="https://github.com/youhide/hideGit/releases/latest">Download the installer</a>, the file
+that ends in <code>-setup.exe</code>, and run it. It installs for you alone and asks for no administrator rights. It is not
+signed, so Windows may say "Windows protected your PC": choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+<p><strong>Linux.</strong> From <a href="https://github.com/youhide/hideGit/releases/latest">the same page</a>:</p>
+<table>
+<thead>
+<tr>
+<th>You have</th>
+<th>Take</th>
+<th>Then</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Debian 12, Ubuntu 22.04 or newer</td>
+<td><code>.deb</code></td>
+<td><code>sudo apt install ./hidegit_*_amd64.deb</code></td>
+</tr>
+<tr>
+<td>Fedora</td>
+<td><code>.rpm</code></td>
+<td><code>sudo dnf install ./hidegit-*.x86_64.rpm</code></td>
+</tr>
+<tr>
+<td>Another distribution</td>
+<td><code>.AppImage</code></td>
+<td><code>chmod +x</code> it and run it</td>
+</tr>
+</tbody>
+</table>
+<p>Linux needs Git 2.30 or newer installed. On macOS and Windows hideGit brings one, for a computer without Git.</p>
+<h2 id="open-a-repository">Open a repository<a class="anchor" href="#open-a-repository" title="Permanent link">#</a></h2>
+<p>The first time, hideGit asks for a repository. Later it opens the one you had last.</p>
+<ul>
+<li><strong>One on your computer:</strong> <strong>Open…</strong>, or <code>Cmd+O</code>, and choose its folder.</li>
+<li><strong>One on a server:</strong> <strong>Clone…</strong>, or <code>Cmd+Shift+O</code>. Paste its URL, then choose the folder to put it in.</li>
+<li><strong>From a terminal:</strong> <code>hidegit /path/to/repository</code>.</li>
+</ul>
+<p>On Windows and Linux, <code>Ctrl</code> takes the place of <code>Cmd</code> everywhere in this guide.</p>
+<p>To go to another repository, press its name at the top left. The list has the ones that are open and the recent
+ones. Press a heading to fold what is under it, or type part of a name to look in all of them. A dot is for a
+repository, or a folded group, with something you have not committed.</p>
+<p><img alt="The list of repositories: a workspace with its repositories, another one folded, and one more below" src="../assets/repositories.png" /></p>
+<p>Without the list, <code>Cmd+1</code> to <code>Cmd+9</code> go straight to an open one.</p>
+<h2 id="the-window">The window<a class="anchor" href="#the-window" title="Permanent link">#</a></h2>
+<p>Three buttons at the top answer three questions:</p>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>Says</th>
+<th>Press it to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Repository</strong></td>
+<td>Where you are</td>
+<td>Go to another one, open or clone</td>
+</tr>
+<tr>
+<td><strong>Current branch</strong></td>
+<td>What you are working on</td>
+<td>Change branch, or make one</td>
+</tr>
+<tr>
+<td><strong>The third</strong></td>
+<td>What comes next: Fetch, Pull, Push or Publish</td>
+<td>Do it</td>
+</tr>
+</tbody>
+</table>
+<p>Below them, the column has two sides. <strong>Changes</strong> is what you have not committed yet, and <strong>History</strong> is what was.</p>
+<p>At the top right are the command palette, your pull requests and the settings.</p>
+<h2 id="your-first-commit">Your first commit<a class="anchor" href="#your-first-commit" title="Permanent link">#</a></h2>
+<ol>
+<li>Change a file in your editor. It appears under <strong>Changes</strong>, and what changed is on the right.</li>
+<li>Every file is ticked, and goes into the commit. Take the tick from what should wait.</li>
+<li>Write what you did in <strong>Summary</strong>, and press <strong>Commit</strong>.</li>
+<li>Press <strong>Push</strong> at the top. It says how many commits will go.</li>
+</ol>
+<p><a href="committing.html">Committing changes</a> goes on from here.</p>
+<h2 id="updates">Updates<a class="anchor" href="#updates" title="Permanent link">#</a></h2>
+<p>hideGit looks for a new version when it starts and every hour. It tells you, and installs it when you press
+<strong>Install</strong>. To look now, choose <strong>Check for updates</strong> in the command palette, <code>Cmd+P</code>.</p>
+<p>The <code>.deb</code>, the <code>.rpm</code> and the Windows <code>.zip</code> do not replace themselves: hideGit tells you, and you update it the
+way you installed it. You can turn the check off in the settings, under <strong>Diagnostics</strong>.</p>
+      </article>
+      <nav class="pager"><a class="next" href="committing.html"><span>Next</span>Committing changes</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/getting-started.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>

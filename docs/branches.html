@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Branches and syncing · hideGit docs</title>
+  <meta name="description" content="Branches, pull, push, merge, tags and worktrees.">
+  <meta name="theme-color" content="#16171f">
+  <link rel="icon" href="../tab-32.png?2" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tab.svg?2" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../touch-180.png?2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../icon.svg" alt="" width="30" height="30">hideGit</a>
+    <nav>
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="page">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideGit">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span>
+    </a>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-side">
+      <details open>
+        <summary>Documentation</summary>
+        <ul><li><a href="index.html">Getting started</a></li><li><a href="committing.html">Committing changes</a></li><li><a href="branches.html" aria-current="page">Branches and syncing</a><ul class="toc"><li><a href="#work-on-a-branch">Work on a branch</a></li><li><a href="#pull-push-and-publish">Pull, push and publish</a></li><li><a href="#merge">Merge</a></li><li><a href="#tags">Tags</a></li><li><a href="#remotes">Remotes</a></li><li><a href="#two-branches-at-once">Two branches at once</a></li><li><a href="#submodules">Submodules</a></li></ul></li><li><a href="workspaces.html">Several repositories together</a></li><li><a href="monorepos.html">Several packages in one repository</a></li><li><a href="history.html">History</a></li><li><a href="rebase-and-conflicts.html">Rebase and conflicts</a></li><li><a href="pull-requests.html">Pull requests</a></li><li><a href="settings.html">Settings and themes</a></li><li><a href="shortcuts.html">Keyboard shortcuts</a></li><li><a href="troubleshooting.html">Troubleshooting</a></li></ul>
+      </details>
+    </aside>
+    <main class="docs-body">
+      <article class="prose">
+<h1 id="branches-and-syncing">Branches and syncing<a class="anchor" href="#branches-and-syncing" title="Permanent link">#</a></h1>
+<p><img alt="The branch panel, with a search field and tabs for branches, tags, stashes and remotes" src="../assets/branches.png" /></p>
+<p>Press the current branch at the top to see them all. Type to find one, and press <code>Enter</code> to go to it.</p>
+<h2 id="work-on-a-branch">Work on a branch<a class="anchor" href="#work-on-a-branch" title="Permanent link">#</a></h2>
+<ul>
+<li><strong>Make one:</strong> <strong>New branch…</strong>, at the bottom of the list. It starts from where you are.</li>
+<li><strong>Go to one:</strong> choose it. A branch that is only on the server becomes one of yours that follows it.</li>
+<li><strong>Rename or delete one:</strong> click it with the right button, or press its <code>⋯</code>.</li>
+</ul>
+<p>If changing branch would overwrite your work, Git refuses and hideGit shows which files. Commit or stash them first.</p>
+<h2 id="pull-push-and-publish">Pull, push and publish<a class="anchor" href="#pull-push-and-publish" title="Permanent link">#</a></h2>
+<p>The third button at the top always offers the next step:</p>
+<table>
+<thead>
+<tr>
+<th>It says</th>
+<th>It means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Fetch</strong></td>
+<td>Nothing to send or receive. Ask the server whether that is still so</td>
+</tr>
+<tr>
+<td><strong>Pull 3 commits</strong></td>
+<td>The server has commits you do not</td>
+</tr>
+<tr>
+<td><strong>Push 2 commits</strong></td>
+<td>You have commits the server does not</td>
+</tr>
+<tr>
+<td><strong>Publish branch</strong></td>
+<td>This branch is only on your computer</td>
+</tr>
+</tbody>
+</table>
+<p>The arrow beside it has the other ways to sync.</p>
+<p>When both sides have new commits, hideGit asks how to join them. <strong>Merge</strong> keeps both lines and joins them with a
+commit. <strong>Rebase</strong> puts your commits after theirs. If your Git is already set up for one of them, it is not asked.</p>
+<h3 id="when-a-push-is-refused">When a push is refused<a class="anchor" href="#when-a-push-is-refused" title="Permanent link">#</a></h3>
+<p>Somebody else pushed first. Pull, and push again. After a rebase of commits that were already on the server, the
+push has to be forced: choose <strong>Force push with lease…</strong> in the arrow's menu. It still refuses if there is a commit
+there that your branch never had.</p>
+<h2 id="merge">Merge<a class="anchor" href="#merge" title="Permanent link">#</a></h2>
+<p>Go to the branch that should receive the work, and choose <strong>Merge</strong> in the other one's menu. The menu names both,
+so there is no doubt about the direction. In the history, you can drag a branch onto another.</p>
+<p>If both changed the same lines, see <a href="rebase-and-conflicts.html#resolve-conflicts">Resolve conflicts</a>.</p>
+<h2 id="tags">Tags<a class="anchor" href="#tags" title="Permanent link">#</a></h2>
+<p>Under <strong>Tags</strong>, <strong>New tag…</strong> marks the current commit, and <strong>New annotated tag…</strong> gives it a message. A new tag is
+only on your computer until you choose <strong>Push</strong> in its menu.</p>
+<h2 id="remotes">Remotes<a class="anchor" href="#remotes" title="Permanent link">#</a></h2>
+<p>A remote is a server your repository knows. Under <strong>Remotes</strong> you can add one, change its URL or remove it.
+Removing it changes nothing on the server.</p>
+<h2 id="two-branches-at-once">Two branches at once<a class="anchor" href="#two-branches-at-once" title="Permanent link">#</a></h2>
+<p>A worktree is a second folder of the same repository, on another branch. Choose <strong>Check out in a new worktree…</strong> in
+a branch's menu, and a folder for it. It opens as a repository of its own, so you can review one branch and keep
+working on another.</p>
+<h2 id="submodules">Submodules<a class="anchor" href="#submodules" title="Permanent link">#</a></h2>
+<p>A repository with submodules has a tab for them. Each one offers what it needs: to be set up when its files are not
+there, or to return to the commit your project records.</p>
+      </article>
+      <nav class="pager"><a class="prev" href="committing.html"><span>Previous</span>Committing changes</a><a class="next" href="workspaces.html"><span>Next</span>Several repositories together</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideGit/blob/main/docs/guide/branches.md">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../icon.svg" alt="" width="24" height="24">hideGit</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideCore/">hideCore</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideGit">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideGit/issues">Issues</a>
+    </nav>
+    <p class="fineprint">The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License. Not affiliated with Dracula.</p>
+  </footer>
+
+  <script src="../docs.js" defer></script>
+</body>
+</html>
