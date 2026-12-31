@@ -49,7 +49,7 @@ compiles, because the macOS bundle takes its `CFBundleShortVersionString` from t
 would otherwise ship a version string that contradicts its own download URL.
 
 To test a change to the workflow without publishing, run it from the Actions tab
-(`workflow_dispatch`). The same packages get built and uploaded as workflow artifacts, and the
+(`workflow_dispatch`). The same packages get built and uploaded as workflow artifacts, kept for a day, and the
 publishing job is skipped. `scripts/package-macos.sh VERSION` does the same for the `.dmg`, once both
 architectures are built; without a certificate it leaves the ad-hoc signature in place.
 

@@ -131,6 +131,7 @@ jobs:
         with:
           name: windows-x86_64
           path: dist/*
+          retention-days: 1
 
   linux:
     name: Linux (x86_64)
@@ -249,6 +250,7 @@ jobs:
         with:
           name: linux-x86_64
           path: dist/*
+          retention-days: 1
 
   release:
     name: publish
